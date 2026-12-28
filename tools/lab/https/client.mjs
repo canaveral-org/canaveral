@@ -1,5 +1,7 @@
 // A visitor of the HTTPS end-to-end test. Usage:
 // client.mjs page|redirect|closed|traffic|hold CA ADDRESS HOSTNAME [FILE]
+// client.mjs visitors CA ADDRESS,ADDRESS HOSTNAME FILE
+// client.mjs report CA ADDRESS,ADDRESS HOSTNAME FILE FROM TO
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,8 +10,9 @@ import https from 'node:https';
 import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import tls from 'node:tls';
+import { summary } from './visits.mjs';
 
-const [command, caFile, address, hostname, output] = process.argv.slice(2);
+const [command, caFile, address, hostname, output, from, to] = process.argv.slice(2);
 const ca = fs.readFileSync(caFile);
 const options = (path, more = {}) => ({
   host: address, port: 443, path, ca, servername: hostname, agent: false, ...more,
@@ -171,6 +174,42 @@ const commands = {
     }
     report('closed');
     process.exit(0);
+  },
+
+  // Keep asking until somebody stops this: one visitor per address, who asks
+  // only there, and one who tries the next address after two seconds, as a
+  // browser does with a name that has several. Every page asks a second
+  // service of the app. One line per visit: when it started, how long it
+  // took, and who answered.
+  async visitors() {
+    const addresses = address.split(',');
+    const file = fs.createWriteStream(output);
+    const ask = async (host) => {
+      const { status, text } = await request('/api', { host, signal: AbortSignal.timeout(2000) });
+      assert.equal(status, 200, `status ${status}: ${text}`);
+      return JSON.parse(text);
+    };
+    const visit = async (visitor, hosts) => {
+      const at = Date.now();
+      const errors = [];
+      for (const host of hosts) {
+        try {
+          const { replica, api } = await ask(host);
+          return file.write(`${JSON.stringify({ visitor, at, ms: Date.now() - at, ok: true, replica, api })}\n`);
+        } catch (error) { errors.push(`${host} ${error.message}`); }
+      }
+      return file.write(`${JSON.stringify({ visitor, at, ms: Date.now() - at, ok: false, errors })}\n`);
+    };
+    for (;;) {
+      visit('any', addresses);
+      for (const host of addresses) visit(host, [host]);
+      await sleep(250);
+    }
+  },
+
+  async report() {
+    const lines = fs.readFileSync(output, 'utf8').split('\n').slice(0, -1);
+    console.log(JSON.stringify(summary(lines.map((line) => JSON.parse(line)), Number(from), Number(to))));
   },
 };
 await commands[command]();

@@ -25,6 +25,8 @@ pub struct Support {
     /// Volumes with a name and a manager.
     pub volumes: bool,
     pub environment: bool,
+    /// Ports that are open to people's own devices.
+    pub clients: bool,
     pub internet: bool,
     pub secrets: bool,
 }
@@ -336,6 +338,9 @@ impl Planner<'_> {
                 }
                 if !spec.environment.is_empty() && !support.environment {
                     missing.push((format!("{at}.environment"), "environment variables"));
+                }
+                if !spec.clients.is_empty() && !support.clients {
+                    missing.push((format!("{at}.clients"), "ports that are open to clients"));
                 }
                 if !spec.secrets.is_empty() && !support.secrets {
                     missing.push((format!("{at}.secrets"), "secrets"));

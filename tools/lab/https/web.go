@@ -25,6 +25,23 @@ func main() {
 			"for": r.Header.Values("X-Forwarded-For"), "proto": r.Header.Values("X-Forwarded-Proto"),
 		})
 	})
+	// Ask another service of the same project by its name.
+	other := http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+	http.HandleFunc("/api", func(w http.ResponseWriter, _ *http.Request) {
+		var answer struct {
+			Replica string `json:"replica"`
+		}
+		response, err := other.Get("http://api:8080/")
+		if err == nil {
+			err = json.NewDecoder(response.Body).Decode(&answer)
+			_ = response.Body.Close()
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"replica": name, "api": answer.Replica})
+	})
 	http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
 		hash := sha256.New()
 		size, err := io.Copy(hash, r.Body)

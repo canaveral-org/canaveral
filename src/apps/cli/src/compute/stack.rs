@@ -519,6 +519,7 @@ routes:
             images: true,
             volumes: true,
             environment: true,
+            clients: true,
             internet: false,
             secrets: false,
         };
@@ -912,6 +913,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             images: true,
             volumes: true,
             environment: true,
+            clients: true,
             internet: false,
             secrets: true,
         };

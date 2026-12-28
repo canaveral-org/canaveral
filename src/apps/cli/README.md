@@ -73,6 +73,20 @@ commands can leave out `--organisation` and `--project`. Both take a name or an
 ID, and always win over what is remembered. `use` alone prints the choice and
 `use --clear` forgets it. With `--session-file` nothing is remembered.
 
+## Shell completion
+
+Tab completes commands, options and the names of your organisations, projects,
+services, VMs and routes. Add the line for your shell to its settings file:
+
+| Shell | File | Line |
+| --- | --- | --- |
+| bash | `~/.bashrc` | `eval "$(canaveral completion bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `eval "$(canaveral completion zsh)"` |
+| fish | `~/.config/fish/config.fish` | `canaveral completion fish \| source` |
+
+A name that a shell could read as more than one plain word is suggested by its
+ID. Without an answer from the cluster within 1.5 seconds there are no names.
+
 ## Commands
 
 | Command | For |
@@ -84,6 +98,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `backup unlock` | Unlock a backup of the cluster state, offline |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
+| `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
@@ -183,6 +198,9 @@ file, the service gets a new and empty one. `apply` asks first when a service lo
 volume that it has now. A new route is reachable once you publish it, and
 `apply` prints the command for that.
 
+A container that has `ports: { http: 8080, admin: 9090 }` and `clients: [admin]`
+opens the port `admin` to `canaveral connect`. Every other port stays closed to it.
+
 `stack export NAME` writes the file for an app that already runs. Apply it with
 `--adopt KIND/NAME` for everything that no stack manages yet.
 
@@ -220,5 +238,5 @@ repeat without IDs is refused, because it can lead elsewhere by then. Add
 `--version` when the message names one. Setup, login and logout cannot be
 repeated this way. Read the current state instead, for example with `whoami`.
 `stack apply` takes no operation ID. Run the same command again to continue.
-It asks before it removes or stops something. Without a terminal, look at
-`stack plan` first and add `--yes`.
+It asks before it removes or stops something, or takes a volume from a service.
+Without a terminal, look at `stack plan` first and add `--yes`.

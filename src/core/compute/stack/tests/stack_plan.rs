@@ -12,6 +12,7 @@ const ALL: Support = Support {
     images: true,
     volumes: true,
     environment: true,
+    clients: true,
     internet: true,
     secrets: true,
 };
@@ -597,11 +598,13 @@ fn a_service_stops_only_for_another_size_or_architecture() {
 fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
     let mut text = canaveral_stack::write(&shop().stack);
     text = text.replacen("aarch64\n", "aarch64\n    internet: true\n", 1);
+    text = text.replacen("http: 8080\n", "http: 8080\n        clients: [http]\n", 1);
     text = text.replacen("/data\n", "/data\n        secrets: [mail-password]\n", 1);
     let none = Support {
         images: false,
         volumes: false,
         environment: false,
+        clients: false,
         internet: false,
         secrets: false,
     };
@@ -634,6 +637,10 @@ fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
             (
                 line("environment"),
                 "service \"web\" asks for environment variables, which this cluster cannot give yet"
+            ),
+            (
+                line("clients"),
+                "service \"web\" asks for ports that are open to clients, which this cluster cannot give yet"
             ),
             (
                 line("secrets"),

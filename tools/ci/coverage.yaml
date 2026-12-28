@@ -48,6 +48,17 @@ coverage:
           - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - cli:completion
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::completion::tests::only_plain_names_are_suggested_and_the_rest_by_id
+          - canaveral-bin::cli::completion::tests::words_are_read_as_the_command_reads_them
+          - canaveral-bin::cli::completion::tests::the_word_at_the_cursor_is_the_one_that_the_shell_replaces
+          - canaveral-bin::cli::completion::tests::names_come_from_the_place_and_kind_that_were_typed
+          - profiles::a_shell_completes_commands_and_the_names_of_the_cluster
+          - profiles::each_shell_gets_a_script_for_both_names
+  - capabilities:
       - feature:cli-wait
       - cli:service create
       - cli:service list
@@ -7788,6 +7799,7 @@ coverage:
           - stack_wire::hostnames_follow_the_rules_of_the_api
           - stack_wire::images_follow_the_rules_of_the_api
           - stack_wire::a_cluster_says_what_it_can_do_in_its_contract
+          - stack_wire::a_port_that_is_open_to_clients_is_one_setting
           - stack::a_new_stack_is_created_in_the_order_of_its_references
           - stack::a_name_that_was_deleted_before_gets_the_next_id
           - stack::two_runs_at_once_do_not_create_a_service_twice
@@ -8987,12 +8999,15 @@ coverage:
         tests:
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
+          - queue::a_request_that_is_cleaned_up_is_not_over_yet
           - queue::a_member_of_an_organisation_does_not_read_its_policy
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
           - queue::a_waiting_request_says_why_and_is_cancelled
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
+          - canaveral_console::model::text::queue::tests::a_card_says_how_a_request_does_and_until_when
+          - canaveral_console::model::text::queue::tests::a_limit_is_drawn_only_where_its_use_is_known
   - capabilities:
       - feature:console-routes
     checks:
@@ -13390,6 +13405,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::member::tests::a_control_node_says_when_its_executor_serves_its_volumes
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
@@ -18537,6 +18553,14 @@ coverage:
       - job: core/linux-https-wire
         tests:
           - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # An app from a stack file on three machines, while two of them lose power
+  # one after the other and come back.
+  - capabilities:
+      - feature:ingress-https-host-loss
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_public_app_keeps_answering_when_a_host_loses_power
   - capabilities:
       - feature:ingress-hostname-status-in-words
     checks:
@@ -19108,12 +19132,34 @@ coverage:
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
           - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
+          - canaveral_console::project_canvas::tests::a_volume_comes_only_where_the_api_takes_one
 
   - capabilities:
       - feature:console-project-canvas
     checks:
       - job: core/console
         tests:
+          - project_canvas::changing::a_line_can_start_at_the_service_too
+          - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
+          - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
+          - project_canvas::changing::a_line_without_a_folder_goes_away
+          - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
+          - project_canvas::changing::a_refused_service_leaves_the_others_applied
+          - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
+          - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
+          - project_canvas::changing::a_volume_on_another_machine_gets_no_line
+          - project_canvas::changing::a_draft_is_not_sent_once_its_service_keeps_data_elsewhere
+          - project_canvas::changing::two_drafts_do_not_put_a_service_on_two_machines
+          - project_canvas::changing::a_draft_goes_when_someone_else_takes_its_folder
+          - project_canvas::changing::a_draft_stays_with_its_container_when_others_come_before_it
+          - project_canvas::changing::a_draft_goes_when_someone_else_takes_the_volume
+          - canaveral_console::project_canvas::changes::tests::the_changes_of_one_service_go_and_fail_together
+          - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
+          - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
+          - canaveral_console::project_canvas::changes::tests::a_change_that_could_not_be_drawn_is_not_taken_back
+          - canaveral_console::project_canvas::changes::tests::a_folder_is_one_that_the_api_takes
+          - canaveral_console::api::permanent::tests::volumes_come_and_go_without_touching_the_rest_of_a_service
+          - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
@@ -19153,6 +19199,7 @@ coverage:
           - project_canvas::adding::a_service_on_its_way_keeps_its_spot_after_the_form_closed
           - project_canvas::adding::a_service_that_was_refused_after_the_form_closed_leaves_no_block
           - project_canvas::adding::a_service_made_in_the_moment_someone_leaves_gets_its_spot
+          - project_canvas::adding::a_service_made_in_the_moment_the_form_closes_gets_its_spot
           - project_canvas::adding::a_service_made_while_nobody_looks_gets_its_spot
           - project_canvas::adding::the_coming_block_is_brought_into_sight_beside_the_form
           - project_canvas::adding::a_service_that_is_gone_right_after_it_was_made_leaves_no_block
@@ -19167,6 +19214,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::reserved_volume_explains_lost_contact_before_the_offer
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::offered_volume_explains_lost_contact_before_the_grant
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::running_volume_explains_lost_contact_without_withdrawing_the_writer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_became_a_control_node_explains_lost_contact
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::edited_service_explains_lost_contact_until_the_old_writer_can_retire
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::stopped_volume_explains_lost_contact_while_detach_is_pending
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::placed_service_explains_its_volume_wait_until_attachment_is_confirmed
