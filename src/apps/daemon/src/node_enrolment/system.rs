@@ -313,7 +313,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("control.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-        let asked = Default::default();
+        let asked = std::cell::Cell::new(0);
         let machine = Machine::new(&socket);
         let calls = async {
             for _ in 0..3 {
@@ -336,7 +336,7 @@ mod tests {
         let socket = directory.path().join("control.sock");
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let hub = Hub::default();
-        let asked = Default::default();
+        let asked = std::cell::Cell::new(0);
         let caller = async {
             while hub.read(NODE).is_none() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
