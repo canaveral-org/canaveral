@@ -261,7 +261,8 @@ impl QueueScreen {
             let all = loaded.map(|all| {
                 let all = kit::fields("policy-fields", all, cx);
                 // Each card keeps whether its own details are open.
-                let all = kit::technical(id, all, window, cx);
+                let name = words::technical(title);
+                let all = kit::named_technical(id, name, all, window, cx);
                 all.into_any_element()
             });
             let head = kit::spoken("title", title, kit::card_title(title));

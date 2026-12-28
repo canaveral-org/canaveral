@@ -134,6 +134,10 @@ async fn an_operator_sees_the_installation_queue_and_the_ceiling(cx: &mut TestAp
         words::CEILING,
         words::ORGANISATION_POLICY,
         words::PROJECT_POLICY,
+        // Each card has such a button, so their names say whose it is.
+        &words::technical(words::CEILING),
+        &words::technical(words::ORGANISATION_POLICY),
+        &words::technical(words::PROJECT_POLICY),
         words::POLICY_READ_ONLY,
         // The ceiling's own numbers, beside the policies'.
         "Wait at once 9, Run at once 2",
