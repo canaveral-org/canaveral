@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 20);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 21);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP58");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP59");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/46");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/47");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -240,7 +240,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69] =
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70] =
         [
             "CNVSNP43",
             "CNVSNP44",
@@ -256,6 +256,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_secrets::SNAPSHOT_FORMAT,
             crate::format::before_vm_settings::SNAPSHOT_FORMAT,
             crate::format::before_volume_names::SNAPSHOT_FORMAT,
+            crate::format::before_service_moves::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
             let mut body = prior[..prior.len() - 16].to_vec();
@@ -291,6 +292,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         (67, "", &sealed_schema_67),
         (68, "", &sealed_schema_68),
         (69, "", &sealed_schema_69),
+        (70, "", &sealed_schema_70),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -406,6 +408,7 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP55",
         b"CNVSNP56",
         b"CNVSNP57",
+        b"CNVSNP58",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",
