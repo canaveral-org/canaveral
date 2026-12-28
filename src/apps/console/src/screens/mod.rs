@@ -38,6 +38,8 @@ pub mod permanent;
 pub mod placement;
 #[path = "../access/screens/project.rs"]
 pub mod project;
+#[path = "../access/screens/project_cards.rs"]
+pub mod project_cards;
 #[path = "../access/screens/projects.rs"]
 pub mod projects;
 #[path = "../compute/screens/queue.rs"]
@@ -72,6 +74,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 
 use crate::{
     api::Session,
+    home::screen::HomeScreen,
     kit::{self, MainAction},
     model::{route::Route, text},
     project_canvas::screen::ProjectCanvas,
@@ -103,6 +106,7 @@ struct OneService {
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
     navigate: Navigate,
+    home: Option<Entity<HomeScreen>>,
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
     installation: Option<Entity<InstallationScreen>>,
@@ -140,6 +144,7 @@ impl Screens {
     pub fn new<V: 'static>(navigate: Navigate, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             navigate,
+            home: None,
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
             installation: None,
@@ -181,6 +186,13 @@ impl Screens {
             nodes.update(cx, |nodes, cx| nodes.leave(cx));
         }
         match route {
+            Route::Home => {
+                let navigate = self.navigate.clone();
+                self.home
+                    .get_or_insert_with(|| cx.new(|cx| HomeScreen::new(navigate, cx)))
+                    .clone()
+                    .into_any_element()
+            }
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
                 .account
@@ -501,8 +513,11 @@ impl Screens {
 
     /// Lets a screen that `route` leaves behind stop what only its cards need.
     pub fn left_for(&self, route: Route, cx: &mut App) {
+        if let Some(home) = self.home.as_ref().filter(|_| route != Route::Home) {
+            home.update(cx, |screen, cx| screen.rest(cx));
+        }
         if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
-            projects.update(cx, |screen, _| screen.rest());
+            projects.update(cx, |screen, cx| screen.rest(cx));
         }
     }
 
