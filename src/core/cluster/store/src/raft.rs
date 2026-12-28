@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();
@@ -1576,6 +1583,11 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 79 places a service that names a secret only on a host that
+    // delivers it. An entry from before was answered without asking for that.
+    SecretFiles {
+        secret_files: RuleCommand,
+    },
     // Schema 69 recognizes an AI model and an HTTP health path in raw service
     // patches.
     ServiceModels {
@@ -1671,6 +1683,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::SecretFiles { secret_files } => Self::Command {
+                command: Box::new(secret_files.command),
+                forwarded_by: secret_files.forwarded_by,
+                rules: CommandRules::SecretFiles,
             },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
@@ -1781,6 +1798,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::SecretFiles,
+            } => Self::SecretFiles {
+                secret_files: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

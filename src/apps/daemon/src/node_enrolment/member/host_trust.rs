@@ -149,11 +149,19 @@ impl Pin {
         let handoff = claimed.renewal_handoff.take();
         let moved = self.follow(offered.as_ref(), handoff.as_ref())?;
         let checkpoint = moved.as_ref().unwrap_or(&self.checkpoint).clone();
+        // A running container checks these steps again from its own pin. Steps
+        // that end anywhere else are only the daemon's claim.
+        let renewal_handoff = handoff.filter(|path| {
+            path.steps
+                .last()
+                .is_some_and(|step| step.checkpoint == checkpoint)
+        });
         let (endpoints, authorities) = checkpoint.enrolment_material();
         let member = MemberState {
             endpoints,
             authorities,
             checkpoint: Some(checkpoint),
+            renewal_handoff,
             pending_mesh_key: None,
             ..claimed
         };

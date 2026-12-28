@@ -8,10 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 
-/// Whether the software this node reports carries out the whole spec.
-fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+/// Whether the software this node reports carries out the whole spec. An entry
+/// logged before hosts delivered secrets was answered without asking for that.
+fn supported(node: &Node, spec: &PermanentSpec, rules: CommandRules) -> bool {
     match &spec.workload {
-        PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
+        PermanentConfig::Service(service) => service
+            .required_features()
+            .into_iter()
+            .filter(|feature| rules.secret_files() || *feature != SERVICE_SECRETS_FEATURE)
+            .all(|feature| node.inventory.features.contains(feature)),
         _ => true,
     }
 }
@@ -56,6 +61,7 @@ fn registry_allowed(
         .contains(&ImageSource::Registry))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -64,6 +70,7 @@ fn choose(
     replica: u16,
     value: &PermanentResource,
     time: PlacementTime,
+    rules: CommandRules,
 ) -> Decision<PlacementDecision> {
     let blocked = |reason| PlacementDecision::Blocked {
         reason,
@@ -91,7 +98,7 @@ fn choose(
     for node in nodes(reader)? {
         let gate = Gate::Controller { controller, time };
         if let HostVerdict::Candidate(explanation) = host_verdict(
-            reader, holds, &node, value, assignment, required, clock, gate,
+            reader, holds, &node, value, assignment, required, clock, gate, rules,
         )? {
             candidates.push((explanation, held.get(&node.id).copied().unwrap_or(0)));
         }
@@ -159,9 +166,10 @@ pub(in crate::apply) fn host_verdict(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    rules: CommandRules,
 ) -> Decision<HostVerdict> {
     let request = match host_request(
-        reader, holds, node, value, assignment, required, clock, gate,
+        reader, holds, node, value, assignment, required, clock, gate, rules,
     )? {
         Ok(request) => request,
         Err(refusal) => return Ok(refusal),
@@ -188,6 +196,7 @@ pub(in crate::apply) fn host_request(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    rules: CommandRules,
 ) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
@@ -227,7 +236,7 @@ pub(in crate::apply) fn host_request(
         Some(HostNotEnrolled)
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
-    } else if !supported(node, &value.spec) {
+    } else if !supported(node, &value.spec, rules) {
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
@@ -369,6 +378,7 @@ fn host_step(
             required,
             clock,
             Gate::Committed,
+            CommandRules::CURRENT,
         )? {
             HostVerdict::Hidden => continue,
             HostVerdict::Refused(reason) => {
@@ -437,6 +447,7 @@ pub(in crate::apply) fn project_status(
     value: &mut PermanentResource,
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
+    project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
     project_stopping(reader, object, value)?;
@@ -458,9 +469,103 @@ pub(in crate::apply) fn project_status(
     Ok(())
 }
 
+/// How long a stopped service may take before a hold on one of its replicas
+/// counts as more than its own clean-up. A replica gets 10 seconds to end, and
+/// letting go of a volume can take half a minute.
+const PLANNED_END_SECONDS: u64 = 120;
+
+/// Leave out the holds that a planned end or a start brings by itself. The
+/// host answers "unknown" while it cleans up a replica that has to go, and
+/// while a launch is under way. As long as control is in contact with it, the
+/// host settles both without anyone's help, so nobody has to clear them.
+/// Contact does not prove that the clean-up works, so a hold is left out only
+/// where another condition says what the service waits for.
+pub(in crate::apply) fn project_expected_holds(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    use PermanentConditionType::{DeletionPending, ReadinessPending, ScalingDown, Stopping};
+    if !value
+        .conditions
+        .iter()
+        .any(|condition| PermanentHold::is_start_reason(&condition.reason))
+    {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let mut waiting: BTreeMap<usize, BTreeSet<(u16, &str)>> = BTreeMap::new();
+    let mut expected = BTreeSet::new();
+    for (work, launching) in permanent::held_remote_starts(reader, object)? {
+        let leaving = value.state == PermanentState::Deleting
+            || work.generation() != value.generation
+            || work.replica >= value.spec.replica_count();
+        let (what, carriers) = match (leaving, launching) {
+            (true, _) => (
+                "end",
+                &[Stopping, DeletionPending, ScalingDown, ReadinessPending][..],
+            ),
+            (false, true) => ("start", &[ReadinessPending][..]),
+            (false, false) => continue,
+        };
+        // The first that is there, of those that have nothing else to say.
+        let Some(carrier) = carriers.iter().find_map(|kind| {
+            value.conditions.iter().position(|condition| {
+                condition.kind == *kind && (*kind == Stopping || condition.message.is_none())
+            })
+        }) else {
+            continue;
+        };
+        let stopping = &value.conditions[carrier];
+        if stopping.kind == Stopping
+            && stopping
+                .since
+                .is_none_or(|since| clock.saturating_sub(since) > PLANNED_END_SECONDS)
+        {
+            continue;
+        }
+        let host = match mutation::cluster_view::node_at(reader, work.node()) {
+            Ok(host) if host.cluster.state != NodeState::Removed => host,
+            Ok(_) | Err(Failure::Rejected(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
+            continue;
+        }
+        expected.insert(permanent::hold_message(work));
+        waiting
+            .entry(carrier)
+            .or_default()
+            .insert((work.replica, what));
+    }
+    for (carrier, replicas) in waiting {
+        let condition = &mut value.conditions[carrier];
+        // This one counts its own replicas.
+        if condition.kind == Stopping {
+            continue;
+        }
+        let replicas: Vec<_> = replicas
+            .into_iter()
+            .map(|(replica, what)| format!("the {what} of replica {replica}"))
+            .collect();
+        condition.message = Some(format!(
+            "Waiting for confirmation of {}",
+            replicas.join(" and ")
+        ));
+    }
+    value.conditions.retain(|condition| {
+        !PermanentHold::is_start_reason(&condition.reason)
+            || condition
+                .message
+                .as_ref()
+                .is_none_or(|message| !expected.contains(message))
+    });
+    Ok(())
+}
+
 /// Say how many replicas of a stopped service are left, and which nodes have
-/// to come back before they can confirm that theirs are gone. A node that was
-/// removed cannot.
+/// to come back before they can confirm that theirs are gone. Control confirms
+/// it for a node that was removed, except while a volume is attached there.
 fn project_stopping(
     reader: &impl Reader,
     object: Object,
@@ -476,6 +581,7 @@ fn project_stopping(
     let mut left = 0u16;
     let mut away = std::collections::BTreeSet::new();
     let mut removed = std::collections::BTreeSet::new();
+    let mut attached = std::collections::BTreeSet::new();
     for replica in 0..=last {
         let permit = permanent::report_permit(reader, object, replica)?;
         let held = value_reservation(reader, permanent_assignment(object, replica))?;
@@ -492,7 +598,12 @@ fn project_stopping(
             }
             // It does not come back to confirm anything.
             Ok(_) | Err(Failure::Rejected(_)) => {
-                removed.insert(permit.node.node_id);
+                let nodes = if storage::has_grants(reader, permit)? {
+                    &mut attached
+                } else {
+                    &mut removed
+                };
+                nodes.insert(permit.node.node_id);
             }
             Err(error) => return Err(error),
         }
@@ -514,7 +625,7 @@ fn project_stopping(
         let ids: Vec<_> = nodes.iter().map(Uuid::to_string).collect();
         format!("{noun} {}", ids.join(", "))
     };
-    if !(away.is_empty() && removed.is_empty()) {
+    if !(away.is_empty() && removed.is_empty() && attached.is_empty()) {
         condition.reason = "host_unreachable".into();
     }
     if !away.is_empty() {
@@ -525,8 +636,14 @@ fn project_stopping(
     }
     if !removed.is_empty() {
         message.push_str(&format!(
-            " Nothing can confirm it for {}, which left the cluster.",
+            " Control confirms it for {}, which left the cluster, once nothing can run there any more.",
             named(removed)
+        ));
+    }
+    if !attached.is_empty() {
+        message.push_str(&format!(
+            " An operator first has to give up the volume copy on {}, which left the cluster.",
+            named(attached)
         ));
     }
     condition.message = Some(message);
@@ -707,7 +824,16 @@ pub(in crate::apply) fn placement(
     Ok(View::ServicePlacement {
         images_pinned: storage::pinned_images(reader, object, slot.generation)?.is_some(),
         registry_allowed: registry_allowed(reader, quota, value.project)?,
-        decision: choose(reader, holds, controller, object, replica, &value, time)?,
+        decision: choose(
+            reader,
+            holds,
+            controller,
+            object,
+            replica,
+            &value,
+            time,
+            CommandRules::CURRENT,
+        )?,
     })
 }
 
@@ -775,6 +901,63 @@ pub(in crate::apply) fn committed_container_work(
         Err(Failure::Rejected(_)) => Ok(false),
         Err(Failure::Store(error)) => Err(error),
     }
+}
+
+/// The project and service of an execution that may receive its secrets: the
+/// exact permit this enrolled host holds, still runnable, accepted and never
+/// reported running. The host reports an unknown result as soon as the start is
+/// queued, so that result alone does not end the delivery: the run says whether
+/// the start ever ran, also when a later report is unknown again. A start that
+/// is over or belongs to another host never gets a value, and neither does the
+/// same start a second time once it ran.
+fn starting(
+    reader: &impl Reader,
+    work: PermanentWork,
+    enrolment_key: &str,
+) -> Decision<(ProjectScope, ServiceSpec)> {
+    let node = standing(reader, work.node())?;
+    if node.cluster.identity.enrolment_public_key.as_deref() != Some(enrolment_key) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let view = permanent::execution(
+        reader,
+        Identity::Node(work.node()),
+        work.object,
+        work.replica,
+    )?;
+    let ran = view
+        .runs
+        .iter()
+        .any(|run| run.work == work && run.sample.is_some());
+    if !view.runnable
+        || view.permit != Some(work.permit)
+        || !eligible(&node, view.resource.project)
+        || ran
+        || !matches!(
+            progress(reader, work)?.map(|entry| entry.result),
+            Some(RemoteResult::Accepted | RemoteResult::Unknown)
+        )
+    {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    match view.resource.spec.workload {
+        PermanentConfig::Service(service) => Ok((view.resource.project, service)),
+        _ => Err(ErrorCode::PermanentReportAuthority.into()),
+    }
+}
+
+pub(in crate::apply) fn service_secrets(
+    reader: &impl Reader,
+    identity: Identity,
+    work: PermanentWork,
+    container: u16,
+    enrolment_key: &str,
+) -> Decision<ServiceSecrets> {
+    if !matches!(identity, Identity::Node(node) if node == work.node()) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let (project, service) = starting(reader, work, enrolment_key)?;
+    secrets::recorded_delivery(reader, project, &service, container, work.node().node_id)
 }
 
 fn scaling_down(view: &PermanentExecution, replica: u16) -> bool {
@@ -1015,7 +1198,7 @@ pub(in crate::apply) fn dispatch(
             )
         });
     // A host that accepted this work keeps its dispatch, whatever it reports now.
-    let readable = supported(&node, &view.resource.spec);
+    let readable = supported(&node, &view.resource.spec, CommandRules::CURRENT);
     let dispatch = if (retiring
         || ((readable || previous.is_some())
             && view.runnable
@@ -1075,6 +1258,7 @@ pub(in crate::apply) fn prepare(
     holds: &impl PlacementHolds,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1202,7 +1386,7 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             if !matches!(
-                choose(reader, holds, controller, object, replica, &value, time)?,
+                choose(reader, holds, controller, object, replica, &value, time, rules)?,
                 PlacementDecision::Place { node: selected, expected_revision, .. }
                     if selected == node && expected_revision == ledger_revision
             ) {
@@ -1271,7 +1455,7 @@ pub(in crate::apply) fn prepare(
             let target = standing(reader, node)?;
             if slot.generation != generation
                 || !eligible(&target, value.project)
-                || !supported(&target, &slot.spec)
+                || !supported(&target, &slot.spec, rules)
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?
@@ -1401,6 +1585,13 @@ pub(in crate::apply) fn prepare(
         } => {
             mutation::cluster_view::node_at(reader, node)?;
             project_network::acknowledge_release(&mut plan, reader, project, node, generation)?;
+        }
+        DeliverSecrets {
+            work,
+            ref enrolment_key,
+        } => {
+            let (project, service) = starting(reader, work, enrolment_key)?;
+            secrets::record_delivery(&mut plan, reader, project, &service, work.node().node_id)?;
         }
         Report { .. } => unreachable!(),
     }

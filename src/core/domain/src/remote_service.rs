@@ -78,6 +78,12 @@ pub enum RemotePlacement {
         progress: RemoteProgress,
         enrolment_key: String,
     },
+    /// Record that this host is about to receive the current value of every
+    /// secret that the service of an accepted, not yet started execution names.
+    DeliverSecrets {
+        work: PermanentWork,
+        enrolment_key: String,
+    },
     /// Release a cleaned remote replica's reservation: an older generation's,
     /// or one the restart policy leaves unused at this generation. For the highest
     /// retiring slot, finish scale-down once it is unbound. For a deleting

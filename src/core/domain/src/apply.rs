@@ -142,6 +142,8 @@ pub enum RecordKey {
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
     SecretName(ProjectScope, String),
+    /// The hosts that received a value of this secret, until it is deleted.
+    SecretDeliveries(Object),
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
@@ -377,6 +379,10 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
+    /// The newest revision that each host received, by node. It outlives the
+    /// permit and the service: what a host once had must be replaced when the
+    /// host is lost.
+    SecretDeliveries(std::collections::BTreeMap<Uuid, Version>),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
@@ -871,6 +877,8 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also places a service that names a secret only on a host that delivers it.
+    SecretFiles,
     /// Also recognizes a service's AI model and HTTP health path in an edit.
     ServiceModels,
 }
@@ -888,6 +896,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::SecretFiles
             | Self::ServiceModels => true,
         }
     }
@@ -900,6 +909,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::SecretFiles
             | Self::ServiceModels => true,
         }
     }
@@ -915,6 +925,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::SecretFiles
             | Self::ServiceModels => true,
         }
     }
@@ -928,7 +939,10 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::ServiceModels => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::SecretFiles
+            | Self::ServiceModels => true,
         }
     }
 
@@ -943,6 +957,7 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::SecretFiles
             | Self::ServiceModels => true,
         }
     }
@@ -957,7 +972,22 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::ServiceModels => true,
+            Self::ServiceSecrets | Self::SecretFiles | Self::ServiceModels => true,
+        }
+    }
+
+    fn secret_files(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::SecretFiles | Self::ServiceModels => true,
         }
     }
 
@@ -971,7 +1001,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => false,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => false,
             Self::ServiceModels => true,
         }
     }
@@ -986,6 +1017,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::SecretFiles
             | Self::ServiceModels => ProjectRules::AdminsBuild,
         }
     }
@@ -1510,15 +1542,6 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
-        QueryKind::NodeModels { node, after, limit } => {
-            check(reader, identity, Action::Internal, Target::Public)?;
-            View::Page(storage::models::on_node(
-                reader,
-                node,
-                after,
-                page_size(limit)?,
-            )?)
-        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1540,6 +1563,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
+        }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1822,6 +1849,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
         }
+        QueryKind::ServiceSecrets {
+            work,
+            container,
+            enrolment_key,
+        } => View::ServiceSecrets(Box::new(container::placement::service_secrets(
+            reader,
+            identity,
+            work,
+            container,
+            &enrolment_key,
+        )?)),
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
                 reader,
@@ -2181,6 +2219,10 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

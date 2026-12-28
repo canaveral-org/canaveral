@@ -11,12 +11,14 @@ pub use canaveral_domain_container::{
     ServiceImages, ServiceModelRef, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
     MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
 };
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;
-pub use visit::{plan_visit, slot_withdrawing, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, VisitAction, VisitPlacement,
+};
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
     match &spec.workload {

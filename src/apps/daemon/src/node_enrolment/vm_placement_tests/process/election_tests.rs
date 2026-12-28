@@ -251,7 +251,7 @@ pub(super) async fn control(stream: &mut UnixStream, native: bool) -> Option<Str
         canaverald::control_renewal::AuthorityEpoch::BOOTSTRAP,
     )
     .unwrap();
-    let authority = stores[old].leader_command_authority().await.unwrap();
+    let authority = settled_authority(&stores[old]).await;
     let subject = source.subject;
     let mut partition = Partition {
         old,
@@ -311,7 +311,7 @@ pub(super) async fn control(stream: &mut UnixStream, native: bool) -> Option<Str
         })
         .await;
     assert_eq!(request.execution, claim.heartbeat.execution);
-    let elected = stores[new].leader_command_authority().await.unwrap();
+    let elected = settled_authority(&stores[new]).await;
     assert!(elected.term > authority.term);
     assert_eq!(elected.membership, authority.membership);
     assert_ne!(new, old);
@@ -389,7 +389,7 @@ pub(super) async fn control(stream: &mut UnixStream, native: bool) -> Option<Str
         .await;
     assert_eq!(second.execution, claim.heartbeat.execution);
     assert_eq!(second.term_floor, elected.term);
-    let reelected = stores[third].leader_command_authority().await.unwrap();
+    let reelected = settled_authority(&stores[third]).await;
     assert!(reelected.term > elected.term);
     assert_eq!(reelected.membership, authority.membership);
     assert_ne!(third, new);
@@ -458,7 +458,7 @@ pub(super) async fn control(stream: &mut UnixStream, native: bool) -> Option<Str
 
     // The current leader takes the report and releases the reservation.
     source.state = MemberState::vm_lab(addresses[third], issued.clone(), &checkpoint);
-    source.report(&report).await.unwrap();
+    source.judged_report(successor, &report).await.unwrap();
     partition.wait_for_replicas().await;
     for replica in &stores {
         assert_eq!(admission_for_run(replica, &report).await, None);

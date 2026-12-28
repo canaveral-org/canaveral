@@ -76,7 +76,7 @@ impl Checksum {
         }
     }
 
-    pub(crate) fn file_name(self) -> String {
+    fn file_name(self) -> String {
         format!("{}.part", self.to_string().replace(':', "-"))
     }
 }
@@ -338,8 +338,8 @@ impl Downloader {
         })
     }
 
-    /// The latest hosts that [`Options::hosts`] refused, the last one last, for
-    /// the message to the person who must decide about them.
+    /// The hosts that [`Options::hosts`] refused so far, for the message to the
+    /// person who must decide about them.
     pub fn refused_hosts(&self) -> Vec<String> {
         self.policy.refused_hosts()
     }
@@ -549,10 +549,10 @@ impl Downloader {
                 return Err(Interrupted::Retry(DownloadError::Unreachable));
             }
             if let Some(limit) = &self.pace {
-                // The connection is not slow while this side holds it back. A
-                // wait for other downloads still counts: they must not keep a
-                // connection alive that brings next to nothing.
-                pace.0 += limit.pay(chunk.len()).await;
+                // The connection is not slow while this side holds it back.
+                let held = Instant::now();
+                limit.pay(chunk.len()).await;
+                pace.0 += held.elapsed();
             }
         }
         partial.file.flush().await?;

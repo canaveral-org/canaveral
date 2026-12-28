@@ -1,4 +1,5 @@
 use super::*;
+use crate::service_secrets::SecretFile;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
@@ -126,6 +127,13 @@ pub(super) enum Request {
         consumer: PermanentWork,
         object: Object,
         after: Option<ServiceEndpointCursor>,
+    },
+    /// The secrets one container starts with. Control records the delivery of
+    /// every secret of this start before it answers.
+    ServiceSecrets {
+        nonce: Uuid,
+        work: PermanentWork,
+        container: u16,
     },
 }
 
@@ -272,6 +280,18 @@ pub(super) enum Reply {
         recipient: SubjectId,
         object: Object,
         page: ServiceEndpointPage,
+    },
+    ServiceSecrets {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        work: PermanentWork,
+        container: u16,
+        /// The revision of every secret the service names. A host that gets
+        /// another answer for the next container starts over, so a start
+        /// never mixes values from before and after a replacement.
+        revisions: BTreeMap<Uuid, Version>,
+        files: Vec<SecretFile>,
     },
 }
 
@@ -576,6 +596,20 @@ impl Member {
                 }
                 Err(Failure::Api(code)) if definitive_report_refusal(code) => {
                     log_report_refusal(progress, code);
+                    // Control is done with this permit, and it never ran.
+                    // Without this the executor would keep it for good. A host that
+                    // is being drained gets the same answer for a permit it still
+                    // holds; no container host can be drained yet.
+                    if let (
+                        Some(executor),
+                        ErrorCode::PermanentReportAuthority,
+                        RemoteResult::Refused { .. },
+                    ) = (executor, code, progress.result)
+                    {
+                        acknowledge_terminal(executor, progress)?;
+                        // Or a restart would hand the launch over again.
+                        self.forget_observation(progress.work)?;
+                    }
                     self.after = None;
                     let permit = progress.work.permit.id;
                     // The refused report is never sent again, and control
@@ -1403,6 +1437,7 @@ mod tests {
                 | Request::FenceFloor { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
@@ -1605,6 +1640,7 @@ mod tests {
                     | Request::FenceFloor { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
+                    | Request::ServiceSecrets { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
                     | Request::Volume { .. }
@@ -1769,6 +1805,7 @@ mod tests {
                 | Request::FenceFloor { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
@@ -1886,6 +1923,54 @@ mod tests {
         }
     }
 
+    /// Control settled the permit after a refusal whose reply was lost. The
+    /// executor may then forget the launch, but never one that ran.
+    #[tokio::test]
+    async fn a_refused_launch_that_control_settled_is_acknowledged() {
+        let subject = subject();
+        let refused = RemoteResult::Refused {
+            reason: RemoteRefusal::ExecutorRefused,
+        };
+        let exited = RemoteResult::Exited {
+            container: 1,
+            exit_status: 0,
+        };
+        let (probe, _) = mesh::probe_channel();
+        for (result, code, expected) in [
+            (refused, ErrorCode::PermanentReportAuthority, 1),
+            (refused, ErrorCode::PermanentReportStale, 0),
+            (exited, ErrorCode::PermanentReportAuthority, 0),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.retain_observation(&dispatch()).unwrap();
+            let progress = RemoteProgress {
+                work: dispatch().work,
+                sequence: 2,
+                result,
+            };
+            member
+                .set(Journal {
+                    active: Some(Stage::Report { progress }),
+                    ..member.journal
+                })
+                .unwrap();
+            let executor = FakeExecutor::new(RemoteResult::Unknown);
+            let mut refuse = |_, _: mesh::Probe| ready(Err(Failure::Api(code)));
+            member
+                .pass(&probe, Some(&executor), &mut refuse)
+                .await
+                .unwrap();
+            assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), expected);
+            // After a restart, the executor hears only of what is not settled.
+            let observed = executor.observes.load(Ordering::SeqCst);
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.observe_detached(&executor).await.unwrap();
+            let again = executor.observes.load(Ordering::SeqCst) - observed;
+            assert_eq!(again, 1 - expected);
+        }
+    }
+
     /// A report that fails for want of a connection to control is retried
     /// at the next scan step, so after a short cut it reaches control within
     /// a step of the path coming back instead of up to a full pause later.
@@ -1993,6 +2078,7 @@ mod tests {
                 | Request::FenceFloor { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }

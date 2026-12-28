@@ -86,6 +86,8 @@ mod recovery_key_routes;
 mod refused_changes;
 #[path = "http/secrets.rs"]
 mod secret_cases;
+#[path = "http/stack.rs"]
+mod stack_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -454,7 +456,8 @@ impl Server {
             base: format!("http://{address}"),
             client: Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(10))
+                // Only ends a request that is never answered.
+                .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap(),
             shutdown: Some(shutdown),

@@ -188,44 +188,6 @@ pub(in crate::apply) fn forget_node(
     }
 }
 
-/// The models with a copy on this node, also one that must go.
-pub(in crate::apply) fn on_node(
-    reader: &impl Reader,
-    node: Uuid,
-    mut after: Option<Uuid>,
-    limit: usize,
-) -> Decision<Page> {
-    let mut items = Vec::new();
-    loop {
-        let rows = reader.objects(Collection::Models, after, 128)?;
-        let Some((last, _)) = rows.last() else {
-            return Ok(Page {
-                items,
-                next_after: None,
-                watch: None,
-            });
-        };
-        after = Some(last.id);
-        for (object, record) in rows {
-            let value = match record {
-                Record::Tombstone => continue,
-                Record::Resource(Resource::Model(value)) => value,
-                _ => return Err(StoreError::Corrupt.into()),
-            };
-            if value.copies.iter().any(|copy| copy.node_id == node) {
-                items.push(Resource::Model(value));
-                if items.len() == limit {
-                    return Ok(Page {
-                        items,
-                        next_after: Some(object.id),
-                        watch: None,
-                    });
-                }
-            }
-        }
-    }
-}
-
 fn wanted(nodes: &[Uuid]) -> Decision<BTreeSet<Uuid>> {
     let wanted: BTreeSet<_> = nodes.iter().copied().collect();
     if wanted.len() != nodes.len() || !(1..=MAX_MODEL_NODES).contains(&wanted.len()) {

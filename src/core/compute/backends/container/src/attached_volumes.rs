@@ -1,4 +1,4 @@
-use crate::{ContainerSpec, VolumeMount, MODEL_DIRECTORY};
+use crate::{ContainerSpec, VolumeMount, MODEL_DIRECTORY, SECRETS_DIRECTORY};
 use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +25,7 @@ pub(crate) fn service_mounts<'a>(
     }
     let mut mounted = BTreeMap::new();
     for (volume, member, mount) in bindings {
-        if volume.is_none() && mount.is_model() {
+        if volume.is_none() && mount.is_input() {
             continue;
         }
         let id = volume.ok_or(Error::PrivateDirectory)?;
@@ -53,7 +53,7 @@ pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -
         && member.volumes.len() == bindings.len()
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
             mount == binding.mount
-                && (destination_valid(&mount.destination) || mount.is_model())
+                && (destination_valid(&mount.destination) || mount.is_input())
                 && destinations.insert(&mount.destination)
                 && attachments.insert(mount.attachment.0)
         })
@@ -226,6 +226,8 @@ mod tests {
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::DirectoryBindings;
+#[cfg(target_os = "linux")]
+pub use linux::{GUEST_UID, RAMFS_MAGIC};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -235,7 +237,10 @@ mod linux {
     use rustix::fs::{self, AtFlags, Mode, OFlags, StatVfsMountFlags, StatxAttributes, StatxFlags};
     use std::path::Path;
 
-    const GUEST_UID: u32 = 65534;
+    /// The user and group of every container.
+    pub const GUEST_UID: u32 = 65534;
+    /// `RAMFS_MAGIC` of `linux/magic.h`.
+    pub const RAMFS_MAGIC: fs::FsWord = 0x8584_58f6;
     const OPEN_DIRECTORY: OFlags = OFlags::PATH
         .union(OFlags::DIRECTORY)
         .union(OFlags::NOFOLLOW)
@@ -275,12 +280,17 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            let model = read_only && service_volume.is_none() && destination == MODEL_DIRECTORY;
-            if !model && !destination_valid(destination) {
+            let input = read_only && service_volume.is_none();
+            let secrets = input && destination == SECRETS_DIRECTORY;
+            let model = input && destination == MODEL_DIRECTORY;
+            if !secrets && !model && !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
             let (pin, identity) = source_identity(source, read_only, self.session)?;
+            if secrets {
+                secrets_source(&pin)?;
+            }
             let mount = VolumeMount {
                 attachment: attachment(
                     root,
@@ -444,8 +454,11 @@ mod linux {
                 return Err(Error::PrivateDirectory);
             }
             for binding in bound {
-                let (_, current) =
+                let (source, current) =
                     source_identity(&binding.source, binding.mount.read_only, self.session)?;
+                if is_secrets(&binding.mount) {
+                    secrets_source(&source)?;
+                }
                 if current != binding.identity {
                     return Err(Error::PrivateDirectory);
                 }
@@ -489,9 +502,26 @@ mod linux {
                 {
                     return Err(Error::PrivateDirectory);
                 }
+                if is_secrets(&binding.mount) {
+                    secrets_source(&leaf)?;
+                }
             }
             Ok(())
         }
+    }
+
+    /// Secrets stay in memory that is never written to a disk, and only the
+    /// container's own user can read them.
+    fn secrets_source(directory: &OwnedFd) -> Result<(), Error> {
+        let info = fs::fstat(directory)?;
+        if fs::fstatfs(directory)?.f_type != RAMFS_MAGIC
+            || info.st_uid != GUEST_UID
+            || info.st_gid != GUEST_UID
+            || info.st_mode & 0o7777 != 0o500
+        {
+            return Err(Error::PrivateDirectory);
+        }
+        Ok(())
     }
 
     fn source_path(source: &Path) -> Result<&str, Error> {

@@ -11,9 +11,10 @@ use std::{
     sync::Arc,
 };
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, Mutation, Outcome, Query,
-    QueryKind, SealedSecret, SecretsKeyId, StorageResult, Store, StoreError, View,
+    QueryKind, SealedSecret, SecretsKeyId, ServiceSecrets, StorageResult, Store, StoreError, View,
     MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 use canaveral_store::SqliteStore;
@@ -23,6 +24,7 @@ use ring::{
     hkdf::{Salt, HKDF_SHA256},
     hmac,
 };
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -35,6 +37,31 @@ const HEADER_LEN: usize = SealedSecret::HEADER_BYTES;
 const KEY_ID_END: usize = 1 + SealedSecret::KEY_ID_BYTES;
 const PURPOSE: &[u8] = b"canaveral-service-secrets-custody-v1";
 const INTENT_PURPOSE: &[u8] = b"canaveral-secret-intent-v1\0";
+
+/// Keep the memory of this process out of core dumps and away from other
+/// processes of the same user. Processes that handle values call it first.
+pub(crate) fn keep_out_of_dumps() -> io::Result<()> {
+    use rustix::process::{setrlimit, Resource, Rlimit};
+    setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    )?;
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    Ok(())
+}
+
+/// Keep the memory of this process, now and later, out of swap. Pages lock
+/// when they are first used, so unused stacks cost nothing.
+#[cfg(target_os = "linux")]
+pub(crate) fn keep_out_of_swap() -> io::Result<()> {
+    use rustix::mm::{mlockall, MlockAllFlags};
+    mlockall(MlockAllFlags::CURRENT | MlockAllFlags::FUTURE | MlockAllFlags::ONFAULT)?;
+    Ok(())
+}
 
 /// The key of this control node, checked against the committed identifier
 /// before every use.
@@ -82,6 +109,73 @@ impl Custody {
             None if intent.revision != 1 => return Err(ErrorCode::NotFound),
             None => self.register().await?,
         };
+        let key = self.key(&mut ready, committed)?;
+        let context = SecretContext {
+            installation_id: self.store.identity().installation_id,
+            project_id: intent.project.project_id,
+            secret_id: intent.secret_id,
+            value_revision: intent.revision,
+        };
+        let sealed = key
+            .seal(context, intent.value)
+            .map_err(|error| match error {
+                CustodyError::ValueSize => ErrorCode::InvalidRequest,
+                _ => ErrorCode::Internal,
+            })?;
+        Ok((sealed, key.fingerprint(intent)))
+    }
+
+    /// Open the values of a delivery that is on record. Nothing else in a
+    /// running installation opens one.
+    pub(crate) async fn open(
+        &self,
+        delivery: &ServiceSecrets,
+    ) -> Result<Vec<SecretFile>, ErrorCode> {
+        if delivery.values.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut ready = self.ready.lock().await;
+        let committed = self
+            .committed()
+            .await
+            .map_err(unavailable)?
+            .ok_or(ErrorCode::Internal)?;
+        let key = self.key(&mut ready, committed)?;
+        delivery
+            .values
+            .iter()
+            .map(|secret| {
+                let context = SecretContext {
+                    installation_id: self.store.identity().installation_id,
+                    project_id: delivery.project.project_id,
+                    secret_id: secret.id,
+                    value_revision: secret.revision,
+                };
+                let value = key.open(context, &secret.sealed).map_err(|error| {
+                    tracing::error!(
+                        condition = "secret_unreadable",
+                        secret = %secret.id,
+                        revision = secret.revision,
+                        ?error,
+                        "a stored secret does not open"
+                    );
+                    ErrorCode::Internal
+                })?;
+                Ok(SecretFile {
+                    name: secret.name.clone(),
+                    value,
+                })
+            })
+            .collect()
+    }
+
+    /// The key with the committed identifier, read again when the one in
+    /// memory is another.
+    fn key<'a>(
+        &self,
+        ready: &'a mut Option<WrappingKey>,
+        committed: SecretsKeyId,
+    ) -> Result<&'a WrappingKey, ErrorCode> {
         let key = match ready.take() {
             Some(key) if key.id == committed => key,
             _ => WrappingKey::load(&self.key_file)
@@ -99,20 +193,7 @@ impl Custody {
                     )
                 })?,
         };
-        let key = ready.insert(key);
-        let context = SecretContext {
-            installation_id: self.store.identity().installation_id,
-            project_id: intent.project.project_id,
-            secret_id: intent.secret_id,
-            value_revision: intent.revision,
-        };
-        let sealed = key
-            .seal(context, intent.value)
-            .map_err(|error| match error {
-                CustodyError::ValueSize => ErrorCode::InvalidRequest,
-                _ => ErrorCode::Internal,
-            })?;
-        Ok((sealed, key.fingerprint(intent)))
+        Ok(ready.insert(key))
     }
 
     /// Write the key and sync it, then commit its identifier. The commit names
@@ -219,12 +300,43 @@ enum CustodyError {
     SealFailed,
 }
 
-/// An opened value. It is erased when dropped and never printed.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Delivery to services opens values")
-)]
-struct SecretValue(Zeroizing<Vec<u8>>);
+/// An opened value. It is erased when dropped and never printed. Only the
+/// connection to the host that starts its container carries it.
+pub(crate) struct SecretValue(Zeroizing<Vec<u8>>);
+
+impl SecretValue {
+    pub(crate) fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A secret under the name its container reads it by.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SecretFile {
+    pub(crate) name: String,
+    pub(crate) value: SecretValue,
+}
+
+impl Serialize for SecretValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&Zeroizing::new(STANDARD.encode(self.expose())))
+    }
+}
+
+impl<'de> Deserialize<'de> for SecretValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The error of the decoder names a byte of the input, so it goes no
+        // further.
+        let invalid = || serde::de::Error::custom("a secret value is malformed");
+        let encoded = Zeroizing::new(String::deserialize(deserializer).map_err(|_| invalid())?);
+        let value = Zeroizing::new(STANDARD.decode(encoded.as_bytes()).map_err(|_| invalid())?);
+        if value.is_empty() || value.len() > MAX_SECRET_VALUE_BYTES {
+            return Err(invalid());
+        }
+        Ok(Self(value))
+    }
+}
 
 impl fmt::Debug for SecretValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -320,10 +432,6 @@ impl WrappingKey {
         SealedSecret::new(envelope).ok_or(CustodyError::SealFailed)
     }
 
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Delivery to services opens values")
-    )]
     fn open(
         &self,
         context: SecretContext,
@@ -378,7 +486,6 @@ impl WrappingKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
     use canaveral_domain::{secret_object, testing::journal, Operation, ProjectScope, Resource};
     use canaveral_store::{CompactionOptions, OpenOptions, StartupOptions};
     use std::{
@@ -504,6 +611,24 @@ mod tests {
                 key.seal(CONTEXT, &vec![7; length]).unwrap_err(),
                 CustodyError::ValueSize
             );
+        }
+    }
+
+    #[test]
+    fn a_value_travels_whole_and_a_malformed_one_is_not_echoed() {
+        let file = SecretFile {
+            name: "token".into(),
+            value: SecretValue(Zeroizing::new(VALUE.to_vec())),
+        };
+        let encoded = serde_json::to_string(&file).unwrap();
+        let decoded: SecretFile = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.value.expose(), VALUE);
+        assert!(!format!("{decoded:?}").contains("synthetic"));
+        let long = STANDARD.encode(vec![7; MAX_SECRET_VALUE_BYTES + 1]);
+        for value in ["", "c3ludGhldGlj!", &long] {
+            let value = serde_json::json!(value).to_string();
+            let error = serde_json::from_str::<SecretValue>(&value).unwrap_err();
+            assert!(error.to_string().starts_with("a secret value is malformed"));
         }
     }
 

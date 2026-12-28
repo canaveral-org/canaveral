@@ -325,15 +325,15 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
-    /// The AI models with a copy on this node, for the node itself. Only
-    /// internal actors may ask.
-    NodeModels {
-        node: Uuid,
-        after: Option<Uuid>,
-        limit: u16,
-    },
     LeaseAdmission {
         execution_generation: Uuid,
+    },
+    /// The secrets one container of an accepted execution starts with. Only the
+    /// host that holds the permit may ask, once its delivery is recorded.
+    ServiceSecrets {
+        work: crate::PermanentWork,
+        container: u16,
+        enrolment_key: String,
     },
     ContainerFenceFloor {
         node: crate::NodeActor,
@@ -344,6 +344,11 @@ pub enum QueryKind {
     /// everything and asks again later.
     SettledPermits {
         node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
     },
 }
 
@@ -503,6 +508,7 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    ServiceSecrets(Box<crate::ServiceSecrets>),
     /// Control never asks the node again about a service permit up to `through`
     /// that is not in `open`. Both come from one committed state, so `through`
     /// is below every permit committed after it.
@@ -510,6 +516,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

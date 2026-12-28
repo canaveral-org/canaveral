@@ -23,7 +23,16 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    grid(id, name, cards)
+    grid(id, name, cards, 260., 400.)
+}
+
+/// The same for cards with a picture, which gets the room that there is.
+pub fn large_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, 280., 520.)
 }
 
 /// The same for cards of very different heights, such as one with a form: each
@@ -33,17 +42,23 @@ pub fn uneven_cards(
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards).items_start()
+    grid(id, name, cards, 260., 400.).items_start()
 }
 
-fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
+fn grid(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+    least: f32,
+    most: f32,
+) -> Stateful<Div> {
     let place = move || {
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(260.))
+            .flex_basis(px(least))
             .min_w_0()
-            .max_w(px(400.))
+            .max_w(px(most))
     };
     let cards = cards
         .into_iter()
@@ -376,7 +391,7 @@ pub fn empty(
 
 /// Three blocks that are not there yet, joined as they would be on a canvas,
 /// with the symbol in the middle one.
-fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
+pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
     let color = hsla(palette(cx).control_edge);
     div()
         .relative()

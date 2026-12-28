@@ -37,6 +37,7 @@ mod lab_return;
 pub(crate) mod loss_detector;
 #[path = "replica.rs"]
 pub(super) mod replica;
+mod secret_delivery;
 mod vm_stop;
 
 #[derive(Serialize, Deserialize)]
@@ -213,7 +214,7 @@ async fn cluster_from_applied(
     })
 }
 
-pub(super) async fn propose(
+async fn propose(
     store: &impl Store,
     signal: Option<&ChangeSignal>,
     actor: Actor,
@@ -542,6 +543,7 @@ pub(crate) struct Listener {
     address: Option<SocketAddr>,
     socket: Option<TcpListener>,
     wrapping_key_file: Option<PathBuf>,
+    secrets: Option<Arc<crate::service_secrets::Custody>>,
     retry_at: Instant,
     replicated: bool,
     renewal: OrdinaryRenewal,
@@ -573,6 +575,7 @@ impl Listener {
             address,
             socket: None,
             wrapping_key_file: None,
+            secrets: None,
             retry_at: Instant::now(),
             replicated: false,
             renewal: OrdinaryRenewal::default(),
@@ -598,6 +601,10 @@ impl Listener {
 
     pub(crate) fn set_wrapping_key_file(&mut self, file: Option<PathBuf>) {
         self.wrapping_key_file = file;
+    }
+
+    pub(crate) fn set_secrets(&mut self, custody: Arc<crate::service_secrets::Custody>) {
+        self.secrets = Some(custody);
     }
 
     pub(crate) async fn bind(&mut self) {
@@ -899,6 +906,7 @@ pub(crate) async fn listen(
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
+                let secrets = listener.secrets.clone();
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
                     drop((prefix_slot, slot));
@@ -908,7 +916,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1012,12 +1020,12 @@ struct Admission {
     checkpoints: std::sync::Mutex<MemberWindow>,
     mesh: std::sync::Mutex<MemberWindow>,
     placement: std::sync::Mutex<MemberWindow>,
+    secrets: std::sync::Mutex<MemberWindow>,
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
-    models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
@@ -1145,6 +1153,9 @@ impl Default for Admission {
             checkpoints: MemberWindow::new(control_proof::RETAINED_STEPS).into(),
             mesh: std::sync::Mutex::default(),
             placement: MemberWindow::new(32).into(),
+            // Every container of one start, asked again when a value is
+            // replaced meanwhile, without taking from the other requests.
+            secrets: MemberWindow::new(MAX_SERVICE_CONTAINERS * 4).into(),
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
@@ -1152,7 +1163,6 @@ impl Default for Admission {
             // web page that opens many at once still gets through.
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
-            models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -1381,6 +1391,7 @@ struct Services<'a> {
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     wrapping_key_file: &'a Path,
+    secrets: Option<&'a crate::service_secrets::Custody>,
 }
 
 // Unversioned identities and request types belong to the initial epoch (D122).
@@ -1605,27 +1616,6 @@ async fn connection(
             now,
         )
         .await;
-    }
-    if let Request::ModelsV1 { request } = request {
-        let chain = peer.as_deref().ok_or_else(crypto_error)?;
-        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
-        let (subject, _) = captured.authenticate(leaf)?;
-        captured
-            .client_verifier()?
-            .verify_client_cert(leaf, intermediates, UnixTime::now())
-            .map_err(|_| crypto_error())?;
-        let answer = match Admission::node_request(&limits.models, subject.node_id) {
-            Ok(()) => super::models::answer(store.as_ref(), signal, subject.actor(), request).await,
-            Err(error) => Err(error),
-        };
-        let reply = match answer {
-            Ok(reply) => Reply::ModelsV1 { reply },
-            Err(Failure::Api(code)) => Reply::Rejected { code },
-            Err(_) => Reply::Rejected {
-                code: ErrorCode::Unavailable,
-            },
-        };
-        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::OutputPollV1 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
@@ -1862,16 +1852,18 @@ async fn placement_reply(
     let store = services.store;
     let project_read = endpoints_control::is_project_read(&request);
     let (current, project_roster) = if project_read {
-        let unavailable = Failure::Api(ErrorCode::ServiceClockUnavailable);
+        // While the control nodes change or none leads, the host keeps the
+        // names of its own running containers.
+        let unavailable = Failure::Api(ErrorCode::Unavailable);
         services
             .renewal_lane
             .check_membership(store)
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?;
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
         let applied = store
             .applied_control_snapshot()
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
             .ok_or(unavailable)?;
         let roster = applied.membership;
         (cluster_from_applied(store, applied).await?, Some(roster))
@@ -1884,6 +1876,8 @@ async fn placement_reply(
         &services.limits.endpoints
     } else if matches!(request, placement::Request::NetworkSync { .. }) {
         &services.limits.network_sync
+    } else if matches!(request, placement::Request::ServiceSecrets { .. }) {
+        &services.limits.secrets
     } else {
         &services.limits.placement
     };
@@ -2424,6 +2418,20 @@ async fn placement_reply(
                 recipient: subject,
                 result: Box::new(result),
             }
+        }
+        placement::Request::ServiceSecrets {
+            nonce,
+            work,
+            container,
+        } => {
+            secret_delivery::reply(
+                services,
+                controller,
+                subject,
+                enrolment_key,
+                (nonce, work, container),
+            )
+            .await?
         }
         placement::Request::FenceFloor { nonce, executions } => {
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
@@ -3300,7 +3308,7 @@ pub(super) mod renewal_tests;
 mod renewal_replication_tests;
 
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
@@ -5703,10 +5711,7 @@ pub(super) mod tests {
         (store, endpoint, stop, transport)
     }
 
-    pub(in crate::node_enrolment) async fn fixture(
-        directory: &Path,
-        db: &Path,
-    ) -> (Arc<SqliteStore>, Actor) {
+    pub(super) async fn fixture(directory: &Path, db: &Path) -> (Arc<SqliteStore>, Actor) {
         let store = Arc::new(
             SqliteStore::create(db, canaveral_store::OpenOptions::default())
                 .await

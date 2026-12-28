@@ -400,8 +400,13 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
+#[path = "remote_service_tests/secrets.rs"]
+mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -3985,6 +3990,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
+            CommandRules::CURRENT,
         )
         .ok()
         .unwrap()

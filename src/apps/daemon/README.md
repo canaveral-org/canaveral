@@ -53,6 +53,7 @@ during setup. Move it offline and keep it secret.
 | `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
+| `host-keeper` | End containers at their deadline when no executor does, or end them all, as root (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
@@ -91,8 +92,6 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
-| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
-| `model_download_bytes_per_second` | 50000000 |
 | `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
@@ -151,6 +150,11 @@ Create the first secret, stop the daemon, move the file, set
 the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
 is cleared. The installed service does not support this setting yet: its
 configuration belongs to the installer, which refuses to upgrade a changed one.
+
+A machine that runs a service with secrets keeps their values in memory only.
+The host executor locks its memory, the installed service may not swap, and
+neither writes core dumps. A daemon that you start yourself can still swap.
+**Do not let these machines hibernate**: that writes the memory to disk.
 
 ## Upgrade
 

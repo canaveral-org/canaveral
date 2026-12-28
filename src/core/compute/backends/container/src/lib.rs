@@ -15,6 +15,10 @@ mod attached_network;
 mod attached_volumes;
 #[cfg(any(target_os = "linux", test))]
 mod journal;
+#[cfg(target_os = "linux")]
+pub mod keeper;
+#[cfg(all(test, not(target_os = "linux")))]
+mod keeper;
 pub mod launch;
 #[cfg(target_os = "linux")]
 mod native;
@@ -36,6 +40,8 @@ mod usage;
 pub use attached_network::AttachedNetwork;
 #[cfg(all(test, not(target_os = "linux")))]
 use attached_network::AttachedNetwork;
+#[cfg(target_os = "linux")]
+pub use attached_volumes::{GUEST_UID, RAMFS_MAGIC};
 #[cfg(target_os = "linux")]
 pub use native::OutputReader;
 #[cfg(target_os = "linux")]

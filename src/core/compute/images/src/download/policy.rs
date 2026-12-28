@@ -3,7 +3,7 @@
 use super::DownloadError;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::Url;
-use std::collections::VecDeque;
+use std::collections::BTreeSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -65,8 +65,7 @@ impl Refusal {
 #[derive(Debug)]
 pub(super) struct Policy {
     options: Options,
-    /// The latest one is last.
-    refused: Mutex<VecDeque<String>>,
+    refused: Mutex<BTreeSet<String>>,
 }
 
 impl Policy {
@@ -84,11 +83,9 @@ impl Policy {
         let hosts = self.options.hosts.as_ref();
         if hosts.is_some_and(|hosts| !listed(hosts, host)) {
             let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
-            refused.retain(|earlier| earlier != host);
-            if refused.len() == MAX_REFUSED_HOSTS {
-                refused.pop_front();
+            if refused.len() < MAX_REFUSED_HOSTS {
+                refused.insert(host.into());
             }
-            refused.push_back(host.into());
             return Err(Refusal::Host);
         }
         let literal = host.trim_start_matches('[').trim_end_matches(']').parse();
@@ -187,9 +184,8 @@ impl Pace {
         }
     }
 
-    /// Returns once the bytes that just arrived are paid for, with the part of
-    /// the wait that was for these bytes and not for those of other downloads.
-    pub(super) async fn pay(&self, bytes: usize) -> Duration {
+    /// Returns once the bytes that just arrived are paid for.
+    pub(super) async fn pay(&self, bytes: usize) {
         let cost = Duration::from_secs_f64(bytes as f64 / self.bytes_per_second.get() as f64);
         let until = {
             let mut free_at = self.free_at.lock().unwrap_or_else(PoisonError::into_inner);
@@ -199,7 +195,6 @@ impl Pace {
             until
         };
         tokio::time::sleep_until(until).await;
-        cost
     }
 }
 
@@ -284,38 +279,6 @@ mod tests {
             assert!(matches!(check(host), Err(Refusal::Host)), "{host}");
         }
         assert_eq!(policy.refused_hosts().len(), 5);
-        // The latest refusal is always known, however many came before.
-        for index in 0..=MAX_REFUSED_HOSTS {
-            assert!(check(&format!("host{index}.example")).is_err());
-        }
-        let refused = policy.refused_hosts();
-        assert_eq!(refused.len(), MAX_REFUSED_HOSTS);
-        assert_eq!(
-            refused.last().unwrap(),
-            &format!("host{MAX_REFUSED_HOSTS}.example")
-        );
-    }
-
-    #[test]
-    fn models_come_only_from_the_publisher_and_its_file_hosts() {
-        let hosts = crate::models::hub::DOWNLOAD_HOSTS;
-        let policy = Policy::new(Options {
-            hosts: Some(hosts.iter().map(|&host| host.into()).collect()),
-            ..Options::default()
-        });
-        let check = |host: &str| policy.check(&format!("https://{host}/x").parse().unwrap());
-        for host in ["huggingface.co", "cdn.hf.co", "eu.files.hf.co"] {
-            assert!(check(host).is_ok(), "{host}");
-        }
-        for host in [
-            "hf.co",
-            "nothf.co",
-            "cdn-hf.co",
-            "cdn.hf.co.example",
-            "a.huggingface.co",
-        ] {
-            assert!(matches!(check(host), Err(Refusal::Host)), "{host}");
-        }
     }
 
     #[tokio::test(start_paused = true)]

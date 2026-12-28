@@ -220,7 +220,7 @@ impl ImageDigest {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn digest(&self) -> &str {
         self.0.split_once('@').expect("validated digest").1
     }
@@ -271,13 +271,17 @@ pub struct VolumeMount {
     pub read_only: bool,
 }
 
+/// Where a container finds its secrets, one file for each. No volume can be
+/// mounted there or above it.
+pub const SECRETS_DIRECTORY: &str = "/run/secrets";
 /// Where a container finds the files of its AI model. No volume can be mounted
 /// there or above it.
 pub const MODEL_DIRECTORY: &str = "/run/model";
 
 impl VolumeMount {
-    pub(crate) fn is_model(&self) -> bool {
-        self.read_only && self.destination == MODEL_DIRECTORY
+    /// Whether this is what Canaveral itself gives a container to read.
+    pub(crate) fn is_input(&self) -> bool {
+        self.read_only && [SECRETS_DIRECTORY, MODEL_DIRECTORY].contains(&self.destination.as_str())
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::journal::{Boundary, Journal};
-use crate::registry::{PulledImage, RegistryProject};
+use crate::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,6 +167,14 @@ pub(crate) trait PrepareImages: Send + Sync {
         execution: Execution,
         images: &[PulledImage],
     ) -> Result<(), Error>;
+    /// Looks for a pinned image this machine has, with no effect on it.
+    fn find(
+        &self,
+        root: Uuid,
+        owner: Execution,
+        project: RegistryProject,
+        pin: &ResolvedImage,
+    ) -> Result<LocalImage, Error>;
 }
 
 /// Unpacks a replica's verified images into the engine before create,
@@ -174,6 +182,7 @@ pub(crate) trait PrepareImages: Send + Sync {
 /// here and unpacked does not import it again, so the runtime is never
 /// held across an unpack that a preparer already did. Best effort: when
 /// preparing fails, create imports as before.
+#[derive(Clone)]
 pub struct ImagePreparer {
     engine: std::sync::Arc<dyn PrepareImages>,
     root: Uuid,
@@ -185,6 +194,17 @@ impl ImagePreparer {
     pub fn prepare(&self, images: &[PulledImage]) -> Result<(), Error> {
         self.engine
             .prepare(self.root, self.owner, self.execution, images)
+    }
+
+    /// The image `project` pinned, if this machine still has it as it was
+    /// fetched for that project. Needs no registry. The first call after the
+    /// runtime opened reads every file of the image, so call it without the
+    /// runtime.
+    pub fn find(&self, project: RegistryProject, pin: &ResolvedImage) -> Result<LocalImage, Error> {
+        if project.organisation != self.execution.organisation {
+            return Ok(LocalImage::Absent);
+        }
+        self.engine.find(self.root, self.owner, project, pin)
     }
 }
 
@@ -209,6 +229,11 @@ pub(crate) trait Engine: Send {
     #[cfg(target_os = "linux")]
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
+    }
+    /// Sends SIGTERM to one running member, or returns false for one that
+    /// would not act on it.
+    fn request_exit(&mut self, _: &Target<'_>, _: &MemberName) -> Result<bool, Error> {
+        Ok(false)
     }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(false)
@@ -522,6 +547,25 @@ impl Runtime {
         )
     }
 
+    /// Pin the directory a container finds its secrets in. The files may still
+    /// follow, until the container is created.
+    #[cfg(target_os = "linux")]
+    pub fn bind_secrets_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        source: &Path,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            crate::SECRETS_DIRECTORY,
+            (source, true, None),
+        )
+    }
+
     /// Pin the directory with the files of a container's AI model. It always
     /// appears read-only at [`MODEL_DIRECTORY`](crate::MODEL_DIRECTORY).
     #[cfg(target_os = "linux")]
@@ -787,6 +831,33 @@ impl Runtime {
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
         self.engine.fence_execution(&target)
+    }
+
+    /// Asks the running members of an execution to end by themselves, and
+    /// names the ones to wait for. It records nothing and proves nothing: the
+    /// caller still has to stop the execution, whatever they do.
+    pub fn request_exit(&mut self, execution: Execution) -> Result<Vec<MemberName>, Error> {
+        self.journal.healthy()?;
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started || entry.pending.is_some() {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        let probe = self.engine.probe(&target)?;
+        let mut asked = Vec::new();
+        for (member, state) in entry.spec.containers.iter().zip(probe.states) {
+            // One member that cannot be asked must not keep the others from it.
+            if state == EngineMember::Running
+                && self
+                    .engine
+                    .request_exit(&target, &member.name)
+                    .unwrap_or(false)
+            {
+                asked.push(member.name.clone());
+            }
+        }
+        Ok(asked)
     }
 
     /// After fencing, prove this exact replica never passed a start effect.

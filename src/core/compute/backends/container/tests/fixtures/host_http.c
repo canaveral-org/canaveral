@@ -3,11 +3,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -268,6 +270,35 @@ static int fail_with_output(void) {
     return write_stdio(STDERR_FILENO, line, sizeof line - 1) ? 42 : 5;
 }
 
+/* Hold the volume until SIGTERM, then take three seconds to leave a file. */
+static int leave_cleanly(int directory) {
+    sigset_t term;
+    int signal = 0;
+    if (sigemptyset(&term) || sigaddset(&term, SIGTERM)
+        || sigprocmask(SIG_BLOCK, &term, NULL) || sigwait(&term, &signal)) return 86;
+    const struct timespec busy = { .tv_sec = 3 };
+    (void)nanosleep(&busy, NULL);
+    int fd = openat(directory, "clean", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    return fd < 0 || fsync(fd) || fsync(directory) ? 86 : 0;
+}
+
+/* The one secret of the service: readable by this user alone, and fixed. */
+/* The text is shifted by one, so that a search for the value on the host */
+/* does not find this program. */
+static int has_secret(void) {
+    const char shifted[] = "tzouifujd!gjyuvsf!tfdsfu";
+    const char path[] = "/run/secrets/fixture-token";
+    char actual[sizeof shifted];
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || fstat(fd, &info) || info.st_uid != getuid() || (info.st_mode & 07777) != 0400 ||
+        read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
+    for (size_t index = 0; index < sizeof shifted - 1; ++index)
+        if (actual[index] + 1 != shifted[index]) return 0;
+    return open(path, O_WRONLY) < 0
+        && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
 /* The files of the service's model can be read, and nothing there changes. */
 static int has_model(void) {
     const char expected[] = "fixture-model-marker\n";
@@ -282,9 +313,11 @@ static int has_model(void) {
 
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps writing to the volume until it is killed. */
-static int persist(int hold) {
+/* With `term`, it ends on SIGTERM and the next run needs what it left. */
+static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
+    if (!has_secret()) return 88;
     if (!has_model()) return 87;
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -292,6 +325,7 @@ static int persist(int hold) {
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
         if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
+        if (term) return leave_cleanly(directory);
         const struct timespec between = { .tv_nsec = 20000000 };
         int busy = hold ? openat(directory, "busy", O_CREAT | O_WRONLY | O_NOFOLLOW, 0600) : -1;
         while (hold) {
@@ -302,6 +336,7 @@ static int persist(int hold) {
         return 42;
     }
     if (errno != EEXIST) return 82;
+    if (term && faccessat(directory, "clean", F_OK, 0)) return 87;
     fd = openat(directory, "marker", O_RDONLY | O_NOFOLLOW);
     char actual[sizeof value];
     if (fd < 0 || read(fd, actual, sizeof actual) != (ssize_t)(sizeof value - 1) ||
@@ -310,8 +345,9 @@ static int persist(int hold) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
-    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);
+    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0, 0);
+    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1, 0);
+    if (argc == 2 && !strcmp(argv[1], "persist-term")) return persist(0, 1);
     unsigned long seconds;
     if (argc == 2 && !strcmp(argv[1], "fail-with-output")) return fail_with_output();
     if (argc == 2 && !strcmp(argv[1], "serve")) return serve();
