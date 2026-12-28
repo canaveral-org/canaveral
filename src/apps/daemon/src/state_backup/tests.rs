@@ -84,6 +84,25 @@ fn backups_from_a_clock_that_was_ahead_do_not_push_out_the_others() {
 }
 
 #[test]
+fn a_clock_that_is_behind_removes_no_good_backup() {
+    let now = 120 * DAY + DAY / 2;
+    let mut times: Vec<_> = (0..RECENT as u64).map(|step| now - step * 900).collect();
+    times.extend((1..DAYS).map(|days| now - days * DAY));
+    assert!(kept(&times, now).into_iter().all(|keep| keep));
+    // The machine starts with an old time and makes one before it is set.
+    for behind in [3 * DAY + 60, 90 * DAY] {
+        let early = now - behind;
+        let mut all = times.clone();
+        all.push(early);
+        all.sort_by(|a, b| b.cmp(a));
+        let kept = kept(&all, early);
+        for (at, keep) in all.iter().zip(kept) {
+            assert!(keep, "{behind} {at}");
+        }
+    }
+}
+
+#[test]
 fn removes_only_old_backups_of_this_installation() {
     let directory = tempfile::tempdir().unwrap();
     let now = 20 * DAY + DAY / 2;

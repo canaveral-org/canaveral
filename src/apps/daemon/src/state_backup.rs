@@ -372,16 +372,21 @@ fn list(directory: &Path, installation: uuid::Uuid) -> io::Result<Vec<(u64, Path
 }
 
 /// Which of `times`, newest first, to keep: the newest few, and the last one
-/// of each of the past days. Those from a clock that was ahead come on top, a
-/// few of them: they must not push out the ones made since.
+/// of each of the past days. When some are from the future, the clock was
+/// ahead then or is behind now. So neither those nor the others may push the
+/// rest out: each group keeps its own.
 fn kept(times: &[u64], now: u64) -> Vec<bool> {
-    let ahead = times.partition_point(|at| *at > now + AHEAD);
-    let mut day = None;
-    let past = times[ahead..].iter().enumerate().map(|(index, &at)| {
-        let last_of_day = day.replace(at / DAY) != Some(at / DAY);
-        index < RECENT || (last_of_day && now.saturating_sub(at) < DAYS * DAY)
-    });
-    (0..ahead).map(|index| index < RECENT).chain(past).collect()
+    let (ahead, past) = times.split_at(times.partition_point(|at| *at > now + AHEAD));
+    [ahead, past]
+        .into_iter()
+        .flat_map(|times| {
+            let mut day = None;
+            times.iter().enumerate().map(move |(index, &at)| {
+                let last_of_day = day.replace(at / DAY) != Some(at / DAY);
+                index < RECENT || (last_of_day && now.saturating_sub(at) < DAYS * DAY)
+            })
+        })
+        .collect()
 }
 
 fn prune(directory: &Path, installation: uuid::Uuid, now: u64) -> io::Result<()> {
