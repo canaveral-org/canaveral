@@ -108,9 +108,11 @@ async fn an_installation_that_answers_as_expected_is_not_compared(cx: &mut TestA
     assert!(!operations(&fixture).contains(&"getOpenApi".to_owned()));
 }
 
-/// Everything that a minute on the Cluster screen reads again.
-fn answer_a_minute(fixture: &Fixture) {
-    for _ in 0..4 {
+/// Everything that two minutes on the Cluster screen can read. Each read comes
+/// back every 15 seconds at most, so nine times, and what is left over is fine:
+/// how many fit in depends on how fast the answers arrive.
+fn answer_two_minutes(fixture: &Fixture) {
+    for _ in 0..12 {
         fixture.answer_operator();
         fixture.answer_nodes();
     }
@@ -133,7 +135,7 @@ async fn a_screen_comes_back_once_the_installation_is_updated(cx: &mut TestAppCo
     fixture
         .api
         .reply("listNodes", FakeResponse::problem(404, "not_found"));
-    answer_a_minute(&fixture);
+    answer_two_minutes(&fixture);
     // The first read of the contract finds the installation restarting.
     fixture.api.disconnect("getOpenApi");
     offers(&fixture, "listNodes");
@@ -163,7 +165,7 @@ async fn another_profile_does_not_get_the_difference_of_the_last_one(cx: &mut Te
     fixture
         .api
         .reply("listNodes", FakeResponse::problem(404, "not_found"));
-    answer_a_minute(&fixture);
+    answer_two_minutes(&fixture);
     offers(&fixture, "listNodes");
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
