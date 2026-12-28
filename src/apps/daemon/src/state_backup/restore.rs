@@ -72,9 +72,17 @@ impl Restore {
         let request = header.request;
         let _ = writeln!(
             io::stderr(),
-            "To unlock this backup, run this on the machine that has the recovery key\n\
+            "This brings the cluster back as it was at {}.\n\
+             It does not bring back:\n\
+             - anything created, changed or deleted after that. A service created later is\n  \
+               removed from its machine, and a service deleted later runs again;\n\
+             - volumes on the lost machine itself. Volumes on other machines keep their data;\n\
+             - machines that joined later. Join them again. A machine removed later is back.\n\
+             Every service stops on all machines before it starts again. Allow a few minutes.\n\n\
+             To unlock this backup, run this on the machine that has the recovery key\n\
              {}:\n\n  canaveral backup unlock --key-file FILE {}\n\n\
              Then paste the unlock code here:",
+            made(request.created_at),
             recovery_key_fingerprint(&request.recipient),
             request.encode(),
         );
@@ -106,6 +114,17 @@ impl Restore {
         }
         Ok(report)
     }
+}
+
+fn made(at: u64) -> String {
+    i64::try_from(at)
+        .ok()
+        .and_then(|at| time::OffsetDateTime::from_unix_timestamp(at).ok())
+        .and_then(|at| {
+            at.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| "an unknown time".into())
 }
 
 fn startup(error: io::Error) -> Failure {

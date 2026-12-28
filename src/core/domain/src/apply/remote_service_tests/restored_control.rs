@@ -150,6 +150,17 @@ fn a_restored_service_runs_again_as_a_writer_nobody_has_seen() {
             for (sequence, result) in [(1, RemoteResult::Accepted), (2, RemoteResult::Started)] {
                 report(&mut f, old.unwrap(), sequence, result);
             }
+            // It passed its health checks when the backup was made.
+            let mut value = permanent::row(&f.tx, f.service).ok().unwrap();
+            for report in &mut value.observed {
+                report.state = ReplicaState::Ready;
+            }
+            assert!(!value.observed.is_empty());
+            f.tx.put(
+                RecordKey::Subject(Subject::Object(f.service)),
+                Record::Resource(Resource::Permanent(Box::new(value))),
+            )
+            .unwrap();
         }
         let copy = f.copy();
         let before = counters(&f.tx);
@@ -172,6 +183,11 @@ fn a_restored_service_runs_again_as_a_writer_nobody_has_seen() {
         // its generation is higher still. It keeps the images it had.
         let service = permanent::row(&f.tx, f.service).ok().unwrap();
         assert_eq!(service.generation, 1 + MARGIN, "{known:?}");
+        // Its host has not said how it is since.
+        assert!(
+            (service.observed.iter()).all(|report| report.state != ReplicaState::Ready),
+            "{known:?}"
+        );
 
         // The usual path runs the service again on the host of its volume.
         attest(&mut f.tx, HOST);

@@ -1440,8 +1440,8 @@ pub(in crate::apply) fn end_lapsed(
 /// Move a service `margin` generations on without changing what it runs. Its
 /// images stay the ones it was resolved to, so a tag that moved since changes
 /// nothing and no registry has to answer. A replica that finished for good
-/// stays finished, and one in back-off waits it out. `None` when the service
-/// is deleted or on its way out.
+/// stays finished, and one in back-off waits it out. None is ready until its
+/// host says so. `None` when the service is deleted or on its way out.
 pub(in crate::apply) fn raise_generation(
     reader: &impl Reader,
     object: Object,
@@ -1467,6 +1467,13 @@ pub(in crate::apply) fn raise_generation(
     }
     for replica in 0..value.spec.replica_count() {
         permanent::carry_restart(&mut plan, reader, object, replica, value.generation, raised)?;
+    }
+    // Nobody has told the restored node how its replicas are.
+    for report in &mut value.observed {
+        if report.state == ReplicaState::Ready {
+            report.state = ReplicaState::NotReady;
+            report.sequence = report.sequence.checked_add(1).ok_or(StoreError::Corrupt)?;
+        }
     }
     value.generation = raised;
     permanent::publish(&mut plan, object, value)?;
