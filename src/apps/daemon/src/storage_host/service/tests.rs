@@ -153,6 +153,7 @@ impl Fixture {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        engine: None,
                         stopped: false,
                     }),
                 },
@@ -176,6 +177,8 @@ impl Fixture {
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
+            standin: false,
+            withdrawn: false,
             volumes: VolumeRequirements {
                 node: Some(self.work.node()),
                 access: if state.copy.attachment.is_some_and(|a| a.attached) {
@@ -231,6 +234,7 @@ impl Store for Fixture {
                 } else {
                     state.revision += 1;
                     let dispatch = VolumeDispatch {
+                        restore: None,
                         engine_generation: state.copy.engine_generation,
                         engine_consumer: state.copy.engine_consumer,
                         operation_id: state.revision,
@@ -297,9 +301,14 @@ impl Store for Fixture {
         let value = match query.kind {
             QueryKind::VolumeCopy { object } if object == self.object => View::VolumeCopy {
                 volume: Box::new(Volume {
+                    managed_by: Default::default(),
+                    drift: None,
+                    usage: None,
+                    restored_from: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Scheduled,
                     },
@@ -395,6 +404,17 @@ impl ServiceVolumeDriver for Driver {
             return Err(VolumeFault::Diverged("fixture mount was lost".into()));
         }
         Ok(())
+    }
+
+    fn grow_writer(
+        &self,
+        _: NodeActor,
+        holder: &mut u64,
+        copy: &VolumeCopy,
+        _: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        assert_eq!(*holder, copy.epoch);
+        Ok(copy.dispatch.unwrap().size_bytes.unwrap())
     }
 
     fn release_writer(

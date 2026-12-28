@@ -79,6 +79,10 @@ pub(super) async fn get<S: Store>(
     let mut body = Resource::Permanent(service)
         .api_body()
         .map_err(|_| ErrorCode::Internal)?;
+    let unwritable = super::unwritable::folders(&tails);
+    if !unwritable.is_empty() {
+        body["unwritableFolders"] = unwritable.into();
+    }
     body["replicaOutput"] = serde_json::to_value(tails).map_err(|_| ErrorCode::Internal)?;
     let mut response = Json(body).into_response();
     set_etag(&mut response, version);
@@ -356,6 +360,8 @@ mod tests {
                         restart_reserved: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
+                        standin: false,
+                        withdrawn: false,
                         restart_due: false,
                         granted_volumes: vec![],
                         volumes: VolumeRequirements {
@@ -433,6 +439,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        engine: None,
                         stopped: false,
                     }),
                 },
@@ -467,6 +474,8 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                clients: None,
+                secrets: None,
                 metrics: Arc::default(),
                 images: None,
                 models: None,

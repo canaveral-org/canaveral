@@ -14,16 +14,23 @@ use canaveral_domain_foundation::{
     Timestamp, Version, CLOCK_TICK_CAP,
 };
 
+mod folder;
 mod image;
+mod postgresql;
 mod readiness;
 mod remote;
 mod visit;
 
+pub use folder::{
+    folders_valid, service_volume_destination_valid, MAX_TEMPORARY_FOLDERS,
+    SERVICE_FOLDERS_FEATURE, TEMPORARY_FOLDER_BYTES,
+};
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
     RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    POSTGRESQL_FEATURE, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
 };
+pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
@@ -48,6 +55,16 @@ pub enum RestartPolicy {
 pub struct ServicePort {
     pub name: String,
     pub port: u16,
+    /// Whether people and project keys may reach the port from their own
+    /// device. A port that does not say so is closed to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clients: Option<bool>,
+}
+
+impl ServicePort {
+    pub fn open_to_clients(&self) -> bool {
+        self.clients == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -98,6 +115,23 @@ pub struct ServiceEndpoint {
     pub valid_until: Timestamp,
 }
 
+/// Who opened a connection from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ClientPrincipal {
+    Account(Uuid),
+    ProjectKey(Uuid),
+}
+
+/// What a client may reach at one committed state: a port that is open to
+/// clients, and the ready copies behind it. No copies is an answer, not a
+/// refusal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientTarget {
+    pub principal: ClientPrincipal,
+    pub port: u16,
+    pub copies: Vec<PermanentWork>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceEndpointCursor {
@@ -123,40 +157,6 @@ pub struct ServiceVolumeRef {
     pub destination: Option<String>,
 }
 
-/// A dedicated top-level guest directory, outside the system directories.
-pub fn service_volume_destination_valid(destination: &str) -> bool {
-    let Some(name) = destination.strip_prefix('/') else {
-        return false;
-    };
-    (1..=63).contains(&name.len())
-        && name.as_bytes()[0].is_ascii_lowercase()
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        && !matches!(
-            name,
-            "bin"
-                | "boot"
-                | "dev"
-                | "etc"
-                | "home"
-                | "lib"
-                | "lib32"
-                | "lib64"
-                | "libx32"
-                | "lost-found"
-                | "opt"
-                | "proc"
-                | "root"
-                | "run"
-                | "sbin"
-                | "sys"
-                | "tmp"
-                | "usr"
-                | "var"
-        )
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceContainer {
@@ -178,6 +178,10 @@ pub struct ServiceContainer {
     /// value given here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Vec<EnvironmentVariable>>,
+    /// Folders in memory, for an image that writes outside its volumes. They
+    /// are empty again after every start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
 }
 
 /// Most items in one process argument vector, including the executable.
@@ -209,18 +213,9 @@ pub fn process_items_valid(items: &[String]) -> bool {
         && items.iter().map(String::len).sum::<usize>() <= PROCESS_MAX_BYTES
 }
 
-/// The rule for a complete argument vector that a service declares: an
-/// absolute executable followed by bounded arguments.
-pub fn process_arguments_valid(argv: &[String]) -> bool {
-    argv.first()
-        .is_some_and(|executable| absolute_guest_path(executable))
-        && process_items_valid(argv)
-}
-
-/// The launch rule for the vector a container starts with, once the image's
-/// own process and the declared one are merged. An image may also name its
-/// program without a full path. It is then found in the container: a bare
-/// name along `PATH`, and one with a slash from the working directory.
+/// The rule for the vector a container starts with, from the image, the
+/// service or both. A program without a full path is found in the container:
+/// a bare name along `PATH`, and one with a slash from the working directory.
 pub fn start_arguments_valid(argv: &[String]) -> bool {
     argv.first().is_some_and(|program| {
         if program.starts_with('/') {
@@ -255,7 +250,7 @@ impl ServiceContainer {
         let args = self.args.as_deref().unwrap_or_default();
         match &self.command {
             Some(command) => {
-                !command.is_empty() && process_arguments_valid(&[command.as_slice(), args].concat())
+                !command.is_empty() && start_arguments_valid(&[command.as_slice(), args].concat())
             }
             None => process_items_valid(args),
         }
@@ -271,6 +266,17 @@ pub struct ServiceSpec {
     /// No replica runs, and every setting stays, including `replicas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Set by Canaveral on the service that runs a database, never by a
+    /// caller. A host gives its container what that engine needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<ServiceEngine>,
+}
+
+/// The program a service runs, when Canaveral chose it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceEngine {
+    Postgresql,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -356,12 +362,24 @@ impl RegistryImageDescriptor {
     }
 }
 
+impl ServiceSpec {
+    /// Leaves out which ports are open to clients, which changes nothing
+    /// that runs.
+    pub fn clear_client_ports(&mut self) {
+        for port in self.containers.iter_mut().flat_map(|one| &mut one.ports) {
+            port.clients = None;
+        }
+    }
+}
+
 pub type ServiceImages = BTreeMap<Uuid, RegistryImageDescriptor>;
 
 /// Digest of everything a container host launches from at one generation:
 /// the committed spec, including each container's command and arguments,
 /// and the pinned images. A change of the replica count, a stop and a start
-/// keep the generation, so they are excluded.
+/// keep the generation, so they are excluded. Which ports are open to clients
+/// changes nothing on the host, and a host that predates the field must reach
+/// the same digest, so that is excluded too.
 pub fn service_launch_digest(
     schema_version: u16,
     name: &str,
@@ -385,6 +403,7 @@ pub fn service_launch_digest(
     let mut service = service.clone();
     service.replicas = 0;
     service.stopped = false;
+    service.clear_client_ports();
     let spec = Spec {
         schema_version,
         name,
@@ -428,13 +447,22 @@ impl ServiceSpec {
         {
             return Err(ErrorCode::VolumeWriterBusy);
         }
+        // One server owns its data directory, so an engine never has a
+        // second copy or a second container beside it.
+        if self.engine.is_some()
+            && (self.replicas != 1
+                || !matches!(self.containers.as_slice(), [server]
+                    if server.volumes.len() == 1 && server.volumes[0].destination.is_some()
+                        && server.command.is_some()))
+        {
+            return Err(ErrorCode::InvalidRequest);
+        }
         let mut names = BTreeSet::new();
         let mut ports = BTreeSet::new();
         let mut numbers = BTreeSet::new();
         // The runner consumes each writable binding once across the replica.
         let mut volume_ids = BTreeSet::new();
         Ok(self.containers.iter().all(|container| {
-            let mut destinations = BTreeSet::new();
             label(&container.name)
                 && names.insert(&container.name)
                 && container.image.valid()
@@ -450,12 +478,11 @@ impl ServiceSpec {
                     container.volumes.iter().map(|volume| volume.id),
                     &container.secrets,
                 )
-                && container.volumes.iter().all(|volume| {
-                    volume_ids.insert(volume.id)
-                        && volume.destination.as_deref().is_none_or(|path| {
-                            service_volume_destination_valid(path) && destinations.insert(path)
-                        })
-                })
+                && container
+                    .volumes
+                    .iter()
+                    .all(|volume| volume_ids.insert(volume.id))
+                && container.folders_valid()
                 && container.process_valid()
                 && container
                     .environment
@@ -472,20 +499,31 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can host a remote service.
+/// Whether an enrolled dedicated Linux node can take a new service copy.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
-    serves(node, project) && !node.cluster.placement.draining
+    eligible_as(node, project, HostRole::Container)
 }
 
-/// Whether the node may finish what it already holds. A draining node takes
-/// nothing new, but it still has to let go of the old.
+/// The same for a workload that needs `role` on its host.
+pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
+    serves_as(node, project, role) && !node.cluster.placement.draining
+}
+
+/// Whether the node may finish what it already holds: keep running, starting
+/// again and reporting its service copies, and let go of them. A draining node
+/// takes nothing new, but each copy leaves only once control withdraws it.
 pub fn serves(node: &Node, project: ProjectScope) -> bool {
+    serves_as(node, project, HostRole::Container)
+}
+
+/// The same for a workload that needs `role` on its host.
+pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
                 organisation_id: project.organisation_id,
             }
-        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.roles.host.contains(&role)
         && node.cluster.state == NodeState::Active
         && node.cluster.identity.enrolment_public_key.is_some()
         && !node.cluster.placement.fenced

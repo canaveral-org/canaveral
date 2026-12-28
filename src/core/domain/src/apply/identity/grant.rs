@@ -142,6 +142,9 @@ pub(in crate::apply) fn authorize<'r>(
             read,
             ephemeral_use,
             permanent_write,
+            secret_use,
+            secret_write,
+            client_connect,
         } => {
             let in_project = project.is_some() && project == object.collection.project();
             visible |= in_project
@@ -159,6 +162,9 @@ pub(in crate::apply) fn authorize<'r>(
                 project_read: read,
                 ephemeral_use,
                 permanent_write,
+                secret_use,
+                secret_write,
+                client_connect,
             }
         }
         Identity::Person {
@@ -215,17 +221,21 @@ pub(in crate::apply) fn authorize<'r>(
                                 }
                                 Collection::ProjectMembers { .. }
                                 | Collection::ProjectRoleChanges { .. }
-                                | Collection::ProjectKeys { .. } => {
+                                | Collection::ProjectKeys { .. }
+                                | Collection::Secrets { .. } => {
                                     project_role == Some(ProjectRole::Admin)
                                 }
                                 Collection::Permanent { .. }
                                 | Collection::Volumes { .. }
                                 | Collection::Databases { .. }
+                                | Collection::VolumeSnapshots { .. }
                                 | Collection::Ephemeral { .. } => project_role.is_some(),
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
                                 | Collection::VolumeMoves
+                                | Collection::LiveVolumeSnapshots { .. }
+                                | Collection::VolumeSnapshotWork { .. }
                                 | Collection::PermanentLive { .. }
                                 | Collection::PermanentReconcile
                                 | Collection::HostnameReconcile

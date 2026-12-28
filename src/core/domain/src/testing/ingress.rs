@@ -128,6 +128,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
     let service_spec = PermanentConfig::Service(ServiceSpec {
         architecture: "aarch64".into(),
         replicas: 1,
+        engine: None,
         containers: vec![ServiceContainer {
             name: "web".into(),
             image: ImageRef { id: id(1) }.into(),
@@ -138,6 +139,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             ports: vec![ServicePort {
                 name: "web".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: None,
             restart_policy: RestartPolicy::Never,
@@ -146,6 +148,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             command: None,
             args: None,
             environment: None,
+            temporary_folders: None,
         }],
         stopped: false,
     });

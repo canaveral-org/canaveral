@@ -277,6 +277,24 @@ pub struct SecretReference {
     pub destination: String,
 }
 
+/// What a container may do beyond an ordinary application. The recorded
+/// form of an ordinary container does not change.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    #[default]
+    Standard,
+    /// PostgreSQL's own process model: System V shared memory to guard its
+    /// data directory, timers, and file modes and flushes on its volume.
+    Postgresql,
+}
+
+impl Profile {
+    fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContainerSpec {
     pub name: MemberName,
@@ -290,7 +308,12 @@ pub struct ContainerSpec {
     pub limits: Limits,
     pub ports: Vec<Port>,
     pub volumes: Vec<VolumeMount>,
+    /// Folders in memory, counted against the memory limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temporary_folders: Vec<String>,
     pub secrets: Vec<SecretReference>,
+    #[serde(default, skip_serializing_if = "Profile::is_standard")]
+    pub profile: Profile,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -350,6 +373,10 @@ impl ReplicaSpec {
                         .volumes
                         .iter()
                         .all(|item| absolute_guest_path(&item.destination))
+                    && spec.temporary_folders.len() <= canaveral_domain::MAX_TEMPORARY_FOLDERS
+                    && canaveral_domain::folders_valid(
+                        spec.temporary_folders.iter().map(String::as_str),
+                    )
                     && spec.secrets.len() <= 32
                     && spec
                         .secrets

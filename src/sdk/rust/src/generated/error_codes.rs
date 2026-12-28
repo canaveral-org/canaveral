@@ -44,6 +44,18 @@ pub enum ErrorCode {
     CapabilityUnsupported,
     /// `certificate_change_forbidden`
     CertificateChangeForbidden,
+    /// `client_connection_limit`
+    ClientConnectionLimit,
+    /// `client_connection_refused`
+    ClientConnectionRefused,
+    /// `client_copy_lost`
+    ClientCopyLost,
+    /// `client_host_unreachable`
+    ClientHostUnreachable,
+    /// `client_no_healthy_copy`
+    ClientNoHealthyCopy,
+    /// `client_port_closed`
+    ClientPortClosed,
     /// `conflict`
     Conflict,
     /// `control_checkpoint_required`
@@ -270,6 +282,8 @@ pub enum ErrorCode {
     PreconditionRequired,
     /// `preemption_required`
     PreemptionRequired,
+    /// `priority_level_not_allowed`
+    PriorityLevelNotAllowed,
     /// `project_host_addresses_exhausted`
     ProjectHostAddressesExhausted,
     /// `project_host_slices_exhausted`
@@ -292,6 +306,16 @@ pub enum ErrorCode {
     ReservationLimitExceeded,
     /// `role_has_reservations`
     RoleHasReservations,
+    /// `secret_in_use`
+    SecretInUse,
+    /// `secret_quota`
+    SecretQuota,
+    /// `secret_unresolved`
+    SecretUnresolved,
+    /// `secrets_key_unavailable`
+    SecretsKeyUnavailable,
+    /// `secrets_single_control`
+    SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
     /// `shared_web_listener_in_use`
@@ -324,6 +348,8 @@ pub enum ErrorCode {
     VolumeMoveRefused,
     /// `volume_moving`
     VolumeMoving,
+    /// `volume_name_taken`
+    VolumeNameTaken,
     /// `volume_not_ready`
     VolumeNotReady,
     /// `volume_quota`
@@ -338,6 +364,14 @@ pub enum ErrorCode {
     VolumeShrink,
     /// `volume_size_invalid`
     VolumeSizeInvalid,
+    /// `volume_snapshot_in_progress`
+    VolumeSnapshotInProgress,
+    /// `volume_snapshot_in_use`
+    VolumeSnapshotInUse,
+    /// `volume_snapshot_not_ready`
+    VolumeSnapshotNotReady,
+    /// `volume_snapshot_unsupported`
+    VolumeSnapshotUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -368,6 +402,12 @@ impl ErrorCode {
         Self::CapabilityUnavailable,
         Self::CapabilityUnsupported,
         Self::CertificateChangeForbidden,
+        Self::ClientConnectionLimit,
+        Self::ClientConnectionRefused,
+        Self::ClientCopyLost,
+        Self::ClientHostUnreachable,
+        Self::ClientNoHealthyCopy,
+        Self::ClientPortClosed,
         Self::Conflict,
         Self::ControlCheckpointRequired,
         Self::ControlLeaderAddressUnavailable,
@@ -481,6 +521,7 @@ impl ErrorCode {
         Self::PlatformMismatch,
         Self::PreconditionRequired,
         Self::PreemptionRequired,
+        Self::PriorityLevelNotAllowed,
         Self::ProjectHostAddressesExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectNetworkCleanupPending,
@@ -492,6 +533,11 @@ impl ErrorCode {
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
+        Self::SecretInUse,
+        Self::SecretQuota,
+        Self::SecretUnresolved,
+        Self::SecretsKeyUnavailable,
+        Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
@@ -508,6 +554,7 @@ impl ErrorCode {
         Self::VolumeMoveFinished,
         Self::VolumeMoveRefused,
         Self::VolumeMoving,
+        Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
         Self::VolumeReferenced,
@@ -515,6 +562,10 @@ impl ErrorCode {
         Self::VolumeReportStale,
         Self::VolumeShrink,
         Self::VolumeSizeInvalid,
+        Self::VolumeSnapshotInProgress,
+        Self::VolumeSnapshotInUse,
+        Self::VolumeSnapshotNotReady,
+        Self::VolumeSnapshotUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -540,6 +591,12 @@ impl ErrorCode {
             Self::CapabilityUnavailable => "capability_unavailable",
             Self::CapabilityUnsupported => "capability_unsupported",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
+            Self::ClientConnectionLimit => "client_connection_limit",
+            Self::ClientConnectionRefused => "client_connection_refused",
+            Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientHostUnreachable => "client_host_unreachable",
+            Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ClientPortClosed => "client_port_closed",
             Self::Conflict => "conflict",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeaderAddressUnavailable => "control_leader_address_unavailable",
@@ -653,6 +710,7 @@ impl ErrorCode {
             Self::PlatformMismatch => "platform_mismatch",
             Self::PreconditionRequired => "precondition_required",
             Self::PreemptionRequired => "preemption_required",
+            Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
@@ -664,6 +722,11 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
+            Self::SecretInUse => "secret_in_use",
+            Self::SecretQuota => "secret_quota",
+            Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyUnavailable => "secrets_key_unavailable",
+            Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
@@ -680,6 +743,7 @@ impl ErrorCode {
             Self::VolumeMoveFinished => "volume_move_finished",
             Self::VolumeMoveRefused => "volume_move_refused",
             Self::VolumeMoving => "volume_moving",
+            Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
             Self::VolumeReferenced => "volume_referenced",
@@ -687,6 +751,10 @@ impl ErrorCode {
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeShrink => "volume_shrink",
             Self::VolumeSizeInvalid => "volume_size_invalid",
+            Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
+            Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
+            Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
+            Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -715,6 +783,12 @@ impl From<&str> for ErrorCode {
             "capability_unavailable" => Self::CapabilityUnavailable,
             "capability_unsupported" => Self::CapabilityUnsupported,
             "certificate_change_forbidden" => Self::CertificateChangeForbidden,
+            "client_connection_limit" => Self::ClientConnectionLimit,
+            "client_connection_refused" => Self::ClientConnectionRefused,
+            "client_copy_lost" => Self::ClientCopyLost,
+            "client_host_unreachable" => Self::ClientHostUnreachable,
+            "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
+            "client_port_closed" => Self::ClientPortClosed,
             "conflict" => Self::Conflict,
             "control_checkpoint_required" => Self::ControlCheckpointRequired,
             "control_leader_address_unavailable" => Self::ControlLeaderAddressUnavailable,
@@ -828,6 +902,7 @@ impl From<&str> for ErrorCode {
             "platform_mismatch" => Self::PlatformMismatch,
             "precondition_required" => Self::PreconditionRequired,
             "preemption_required" => Self::PreemptionRequired,
+            "priority_level_not_allowed" => Self::PriorityLevelNotAllowed,
             "project_host_addresses_exhausted" => Self::ProjectHostAddressesExhausted,
             "project_host_slices_exhausted" => Self::ProjectHostSlicesExhausted,
             "project_network_cleanup_pending" => Self::ProjectNetworkCleanupPending,
@@ -839,6 +914,11 @@ impl From<&str> for ErrorCode {
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
+            "secret_in_use" => Self::SecretInUse,
+            "secret_quota" => Self::SecretQuota,
+            "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
+            "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
@@ -855,6 +935,7 @@ impl From<&str> for ErrorCode {
             "volume_move_finished" => Self::VolumeMoveFinished,
             "volume_move_refused" => Self::VolumeMoveRefused,
             "volume_moving" => Self::VolumeMoving,
+            "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,
             "volume_referenced" => Self::VolumeReferenced,
@@ -862,6 +943,10 @@ impl From<&str> for ErrorCode {
             "volume_report_stale" => Self::VolumeReportStale,
             "volume_shrink" => Self::VolumeShrink,
             "volume_size_invalid" => Self::VolumeSizeInvalid,
+            "volume_snapshot_in_progress" => Self::VolumeSnapshotInProgress,
+            "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
+            "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
+            "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,
