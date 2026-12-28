@@ -15,6 +15,10 @@ mod attached_network;
 mod attached_volumes;
 #[cfg(any(target_os = "linux", test))]
 mod journal;
+#[cfg(target_os = "linux")]
+pub mod keeper;
+#[cfg(all(test, not(target_os = "linux")))]
+mod keeper;
 pub mod launch;
 #[cfg(target_os = "linux")]
 mod native;

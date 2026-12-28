@@ -2306,6 +2306,21 @@ coverage:
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
           - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
+      - cli:connect
+      - feature:local-service-port
+    checks:
+      - job: core/foundation
+        tests:
+          - connect::connect_reaches_the_open_port_until_access_ends
+          - connect::connect_says_which_service_or_port_it_needs
+          - connect::connect_works_with_a_key_that_may_only_connect
+      - job: core/sdk
+        tests:
+          - local_port::bytes_and_ends_pass_between_a_local_program_and_the_service
+          - local_port::a_lost_copy_resets_the_connection_and_the_next_one_works
+          - local_port::a_connection_waits_while_no_copy_can_take_it
+          - local_port::the_port_closes_when_the_caller_may_no_longer_use_it
+  - capabilities:
       - cli:upgrade-preview
     checks:
       - job: core/foundation
@@ -8517,8 +8532,12 @@ coverage:
           - services::an_operator_reads_the_names_of_the_nodes
           - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
           - services::copies_that_wait_for_different_reasons_are_told_apart
-          - services::the_number_of_copies_is_changed_on_the_version_read
+          - services::the_size_is_changed_on_the_version_read
+          - services::a_size_is_held_against_the_machines_only_when_it_changes
+          - services::several_containers_are_held_against_the_machines_together
+          - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
+          - services::a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
           - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
           - services::what_copies_with_other_settings_wrote_is_not_shown
@@ -8587,7 +8606,7 @@ coverage:
           - canaveral_console::model::service_create::tests::a_port_is_added_beside_the_ones_that_are_there
           - canaveral_console::model::service_create::tests::an_image_is_judged_by_the_problems_that_the_form_leaves
           - canaveral_console::model::service_create::tests::variables_are_checked_by_the_rules_of_the_contract
-          - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent
+          - canaveral_console::model::service_create::tests::a_size_that_is_there_is_shown_as_it_would_be_typed
           - canaveral_console::model::service_forms::tests::a_container_form_is_checked_before_it_is_sent
           - canaveral_console::api::permanent::tests::a_change_of_a_container_keeps_what_the_form_does_not_cover
           - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
@@ -15570,6 +15589,54 @@ coverage:
         tests:
           - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
   - capabilities:
+      - daemon:host-keeper
+      - container-operation:StopWatchdog.group
+      - feature:host-keeper-ends-containers-without-an-executor
+      - feature:host-keeper-loss-ends-every-container
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews
+          - canaverald-bin::host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
+  - capabilities:
+      - container-keeper-call:Open
+      - container-keeper-call:Register
+      - container-keeper-call:Renew
+      - container-keeper-call:End
+      - container-keeper-call:Adopt
+      - container-keeper-call:Note
+      - container-keeper-call:List
+      - container-keeper-refusal:Malformed
+      - container-keeper-refusal:UnknownSession
+      - container-keeper-refusal:Superseded
+      - container-keeper-refusal:NotHolder
+      - container-keeper-refusal:UnknownGroup
+      - container-keeper-refusal:GroupMismatch
+      - container-keeper-refusal:AlreadyRegistered
+      - container-keeper-refusal:Expired
+      - container-keeper-refusal:EarlierDeadline
+      - container-keeper-refusal:NoteTooLong
+      - feature:host-keeper-versioned-protocol
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::keeper::tests::a_replica_is_stopped_from_its_deadline_until_its_group_is_gone
+          - canaveral_container::keeper::tests::only_a_later_deadline_that_comes_in_time_counts
+          - canaveral_container::keeper::tests::the_earliest_deadline_decides_when_to_look_again
+          - canaveral_container::keeper::tests::an_ended_replica_is_stopped_at_once_and_never_renewed
+          - canaveral_container::keeper::tests::a_replica_has_one_holder_and_a_later_executor_takes_it_over
+          - canaveral_container::keeper::tests::taking_over_does_not_bring_a_replica_back
+          - canaveral_container::keeper::tests::a_session_of_an_earlier_keeper_is_unknown
+          - canaveral_container::keeper::tests::a_repeated_registration_changes_nothing_and_another_is_refused
+          - canaveral_container::keeper::tests::a_new_group_of_the_same_name_replaces_the_one_that_is_gone
+          - canaveral_container::keeper::tests::a_note_is_kept_as_written_and_has_a_limit
+          - canaveral_container::keeper::tests::an_unknown_version_is_refused_before_its_call_is_read
+          - canaveral_container::keeper::tests::the_first_version_stays_readable
+  - capabilities:
       - daemon:host-network
       - feature:daemon-host-network-setup-and-removal
     checks:
@@ -17548,6 +17615,7 @@ coverage:
           - canaverald-bin::node_enrolment::mesh::tests::a_reversed_clock_refuses_the_outstanding_mesh_grant_and_closes_admission
           - canaverald-bin::node_enrolment::ingress::tests::ingress_renews_only_after_the_snapshot_covers_the_mesh_grant
           - canaverald-bin::node_enrolment::ingress::tests::ingress_driver_prepares_no_gate_while_revocation_is_held_back
+          - canaverald-bin::node_enrolment::ingress::tests::ingress_refreshes_in_time_after_slow_work
           - canaverald-bin::node_enrolment::ingress::catch_up_tests::ingress_forwards_only_retained_backends_after_expiry_and_complete_catch_up
           - canaverald-bin::node_enrolment::control::renewal_tests::ingress_snapshot_uses_authenticated_ingress_node_over_mtls
           - canaverald::ingress::tests::ingress_tcp_freshness_stops_new_connections_and_preserves_a_granted_stream
@@ -17562,11 +17630,33 @@ coverage:
           - canaverald::ingress::https::tests::shared_https_preread_bounds_time_and_bytes_and_keeps_following_data
           - canaverald::ingress::https::tests::shared_https_binds_after_delivery_and_hands_off_exact_unmodified_hello
           - canaverald::ingress::https::tests::shared_https_budgets_are_shared_by_scope_and_release_on_close
+          - canaverald::ingress::https::tests::shared_https_serves_a_burst_after_clients_that_say_nothing
+          - canaverald::ingress::https::turns::tests::a_silent_client_leaves_places_for_others
+          - canaverald::ingress::https::turns::tests::a_client_is_its_ipv4_address_or_its_ipv6_network
           - canaverald::ingress::https::tests::shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
-          - canaverald::ingress::https::tests::shared_https_freshness_stops_accepts_before_lease_closes_live_flows
+          - canaverald::ingress::https::tests::shared_https_holds_visitors_while_control_is_late_and_closes_with_the_lease
+          - canaverald::ingress::https::tests::shared_https_reports_what_each_name_waits_for
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::network::hostname::order::tests::https_projection_requires_current_certificate_and_splits_the_project_share
+  - capabilities:
+      - feature:ingress-https-serving
+      - feature:ingress-https-websocket-and-large-transfers
+      - feature:ingress-https-connection-and-time-limits
+      - feature:ingress-https-renewal-without-interruption
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::https::worker::tests::https_forwards_to_every_ready_replica_and_describes_the_real_client
+          - canaverald::ingress::https::worker::tests::https_explains_what_it_refuses
+          - canaverald::ingress::https::worker::tests::https_carries_large_uploads_and_downloads_beside_a_stalled_client
+          - canaverald::ingress::https::worker::tests::https_websocket_echoes_and_closes_with_its_replica_or_hostname
+          - canaverald::ingress::https::worker::tests::https_bounds_slow_headers_and_silence
+          - canaverald::ingress::https::worker::tests::https_renews_without_an_interruption_and_refuses_a_wrong_delivery
+          - canaverald::ingress::https::worker::tests::https_serves_up_to_its_connection_limit_at_once
+          - canaverald::ingress::https::worker::tests::https_holds_a_request_while_a_refresh_is_late
+          - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
+          - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
   - capabilities:
       - feature:ingress-hostname-backend-access
       - feature:ingress-hostname-node-reasons
@@ -17590,6 +17680,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::ingress::http::tests::shared_http_answers_exact_tokens_and_redirects_only_known_hosts
+          - canaverald::ingress::http::tests::shared_http_without_the_redirect_answers_only_the_authority
           - canaverald::ingress::http::tests::shared_http_bounds_headers_slow_reads_and_keep_alive
           - canaverald::ingress::http::tests::shared_http_refuses_fragments_in_the_raw_challenge_path
           - canaverald::ingress::http::tests::shared_http_acknowledges_only_after_all_binds_and_retries
@@ -17615,6 +17706,7 @@ coverage:
           - canaverald::acme::worker::tests::worker_skips_orders_for_nodes_without_port_80
           - canaverald::acme::worker::tests::worker_backs_off_authority_outages_on_the_committed_clock
           - canaverald::acme::worker::tests::worker_records_a_rejected_csr_once
+          - canaverald::acme::worker::tests::worker_records_the_reason_the_authority_gave
           - canaverald::acme::worker::tests::worker_records_a_validation_refusal_after_confirmation
           - canaverald::acme::worker::tests::a_restarted_worker_resumes_its_order_without_spending_budget
           - canaverald::acme::plan::tests::prepare_plans_every_claim_and_attempt
@@ -17737,6 +17829,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::acme::tests::authority_distinguishes_rejected_posts_from_uncertain_outcomes
+          - canaverald::acme::tests::authority_says_why_it_refused
           - canaverald::acme::tests::lost_finalise_reply_recovers_the_existing_order_before_sending_a_csr
           - canaverald::acme::tests::uncertain_creation_returns_without_a_second_order_request
           - canaverald::acme::tests::directory_locators_and_certificate_chain_have_strict_boundaries

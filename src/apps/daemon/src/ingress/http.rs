@@ -190,6 +190,9 @@ impl Table {
                 .body(Full::new(Bytes::copy_from_slice(token.as_bytes())))
                 .expect("fixed response headers");
         }
+        if !self.names.get(&name).is_some_and(|grant| grant.redirect) {
+            return refused();
+        }
         Response::builder()
             .status(StatusCode::PERMANENT_REDIRECT)
             .header(CONNECTION, "close")
@@ -321,8 +324,9 @@ impl Listeners {
                             loop {
                                 let (stream, _) =
                                     super::reactor::accept_with_backoff(|| listener.accept()).await;
-                                if accepted.try_send((ip, stream)).is_err() {
-                                    tokio::task::yield_now().await;
+                                // A burst waits in the socket's own queue.
+                                if accepted.send((ip, stream)).await.is_err() {
+                                    return;
                                 }
                             }
                         }),
