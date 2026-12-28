@@ -132,7 +132,10 @@ pub struct BudgetForm<'a> {
 
 /// The budgets typed into `form`, with the failover reserve and the volume
 /// budget of `current`, which the form does not show.
-fn budgets(current: &NodeBudgets, form: &BudgetForm<'_>) -> Result<NodeBudgets, Wording> {
+pub(super) fn budgets(
+    current: &NodeBudgets,
+    form: &BudgetForm<'_>,
+) -> Result<NodeBudgets, Wording> {
     Ok(NodeBudgets {
         permanent: amounts(form.permanent)?,
         ephemeral: amounts(form.ephemeral)?,

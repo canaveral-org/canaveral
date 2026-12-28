@@ -24,6 +24,8 @@ pub mod service_forms;
 #[path = "../compute/model/services.rs"]
 pub mod services;
 pub mod session;
+#[path = "../cluster/model/settings.rs"]
+pub mod settings;
 pub mod specs;
 pub mod text;
 pub mod tone;

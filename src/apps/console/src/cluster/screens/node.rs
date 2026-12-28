@@ -3,8 +3,8 @@
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -12,16 +12,21 @@ use crate::{
     kit,
     model::{
         forms::{self, BudgetForm},
+        settings::SettingsPlace,
         text::nodes as words,
     },
 };
 
-use super::change_dialog::{self, Change, ChangeDialog, FieldSpec};
+use super::{
+    change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    settings::SettingsScreen,
+};
 
 /// The reads, made once an operator is signed in.
 struct Reads {
     node: Entity<Live<Node>>,
     usage: Entity<Live<NodeUsage>>,
+    settings: Entity<SettingsScreen>,
     _observing: [Subscription; 2],
 }
 
@@ -82,11 +87,17 @@ impl NodeScreen {
             ],
             node,
             usage,
+            settings: cx.new(|cx| SettingsScreen::new(SettingsPlace::Machine(self.id), cx)),
         });
     }
 
     pub fn node(&self) -> Option<&Entity<Live<Node>>> {
         self.reads.as_ref().map(|reads| &reads.node)
+    }
+
+    /// What can differ on this machine.
+    pub fn settings(&self) -> Option<&Entity<SettingsScreen>> {
+        self.reads.as_ref().map(|reads| &reads.settings)
     }
 
     pub fn usage(&self) -> Option<&Entity<Live<NodeUsage>>> {
@@ -283,6 +294,7 @@ impl Render for NodeScreen {
             },
             cx,
         );
+        let settings = reads.settings.clone();
         let usage = reads.usage.clone();
         let capacity = kit::live(
             "usage-data",
@@ -315,6 +327,7 @@ impl Render for NodeScreen {
                     .child(capacity),
                 cx,
             ))
+            .child(settings)
             .into_any_element()
     }
 }

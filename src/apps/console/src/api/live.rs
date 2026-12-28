@@ -39,6 +39,11 @@ mod project_canvas;
 
 pub use project_canvas::{project_things, ProjectThings};
 
+#[path = "../cluster/api/settings.rs"]
+mod settings;
+
+pub use settings::{change_setting, setting_changes, settings};
+
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 

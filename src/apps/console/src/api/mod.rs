@@ -45,7 +45,7 @@ pub use images::lookup_image;
 pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
-pub use live::{Live, WithSpec};
+pub use live::{change_setting, Live, WithSpec};
 pub use map::{cluster_work, node_usages};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{

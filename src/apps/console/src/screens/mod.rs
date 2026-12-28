@@ -54,6 +54,8 @@ pub mod secret_dialog;
 pub mod service;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../cluster/screens/settings.rs"]
+pub mod settings;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
@@ -67,7 +69,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 use crate::{
     api::Session,
     kit::{self, MainAction},
-    model::{route::Route, text},
+    model::{route::Route, settings::SettingsPlace, text},
     project_canvas::screen::ProjectCanvas,
     service_panel::{self, ServicePanel},
 };
@@ -78,7 +80,8 @@ use self::{
     node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
     organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
     projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
-    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
+    service::ServiceScreen, services::ServicesScreen, settings::SettingsScreen, vm::VmScreen,
+    vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -105,6 +108,7 @@ pub struct Screens {
     /// The last node visited.
     node: Option<(Id, Entity<NodeScreen>)>,
     placement: Option<Entity<PlacementScreen>>,
+    settings: Option<Entity<SettingsScreen>>,
     projects: Option<Entity<ProjectsScreen>>,
     /// The last project visited, with its organisation.
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
@@ -140,6 +144,7 @@ impl Screens {
             nodes: None,
             node: None,
             placement: None,
+            settings: None,
             projects: None,
             project: None,
             canvas: None,
@@ -213,6 +218,11 @@ impl Screens {
             Route::Placement => self
                 .placement
                 .get_or_insert_with(|| cx.new(PlacementScreen::new))
+                .clone()
+                .into_any_element(),
+            Route::Settings => self
+                .settings
+                .get_or_insert_with(|| cx.new(|cx| SettingsScreen::new(SettingsPlace::Cluster, cx)))
                 .clone()
                 .into_any_element(),
             Route::Projects => {
@@ -414,6 +424,10 @@ impl Screens {
             .as_ref()
             .filter(|(kept, _)| *kept == id)
             .map(|(_, screen)| screen)
+    }
+
+    pub fn settings(&self) -> Option<&Entity<SettingsScreen>> {
+        self.settings.as_ref()
     }
 
     pub fn placement(&self) -> Option<&Entity<PlacementScreen>> {

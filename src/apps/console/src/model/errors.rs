@@ -150,6 +150,12 @@ pub const ROLES_INVALID: Wording = w(
     "Use control and the host roles vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay, separated by commas.",
 );
 
+/// A setting that takes a whole number got something else.
+pub const SETTING_NUMBER_INVALID: Wording = w(
+    "That is not a whole number.",
+    "Enter only the number, without its unit.",
+);
+
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",

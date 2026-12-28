@@ -187,7 +187,10 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::SettingChanges { .. } | Collection::ProjectRoleChanges { .. } | Collection::Operators,
+                collection:
+                    Collection::SettingChanges { .. }
+                    | Collection::ProjectRoleChanges { .. }
+                    | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),

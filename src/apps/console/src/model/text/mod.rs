@@ -32,6 +32,8 @@ pub mod queue;
 pub mod routes;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
+#[path = "../../cluster/model/text/settings.rs"]
+pub mod settings;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 

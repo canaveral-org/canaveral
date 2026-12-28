@@ -16,6 +16,8 @@ pub enum Route {
     Node(Id),
     /// Where a request would be placed.
     Placement,
+    /// Everything that can be adjusted in the cluster.
+    Settings,
     Projects,
     /// Everything in one project, on a canvas or in a list: its organisation
     /// and itself, below [`Route::Projects`].
@@ -70,7 +72,12 @@ pub const AREAS: &[Area] = &[
     },
     Area {
         title: "Cluster",
-        routes: &[Route::Nodes, Route::Placement, Route::Installation],
+        routes: &[
+            Route::Nodes,
+            Route::Placement,
+            Route::Installation,
+            Route::Settings,
+        ],
     },
     Area {
         title: "Storage",
@@ -139,7 +146,7 @@ impl Route {
     /// read is left out for someone who is signed in and is not one.
     pub fn is_offered(self, me: Option<&Me>) -> bool {
         match self {
-            Route::Nodes | Route::Placement | Route::Installation => {
+            Route::Nodes | Route::Settings | Route::Placement | Route::Installation => {
                 me.is_none_or(|me| me.account.operator)
             }
             _ => true,
@@ -157,6 +164,7 @@ impl Route {
             Route::Nodes => "Cluster",
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
+            Route::Settings => "Settings",
             Route::Projects => "Projects",
             Route::ProjectCanvas(..) => "Project",
             Route::Project(..) => "Project settings",
@@ -246,7 +254,12 @@ mod tests {
         assert_eq!(hidden(Some(&me(true, false))), []);
         assert_eq!(
             hidden(Some(&me(false, true))),
-            [Route::Nodes, Route::Placement, Route::Installation]
+            [
+                Route::Nodes,
+                Route::Placement,
+                Route::Installation,
+                Route::Settings
+            ]
         );
     }
 
