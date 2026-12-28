@@ -3,6 +3,7 @@
 mod common;
 
 use canaveral_console::{
+    api::ScreenState,
     model::{
         errors,
         live::LiveState,
@@ -12,7 +13,11 @@ use canaveral_console::{
     screens::{change_dialog::Stage, vm::VmScreen},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
+use canaveral_sdk::{
+    testing::{FakeNetworkStream, FakeResponse},
+    types::Id,
+    ErrorCode,
+};
 use common::{
     click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, BUILDER,
     IMAGE, LAB, PROJECT,
@@ -539,4 +544,166 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(common::focused(cx, window), "Project, Example Docs");
     assert!(request(&fixture, "listVms").path.contains(DOCS));
     assert!(spoken(cx, window).contains("Open virtual machine Example Mac"));
+}
+
+/// Waits until `done`, for what arrives without a request that ends.
+fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("it did not happen");
+}
+
+/// The machine's end of a screen of 4 by 2 blue pixels.
+fn machine(fixture: &Fixture) -> FakeNetworkStream {
+    let machine = fixture.api.accept_vm_screen();
+    machine.open();
+    machine.credit(1 << 20);
+    let mut bytes = b"RFB 003.008\n\x01\x01\0\0\0\0\0\x04\0\x02".to_vec();
+    bytes.extend([0; 20]);
+    // One raw rectangle that covers the picture.
+    bytes.extend([0, 0, 0, 1, 0, 0, 0, 0, 0, 4, 0, 2, 0, 0, 0, 0]);
+    bytes.extend([255, 0, 0, 0].repeat(8));
+    machine.send_binary(bytes);
+    machine
+}
+
+/// Whether the machine got `wanted` among what it has read so far.
+fn read(machine: &mut FakeNetworkStream, all: &mut Vec<u8>, wanted: &[u8]) -> bool {
+    use std::task::{Context, Poll, Waker};
+    loop {
+        let next = std::pin::pin!(machine.receive_binary());
+        match std::future::Future::poll(next, &mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(Some(bytes)) => all.extend(bytes),
+            _ => return all.windows(wanted.len()).any(|part| part == wanted),
+        }
+    }
+}
+
+fn key(keysym: u32, down: bool) -> Vec<u8> {
+    let mut bytes = vec![4, u8::from(down), 0, 0];
+    bytes.extend(keysym.to_be_bytes());
+    bytes
+}
+
+#[gpui_kit::test]
+async fn a_person_opens_the_screen_and_works_on_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_builder(cx, &fixture).await;
+    let screen = vm_screen(cx, &shell);
+    let mut machine = machine(&fixture);
+    click(cx, window, "open-screen");
+    until(cx, |cx| {
+        cx.update(|cx| {
+            let connection = screen.read(cx).screen().expect("it is open");
+            matches!(connection.read(cx).state(), ScreenState::Shown(picture)
+                if (picture.width, picture.height) == (4, 2))
+        })
+    });
+    // The keyboard is on it, and every key goes there, also Tab.
+    assert_eq!(common::focused(cx, window), "Screen of Example Builder");
+    press(cx, window, &["tab"]);
+    let mut all = Vec::new();
+    until(cx, |_| read(&mut machine, &mut all, &key(0xff09, true)));
+    assert_eq!(common::focused(cx, window), "Screen of Example Builder");
+
+    click(cx, window, "control-alt-delete");
+    let mut sent = Vec::new();
+    for (keysym, down) in canaveral_console::model::screen_keys::CONTROL_ALT_DELETE {
+        sent.extend(key(keysym, down));
+    }
+    until(cx, |_| read(&mut machine, &mut all, &sent));
+
+    // A click on the picture is a click on the machine, and takes the
+    // keyboard back.
+    click(cx, window, "screen");
+    until(cx, |_| {
+        all.clear();
+        // The middle of the picture, pressed.
+        read(&mut machine, &mut all, &[5, 1, 0, 2, 0, 1])
+    });
+    // Control, Alt and G lead out of it.
+    press(cx, window, &["ctrl-alt-g"]);
+    assert_ne!(common::focused(cx, window), "Screen of Example Builder");
+
+    click(cx, window, "close-screen");
+    cx.update(|cx| assert!(screen.read(cx).screen().is_none()));
+    assert!(spoken(cx, window).contains(words::OPEN_SCREEN));
+}
+
+#[gpui_kit::test]
+async fn a_screen_that_does_not_open_or_ends_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_builder(cx, &fixture).await;
+    fixture.api.reply(
+        "openVmScreen",
+        FakeResponse::problem(409, "client_no_healthy_copy"),
+    );
+    click(cx, window, "open-screen");
+    until(cx, |cx| spoken(cx, window).contains(&*errors::VM_OFF.what));
+
+    fixture
+        .api
+        .reply("openVmScreen", FakeResponse::problem(403, "forbidden"));
+    click(cx, window, "open-screen");
+    until(cx, |cx| {
+        spoken(cx, window).contains(&*errors::VM_SCREEN_FOR_ADMINS.what)
+    });
+
+    // Someone who loses access while they look at it is told, and sees no
+    // more of it.
+    let machine = machine(&fixture);
+    click(cx, window, "open-screen");
+    until(cx, |cx| spoken(cx, window).contains(words::SCREEN_OPEN));
+    machine.problem(403, "forbidden");
+    machine.close(4403);
+    until(cx, |cx| {
+        spoken(cx, window).contains(&*errors::VM_SCREEN_FOR_ADMINS.what)
+    });
+    assert!(!spoken(cx, window).contains("Screen of Example Builder"));
+}
+
+#[gpui_kit::test]
+async fn a_virtual_machine_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_builder(cx, &fixture).await;
+    assert!(spoken(cx, window).contains("On"));
+    let mut off = common::builder();
+    off["version"] = json!(5);
+    off["spec"]["workload"]["config"]["stopped"] = json!(true);
+    off["observed"] = json!([]);
+    off["conditions"] = json!([{ "type": "stopped", "reason": "stopped" }]);
+    let answer = |vm: &serde_json::Value| {
+        fixture
+            .api
+            .reply("editVm", FakeResponse::new(200, vm.clone()));
+        fixture
+            .api
+            .reply("getVm", FakeResponse::new(200, vm.clone()));
+        fixture
+            .api
+            .reply("listVms", FakeResponse::new(200, common::vms()));
+    };
+    answer(&off);
+    click(cx, window, "switch");
+    assert!(spoken(cx, window).contains(words::STOP_INTRO));
+    click(cx, window, "submit");
+    let edit = request(&fixture, "editVm");
+    assert_eq!(edit.expected_version, Some(4));
+    let mut spec = common::builder()["spec"].clone();
+    spec["workload"]["config"]["stopped"] = json!(true);
+    assert_eq!(edit.body, json!({ "spec": spec }));
+    assert!(spoken(cx, window).contains("Off"));
+
+    answer(&common::builder());
+    click(cx, window, "switch");
+    assert!(spoken(cx, window).contains(words::START_INTRO));
+    click(cx, window, "submit");
+    let edit = request(&fixture, "editVm");
+    assert_eq!(edit.expected_version, Some(5));
+    assert_eq!(edit.body["spec"]["workload"]["config"]["stopped"], false);
 }

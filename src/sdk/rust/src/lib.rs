@@ -73,5 +73,5 @@ pub use stream::EventStream;
 pub use url::Url;
 pub use uuid::Uuid;
 #[cfg(feature = "vm-screen")]
-pub use vm_screen::{ScreenInput, ScreenPicture, VmScreen};
+pub use vm_screen::{ScreenControls, ScreenInput, ScreenPicture, VmScreen};
 pub use watch::{WatchEvent, WatchKind, WatchMessage, WatchScope, WatchSubject};

@@ -47,6 +47,17 @@ pub enum ScreenInput {
     Pointer { x: u16, y: u16, buttons: u8 },
 }
 
+/// The keyboard and pointer of a [`VmScreen`].
+#[derive(Clone, Debug)]
+pub struct ScreenControls(mpsc::UnboundedSender<ScreenInput>);
+
+impl ScreenControls {
+    pub fn send(&self, input: ScreenInput) {
+        // After the end there is nobody to tell; `VmScreen::next` says why.
+        let _ = self.0.send(input);
+    }
+}
+
 /// The screen of a running virtual machine, on the program's tokio runtime.
 /// Dropping it ends the connection.
 #[derive(Debug)]
@@ -80,9 +91,9 @@ impl VmScreen {
         }
     }
 
-    pub fn send(&self, input: ScreenInput) {
-        // After the end there is nobody to tell; `next` says why.
-        let _ = self.inputs.send(input);
+    /// The keyboard and pointer, for beside the task that waits in `next`.
+    pub fn controls(&self) -> ScreenControls {
+        ScreenControls(self.inputs.clone())
     }
 
     /// The next picture that differs from the last one. Pictures that the
@@ -789,19 +800,20 @@ mod tests {
         let (machine, from) = mpsc::unbounded_channel();
         let (to, mut received) = mpsc::unbounded_channel();
         let mut screen = VmScreen::on(Line { from, to });
+        let controls = screen.controls();
         // Typed too early, it waits for the screen.
-        screen.send(ScreenInput::Key {
+        controls.send(ScreenInput::Key {
             keysym: 0xff0d,
             down: true,
         });
         for x in 0..3 {
-            screen.send(ScreenInput::Pointer {
+            controls.send(ScreenInput::Pointer {
                 x,
                 y: 1,
                 buttons: 0,
             });
         }
-        screen.send(ScreenInput::Pointer {
+        controls.send(ScreenInput::Pointer {
             x: 2,
             y: 1,
             buttons: 1,

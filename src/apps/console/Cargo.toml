@@ -23,8 +23,10 @@ daemon-integration = []
 gpui-kit = "~1.0"
 # The only way to the API. It brings the HTTP and WebSocket libraries, so the
 # Console names none itself. See tests/boundaries.rs.
-canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials"] }
+canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "vm-screen"] }
 serde_json = "1"
+# The type of a picture that GPUI draws. GPUI brings this version.
+image = { version = "0.25", default-features = false }
 # Checks the signature and the digest of an update. The SDK's TLS uses it too.
 ring = "0.17"
 # Exchanges the app and its update in one step, and keeps the track on the app.

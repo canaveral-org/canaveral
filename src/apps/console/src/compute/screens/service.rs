@@ -142,7 +142,8 @@ impl ServiceScreen {
         let (place, version, reload) = (self.place, self.version(&read), self.reload());
         let send = Box::new(move |_: &Values, cx: &mut App| {
             let (version, reload) = (version(cx)?, reload.clone());
-            api::set_stopped(place, version, &read.spec, stop, move |cx| reload(cx), cx)
+            let done = move |cx: &mut App| reload(cx);
+            api::set_stopped(Kind::Service, place, version, &read.spec, stop, done, cx)
         });
         let change = Change::new(title, intro, Vec::new(), submit, send);
         let form = Form {

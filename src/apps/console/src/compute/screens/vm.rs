@@ -1,20 +1,22 @@
 //! One permanent virtual machine, reached from the Virtual machines screen:
 //! its spec under plain labels, its conditions and replicas, and its edit,
-//! management and deletion. It says what the API does not offer yet.
+//! management and deletion, and its screen, which a person opens to see it and
+//! type on it. It says what is not offered yet.
 
 use std::rc::Rc;
 
 use canaveral_sdk::types::{Id, VmResource};
 use gpui_kit::{
-    div, AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window,
+    div, AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session, WithSpec},
-    kit,
+    api::{self, live, Kind, Live, ScreenState, Session, WithSpec},
+    kit::{self, screen::Input},
     model::{
         route::Route,
+        screen_keys::CONTROL_ALT_DELETE,
         specs,
         text::{permanent as shared, vms as words},
     },
@@ -35,7 +37,17 @@ pub struct VmScreen {
     vm: Entity<Live<WithSpec<VmResource>>>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
+    screen: Option<OpenScreen>,
     _observing: [Subscription; 2],
+}
+
+/// The screen while a person has it open.
+struct OpenScreen {
+    connection: Entity<api::VmScreen>,
+    view: Entity<kit::screen::Screen>,
+    /// Who opened it: nobody else may go on using it.
+    epoch: Option<u64>,
+    _pictures: Subscription,
 }
 
 impl VmScreen {
@@ -50,7 +62,11 @@ impl VmScreen {
         let vm = live::vm(organisation, project, id, cx);
         Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, session, cx| {
+                    let epoch = session.read(cx).epoch();
+                    this.screen.take_if(|screen| screen.epoch != epoch);
+                    cx.notify();
+                }),
                 cx.observe(&vm, |_, _, cx| cx.notify()),
             ],
             organisation,
@@ -60,6 +76,7 @@ impl VmScreen {
             vm,
             navigate,
             dialog: None,
+            screen: None,
         }
     }
 
@@ -183,14 +200,179 @@ impl VmScreen {
         self.open(change, Form::default(), Some(done), window, cx);
     }
 
-    fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Opens the dialog that stops the virtual machine, or starts it again.
+    pub fn switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let stop = read.resource.spec.workload.config.stopped != Some(true);
+        let (title, intro, submit) = match stop {
+            true => (words::STOP_TITLE, words::STOP_INTRO, words::STOP),
+            false => (words::START_TITLE, words::START_INTRO, words::START),
+        };
+        let (place, version, reload) = (self.place(), read.resource.version, self.reload());
+        let change = Change::new(
+            title,
+            intro,
+            Vec::new(),
+            submit,
+            Box::new(move |_, cx| {
+                let reload = reload.clone();
+                let done = move |cx: &mut gpui_kit::App| reload(cx);
+                api::set_stopped(Kind::Vm, place, version, &read.spec, stop, done, cx)
+            }),
+        );
+        self.open(change, Form::default(), None, window, cx);
+    }
+
+    /// What the connection to the screen says, while it is open.
+    pub fn screen(&self) -> Option<&Entity<api::VmScreen>> {
+        self.screen.as_ref().map(|screen| &screen.connection)
+    }
+
+    /// Connects to the screen and puts the keyboard on it.
+    pub fn open_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
             .loaded(cx)
-            .map(|read| read.resource.spec.name)
+            .map(|read| words::screen_name(&read.resource.spec.name))
             .unwrap_or_default();
+        let connection = api::VmScreen::open(self.place(), cx);
+        let inputs = connection.clone();
+        let view = kit::screen::Screen::build(
+            name,
+            move |input, cx| {
+                let connection = inputs.read(cx);
+                match input {
+                    Input::Keys(presses) => connection.press(presses),
+                    Input::Pointer { at, buttons } => connection.point(at, buttons),
+                }
+            },
+            window,
+            cx,
+        );
+        window.focus(&view.focus_handle(cx), cx);
+        self.screen = Some(OpenScreen {
+            _pictures: cx.observe(&connection, |this, connection, cx| {
+                if let (ScreenState::Shown(picture), Some(screen)) =
+                    (connection.read(cx).state().clone(), &this.screen)
+                {
+                    screen.view.update(cx, |view, cx| {
+                        view.show(picture.width, picture.height, picture.pixels.clone(), cx)
+                    });
+                }
+                cx.notify();
+            }),
+            connection,
+            view,
+            epoch: self.session.read(cx).epoch(),
+        });
+        cx.notify();
+    }
+
+    pub fn close_screen(&mut self, cx: &mut Context<Self>) {
+        self.screen = None;
+        cx.notify();
+    }
+
+    fn screen_part(&self, cx: &mut Context<Self>) -> AnyElement {
+        let open = |cx: &mut Context<Self>| {
+            kit::action(
+                "open-screen",
+                words::OPEN_SCREEN,
+                None,
+                true,
+                cx.listener(|this, _, window, cx| this.open_screen(window, cx)),
+            )
+            .into_any_element()
+        };
+        let part = div().flex().flex_col().gap_3();
+        let Some(OpenScreen {
+            connection, view, ..
+        }) = &self.screen
+        else {
+            return part
+                .child(kit::paragraphs(
+                    "screen-intro",
+                    vec![words::SCREEN_INTRO.into()],
+                    cx,
+                ))
+                .child(open(cx))
+                .into_any_element();
+        };
+        let state = connection.read(cx).state().clone();
+        if let ScreenState::Ended(wording) = state {
+            return part
+                .child(kit::announcement("screen-state", wording.what.to_string()))
+                .child(kit::paragraphs(
+                    "screen-ended",
+                    vec![wording.what.into(), wording.then.into()],
+                    cx,
+                ))
+                .child(open(cx))
+                .into_any_element();
+        }
+        let shown = matches!(state, ScreenState::Shown(_));
+        let said = if shown {
+            words::SCREEN_OPEN
+        } else {
+            words::SCREEN_CONNECTING
+        };
+        part.child(kit::announcement("screen-state", said))
+            .child(kit::row(
+                "screen-actions",
+                vec![
+                    kit::action(
+                        "close-screen",
+                        words::CLOSE_SCREEN,
+                        None,
+                        true,
+                        cx.listener(|this, _, _, cx| this.close_screen(cx)),
+                    )
+                    .into_any_element(),
+                    kit::action(
+                        "control-alt-delete",
+                        words::CONTROL_ALT_DELETE,
+                        None,
+                        shown,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(screen) = &this.screen {
+                                screen.connection.read(cx).press(CONTROL_ALT_DELETE);
+                            }
+                        }),
+                    )
+                    .into_any_element(),
+                ],
+            ))
+            .child(view.clone())
+            .child(kit::paragraphs(
+                "screen-keys",
+                vec![if shown {
+                    words::SCREEN_KEYS.into()
+                } else {
+                    words::SCREEN_CONNECTING.into()
+                }],
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let spec = self.loaded(cx).map(|read| read.resource.spec);
+        let stopped = spec
+            .as_ref()
+            .is_some_and(|spec| spec.workload.config.stopped == Some(true));
+        let name = spec.map(|spec| spec.name).unwrap_or_default();
         kit::row(
             "vm-changes",
             vec![
+                kit::action(
+                    "switch",
+                    if stopped { words::START } else { words::STOP },
+                    None,
+                    true,
+                    cx.listener(|this, _, window, cx| this.switch(window, cx)),
+                )
+                .into_any_element(),
                 kit::action(
                     "edit",
                     shared::EDIT,
@@ -263,6 +445,9 @@ impl Render for VmScreen {
                     .child(details),
                 cx,
             ))
+            .children(loaded.then(|| {
+                kit::wide_section("vm-screen", words::SCREEN_SECTION, self.screen_part(cx), cx)
+            }))
             .child(kit::section(
                 "vm-gaps",
                 words::GAPS_SECTION,

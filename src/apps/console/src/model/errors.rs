@@ -366,6 +366,21 @@ pub fn describe_service_removal(error: &Error) -> Wording {
     }
 }
 
+pub const VM_SCREEN_FOR_ADMINS: Wording = w(
+    "Only an admin of the project may see and use the screen.",
+    "Ask an admin of the project for access.",
+);
+
+pub const VM_OFF: Wording = w(
+    "The virtual machine is not running.",
+    "Start it, or wait until it has started, then open the screen again.",
+);
+
+pub const VM_SCREEN_LOST: Wording = w(
+    "The screen went away, because the virtual machine stopped or its machine lost contact.",
+    "Open the screen again once the virtual machine runs.",
+);
+
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
     "A mesh public key is needed.",
@@ -618,6 +633,16 @@ pub fn describe_services(error: &Error) -> Wording {
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a virtual machine that ended or did not open.
+pub fn describe_vm_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => VM_SCREEN_FOR_ADMINS,
+        Some(ErrorCode::ClientNoHealthyCopy) => VM_OFF,
+        Some(ErrorCode::ClientCopyLost) => VM_SCREEN_LOST,
         _ => describe(error),
     }
 }

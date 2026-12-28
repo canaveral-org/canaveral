@@ -1,7 +1,9 @@
 //! What the Virtual machines screens say: the permanent virtual machines of a
 //! project, one of them, and what the API cannot do with them yet.
 
-use canaveral_sdk::types::{PermanentVmConfigArchitecture, VmResource};
+use canaveral_sdk::types::{
+    PermanentConditionType, PermanentReplicaState, PermanentVmConfigArchitecture, VmResource,
+};
 
 use super::permanent;
 use crate::model::specs::{self, Platform};
@@ -41,13 +43,56 @@ pub const VOLUMES_LABEL: &str = "Volumes";
 pub const NONE: &str = "None";
 pub const GAPS_SECTION: &str = "Not offered yet";
 
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
+pub const POWER: &str = "Power";
+pub const START: &str = "Start";
+pub const START_TITLE: &str = "Start virtual machine";
+pub const START_INTRO: &str = "It starts with the settings and the disk that it has now.";
+pub const STOP: &str = "Stop";
+pub const STOP_TITLE: &str = "Stop virtual machine";
+pub const STOP_INTRO: &str = "The system inside is asked to shut down, and is switched off if it does not. The disk keeps its data. The virtual machine stays off until someone starts it again, also when its machine restarts.";
+
+pub const SCREEN_SECTION: &str = "Screen";
+pub const SCREEN_INTRO: &str = "The screen shows the virtual machine from the moment it starts, before its system runs. Whoever opens it can do anything that a person sitting at it can.";
+pub const OPEN_SCREEN: &str = "Open screen";
+pub const CLOSE_SCREEN: &str = "Close screen";
+pub const SCREEN_CONNECTING: &str = "Opening the screen…";
+pub const SCREEN_OPEN: &str = "The screen is open.";
+pub const CONTROL_ALT_DELETE: &str = "Send Ctrl+Alt+Delete";
+/// How to get back out, and what keyboard the machine has.
+pub const SCREEN_KEYS: &str = if cfg!(target_os = "macos") {
+    "Select the screen to type on it. Control, Option and G together leave it again. Give the system inside a US keyboard; what you type then arrives as you wrote it."
+} else {
+    "Select the screen to type on it. Ctrl, Alt and G together leave it again. Give the system inside a US keyboard; what you type then arrives as you wrote it."
+};
+
+pub fn screen_name(vm: &str) -> String {
+    format!("Screen of {vm}")
+}
+
+/// Whether the virtual machine is on, or on its way there.
+pub fn power(vm: &VmResource) -> &'static str {
+    let reported = |state| vm.observed.iter().any(|report| report.state == state);
+    if vm.spec.workload.config.stopped == Some(true) {
+        let off = vm
+            .conditions
+            .iter()
+            .any(|one| one.r#type == PermanentConditionType::Stopped);
+        return if off { "Off" } else { "Shutting down" };
+    }
+    if reported(PermanentReplicaState::Ready) {
+        "On"
+    } else if reported(PermanentReplicaState::Starting) {
+        "Starting"
+    } else {
+        "Not running yet"
+    }
+}
+
+/// What a person may look for here and not find.
 pub fn gaps() -> Vec<String> {
     vec![
-        "No operation of the API starts or stops a virtual machine, so there is no Start or Stop here.".into(),
-        "The installation does not start permanent virtual machines yet: it keeps what is described here.".into(),
-        "Permanent virtual machines have no capability routes yet, so there is no screen, terminal or logs here.".into(),
+        "Only a virtual machine with Linux runs. One with macOS or Windows is kept as described here, but does not start.".into(),
+        "A terminal and the files of a virtual machine are not here yet. The command line tool has them: canaveral vm ssh and canaveral vm copy.".into(),
     ]
 }
 
@@ -132,6 +177,7 @@ pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     let config = &vm.spec.workload.config;
     vec![
         (super::NAME, vm.spec.name.clone()),
+        (POWER, power(vm).into()),
         (permanent::STATE, permanent::state(&vm.state)),
         (ARCHITECTURE, architecture(&config.architecture)),
         (BOOTS, boots(vm)),

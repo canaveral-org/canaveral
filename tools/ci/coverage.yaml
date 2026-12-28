@@ -8402,6 +8402,25 @@ coverage:
           - keys::a_project_without_keys_says_so
           - keys::a_key_shows_its_details
   - capabilities:
+      - feature:console-screen-of-a-vm
+    checks:
+      - job: core/console
+        tests:
+          - vms::a_person_opens_the_screen_and_works_on_it
+          - vms::a_screen_that_does_not_open_or_ends_says_why
+          - canaveral_console::kit::screen::tests::a_place_on_the_page_is_a_place_on_the_picture
+          - canaveral_console::model::screen_keys::tests::a_us_keyboard_types_as_it_is
+          - canaveral_console::model::screen_keys::tests::another_keyboard_writes_the_same_characters
+          - canaveral_console::model::screen_keys::tests::option_writes_characters_on_a_mac_and_is_alt_otherwise
+          - canaveral_console::model::screen_keys::tests::a_shortcut_presses_the_key_with_its_modifiers
+          - canaveral_console::model::screen_keys::tests::no_key_stays_down_when_a_person_leaves_or_its_name_changes
+  - capabilities:
+      - feature:console-stops-and-starts-a-vm
+    checks:
+      - job: core/console
+        tests:
+          - vms::a_virtual_machine_is_stopped_and_started_again
+  - capabilities:
       - feature:console-windows-install-media-guidance
     checks:
       - job: core/console

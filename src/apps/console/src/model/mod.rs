@@ -17,6 +17,8 @@ pub mod look;
 pub mod map;
 pub mod palette;
 pub mod route;
+#[path = "../compute/model/screen_keys.rs"]
+pub mod screen_keys;
 #[path = "../compute/model/service_create.rs"]
 pub mod service_create;
 #[path = "../compute/model/service_forms.rs"]
