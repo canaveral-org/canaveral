@@ -2453,8 +2453,6 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_volume_destinations::VM_DISPATCH_ALPN,
         crate::format::before_service_inputs::ALPN,
         crate::format::before_service_inputs::VM_DISPATCH_ALPN,
-        crate::format::before_models::ALPN,
-        crate::format::before_models::VM_DISPATCH_ALPN,
         crate::format::before_operator_accounts::ALPN,
         crate::format::before_operator_accounts::VM_DISPATCH_ALPN,
     ] {
