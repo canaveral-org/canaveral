@@ -466,7 +466,7 @@ fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
     let project = first.collection.project().unwrap();
     let second = second_app(&mut tx, owner, first, 40);
     pin(&mut tx, second);
-    budget(&mut tx, 1_000);
+    budget(&mut tx, 200);
     // The scheduler gives room only on a machine it has just heard from.
     attest(&mut tx, HOST);
     let level = |tx: &mut MemoryTransaction, op, app: Object, level| {
@@ -486,7 +486,7 @@ fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
     // sorts last.
     level(&mut tx, 61, first, None);
     note(&mut tx, AT + 1);
-    budget(&mut tx, 1_000);
+    budget(&mut tx, 200);
     assert_eq!(goes_first(&tx, first, &[]), Some(second));
     assert_eq!(goes_first(&tx, second, &[]), None);
     let refused = read_as(

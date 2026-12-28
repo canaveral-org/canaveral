@@ -475,6 +475,7 @@ impl PlacementReconciler {
     where
         F: Future<Output = ImageLookup> + Send + 'static,
     {
+        let mut resolve = Some(resolve);
         if let Some((work, images)) = self.images.finish() {
             self.record_images(store, replicated, signal, work, images)
                 .await?;
@@ -522,7 +523,7 @@ impl PlacementReconciler {
                         Box::pin(self.start_what_goes_first(
                             store,
                             replicated,
-                            &mut Some(resolve),
+                            &mut resolve,
                             signal,
                             (item.object, 0),
                         ))
@@ -563,7 +564,6 @@ impl PlacementReconciler {
         // visited again at once: its start offer does not wait for the next
         // scan. Each visit makes at most one offer, and a slot gets at most
         // SLOT_VISITS visits in a pass.
-        let mut resolve = Some(resolve);
         for _ in 0..SLOT_VISITS {
             let mut visit = Box::pin(self.visit(
                 store,

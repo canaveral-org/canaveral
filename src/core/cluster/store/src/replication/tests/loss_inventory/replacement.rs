@@ -1370,7 +1370,7 @@ async fn vms_of_a_lost_machine_move_by_level() {
             .unwrap(),
         Applied::Empty.into()
     );
-    let mut room = async |id, cpu_millicores| {
+    let room = async |id, cpu_millicores| {
         let nodes = store.read_control_snapshot().await.unwrap().unwrap().nodes;
         let node = nodes.iter().find(|node| node.id == survivor.node_id);
         assert!(matches!(
