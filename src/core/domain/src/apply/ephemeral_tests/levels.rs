@@ -163,6 +163,7 @@ fn no_machine_is_kept_free_for_work_that_apps_leave_no_room_for() {
             resources: cpu(200),
             ..placement_request()
         },
+        slot: None,
     };
     assert!(matches!(
         send(&mut tx, CONTROL_ACTOR, 1, START, app),
