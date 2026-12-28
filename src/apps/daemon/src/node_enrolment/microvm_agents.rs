@@ -16,7 +16,8 @@ pub(super) type Channel = tokio_rustls::server::TlsStream<TcpStream>;
 /// What control keeps in memory about the workers that run microVMs.
 #[derive(Default)]
 pub(crate) struct MicroVms {
-    pub(crate) offers: Offers,
+    /// What can start now, simulators included. The API lists them.
+    pub(crate) offers: Arc<Offers>,
     agents: Mutex<Agents>,
 }
 

@@ -96,6 +96,10 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     )?;
     check_host(&parts, &state.config.origin, state.config.secure)?;
     let credentials = auth::authenticate(&parts.headers)?;
+    state
+        .unknown_callers
+        .require(&state, source(&parts.extensions), credentials.actor)
+        .await?;
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::InvalidRequest)?;

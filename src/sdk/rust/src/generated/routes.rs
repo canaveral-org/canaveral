@@ -768,6 +768,16 @@ pub(crate) const SET_DATABASE_RUNNING: Route = Route {
     body: true,
 };
 
+/// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
+    operation_id: "listEphemeralChoices",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-choices",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
 pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getProjectEphemeralPolicy",
@@ -1616,6 +1626,7 @@ pub(crate) const ROUTES: &[Route] = &[
     BIND_DATABASE,
     DELETE_DATABASE,
     SET_DATABASE_RUNNING,
+    LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
     LIST_EPHEMERAL,

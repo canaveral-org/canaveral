@@ -273,6 +273,7 @@ impl DatabasesScreen {
         };
         let dialog = change_dialog::open_versioned(change, form, window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::about(&self.dialog, database.spec.name, cx);
     }
 
     /// Opens the dialog that disconnects database `id` from its service.
@@ -306,6 +307,7 @@ impl DatabasesScreen {
         );
         let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::takes_away(&self.dialog, database.spec.name, cx);
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
