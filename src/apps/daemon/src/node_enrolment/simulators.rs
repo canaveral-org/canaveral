@@ -8,6 +8,7 @@
 
 mod command;
 mod host;
+pub(super) mod line;
 
 use super::{
     member::MemberState,
@@ -34,6 +35,8 @@ const BUSY: Duration = Duration::from_millis(500);
 /// How often the worker lists the installed devices. A start checks its own
 /// device again.
 const LISTING: Duration = Duration::from_secs(60);
+/// How long the end of this process waits for recordings to stop.
+const RECORDINGS: Duration = Duration::from_secs(5);
 /// How long the last listing counts while newer ones fail.
 const LISTED: Duration = Duration::from_secs(5 * 60);
 
@@ -118,7 +121,7 @@ pub(super) async fn drive(state_dir: &Path, subject: SubjectId) {
     if !cfg!(target_os = "macos") {
         return std::future::pending().await;
     }
-    let mut worker = Worker::new(state_dir, subject.actor());
+    let mut worker = Worker::new(state_dir, subject);
     loop {
         let control = |request| async move {
             let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
@@ -129,6 +132,12 @@ pub(super) async fn drive(state_dir: &Path, subject: SubjectId) {
             tokio::time::sleep(IDLE).await;
         }
     }
+}
+
+/// Once `drive` is gone, waits a moment for the recordings of its borrowers to stop.
+pub(super) async fn recordings_ended() {
+    let ended = canaveral_mobile_control::recordings_ended();
+    let _ = tokio::time::timeout(RECORDINGS, ended).await;
 }
 
 /// Refuses the control role to a Mac that lends simulators: their apps could read
@@ -148,9 +157,18 @@ pub(crate) fn refuse_control(state_dir: &Path) -> Result<(), Failure> {
 /// One step of one lease, and what to report about it.
 type Step = (Uuid, Option<Report>);
 
+/// Ends its line when it goes.
+struct Line(tokio::task::AbortHandle);
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 struct Worker<'a> {
     state_dir: &'a Path,
-    node: NodeActor,
+    subject: SubjectId,
     host: Option<(Settings, Arc<Host>)>,
     /// The devices this Mac lends, when they were listed last.
     listed: Option<(Instant, BTreeSet<String>)>,
@@ -160,15 +178,17 @@ struct Worker<'a> {
     unlisted: Option<String>,
     steps: JoinSet<Step>,
     busy: BTreeSet<Uuid>,
+    /// The open line of each simulator that its borrower can use.
+    lines: BTreeMap<Uuid, Line>,
     reports: BTreeMap<Uuid, Report>,
     failing: Option<String>,
 }
 
 impl<'a> Worker<'a> {
-    fn new(state_dir: &'a Path, node: NodeActor) -> Self {
+    fn new(state_dir: &'a Path, subject: SubjectId) -> Self {
         Self {
             state_dir,
-            node,
+            subject,
             host: None,
             listed: None,
             listing: JoinSet::new(),
@@ -176,6 +196,7 @@ impl<'a> Worker<'a> {
             unlisted: None,
             steps: JoinSet::new(),
             busy: BTreeSet::new(),
+            lines: BTreeMap::new(),
             reports: BTreeMap::new(),
             failing: None,
         }
@@ -228,6 +249,7 @@ impl<'a> Worker<'a> {
             .leases
             .iter()
             .all(|request| request.state == EphemeralState::Ready);
+        self.hold_lines(&host, &answer);
         self.start_steps(&host, answer, sampled);
         let next = Instant::now() + if settled { IDLE } else { BUSY };
         // A finished step with something to report is worth a poll now.
@@ -258,6 +280,8 @@ impl<'a> Worker<'a> {
         }
         let host = Arc::new(Host::native(self.state_dir, &settings)?);
         self.listed = None;
+        // Each line asks the driver of the settings it was opened under.
+        self.lines.clear();
         // Without the answer of one that still runs for the last settings.
         self.listing = JoinSet::new();
         self.list_at = Instant::now();
@@ -286,9 +310,31 @@ impl<'a> Worker<'a> {
         Ok(listed.flat_map(|(_, devices)| devices).cloned().collect())
     }
 
+    /// Keeps one line to control for every ready simulator, and for no other.
+    fn hold_lines(&mut self, host: &Arc<Host>, answer: &Leases) {
+        let ready: BTreeSet<_> = answer
+            .leases
+            .iter()
+            .filter(|request| request.state == EphemeralState::Ready)
+            .filter_map(|request| Some(request.lease?.id))
+            .collect();
+        self.lines.retain(|lease, _| ready.contains(lease));
+        for lease in ready {
+            self.lines.entry(lease).or_insert_with(|| {
+                let line = line::hold(
+                    self.state_dir.to_owned(),
+                    self.subject,
+                    Arc::clone(host),
+                    lease,
+                );
+                Line(tokio::spawn(line).abort_handle())
+            });
+        }
+    }
+
     fn start_steps(&mut self, host: &Arc<Host>, answer: Leases, sampled: Duration) {
         let Leases { at, leases, .. } = answer;
-        let node = self.node;
+        let node = self.subject.actor();
         let held: BTreeSet<_> = leases
             .iter()
             .filter_map(|request| Some(request.lease?.id))

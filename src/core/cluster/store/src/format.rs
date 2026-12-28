@@ -1,5 +1,17 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 71 gates moving services off a draining host: the record of extra
+//! copies and the drain rule for hosts with services. An earlier voter would
+//! refuse that drain and stop a draining host's services at once.
+//!
+//! Schema 70 gates volume names, managers, reported usage and growing a volume
+//! in use. An earlier reader cannot decode those log entries or name rows, and
+//! would drop the new fields of a volume.
+//!
+//! Schema 69 gates a stopped VM and the SSH keys of a VM. An earlier reader
+//! would drop them on a typed create, reject them on a raw edit and start the
+//! VM again.
+//!
 //! Schema 68 gates project secrets. An earlier reader knows neither their
 //! records nor the check of the secrets a service names.
 //!
@@ -39,17 +51,39 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 68;
+pub(crate) const SCHEMA_VERSION: u32 = 71;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP56";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP59";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_service_moves {
+    pub(crate) const SCHEMA_VERSION: u32 = 70;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_names {
+    pub(crate) const SCHEMA_VERSION: u32 = 69;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP57";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/45";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/45-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_vm_settings {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP56";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_secrets {
-    pub(crate) const SCHEMA_VERSION: u32 = 67;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";

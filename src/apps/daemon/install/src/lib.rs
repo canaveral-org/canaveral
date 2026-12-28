@@ -35,6 +35,7 @@ pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
 pub use layout::{Layout, Platform, SETUP_FILE};
+use layout::{KEEPER_UNIT, NETWORK_UNIT};
 pub use semver::Version;
 pub use state_format::StateFormat;
 
@@ -572,7 +573,7 @@ impl<'a, H: Host> Installer<'a, H> {
                     .is_some()
                 && self.files_present()?
                 && self.supervisor_ready(current)?
-                && self.companions_ready(&deployment)?
+                && self.companions_ready(&deployment, current)?
                 && service::healthy(self.host, self.layout, data.account.owner(), &deployment)?
                 && service::inspect(self.host, self.layout, true)?.enabled
             {
@@ -856,7 +857,7 @@ impl<'a, H: Host> Installer<'a, H> {
                 )?;
                 // The mesh belongs to a node, which a new cluster's first
                 // start creates.
-                self.start_companions(&manifest.deployment)
+                self.start_companions(&manifest.deployment, &target)
             });
             if let Err(error) = result {
                 // A failed probe is an upgrade failure. Transport/filesystem
@@ -904,6 +905,7 @@ impl<'a, H: Host> Installer<'a, H> {
         let previous = current.ok_or(Error::Invalid("rollback has no previous release"))?;
         if !matches!(phase, Phase::RestoreStart) {
             self.stop_workers(&manifest.deployment)?;
+            self.remove_newer_companions(&manifest.deployment, &previous)?;
             service::stop(self.host, self.layout)?;
             // The previous definition may return only with state it can open.
             self.suspend_boot()?;
@@ -922,7 +924,7 @@ impl<'a, H: Host> Installer<'a, H> {
             manifest.account.owner(),
             &manifest.deployment,
         )?;
-        self.start_companions(&manifest.deployment)?;
+        self.start_companions(&manifest.deployment, &previous)?;
         manifest.operation = None;
         manifest.cleanup = true;
         self.save(manifest)?;
@@ -978,8 +980,29 @@ impl<'a, H: Host> Installer<'a, H> {
         self.layout.companions(deployment)
     }
 
-    fn companions_ready(&self, deployment: &Deployment) -> Result<bool> {
-        for (unit, _) in self.companions(deployment) {
+    /// The units that this release runs. An earlier one can have fewer.
+    fn companions_of(&self, deployment: &Deployment, release: &Release) -> Vec<Layout> {
+        self.companions(deployment)
+            .into_iter()
+            .map(|(unit, _)| unit)
+            .filter(|unit| release.companions.contains_key(unit.service))
+            .collect()
+    }
+
+    /// The program of a release has no command for a unit that came later.
+    fn remove_newer_companions(&self, deployment: &Deployment, release: &Release) -> Result<()> {
+        for (unit, _) in self.companions(deployment).into_iter().rev() {
+            if !release.companions.contains_key(unit.service) {
+                service::stop(self.host, unit)?;
+                service::disable(self.host, unit)?;
+                self.host.remove_file(unit.definition)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn companions_ready(&self, deployment: &Deployment, release: &Release) -> Result<bool> {
+        for unit in self.companions_of(deployment, release) {
             let service = service::inspect(self.host, unit, true)?;
             if !(service.running && service.enabled) {
                 return Ok(false);
@@ -988,14 +1011,14 @@ impl<'a, H: Host> Installer<'a, H> {
         Ok(true)
     }
 
-    fn start_companions(&self, deployment: &Deployment) -> Result<()> {
-        for (unit, _) in self.companions(deployment) {
+    fn start_companions(&self, deployment: &Deployment, release: &Release) -> Result<()> {
+        for unit in self.companions_of(deployment, release) {
             service::start(self.host, unit)?;
         }
         // systemd reports a worker as started once its program runs. One that
         // cannot work ends within moments, and stays down for two seconds.
         for _ in 0..4 {
-            if !self.companions_ready(deployment)? {
+            if !self.companions_ready(deployment, release)? {
                 return Err(Error::Unhealthy);
             }
             if deployment.managed_mesh {
@@ -1005,11 +1028,23 @@ impl<'a, H: Host> Installer<'a, H> {
         Ok(())
     }
 
-    /// These run the installed binary. The network they work in stays. A new
-    /// executor ends the containers of the one before in any case.
+    /// These run the installed binary. The network they work in stays, and so
+    /// does the keeper, which ends every container when it stops. A container
+    /// runs on until its deadline, and the new executor takes it over.
     fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
-        for (unit, _) in self.companions(deployment).iter().skip(1).rev() {
-            service::stop(self.host, *unit)?;
+        for (unit, _) in self.companions(deployment).iter().rev() {
+            if ![NETWORK_UNIT, KEEPER_UNIT].contains(&unit.service) {
+                service::stop(self.host, *unit)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn stop_companion(&self, deployment: &Deployment, service: &str) -> Result<()> {
+        for (unit, _) in self.companions(deployment) {
+            if unit.service == service {
+                service::stop(self.host, unit)?;
+            }
         }
         Ok(())
     }
@@ -1020,10 +1055,10 @@ impl<'a, H: Host> Installer<'a, H> {
             // Containers outlive their runtime's service.
             command(self.host, self.layout.binary, &["host-runtime", "release"])?;
         }
+        // The release can refuse, and then the keeper must not end containers.
+        self.stop_companion(&manifest.deployment, KEEPER_UNIT)?;
         // Stopping the network removes it, for which it needs the node's state.
-        if let Some((network, _)) = self.companions(&manifest.deployment).first() {
-            service::stop(self.host, *network)?;
-        }
+        self.stop_companion(&manifest.deployment, NETWORK_UNIT)?;
         service::stop(self.host, self.layout)?;
         if manifest.supervisor_account.is_some() {
             service::stop(self.host, self.layout.supervisor())?;
@@ -1505,6 +1540,10 @@ mod tests;
 pub mod testing {
     //! Fake account and service-manager operations for integration tests.
     pub use crate::tests::{Fake, FixtureDaemon};
+
+    pub fn keeper_definition() -> String {
+        crate::Platform::Linux.layout().keeper_definition()
+    }
 
     pub fn supervisor_definition() -> String {
         crate::Platform::Linux

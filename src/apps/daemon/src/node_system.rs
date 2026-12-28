@@ -15,6 +15,11 @@ mod hub;
 pub use boundary::serve as serve_boundary;
 pub use hub::{Hub, Job, Outcome, CURRENT};
 
+pub mod details;
+#[cfg(any(target_os = "linux", test))]
+mod look;
+
+use details::LogRequest;
 use serde::{Deserialize, Serialize};
 use std::{path::Path, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,12 +29,16 @@ use uuid::Uuid;
 pub const SOCKET: &str = "/run/canaveral-os/control.sock";
 /// The longest request, and the longest answer.
 pub const REQUEST_BYTES: usize = 4 * 1024;
-pub const ANSWER_BYTES: usize = 16 * 1024;
-/// Starting a unit does not wait for it, so an answer comes at once.
-const ANSWER_WAIT: Duration = Duration::from_secs(2);
+pub const ANSWER_BYTES: usize = 256 * 1024;
+/// Starting a unit does not wait for it, and looking takes a moment.
+const ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// The longest call of a machine: it waits for a request, and then for its
+/// system. The connection has to stay open for longer than this.
+pub const LONGEST_CALL: Duration = hub::COLLECT_WAIT.saturating_add(ANSWER_WAIT);
 
 /// Everything that can be asked of a machine. There is no request that names
-/// a program, file, service or option.
+/// a program, file or option. A service is only compared with those that the
+/// machine lists.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(
     tag = "request",
@@ -43,9 +52,22 @@ pub enum Request {
     Update(Order),
     UpdateSettings(UpdateSettings),
     GoBack(GoBack),
+    ShutDown(Order),
+    RestartService(ServiceOrder),
+    Services {},
+    Log(LogRequest),
+    Hardware {},
 }
 
 impl Request {
+    /// Whether this only looks at the machine.
+    pub fn looks(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {} | Self::Services {} | Self::Log(_) | Self::Hardware {}
+        )
+    }
+
     /// What a machine calls this in its report. `None` for what every machine
     /// with this socket knows.
     pub fn action(&self) -> Option<&'static str> {
@@ -53,6 +75,11 @@ impl Request {
             Self::Status {} | Self::Restart(_) | Self::Update(_) => None,
             Self::UpdateSettings(_) => Some(UPDATE_SETTINGS),
             Self::GoBack(_) => Some(GO_BACK),
+            Self::ShutDown(_) => Some(SHUT_DOWN),
+            Self::RestartService(_) => Some(RESTART_SERVICE),
+            Self::Services {} => Some(SERVICES),
+            Self::Log(_) => Some(LOG),
+            Self::Hardware {} => Some(HARDWARE),
         }
     }
 }
@@ -61,6 +88,11 @@ pub const RESTART: &str = "restart";
 pub const UPDATE: &str = "update";
 pub const UPDATE_SETTINGS: &str = "update-settings";
 pub const GO_BACK: &str = "go-back";
+pub const SHUT_DOWN: &str = "shut-down";
+pub const RESTART_SERVICE: &str = "restart-service";
+pub const SERVICES: &str = "services";
+pub const LOG: &str = "log";
+pub const HARDWARE: &str = "hardware";
 
 /// Where new versions come from and when they are installed. This replaces all
 /// of the earlier choices.
@@ -135,6 +167,34 @@ impl GoBack {
     }
 }
 
+/// Restarts one service. It names the start that was seen, so that a late or
+/// repeated request does nothing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceOrder {
+    pub operation_id: Uuid,
+    pub service: String,
+    /// Absent for a service that never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+}
+
+impl ServiceOrder {
+    pub fn valid(&self) -> bool {
+        details::service_name(&self.service)
+            && self.start_id.as_deref().is_none_or(|id| fits(id, 64))
+    }
+}
+
+/// A text of at most `most` characters that a terminal shows as it is.
+#[cfg(any(target_os = "linux", test))]
+fn plain(text: &str, most: usize) -> String {
+    text.chars()
+        .take(most)
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// A person reads these texts in a terminal, so they hold no control
 /// characters.
 fn fits(text: &str, most: usize) -> bool {
@@ -155,12 +215,30 @@ pub struct Order {
 pub enum Answer {
     Status(Box<System>),
     Accepted,
-    /// The machine restarted, or has another version to go back to, since.
+    /// What the request names is not there any more.
     Changed,
     Unsupported,
     /// The machine is about to restart.
     Busy,
     Refused,
+    Services(Vec<details::Service>),
+    Log(details::Log),
+    Hardware(Box<details::Hardware>),
+}
+
+impl Answer {
+    /// Whether this answers the request, and fits the API contract.
+    pub fn valid(&self, request: &Request) -> bool {
+        match (self, request) {
+            (Self::Status(system), Request::Status {}) => system.valid(),
+            (Self::Services(services), Request::Services {}) => details::services_valid(services),
+            (Self::Log(log), Request::Log(_)) => log.valid(),
+            (Self::Hardware(hardware), Request::Hardware {}) => hardware.valid(),
+            (Self::Unsupported | Self::Refused, _) => true,
+            (Self::Accepted | Self::Changed | Self::Busy, request) => !request.looks(),
+            _ => false,
+        }
+    }
 }
 
 /// What a machine reports. A newer one can report more, which is ignored.
@@ -254,8 +332,9 @@ pub enum AskFailure {
 
 /// Asks the operating system of this machine.
 pub async fn ask(socket: &Path, request: Request) -> Result<Answer, AskFailure> {
+    let end = tokio::time::Instant::now() + ANSWER_WAIT;
     let connect = tokio::net::UnixStream::connect(socket);
-    let mut stream = tokio::time::timeout(ANSWER_WAIT, connect)
+    let mut stream = tokio::time::timeout_at(end, connect)
         .await
         .map_err(|_| AskFailure::Absent)?
         .map_err(|_| AskFailure::Absent)?;
@@ -271,11 +350,10 @@ pub async fn ask(socket: &Path, request: Request) -> Result<Answer, AskFailure> 
         if answer.len() > ANSWER_BYTES {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        serde_json::from_slice(&answer).map_err(std::io::Error::other)
+        serde_json::from_slice::<Answer>(&answer).map_err(std::io::Error::other)
     };
-    match tokio::time::timeout(ANSWER_WAIT, exchange).await {
-        Ok(Ok(Answer::Status(system))) if !system.valid() => Err(AskFailure::Unanswered),
-        Ok(Ok(answer)) => Ok(answer),
+    match tokio::time::timeout_at(end, exchange).await {
+        Ok(Ok(answer)) if answer.valid(&request) => Ok(answer),
         _ => Err(AskFailure::Unanswered),
     }
 }

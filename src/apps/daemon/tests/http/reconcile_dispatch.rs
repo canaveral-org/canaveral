@@ -948,8 +948,10 @@ async fn provisioned_volume(f: &ReconcileFixture, volume: Object, copy_id: Uuid)
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object: volume,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 4096,
                 placement: VolumePlacement::Scheduled,
             },

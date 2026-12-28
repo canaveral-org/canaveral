@@ -77,6 +77,8 @@ pub enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
+    /// Its one copy does well, and it has a volume.
+    Single,
     Starting,
     Broken,
     /// No node can take its copies.
@@ -92,6 +94,14 @@ impl FakeService {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
             Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            Self::Single => {
+                let volume =
+                    serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
+                [
+                    fixture::single_service(volume.clone()),
+                    fixture::single_service(volume),
+                ]
+            }
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
@@ -107,8 +117,9 @@ impl FakeService {
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
-            // One that is stopped has no copies, so the API names none.
-            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+            // One that is stopped has no copies, so the API names none. Of the
+            // single one nothing is measured.
+            Self::Single | Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
@@ -137,6 +148,8 @@ pub struct Snapshot {
     pub blocks: usize,
     /// The virtual machines beside them.
     pub vms: usize,
+    /// Also a service without a volume, and a volume that nothing uses.
+    pub lone: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -200,6 +213,10 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.lone {
+        shop.service("notes", 1);
+        shop.free_volume();
+    }
     for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
         shop.vm(name, state, None);
     }
@@ -228,6 +245,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            if snapshot.route == Route::Home {
+                // Its project cards read what is in the projects once more.
+                fixture.answer_cluster(count);
+                for _ in 0..2 {
+                    let routes = FakeResponse::new(200, fixture::routes());
+                    fixture.api.reply("listRoutes", routes);
+                }
+                let claim = FakeResponse::new(200, fixture::hostname());
+                fixture.api.reply("getHostname", claim);
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
+            }
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
             answer_projects(&fixture, snapshot.projects.unwrap_or(1));
@@ -256,6 +285,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            // The details of a key and of an invitation, once someone opens them.
+            for (operation, body) in [
+                ("getProjectKey", &fixture::project_keys()["items"][0]),
+                ("getSetupAudit", &fixture::setup_audit()["items"][0]),
+            ] {
+                let answer = FakeResponse::new(200, body.clone());
+                fixture.api.reply(operation, answer);
+            }
             if snapshot.route == Route::Projects {
                 fixture.answer_empty_projects();
             }
@@ -313,6 +350,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
+            // The Console asks for it when it does not understand an answer.
+            fixture
+                .api
+                .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));

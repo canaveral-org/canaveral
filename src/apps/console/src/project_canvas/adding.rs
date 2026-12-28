@@ -111,7 +111,7 @@ impl Adding {
     /// it. Answers whether there was one. The spot of a service that is on its
     /// way stays taken.
     pub fn give_up(&mut self, cx: &App) -> bool {
-        let coming = |form: &Entity<NewServiceScreen>| form.read(cx).is_sending();
+        let coming = |form: &Entity<NewServiceScreen>| form.read(cx).is_coming();
         let kept = self.open || self.made.is_some() || self.form.as_ref().is_some_and(coming);
         !kept && self.block.take().is_some()
     }

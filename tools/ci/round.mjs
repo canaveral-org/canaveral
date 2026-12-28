@@ -17,7 +17,7 @@ const consoleShards = 4;
 const crateGroups = {
   sdk: ['canaveral-sdk', 'canaveral-sdk-codegen', 'canaveral-stack', 'canaveral-api', 'canaveral-api-gen', 'canaveral-contract-probe'],
   machines: ['canaveral-vm', 'canaveral-boot-bundle', 'canaveral-agent', 'canaveral-agent-protocol', 'canaveral-capability',
-    'canaveral-mobile', 'canaveral-mobile-native', 'canaveral-apple-native'],
+    'canaveral-mobile', 'canaveral-mobile-control', 'canaveral-mobile-native', 'canaveral-apple-native'],
   hosts: ['canaveral-container', 'canaveral-network', 'canaveral-mesh', 'canaveral-volume', 'canaveral-image-cache', 'canaveral-install'],
 };
 // The suites of local-suites.yaml that need root, network namespaces, KVM or a
@@ -31,7 +31,9 @@ const nativeSuites = {
   'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'], arm: true },
   'core/vm-firecracker': { packages: [], fixture: 'tools/ci/build-firecracker-fixture.sh' },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'], arm: true },
+  'core/linux-https-wire': { packages: ['conntrack', 'nftables'], arm: true },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'], arm: true },
+  'core/restore-linux': { packages: ['conntrack', 'jq', 'nftables'] },
   'core/container-native': { packages: [], arm: true },
   'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'], arm: true },
   // Its other half needs an ARM64 machine with KVM.
