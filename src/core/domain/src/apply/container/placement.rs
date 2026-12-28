@@ -776,9 +776,10 @@ pub(in crate::apply) fn committed_container_work(
 }
 
 /// The project and service of an execution that may receive its secrets: the
-/// exact permit this enrolled host holds, still runnable, accepted and not
-/// reported started. A start that is over or belongs to another host never
-/// gets a value, and neither does the same start a second time once it ran.
+/// exact permit this enrolled host holds, still runnable and not reported
+/// started. The host may ask before its own report that it accepted the start
+/// arrives. A start that is over or belongs to another host never gets a
+/// value, and neither does the same start a second time once it ran.
 fn starting(
     reader: &impl Reader,
     work: PermanentWork,
@@ -797,7 +798,10 @@ fn starting(
     if !view.runnable
         || view.permit != Some(work.permit)
         || !eligible(&node, view.resource.project)
-        || progress(reader, work)?.map(|entry| entry.result) != Some(RemoteResult::Accepted)
+        || !matches!(
+            progress(reader, work)?.map(|entry| entry.result),
+            None | Some(RemoteResult::Accepted)
+        )
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }

@@ -1133,8 +1133,8 @@ async fn run(case: Case) {
                                     work.permit.id
                                 );
                             }
-                            RemoteResult::Refused { .. } => {
-                                panic!("worker refused the mounted service")
+                            RemoteResult::Refused { reason } => {
+                                panic!("worker refused the mounted service: {reason:?}")
                             }
                             _ => {}
                         }

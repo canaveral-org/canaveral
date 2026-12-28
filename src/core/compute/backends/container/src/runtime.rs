@@ -487,7 +487,7 @@ impl Runtime {
             project,
             execution,
             member,
-            crate::attached_volumes::SECRETS_DIRECTORY,
+            crate::SECRETS_DIRECTORY,
             (source, true, None),
         )
     }

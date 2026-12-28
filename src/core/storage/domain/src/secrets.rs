@@ -29,7 +29,7 @@ pub struct Secret {
     pub version: Version,
 }
 
-/// What the host of an accepted start may receive for one container.
+/// What the host of a start may receive for one container.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ServiceSecrets {
     pub project: ProjectScope,

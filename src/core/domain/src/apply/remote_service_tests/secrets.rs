@@ -163,14 +163,13 @@ fn a_start_gets_the_current_values_after_they_are_on_record() {
     let mut start = Start::new();
     let host = Actor::Node(HOST);
     let [one, two] = start.secrets;
-    // Offered is not accepted.
     let work = start.work;
-    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
-    start.report(1, RemoteResult::Accepted);
     assert_eq!(start.read(host, 0), Err(ErrorCode::PermanentReportStale));
-
+    // A host with the image at hand asks before its report arrives.
     assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
     let first = start.read(host, 0).unwrap();
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.read(host, 0).unwrap(), first);
     let second = start.read(host, 1).unwrap();
     assert_eq!(first.revisions, [(one.id, 1), (two.id, 1)].into());
     assert_eq!(second.revisions, first.revisions);

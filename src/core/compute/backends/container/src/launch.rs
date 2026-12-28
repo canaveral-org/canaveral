@@ -2,8 +2,8 @@
 //! service specification and the images pulled for it into the replica it
 //! launches, refusing what a host does not run.
 
-use crate::attached_volumes::is_secrets;
 use crate::registry::{ImageProcessRefusal, PulledImage};
+use crate::spec::is_secrets;
 use crate::{ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount};
 use canaveral_domain::{service_volume_destination_valid, ServiceSpec};
 use std::{

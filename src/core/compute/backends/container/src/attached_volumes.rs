@@ -1,14 +1,6 @@
-use crate::{ContainerSpec, VolumeMount};
+use crate::{spec::is_secrets, ContainerSpec, VolumeMount};
 use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
-
-/// Where a container finds its secrets, one file for each. No volume can be
-/// mounted there or above it.
-pub const SECRETS_DIRECTORY: &str = "/run/secrets";
-
-pub(crate) fn is_secrets(mount: &VolumeMount) -> bool {
-    mount.read_only && mount.destination == SECRETS_DIRECTORY
-}
 
 /// Join the complete writer set by volume ID. Two members may each use
 /// the same guest path, so a destination alone never identifies a writer.
@@ -288,7 +280,8 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            let secrets = read_only && service_volume.is_none() && destination == SECRETS_DIRECTORY;
+            let secrets =
+                read_only && service_volume.is_none() && destination == crate::SECRETS_DIRECTORY;
             if !secrets && !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
