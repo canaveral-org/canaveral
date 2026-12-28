@@ -5089,6 +5089,19 @@ coverage:
         tests:
           - client_binary::node_drain_and_undrain_send_the_versioned_placement_put
   - capabilities:
+      - cli:os
+      - cli:os disks
+      - cli:os medium
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::os::disks::tests::only_a_loose_disk_that_nothing_uses_can_be_chosen
+          - canaveral-bin::cli::os::disks::tests::two_disks_that_look_the_same_are_both_refused
+          - canaveral-bin::cli::os::disks::tests::the_id_belongs_to_this_disk_with_these_contents
+          - canaveral-bin::cli::os::medium::tests::a_medium_is_the_image_with_keys_of_its_own
+          - canaveral-bin::cli::os::medium::tests::another_image_is_not_written
+          - canaveral-bin::cli::os::medium::tests::a_disk_is_written_only_when_it_is_the_one_that_was_agreed_to
+  - capabilities:
       - command:ReplaceNodeEnrolmentKey
     checks:
       - job: core/foundation-store

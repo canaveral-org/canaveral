@@ -85,6 +85,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `os` | Make an install medium for Canaveral OS (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
