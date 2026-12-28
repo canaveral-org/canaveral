@@ -193,6 +193,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             if command.manages_mesh() && rustix::process::geteuid().is_root() {
                 crate::host_network::suitable()?;
             }
+            #[cfg(target_os = "linux")]
+            if rustix::process::geteuid().is_root()
+                && command
+                    .runs_containers(canaveral_install::installed_runtime)
+                    .map_err(|error| Failure::Startup(error.to_string()))?
+            {
+                crate::host_runtime::suitable()?;
+            }
             command
                 .run()
                 .map_err(|error| Failure::Startup(error.to_string()))

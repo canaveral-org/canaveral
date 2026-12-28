@@ -57,6 +57,7 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     match place.kind {
         CanvasKind::Route => Some(Thing::Route(place.id)),
         CanvasKind::Service => Some(Thing::Service(place.id)),
+        CanvasKind::Vm => Some(Thing::Vm(place.id)),
         CanvasKind::Volume => Some(Thing::Volume(place.id)),
         // Not on this canvas yet. It keeps its place in the project.
         _ => None,
@@ -78,6 +79,7 @@ fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
         Thing::New => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
+        Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);

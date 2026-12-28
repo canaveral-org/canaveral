@@ -72,6 +72,13 @@ pub struct Network {
     pub lab_loss_timing_profile: Option<bool>,
 }
 
+/// What this node runs for projects beside the daemon.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    Containers,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deployment {
@@ -81,6 +88,9 @@ pub struct Deployment {
     /// it, someone else provides both, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed_mesh: bool,
+    /// Install this runtime and its executor beside the daemon too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Runtime>,
 }
 
 impl Deployment {
@@ -158,6 +168,11 @@ impl Deployment {
         if self.managed_mesh && !self.joins() && enrolment_bind.is_none() {
             return Err(Error::Invalid(
                 "a managed mesh needs other nodes: join a cluster, or set enrolment_bind",
+            ));
+        }
+        if self.runtime.is_some() && !(self.managed_mesh && self.mode == InstallMode::HostJoin) {
+            return Err(Error::Invalid(
+                "a container runtime needs host-join and a managed mesh",
             ));
         }
         if self.mode == InstallMode::ControlJoin && replication_bind.is_none() {
