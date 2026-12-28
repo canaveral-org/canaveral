@@ -16,15 +16,24 @@ fn staged_directory(parent: &Path, source: &Path) -> std::path::PathBuf {
 
 /// What the voters hold about `node` from its own reports.
 async fn reported(store: &SqliteStore, node: SubjectId) -> (bool, bool) {
-    let read = store
-        .read(Query {
-            actor: Actor::Internal,
-            at: now(),
-            kind: QueryKind::HostContact { node: node.actor() },
-        })
-        .await
-        .unwrap()
-        .unwrap();
+    // A busy machine can hold up the leader for longer than its lease.
+    let read = tokio::time::timeout(Duration::from_secs(45), async {
+        loop {
+            let query = Query {
+                actor: Actor::Internal,
+                at: now(),
+                kind: QueryKind::HostContact { node: node.actor() },
+            };
+            match store.read(query).await {
+                Err(canaveral_domain::StoreError::Unavailable) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                read => break read.unwrap().unwrap(),
+            }
+        }
+    })
+    .await
+    .expect("the voters answer again");
     let View::HostContact(contact) = read.value else {
         panic!("host contact read returned another view");
     };

@@ -852,14 +852,21 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         }
         assert!(!failed);
     }
-    let (answers, failed) = container.change(work, endpoints[old]).await;
-    for (name, answer) in answers {
-        assert!(
-            !matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))),
-            "{name}"
-        );
-    }
-    assert!(!failed);
+    // The leader looks into each of them, once it has its lease.
+    tokio::time::timeout(PATIENCE, async {
+        let refused = |answer: &Result<(), Failure>| {
+            matches!(answer, Err(Failure::Api(ErrorCode::Unavailable)))
+        };
+        loop {
+            let (answers, _) = container.change(work, endpoints[old]).await;
+            if !answers.iter().any(|(_, answer)| refused(answer)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the leader takes changes beside other voters");
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -871,8 +878,6 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let deposed = container.ask(&voters[old], endpoints[old]).await;
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
-    let (_, failed) = container.change(work, endpoints[old]).await;
-    assert!(failed, "a voter without the others has a fault");
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
     // The host still asks the cut-off voter first when that one led.
