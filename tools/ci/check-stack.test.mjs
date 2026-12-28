@@ -151,6 +151,35 @@ test('checks crate features, source coverage, dependency graphs and policies', t
   }
 });
 
+test('checks every crate when the workspace, compiler or lockfile changes alone', t => {
+  const workspace = (members, profile = '') => '[workspace]\nmembers = ' + JSON.stringify(members) + '\n' + profile;
+  const crate = name => '[package]\nname = "' + name + '"\n';
+  const { cwd, base, commit, git } = repository(t, {
+    'Cargo.toml': workspace(['src/one', 'src/two']),
+    'Cargo.lock': 'version = 4\n',
+    'src/one/Cargo.toml': crate('one'),
+    'src/two/Cargo.toml': crate('two'),
+    'src/apps/console/Cargo.toml': crate('canaveral-console'),
+  });
+  const checked = changes => {
+    git('reset', '-q', '--hard', base);
+    const { checks } = planChecks(cwd, base, commit(changes));
+    return ['clippy', 'test'].map(kind => checks.filter(({ args, directory }) =>
+      directory === '.' && args[0] === kind && args[1] === '-p').map(({ args }) => args[2]));
+  };
+  const every = [['one', 'two'], ['one', 'two']], first = [['one'], ['one']];
+  for (const changes of [
+    { 'Cargo.toml': workspace(['src/one', 'src/two'], '[profile.test.package.sha2]\nopt-level = 3\n') },
+    { 'Cargo.lock': 'version = 4\n# another version of a dependency\n' },
+    { 'rust-toolchain.toml': '[toolchain]\nchannel = "1.99.1"\n' },
+    { '.cargo/config.toml': '[build]\n' },
+  ]) assert.deepEqual(checked(changes), every, Object.keys(changes)[0]);
+  assert.deepEqual(checked({ 'src/one/src/lib.rs': '// change' }), first);
+  assert.deepEqual(checked({ 'src/one/Cargo.toml': crate('one') + '[dependencies]\n', 'Cargo.lock': 'version = 4\n# added\n' }), first);
+  assert.deepEqual(checked({ 'Cargo.toml': workspace(['src/one', 'src/two', 'src/three']), 'src/three/Cargo.toml': crate('three') }),
+    [['three'], ['three']]);
+});
+
 test('selects portable crate, CLI, Node, generated and Console checks', t => {
   const vm = 'src/core/compute/backends/vm';
   const console = 'src/apps/console';

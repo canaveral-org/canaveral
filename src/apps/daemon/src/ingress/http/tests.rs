@@ -1,7 +1,7 @@
 use super::*;
 use canaveral_domain::{HostnameChallengeGrant, HostnameChallengeResponse};
 use http_body_util::BodyExt;
-use std::sync::{atomic::AtomicBool, Mutex};
+use std::sync::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const NAME: &str = "app.example.com";
@@ -571,6 +571,67 @@ async fn shared_http_holds_visitors_while_control_is_late_and_closes_with_the_le
 }
 
 #[tokio::test]
+async fn shared_http_keeps_every_visitor_of_an_address_that_stays() {
+    const OTHER: &str = "other.example.com";
+    let mut fixture = Fixture::new();
+    let projection = &mut fixture.projection;
+    projection.hostname_challenges.clear();
+    let mut other = projection.hostname_http[0].clone();
+    other.hostname = OTHER.into();
+    other.addresses.remove(0);
+    projection.hostname_http[0].addresses.truncate(1);
+    projection.hostname_http.push(other);
+    let bindings = Bound::default();
+    let mut listeners = Listeners::new(
+        fixture.clock.clone(),
+        binder(
+            bindings.clone(),
+            Arc::new(AtomicBool::new(false)),
+            fixture.addresses[1],
+        ),
+    );
+    listeners.install(fixture.table()).await;
+    let address = bindings.lock().unwrap()[&fixture.addresses[0]];
+
+    // One visitor is taken from the queue just when control becomes late, and
+    // the queue fills up behind it.
+    let mut clients = Vec::new();
+    {
+        let mut next = Box::pin(listeners.next());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        let late = nanos(MAX_SNAPSHOT_AGE);
+        fixture.clock.now.store(late, Ordering::Relaxed);
+        clients.push(TcpStream::connect(address).await.unwrap());
+        assert!(tokio::time::timeout(WATCH_INTERVAL * 4, &mut next)
+            .await
+            .is_err());
+    }
+    assert_eq!(listeners.waiting.len(), 1);
+    for _ in 0..ACCEPT_QUEUE {
+        clients.push(TcpStream::connect(address).await.unwrap());
+    }
+    tokio::time::timeout(LIMIT, async {
+        while listeners.receiver.len() < ACCEPT_QUEUE {
+            tokio::time::sleep(WATCH_INTERVAL).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    fixture.projection.hostname_http.pop();
+    listeners.restrict(&fixture.table()).await;
+    assert_eq!(listeners.listeners.len(), 1);
+    listeners.install(fixture.table()).await;
+    for _ in &clients {
+        let (ip, _) = tokio::time::timeout(LIMIT, listeners.next())
+            .await
+            .expect("a visitor of the address that stays was dropped");
+        assert_eq!(ip, fixture.addresses[0]);
+    }
+    listeners.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn shared_http_answers_a_late_request_after_the_next_answer() {
     let fixture = Fixture::new();
     let (tables, table) = watch::channel(Some(Arc::new(fixture.table())));
@@ -590,8 +651,9 @@ async fn shared_http_answers_a_late_request_after_the_next_answer() {
         .write_all(format!("GET /a HTTP/1.1\r\nHost: {NAME}\r\n\r\n").as_bytes())
         .await
         .unwrap();
+    // Control may stay away longer than a slow visitor may take.
     assert!(
-        tokio::time::timeout(WATCH_INTERVAL * 4, client.read(&mut [0]))
+        tokio::time::timeout(CONNECTION_TIMEOUT * 3, client.read(&mut [0]))
             .await
             .is_err()
     );
