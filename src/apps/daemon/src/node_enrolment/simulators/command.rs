@@ -86,7 +86,7 @@ impl Command {
                 Ok(json!({"enabled": false}))
             }
             Action::Status => {
-                let settings = known.unwrap_or_else(Settings::unset);
+                let settings = known.map_or_else(Settings::unset, Ok)?;
                 let host = Host::native(&state, node, &settings)?;
                 let lent = settings.devices.iter().filter(|_| settings.enabled);
                 Ok(json!({
@@ -112,16 +112,22 @@ fn joined(state: &Path) -> Result<NodeActor, Failure> {
 }
 
 impl Settings {
-    /// Enough to list what this Mac has.
-    fn unset() -> Self {
-        Self {
+    /// Enough to list what this Mac has. It makes no directory.
+    fn unset() -> Result<Self, Failure> {
+        Ok(Self {
             enabled: false,
-            storage: "/tmp".into(),
+            storage: default_storage()?,
             idb: "/usr/bin/false".into(),
             idb_companion: "/usr/bin/false".into(),
             devices: BTreeSet::new(),
-        }
+        })
     }
+}
+
+fn default_storage() -> Result<PathBuf, Failure> {
+    std::env::home_dir()
+        .map(|home| home.join(".canaveral/simulators"))
+        .ok_or_else(|| local("this account has no home directory; use --storage"))
 }
 
 impl Enable {
@@ -135,9 +141,7 @@ impl Enable {
             Some(path) => std::path::absolute(path).map_err(|_| local("invalid storage path"))?,
             None => match &known {
                 Some(known) => known.storage.clone(),
-                None => std::env::home_dir()
-                    .ok_or_else(|| local("this account has no home directory; use --storage"))?
-                    .join(".canaveral/simulators"),
+                None => default_storage()?,
             },
         };
         let settings = Settings {
