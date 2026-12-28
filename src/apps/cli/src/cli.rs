@@ -29,6 +29,8 @@ mod installation;
 mod link;
 #[path = "mcp/mod.rs"]
 mod mcp;
+#[path = "storage/model.rs"]
+mod model;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
@@ -184,6 +186,11 @@ enum Operation {
         organisation: Uuid,
         #[command(subcommand)]
         command: resources::Project,
+    },
+    /// Look up AI models for this installation.
+    Model {
+        #[command(subcommand)]
+        command: model::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -849,6 +856,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             command,
         } => command.run(&api, organisation).await?,
+        Operation::Model { command } => command.run(&api).await?,
         Operation::Database {
             organisation,
             project,

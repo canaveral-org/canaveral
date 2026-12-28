@@ -931,6 +931,7 @@ dependencies = [
  "canaveral-container",
  "canaveral-domain",
  "canaveral-domain-access",
+ "canaveral-image-cache",
  "canaveral-install",
  "canaveral-mesh",
  "canaveral-mobile",

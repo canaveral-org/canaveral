@@ -1,4 +1,10 @@
 #![forbid(unsafe_code)]
+// `println!` and `eprintln!` panic once nobody reads the stream any more, which
+// would end the daemon or a task in it.
+#![cfg_attr(
+    not(any(test, feature = "test-bootstrap-crash")),
+    deny(clippy::print_stdout, clippy::print_stderr)
+)]
 #![doc = include_str!("../README.md")]
 
 mod database;
