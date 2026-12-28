@@ -12,10 +12,11 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{
     click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
-    press, settle, spoken, spread, visit, Fixture, NODE_ONE,
+    press, settle, spoken, spread, visit, walk, Fixture, NODE_ONE,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, Entity, Pixels, Point, TestAppContext,
 };
 use serde_json::json;
 
@@ -331,6 +332,64 @@ async fn an_app_in_the_panel_lights_up_under_the_keyboard(cx: &mut TestAppContex
     assert_spoken(&spoken(cx, window), &["api is on 1 machine"]);
     press(cx, window, &["escape"]);
     assert_spoken(&spoken(cx, window), &[words::RINGS]);
+}
+
+/// Where the card with the focus is, and the name of its machine.
+fn focused_card(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Point<Pixels>, String) {
+    assert_eq!(walk::hidden_focus(cx, window), None);
+    cx.update_window(window, |_, window, _| {
+        let elements = window.elements().into_iter();
+        let focused = elements
+            .filter(|element| element.focused() == Some(true))
+            .max_by_key(|element| element.path().len())
+            .unwrap();
+        let name = focused.label().unwrap_or_default();
+        let name = name.split('.').next().unwrap().to_owned();
+        (focused.bounds().origin, name)
+    })
+    .unwrap()
+}
+
+#[gpui_kit::test]
+async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, shell) = on_map(cx, &fixture).await;
+    // To the first machine, past all that is above the map.
+    for _ in 0..60 {
+        press(cx, window, &["tab"]);
+        if common::focused(cx, window).starts_with("Birch.") {
+            break;
+        }
+    }
+    let (first, name) = focused_card(cx, window);
+    assert_eq!(name, "Birch");
+    press(cx, window, &["right"]);
+    let (beside, name) = focused_card(cx, window);
+    assert_eq!(name, "Alder");
+    assert!(beside.x > first.x && beside.y == first.y);
+    // Straight down and up again, however many are in a row.
+    press(cx, window, &["down"]);
+    let (_, below) = focused_card(cx, window);
+    assert_ne!(below, "Alder");
+    press(cx, window, &["up"]);
+    assert_eq!(focused_card(cx, window).1, "Alder");
+    press(cx, window, &["left", "down"]);
+    let (under, _) = focused_card(cx, window);
+    assert!(under.x == first.x && under.y > first.y);
+    // The last one comes into view, and it is the one that adds a machine.
+    press(cx, window, &["end"]);
+    assert_eq!(focused_card(cx, window).1, words::ADD);
+    press(cx, window, &["right"]);
+    assert_eq!(focused_card(cx, window).1, words::ADD);
+    press(cx, window, &["home"]);
+    assert_eq!(focused_card(cx, window).1, "Birch");
+
+    // It opens as with a click.
+    fixture.answer_machine(40, NODE_ONE);
+    press(cx, window, &["enter"]);
+    let open = Route::Node(NODE_ONE.parse().unwrap());
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), open);
 }
 
 #[gpui_kit::test]
@@ -723,6 +782,29 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
     assert_eq!(reads(), (4, 4));
     wait(cx);
     assert_eq!(reads(), (5, 5));
+}
+
+#[gpui_kit::test]
+async fn a_ring_on_its_way_already_says_the_new_number(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    assert_spoken(&spoken(cx, window), &["Processor 74% in use"]);
+    let now = 1_765_756_800;
+    let looks = [(false, 75), (true, 90)];
+    for (_, used) in looks {
+        fixture.answer_metrics(vec![json!({
+            "nodeId": machine_id(1), "now": now, "state": "current",
+            "capacity": { "cpuMillicores": 100, "memoryBytes": 100 },
+            "latest": { "at": now, "cpuMillicores": used, "memoryBytes": 50 },
+        })]);
+    }
+    for (less, used) in looks {
+        cx.update(|cx| cx.set_reduce_motion(less));
+        fixture.answer_cluster(2);
+        let tree = next_look(cx, window);
+        assert_spoken(&tree, &[&format!("Processor {used}% in use")]);
+    }
 }
 
 #[gpui_kit::test]
