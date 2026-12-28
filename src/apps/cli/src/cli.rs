@@ -449,12 +449,16 @@ pub enum Failure {
     StackBlocked,
     /// A plan removes or stops something, and nobody could be asked.
     StackNeedsYes,
+    /// A resource to export that the project does not have.
+    StackMissing(String),
     /// A stack was applied up to this resource.
     StackStopped {
         item: String,
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// The service may be stopped now.
+        down: bool,
         cause: Option<Box<Failure>>,
     },
 }
@@ -466,6 +470,7 @@ impl Failure {
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Local(_) | Self::Image(_) | Self::StackFile { .. } => 2,
             Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackMissing(_) => 4,
             Self::StackStopped {
                 cause: Some(cause), ..
             } => cause.exit_code(),
@@ -519,10 +524,14 @@ impl Failure {
                     .collect::<Vec<_>>(),
             }),
             Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
+            Self::StackMissing(_) => {
+                json!({"code": "stack_resource_missing", "title": self.to_string()})
+            }
             Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
             Self::StackStopped {
                 item,
                 remove,
+                down,
                 cause,
                 ..
             } => json!({
@@ -530,6 +539,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
@@ -573,6 +583,7 @@ impl fmt::Display for Failure {
                 Ok(())
             }
             Self::StackBlocked => out.write_str("Nothing was changed."),
+            Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
                 "Nothing was changed. This removes something, or stops it for a while. Look at the \
                  plan, and add --yes to do it.",
@@ -581,13 +592,14 @@ impl fmt::Display for Failure {
                 item,
                 reason,
                 remove,
+                down,
                 ..
             } => {
-                write!(
-                    out,
-                    "Stopped at {item}: {reason}. What was done before it stays. Run the same \
-                     command again"
-                )?;
+                write!(out, "Stopped at {item}: {reason}. ")?;
+                if *down {
+                    write!(out, "The {item} may not be running now. ")?;
+                }
+                out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
                     write!(out, " with {flag}")?;
                 }
