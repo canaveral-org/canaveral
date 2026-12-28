@@ -431,6 +431,19 @@ async fn lease_and_recovery_key_answers() {
         let mut actors: Vec<_> = CALLERS.iter().map(|(_, actor)| *actor).collect();
         // Refusals come before the accepted change.
         actors.sort_by_key(|actor| answers.answer(operation, policy, actor) == Some("ok"));
+        // A server that just started issues no lease key before it has seen the
+        // clock move.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while *name == "issueLeaseKey"
+            && server
+                .send(method.clone(), &path, &Auth::default(), body.clone(), None)
+                .await
+                .status
+                == ErrorCode::EphemeralClockUnavailable.status()
+        {
+            assert!(Instant::now() < deadline, "the clock stands still");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         for actor in actors {
             let reply = server
                 .send(method.clone(), &path, f.auth(actor), body.clone(), version)
