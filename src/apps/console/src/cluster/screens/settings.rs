@@ -235,7 +235,6 @@ impl SettingsScreen {
             SharedString::from(setting.name.clone()),
             None,
             parts,
-            cx,
         )
         .into_any_element()
     }
