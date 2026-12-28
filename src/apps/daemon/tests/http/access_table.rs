@@ -40,6 +40,7 @@ const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld
 bindDatabase                      401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
+changePassword                    401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
 claimHostname                     401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 clearVolumeHold                   401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 createDatabase                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
@@ -92,8 +93,10 @@ getJoinMaterial                   404   404   404   404   404   404   404   404 
 getMe                             401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
 getNode                           401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
+getNodeMetrics                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getNodeUsage                      404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 getOpenApi                        401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
+getOperator                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getOrganisation                   401   401   401   404   404   404   ok    ok    ok    ok    ok    404   404   404   404
 getOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404
 getOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404
@@ -106,12 +109,14 @@ getRecoveryKey                    401   401   401   403   403   403   403   403 
 getRoute                          401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getService/read_permanent         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getService/read_service_output    401   401   401   404   404   404   404   403   ok    404   404   404   ok    404   404
+getServiceMetrics                 401   401   401   404   404   404   404   403   ok    404   404   404   ok    404   404
 getSetupAudit                     401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404
 getSharedWebListeners             401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getVm                             401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getVolume                         401   401   401   404   404   404   404   ok    ok    404   404   404   ok    404   404
 getVolumeRecovery                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 growVolume                        401   401   401   404   404   404   404   403   ok    404   404   404   404   404   ok
+inviteOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 invokeCapability                  404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 issueFirstOwnerSetup              401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 issueLeaseKey                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
@@ -120,7 +125,9 @@ listDatabases                     401   401   401   404   404   404   404   ok  
 listEphemeral                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
 listGrantCandidates               404   404   404   404   404   404   404   404   ok    ok    404   404   404   404   404
 listJoinTokens                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
+listNodeMetrics                   401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 listNodes                         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
+listOperators                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 listOrganisationMembers           401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404
 listOrganisations                 401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
 listProjectKeys                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
@@ -133,6 +140,7 @@ listSetupAudit                    401   401   401   404   404   404   403   403 
 listVms                           401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 listVolumes                       401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 lookUpModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
+lookupImage                       401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok
 manageControlMembership           404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 manageRoute                       401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 manageService                     401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
@@ -142,6 +150,7 @@ redeemSetup                       401   401   401   ok    401   ok    ok    ok  
 registerRecoveryKey               401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403
 releaseEphemeral                  401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
 removeNode                        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
+removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
 revokeJoinToken                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 rotateNodeIdentity                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
