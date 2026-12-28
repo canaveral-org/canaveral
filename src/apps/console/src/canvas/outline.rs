@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    div, point, px, AccessibleAction, App, Context, Div, ElementId, InteractiveElement as _,
-    IntoElement, ParentElement as _, Role, Stateful, StatefulInteractiveElement as _, Styled as _,
+    div, point, px, AccessibleAction, App, Context, Div, InteractiveElement as _, IntoElement,
+    ParentElement, Role, Stateful, StatefulInteractiveElement, Styled, TestSupportExt as _,
     WeakEntity, Window,
 };
 
@@ -34,6 +34,11 @@ pub(super) fn told_apart(mut names: Vec<String>) -> Vec<String> {
     }
     names
 }
+
+/// An item, which tests can find by its id.
+trait ItemElement: StatefulInteractiveElement + ParentElement + Styled + IntoElement {}
+
+impl<E: StatefulInteractiveElement + ParentElement + Styled + IntoElement> ItemElement for E {}
 
 /// The items of one level, with their place among each other.
 struct Level {
@@ -148,12 +153,12 @@ impl CanvasView {
 
     fn item(
         &self,
-        id: impl Into<ElementId>,
+        id: (&'static str, u64),
         name: &str,
         area: Rect,
         within: &Level,
         position: usize,
-    ) -> Stateful<Div> {
+    ) -> impl ItemElement + use<> {
         let place = self.camera.project(area);
         div()
             .id(id)
@@ -177,7 +182,7 @@ impl CanvasView {
         within: &Level,
         position: usize,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl ItemElement + use<> {
         let area = node.area.moved(self.moved(node.id));
         let id = match node.id {
             Item::Block(id) => ("block", id.0),
@@ -218,7 +223,7 @@ impl CanvasView {
         within: &Level,
         position: usize,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl ItemElement + use<> {
         let area = self.scene.frame_area(frame, |id| self.moved(id));
         let place = self.camera.project(area);
         let inner = Level {
@@ -292,11 +297,11 @@ fn act(
 }
 
 /// Selecting it, and opening its menu.
-fn with_actions(
-    item: Stateful<Div>,
+fn with_actions<E: StatefulInteractiveElement>(
+    item: E,
     view: WeakEntity<CanvasView>,
     select: impl Fn(&mut CanvasView, &mut Context<CanvasView>) + Clone + 'static,
-) -> Stateful<Div> {
+) -> E {
     let (for_menu, select_first) = (view.clone(), select.clone());
     item.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
         let _ = view.update(cx, |view, cx| window.focus(&view.focus, cx));

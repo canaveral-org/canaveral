@@ -449,6 +449,7 @@ fn dots(canvas: &Canvas, ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
     [Side::Left, Side::Right, Side::Top, Side::Bottom]
         .into_iter()
         .flat_map(|side| {
+            let starting = &starting;
             let count = on(side).count();
             on(side).enumerate().map(move |(index, &(block, port))| {
                 let share = (index + 1) as f32 / (count + 1) as f32;
