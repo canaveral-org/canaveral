@@ -760,7 +760,8 @@ paths:
       description: >-
         Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that
         disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the
-        state is ready the snapshot counts for the full size of the volume.
+        state is ready the snapshot counts for the full size of the volume. The volume of a database also needs the
+        right to change databases.
       x-authorization:
         - action: write_volume
           actors: [project_admin, permanent_key]
@@ -1617,7 +1618,7 @@ components:
         placement: {$ref: '#/components/schemas/VolumePlacement'}
         manager: {$ref: '#/components/schemas/PermanentWriteManager'}
         snapshotId:
-          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use.
           $ref: '#/components/schemas/Id'
     VolumeEdit:
       type: object
@@ -1722,10 +1723,13 @@ components:
       type: object
       description: The volume, with the name it had then. It may no longer exist.
       additionalProperties: false
-      required: [id, name]
+      required: [id, name, database]
       properties:
         id: {$ref: '#/components/schemas/Id'}
         name: {$ref: '#/components/schemas/VolumeName'}
+        database:
+          type: boolean
+          description: It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.
     VolumeSnapshotResult:
       type: object
       additionalProperties: false
