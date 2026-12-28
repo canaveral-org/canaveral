@@ -40,14 +40,14 @@ impl Pauses {
         Some(pause)
     }
 
-    /// From now on nothing holds back the writes of `work`.
-    pub(crate) fn end(&mut self, work: PermanentWork) {
+    /// No new pause holds back the writes of `work`. The caller has to end the
+    /// one that is there, which can take a moment.
+    #[must_use]
+    pub(crate) fn ending(&mut self, work: PermanentWork) -> Option<Arc<Pause>> {
         if !self.ending.contains(&work) {
             self.ending.push(work);
         }
-        if let Some(pause) = self.current.upgrade().filter(|pause| pause.work == work) {
-            pause.end();
-        }
+        self.current.upgrade().filter(|pause| pause.work == work)
     }
 
     /// Forget the ended services that have no volume here any more.
@@ -76,7 +76,7 @@ impl Pause {
 
     /// Let the writes continue and give up the snapshot. A pause that is
     /// starting is waited for, and ended.
-    fn end(&self) {
+    pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::Release);
         if let Err(error) = self.resume() {
             tracing::error!(%error, "could not resume a volume before its service is stopped");

@@ -282,14 +282,20 @@ async fn an_unreliable_server_gets_as_many_tries_after_a_fresh_start() {
     assert!(server.offsets().len() > 1 + ATTEMPTS as usize);
 }
 
-#[tokio::test]
-async fn a_trickle_is_given_up() {
+/// A server that sends one byte at a time and never ends.
+async fn trickle() -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/disk.img", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
             tokio::spawn(async move {
+                let mut lines = BufReader::new(&mut socket).lines();
+                while lines
+                    .next_line()
+                    .await
+                    .is_ok_and(|line| line.is_some_and(|line| !line.is_empty()))
+                {}
                 let head = b"HTTP/1.1 200 OK\r\nContent-Length: 400000\r\n\r\n";
                 let mut sent = socket.write_all(head).await;
                 while sent.is_ok() {
@@ -299,6 +305,12 @@ async fn a_trickle_is_given_up() {
             });
         }
     });
+    (url, server)
+}
+
+#[tokio::test]
+async fn a_trickle_is_given_up() {
+    let (url, server) = trickle().await;
     let folder = tempfile::tempdir().unwrap();
     let hasty = Downloader {
         patience: Duration::from_millis(30),
@@ -514,6 +526,118 @@ async fn a_token_never_leaves_over_plain_http() {
         ));
         assert!(!format!("{request:?}").contains("synthetic"));
     }
+}
+
+async fn fetch_with(options: Options, request: &Request) -> (Downloader, Option<DownloadError>) {
+    let folder = tempfile::tempdir().unwrap();
+    let limited = Downloader::with(options).unwrap();
+    let (progress, cancellation) = (watch::Sender::default(), Cancellation::default());
+    let result = limited
+        .fetch(request, folder.path(), &progress, &cancellation)
+        .await;
+    (limited, result.err())
+}
+
+#[tokio::test]
+async fn a_redirect_to_an_unlisted_host_is_refused_and_named() {
+    let content = content();
+    let target = Server::start(vec![serve(&content, content.len())]).await;
+    let elsewhere = target.url.replace("127.0.0.1", "localhost");
+    let server = Server::start(vec![Box::new(move |_| {
+        format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\n\r\n").into()
+    })])
+    .await;
+    let request = request(&server.url, &content);
+    let only = |hosts: &[&str]| Options {
+        hosts: Some(hosts.iter().map(|&host| host.into()).collect()),
+        ..Options::default()
+    };
+
+    let (limited, error) = fetch_with(only(&["127.0.0.1"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(limited.refused_hosts(), ["localhost"]);
+    assert_eq!(server.offsets().len(), 1, "a refusal is final");
+    assert!(target.offsets().is_empty(), "the host was never contacted");
+
+    let (_, error) = fetch_with(only(&["localhost"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(server.offsets().len(), 1, "the first address counts too");
+
+    let (_, error) = fetch_with(only(&["127.0.0.1", "localhost"]), &request).await;
+    assert_eq!(error, None);
+}
+
+#[tokio::test]
+async fn local_addresses_are_refused_before_any_connection() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        public_only: true,
+        ..Options::default()
+    };
+    // One is a literal address, the other a name that resolves to it.
+    for url in [
+        server.url.clone(),
+        server.url.replace("127.0.0.1", "localhost"),
+    ] {
+        let (_, error) = fetch_with(options.clone(), &request(&url, &content)).await;
+        assert_eq!(error, Some(DownloadError::AddressNotAllowed), "{url}");
+    }
+    assert!(server.offsets().is_empty());
+}
+
+/// The busy download uses up the shared rate, so the other one mostly waits.
+#[tokio::test]
+async fn a_busy_download_does_not_keep_a_trickle_alive() {
+    let content = content();
+    let busy = Server::start(vec![serve(&content, content.len())]).await;
+    let (url, server) = trickle().await;
+    let shared = Downloader {
+        first_wait: Duration::from_millis(1),
+        ..Downloader::with(Options {
+            bytes_per_second: std::num::NonZeroU64::new(20_000),
+            ..Options::default()
+        })
+        .unwrap()
+    };
+    let hasty = Downloader {
+        patience: Duration::from_millis(100),
+        ..shared.clone()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (progress, never) = (watch::Sender::default(), Cancellation::default());
+    let (large, slow) = (request(&busy.url, &content), request(&url, b"anything"));
+    let result = tokio::select! {
+        _ = shared.fetch(&large, folder.path(), &progress, &never) => panic!("the trickle outlived it"),
+        result = hasty.fetch(&slow, folder.path(), &progress, &never) => result,
+    };
+    server.abort();
+    assert_eq!(result.unwrap_err(), DownloadError::Unreachable);
+}
+
+#[tokio::test]
+async fn a_download_keeps_to_the_rate() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        bytes_per_second: std::num::NonZeroU64::new(400_000),
+        ..Options::default()
+    };
+    // The whole download takes longer than a slow server gets.
+    let limited = Downloader {
+        patience: Duration::from_millis(400),
+        ..Downloader::with(options).unwrap()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (progress, never) = (watch::Sender::default(), Cancellation::default());
+    let request = request(&server.url, &content);
+    let start = std::time::Instant::now();
+    limited
+        .fetch(&request, folder.path(), &progress, &never)
+        .await
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(900));
+    assert_eq!(server.offsets().len(), 1);
 }
 
 #[test]

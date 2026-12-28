@@ -317,6 +317,15 @@ fn a_volume_that_is_not_filled_yet_cannot_grow_or_be_used() {
     f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
     assert!(matches!(larger(&mut f), Applied::Resource(_)));
     assert_eq!(f.volume(restored).spec.size_bytes, 8192);
+
+    // Older software can still finish one that nobody wants any more.
+    let unwanted = f.restore(302, snapshot, 4096).0;
+    f.allocate(unwanted, id(402), HOST);
+    f.begin(unwanted, VolumeOperation::Provision);
+    known(&mut f, false);
+    assert!(!seen(&f).contains(&unwanted));
+    f.delete(unwanted);
+    assert!(seen(&f).contains(&unwanted));
 }
 
 #[test]

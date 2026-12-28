@@ -8,20 +8,11 @@ use crate::{
     PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-/// What a start of a database commits: its settings when it had none, and
-/// the server to run.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DatabaseStart {
-    pub server: crate::DatabaseServer,
-    pub launch: crate::DatabaseLaunch,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
@@ -269,17 +260,6 @@ pub enum Mutation {
     CreateDatabase {
         object: Object,
         spec: crate::DatabaseSpec,
-        /// The server to run. An entry without one only declares.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        launch: Option<Box<crate::DatabaseLaunch>>,
-    },
-    /// Starts the server of a database, or stops it when `start` is absent.
-    SetDatabaseRunning {
-        object: Object,
-        start: Option<Box<crate::DatabaseStart>>,
-    },
-    DeleteDatabase {
-        object: Object,
     },
     BindDatabase {
         object: Object,
@@ -735,7 +715,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

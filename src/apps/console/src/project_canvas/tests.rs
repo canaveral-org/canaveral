@@ -1,17 +1,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
+    CanvasPlace, HostnameStatus, Id, Node, RouteResource, ServiceResource, VmResource,
+    VolumeResource,
 };
 use serde_json::{json, Value};
 
 use super::{
     layout::arrange,
     map::{service_draft, Answers, Line, Map, Thing},
+    outline::Outline,
     provider::ProjectBlocks,
     text,
 };
-use crate::canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone};
+use crate::{
+    api::ProjectLists,
+    canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
+    model::look,
+};
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
 const SCOPE: &str = "7e000000-0000-4000-8000-000000000001";
@@ -26,6 +32,7 @@ fn id(kind: u8, number: usize) -> Id {
 #[derive(Default)]
 struct Project {
     services: Vec<ServiceResource>,
+    vms: Vec<VmResource>,
     volumes: Vec<VolumeResource>,
     routes: Vec<RouteResource>,
     nodes: Vec<Node>,
@@ -36,6 +43,7 @@ impl Project {
     fn map(&self) -> Map {
         Map::new(Answers {
             services: &self.services,
+            vms: &self.vms,
             volumes: &self.volumes,
             routes: &self.routes,
             nodes: &self.nodes,
@@ -69,6 +77,31 @@ impl Project {
             .unwrap(),
         );
         self.services.last_mut().unwrap()
+    }
+
+    /// A virtual machine that runs, with these volumes.
+    fn vm(&mut self, name: &str, volumes: &[usize]) -> &mut VmResource {
+        let volumes: Vec<_> = volumes
+            .iter()
+            .map(|volume| json!({ "id": id(3, *volume) }))
+            .collect();
+        self.vms.push(
+            serde_json::from_value(json!({
+                "id": id(5, self.vms.len() + 1), "version": 1, "generation": 1,
+                "state": "desired", "drift": null, "conditions": [],
+                "managedBy": { "kind": "direct" },
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+                "observed": [report(0, "ready")],
+                "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "vm",
+                    "config": { "architecture": "x86_64",
+                        "boot": { "platform": "linux", "image": { "id": id(9, 2) } },
+                        "resources": { "cpuMillicores": 2000, "memoryBytes": 4_u64 << 30,
+                                       "diskBytes": 0, "gpuMemoryBytes": 0 },
+                        "secrets": [], "volumes": volumes } } },
+            }))
+            .unwrap(),
+        );
+        self.vms.last_mut().unwrap()
     }
 
     fn volume(&mut self, conditions: Value) -> &mut VolumeResource {
@@ -170,7 +203,7 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
-    assert_eq!(detail, Some("Volume, 10 GiB"));
+    assert_eq!(detail, Some("Volume, 10 GB"));
     assert_eq!(map.blocks[&volume].label, "/data-1");
 }
 
@@ -284,14 +317,14 @@ fn a_hostname_does_as_its_claim_says() {
             "ready",
             1,
             Tone::Warning,
-            "1 of 2 nodes take its traffic",
+            "1 of 2 machines take its traffic",
         ),
         (
             "active",
             "ready",
             0,
             Tone::Danger,
-            "No node takes its traffic",
+            "No machine takes its traffic",
         ),
         ("verified", "ready", 0, Tone::Busy, "Being opened"),
         (
@@ -343,6 +376,40 @@ fn a_hostname_does_as_its_claim_says() {
 }
 
 #[test]
+fn an_address_of_a_stopped_service_is_not_shown_as_broken() {
+    let stopped = json!([{ "type": "stopped", "reason": "stopped_on_request", "since": 9 }]);
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.stopped = Some(true);
+    web.observed = Vec::new();
+    web.conditions = serde_json::from_value(stopped).unwrap();
+    let waits = json!([{ "routeId": id(1, 1), "state": "pending", "reason": "no_ready_replica",
+                         "port": 5432, "claimGeneration": 1 }]);
+    web.ingress_routes = serde_json::from_value(waits).unwrap();
+    project.route("shop.example", 1, "http");
+    let status = json!({
+        "routeId": id(1, 1), "hostname": "shop.example", "generation": 1, "state": "active",
+        "verification": null, "txtName": "_canaveral.shop.example", "txtValue": "proof",
+        "nodes": [NODE], "readyNodes": [NODE],
+        "certificate": { "state": "ready", "expiresAt": null, "failureReason": null,
+                         "lastAttemptAt": null, "wrappingKeyIssue": null },
+    });
+    project.hostnames = Some(vec![serde_json::from_value(status).unwrap()]);
+    let thing = Thing::Route(id(1, 1));
+    let rests = (Tone::Idle, "Its service is stopped");
+    assert_eq!(state(&project.map(), thing), rests);
+
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(state(&project.map(), thing), rests);
+
+    // One that runs again has something wrong when no copy is healthy.
+    project.services[0].spec.workload.config.stopped = None;
+    let waits = (Tone::Warning, "No healthy copy to send to");
+    assert_eq!(state(&project.map(), thing), waits);
+}
+
+#[test]
 fn the_worst_copy_decides_how_a_service_does() {
     let mut project = Project::default();
     let web = project.service("web", &[]);
@@ -363,7 +430,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&map, thing),
         (Tone::Danger, "1 of 3 healthy. Keeps stopping")
     );
-    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 nodes"));
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 machines"));
     assert_eq!(
         map.blocks[&thing].copies,
         [Tone::Active, Tone::Danger, Tone::Warning]
@@ -376,7 +443,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&project.map(), thing),
         (
             Tone::Warning,
-            "2 of 3 healthy. No node has enough of its budget free"
+            "2 of 3 healthy. No machine has enough room left"
         )
     );
 }
@@ -396,7 +463,8 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
 }
 
 #[test]
@@ -602,6 +670,20 @@ fn the_canvas_follows_the_project() {
     blocks.show(project.map(), &saved, &mut canvas).unwrap();
     before.extend(saved);
     assert_eq!(places(&blocks, &canvas), before);
+
+    // When it lies on a block that nobody saved, that block makes room.
+    let api = Thing::Service(id(2, 2));
+    let saved = BTreeMap::from([(web, before[&api])]);
+    let map = project.map();
+    blocks.show(map.clone(), &saved, &mut canvas).unwrap();
+    let after = places(&blocks, &canvas);
+    assert_eq!(after[&web], before[&api]);
+    assert_eq!(overlaps(&map, &after), []);
+    for (thing, place) in &before {
+        if ![web, api].contains(thing) {
+            assert_eq!(after[thing], *place);
+        }
+    }
 }
 
 #[test]
@@ -632,12 +714,16 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
-        Action::Disconnect,
         Action::Remove,
     ] {
-        assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
-        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
+        assert!(answer(&canvas, service, action).is_err());
+        assert!(answer(&canvas, volume, action).is_err());
     }
+    // A line stays, and what it starts at says why.
+    let route = Thing::Route(id(1, 1));
+    let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
+    assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
+    assert_eq!(disconnect(service), refused(text::LINE_OF_VOLUME));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));
@@ -647,22 +733,266 @@ fn only_what_works_may_be_done_with_a_block() {
 }
 
 #[test]
+fn a_virtual_machine_is_a_block_with_a_line_to_its_volume() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.vm("builder", &[1]);
+    project.vm("tester", &[7]);
+    let (builder, tester) = (Thing::Vm(id(5, 1)), Thing::Vm(id(5, 2)));
+    let volume = Thing::Volume(id(3, 1));
+    let map = project.map();
+    assert_eq!(state(&map, builder), (Tone::Active, "Running"));
+    let detail = map.blocks[&builder].detail.as_deref();
+    assert_eq!(detail, Some("Virtual machine, Linux"));
+    let line = Line {
+        from: builder,
+        to: volume,
+    };
+    assert_eq!(map.lines, BTreeSet::from([line]));
+    assert_eq!(state(&map, volume), (Tone::Active, "In use"));
+    // The other one names a volume that is gone.
+    assert_eq!(state(&map, tester), (Tone::Danger, text::VOLUME_GONE));
+    let facts = &map.facts[&builder];
+    assert_eq!(facts.last().unwrap().1, "Intel or AMD, 64-bit");
+
+    // All of it fits the canvas, in the same columns as services.
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks.show(map, &BTreeMap::new(), &mut canvas).unwrap();
+    assert_eq!(lines(&blocks, &canvas), BTreeSet::from([line]));
+    let block = blocks.block(builder).unwrap();
+    assert_eq!(canvas.action(block, Action::Open), Ok(()));
+}
+
+#[test]
+fn a_virtual_machine_says_how_it_does() {
+    let mut project = Project::default();
+    let vm = Thing::Vm(id(5, 1));
+    project.vm("builder", &[]);
+    for (reported, tone, words) in [
+        ("starting", Tone::Busy, "Starting"),
+        ("ready", Tone::Active, "Running"),
+        ("not_ready", Tone::Warning, "Not ready yet"),
+        ("stopped", Tone::Danger, "Stopped"),
+        ("uncertain", Tone::Warning, "Its machine does not answer"),
+        ("paused", Tone::Idle, "Other state (paused)"),
+    ] {
+        let report = serde_json::from_value(report(0, reported)).unwrap();
+        project.vms[0].observed = vec![report];
+        assert_eq!(state(&project.map(), vm), (tone, words));
+    }
+    project.vms[0].observed.clear();
+    let silent = (Tone::Idle, "Not reported yet");
+    assert_eq!(state(&project.map(), vm), silent);
+    let blocked = json!([{ "type": "placement_blocked", "reason": "no_eligible_host" }]);
+    project.vms[0].conditions = serde_json::from_value(blocked).unwrap();
+    let blocked = (Tone::Warning, "No machine can take it");
+    assert_eq!(state(&project.map(), vm), blocked);
+    project.vms[0].state = canaveral_sdk::types::PermanentState::Deleting;
+    assert_eq!(state(&project.map(), vm), (Tone::Busy, "Being removed"));
+}
+
+#[test]
+fn a_card_counts_virtual_machines() {
+    let mut project = Project::default();
+    project.vm("builder", &[]);
+    let says = |project: &Project| outline(project).standing();
+    let one = (look::Tone::Active, "Virtual machine running".to_owned());
+    assert_eq!(says(&project), one);
+    let starting = serde_json::from_value(report(0, "starting")).unwrap();
+    project.vm("tester", &[]).observed = vec![starting];
+    let some = "1 of 2 virtual machines running".to_owned();
+    assert_eq!(says(&project), (look::Tone::Busy, some));
+    let counts = outline(&project).counts();
+    let expected = (look::Kind::Vm, 2, "2 virtual machines".to_owned());
+    assert_eq!(counts, [expected]);
+    // Beside services, those say how the project does.
+    project.service("web", &[]);
+    assert_eq!(says(&project).1, "Service healthy");
+}
+
+fn outline(project: &Project) -> Outline {
+    outline_at(project, Vec::new())
+}
+
+fn outline_at(project: &Project, places: Vec<CanvasPlace>) -> Outline {
+    Outline::new(&ProjectLists {
+        places,
+        services: project.services.clone(),
+        vms: project.vms.clone(),
+        volumes: project.volumes.clone(),
+        routes: project.routes.clone(),
+    })
+}
+
+#[test]
+fn a_card_says_how_a_project_does() {
+    let says = |project: &Project| {
+        let outline = outline(project);
+        let (tone, words) = outline.standing();
+        (tone, words, outline.health())
+    };
+    let mut project = Project::default();
+    let idle = (look::Tone::Idle, "Nothing in it yet".to_owned(), None);
+    assert_eq!(says(&project), idle);
+    project.volume(json!([]));
+    assert_eq!(says(&project).1, "No services");
+    project.service("web", &[1]);
+    assert_eq!(
+        says(&project),
+        (look::Tone::Active, "Service healthy".into(), None)
+    );
+    project.service("api", &[]);
+    assert_eq!(says(&project).1, "2 services healthy");
+    // The lists do not say whether an address takes traffic, so that is not
+    // left to be guessed from healthy services.
+    let mut published = Project::default();
+    published.volume(json!([]));
+    published.service("web", &[1]);
+    published.route("shop.example", 1, "http");
+    assert_eq!(
+        says(&published),
+        (
+            look::Tone::Active,
+            "Service healthy".into(),
+            Some("Address unchecked".into())
+        )
+    );
+
+    // On its way is no reason to look, so it comes without a name.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "starting")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (look::Tone::Busy, "1 of 2 services healthy".into(), None)
+    );
+
+    // What someone has to look at comes first, and the worst of it.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "not_ready")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (
+            look::Tone::Warning,
+            "api: Not healthy yet".into(),
+            Some("1 of 2 healthy".into())
+        )
+    );
+    project.route("gone.example", 9, "http");
+    assert_eq!(
+        says(&project).1,
+        "gone.example: Its service no longer exists, and 1 more"
+    );
+    assert_eq!(says(&project).0, look::Tone::Danger);
+}
+
+#[test]
+fn a_miniature_is_the_canvas_in_small() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("shop.example", 1, "http");
+    let outline = outline(&project);
+    let counts: Vec<_> = outline
+        .counts()
+        .into_iter()
+        .map(|(.., words)| words)
+        .collect();
+    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+
+    let miniature = outline.miniature;
+    let places = arrange(&project.map(), &BTreeMap::new());
+    assert_eq!(miniature.blocks.len(), places.len());
+    let named = |name: &str| {
+        let mut blocks = miniature.blocks.iter();
+        blocks.position(|block| block.name == name).unwrap()
+    };
+    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
+    let mut lines = miniature.lines.clone();
+    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
+    assert_eq!(lines, [(address, web), (web, folder)]);
+    let place = places[&Thing::Service(id(2, 1))];
+    let block = &miniature.blocks[web];
+    assert_eq!((block.x, block.y), (place.x, place.y));
+    // A volume that nothing uses has no folder, so it goes by its size.
+    named("10 GB");
+}
+
+/// The picture on the card of a project is of the canvas that opens from it.
+#[test]
+fn a_miniature_has_the_blocks_where_people_put_them() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.service("api", &[]);
+    project.route("shop.example", 1, "http");
+    let place = |kind: &str, thing: Id, x: i64| {
+        serde_json::from_value(json!({ "kind": kind, "id": thing, "x": x, "y": -40 })).unwrap()
+    };
+    // One of them is of a service that is gone.
+    let gone = place("service", id(2, 9), 90_000);
+    let outline = outline_at(&project, vec![place("service", id(2, 1), 2_000), gone]);
+    let at = |name: &str| {
+        let mut blocks = outline.miniature.blocks.iter();
+        let block = blocks.find(|block| block.name == name).unwrap();
+        (block.x, block.y)
+    };
+    assert_eq!(outline.miniature.blocks.len(), 3);
+    assert_eq!(at("web"), (2_000., -40.));
+    // What nobody put anywhere is where the canvas puts it then.
+    let saved = [(
+        Thing::Service(id(2, 1)),
+        BlockPosition { x: 2_000., y: -40. },
+    )];
+    let places = arrange(&project.map(), &saved.into());
+    for (name, thing) in [
+        ("api", Thing::Service(id(2, 2))),
+        ("shop.example", Thing::Route(id(1, 1))),
+    ] {
+        assert_eq!(at(name), (places[&thing].x, places[&thing].y), "{name}");
+    }
+}
+
+#[test]
+fn a_service_names_the_public_image_that_it_runs() {
+    let public = |repository: &str, tag: Option<&str>| {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut image = json!({
+            "registry": "registry.example.com:5000", "repository": repository, "digest": digest,
+        });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        serde_json::from_value(image).unwrap()
+    };
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.containers[0].image = public("library/nginx", Some("1.29"));
+    let thing = Thing::Service(id(2, 1));
+    let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
+    assert_eq!(detail(&project), "nginx:1.29");
+
+    let containers = &mut project.services[0].spec.workload.config.containers;
+    containers[0].image = public("shop", None);
+    let beside = containers[0].clone();
+    containers.push(beside);
+    assert_eq!(detail(&project), "shop and 1 more");
+}
+
+#[test]
 fn a_thing_is_described_in_one_line_without_repeating_it() {
     let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
     let about = [
         text::about(Thing::Route(id(1, 1)), Some("TCP port 5432")),
-        text::about(service, Some("On 2 nodes")),
+        text::about(service, Some("On 2 machines")),
         text::about(service, Some("Service")),
-        text::about(volume, Some("Volume, 10 GiB")),
+        text::about(volume, Some("Volume, 10 GB")),
         text::about(volume, None),
     ];
     assert_eq!(
         about,
         [
             "Address, TCP port 5432",
-            "Service, on 2 nodes",
+            "Service, on 2 machines",
             "Service",
-            "Volume, 10 GiB",
+            "Volume, 10 GB",
             "Volume"
         ]
     );

@@ -52,7 +52,7 @@ async fn an_operator_sees_the_settings_and_the_diagnostics(cx: &mut TestAppConte
         "Control, Host",
         "0.10.0",
         "1 day 2 hours",
-        "2.0 MiB",
+        "2 MB",
         "412",
         "Not held",
     ] {
