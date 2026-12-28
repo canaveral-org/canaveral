@@ -13320,6 +13320,11 @@ coverage:
           - canaveral_network::tests::absent_attach_releases_pending_slot_after_reopen
           - canaveral_network::tests::journal_cuts_keep_intent_and_order_effects
   - capabilities:
+      - feature:project-network-bridge-filter-scope
+    checks:
+      - job: core/project-network-native
+        tests: [project_network_native::two_host_project_packets]
+  - capabilities:
       - feature:project-network-attachment-preflight
     checks:
       - job: core/project-network

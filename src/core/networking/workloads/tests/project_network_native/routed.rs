@@ -468,7 +468,39 @@ pub(super) fn host(name: &'static str) -> Guest {
         .output()
         .unwrap();
     assert!(output.status.success());
+    filter_bridges(Some(&host), false);
     host
+}
+
+/// Sets whether bridged packets pass the IP filters, in the fixture's own
+/// namespace or in a host's.
+fn filter_bridges(host: Option<&Guest>, on: bool) {
+    let script = format!(
+        "f=/proc/sys/net/bridge/bridge-nf-call-iptables; test ! -e $f || echo {} >$f",
+        u8::from(on)
+    );
+    let mut command = host.map_or_else(
+        || std::process::Command::new("/bin/sh"),
+        |host| host.command(Path::new("/bin/sh")),
+    );
+    assert!(command.args(["-c", &script]).status().unwrap().success());
+}
+
+/// Docker filters bridged packets in the host's namespace. Only the setting
+/// where the project bridges live counts.
+fn verify_bridge_filter_scope(host: &Guest) {
+    let loaded = std::process::Command::new("modprobe")
+        .arg("br_netfilter")
+        .status()
+        .unwrap();
+    assert!(loaded.success());
+    filter_bridges(None, true);
+    filter_bridges(Some(host), false);
+    routed_engine(host, None).unwrap();
+    filter_bridges(Some(host), true);
+    assert!(matches!(routed_engine(host, None), Err(Error::Engine)));
+    filter_bridges(Some(host), false);
+    filter_bridges(None, false);
 }
 
 pub(super) fn connect_transit(host: &Guest, suffix: &str, address: &str) {
@@ -723,8 +755,8 @@ fn assert_no_project_routes(guest: &Guest) {
         guest.0
     );
 }
-pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
-    let engine = Linux::new_routed_fixture(
+fn routed_engine(host: &Guest, uplink: Option<&str>) -> Result<Linux, Error> {
+    Linux::new_routed_fixture(
         LinuxConfig {
             ip: tool("/usr/sbin/ip"),
             nft: tool("/usr/sbin/nft"),
@@ -738,7 +770,10 @@ pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempD
         host.ns(),
         LINK.into(),
     )
-    .unwrap();
+}
+
+pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
+    let engine = routed_engine(host, uplink).unwrap();
     let journal = tempfile::tempdir().unwrap();
     std::fs::set_permissions(
         journal.path(),
@@ -812,6 +847,8 @@ pub(super) fn run() {
     ip(&["link", "set", TRANSIT, "up"]);
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
+    verify_bridge_filter_scope(&first);
+    println!("native packet proof: bridge filtering counts only where the project bridges live");
 
     let (_journal_a, mut a) = controller(&first, None);
     let (_journal_b, mut b) = controller(&second, None);
