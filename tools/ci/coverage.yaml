@@ -12443,6 +12443,29 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - api:previewVolumeMove
+      - api:startVolumeMove
+      - api:cancelVolumeMove
+      - api:removeVolumeMoveCopy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::a_volume_moves_and_its_previous_copy_is_removed_over_http
+          - http::volume_move::a_volume_move_is_for_those_who_may_change_the_volume
+          - http::volume_move::every_volume_move_state_is_in_the_contract
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume move-preview
+      - cli:volume move
+      - cli:volume cancel-move
+      - cli:volume remove-previous-copy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::volume_move_cli_previews_moves_and_removes_the_previous_copy
+  - capabilities:
       - cli:volume
       - cli:volume list
       - cli:volume show

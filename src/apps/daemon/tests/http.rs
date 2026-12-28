@@ -84,6 +84,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/volume_move.rs"]
+mod volume_move;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -1722,6 +1724,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
         ("leaseId", id(2)),
+        ("moveId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
@@ -1795,6 +1798,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
         "growVolume" => Some(json!({"sizeBytes":8192})),
+        "startVolumeMove" => Some(json!({"nodeId": f.node})),
         "clearVolumeHold" | "discardVolumeCopy" => {
             let resource = if actor == "operator_member" { 996 } else { 995 };
             ids.insert("resourceId", id(resource));
@@ -2417,6 +2421,7 @@ async fn tenant_matrix() {
         // These use a lease-key fixture and the live agent in capability_routes.
         // A recovery key registers once and rotates only with a signature from
         // the current key, so recovery_key_routes checks those operations.
+        // A volume moves between two nodes, which volume_move sets up.
         if matches!(
             name,
             "issueLeaseKey"
@@ -2426,6 +2431,10 @@ async fn tenant_matrix() {
                 | "getRecoveryKey"
                 | "registerRecoveryKey"
                 | "rotateRecoveryKey"
+                | "previewVolumeMove"
+                | "startVolumeMove"
+                | "cancelVolumeMove"
+                | "removeVolumeMoveCopy"
         ) || uncovered_operations().contains(name)
         {
             continue;

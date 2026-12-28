@@ -46,6 +46,12 @@ impl VolumeMovePhase {
     }
 }
 
+/// The second copy of move `id`, which the caller named, so that a repeated
+/// request makes the same copy.
+pub fn volume_move_copy_id(object: Object, id: Uuid) -> Uuid {
+    crate::storage::engine_uuid(&("volume-move-copy-v1", object, id))
+}
+
 /// Why a volume stayed where it was.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -86,14 +86,14 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, moved_volume_engine_id, volume_consumer_id, volume_detach_proof_id,
-    volume_engine_id, volume_object, Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy,
-    ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure, VolumeMoveFirstCopy,
-    VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview, VolumeMoveProof,
-    VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep, VolumeObservation,
-    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
-    VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    volume_engine_id, volume_move_copy_id, volume_object, Database, DatabaseEngine, DatabaseSpec,
+    Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, Volume,
+    VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
+    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure,
+    VolumeMoveFirstCopy, VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview,
+    VolumeMoveProof, VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
     MAX_VOLUME_MOVE_KEEP_SECONDS, VOLUME_MOVE_FEATURE, VOLUME_MOVE_KEEP_SECONDS,
 };
 pub use cluster_records::{

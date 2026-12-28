@@ -180,6 +180,9 @@ enum Endpoint {
     Volumes,
     Volume,
     VolumeRecovery,
+    VolumeMovePreview,
+    VolumeMove,
+    VolumeMoveCopy,
     ClearVolumeHold,
     DiscardVolumeCopy,
     PermanentList(PermanentKind),
@@ -575,6 +578,7 @@ struct Ids {
     request_id: Option<Uuid>,
     resource_id: Option<Uuid>,
     model_id: Option<Uuid>,
+    move_id: Option<Uuid>,
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
@@ -631,6 +635,9 @@ impl Endpoint {
             Self::Volume
             | Self::Volumes
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
                 project: ids.project()?,
@@ -672,6 +679,9 @@ impl Endpoint {
             Self::Database
             | Self::Volume
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::PermanentItem(_)
@@ -768,8 +778,14 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
     ) || expected == Method::PATCH
-        || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
-    {
+        || (expected == Method::PUT && matches!(endpoint, Endpoint::VolumeMove))
+        // The ID of a move already says which one is meant, and the volume's
+        // version changes with every step of it.
+        || (expected == Method::DELETE
+            && !matches!(
+                endpoint,
+                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+            )) {
         version(&parts.headers)?
     } else {
         None
@@ -839,7 +855,8 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
+            // A move changes the volume that is there.
+            let status = if expected == Method::PUT && !matches!(endpoint, Endpoint::VolumeMove) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -852,8 +869,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeMove
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1075,6 +1094,7 @@ async fn get<S: Store>(
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeMovePreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1448,6 +1468,7 @@ mod tests {
             key_id: id(10),
             session_id: id(11),
             lease_id: id(12),
+            move_id: id(13),
             capability_operation: Some("files.read".into()),
         }
     }
@@ -1567,6 +1588,7 @@ mod tests {
                 &[
                     "addModel",
                     "bindDatabase",
+                    "cancelVolumeMove",
                     "clearVolumeHold",
                     "createDatabase",
                     "createVolume",
@@ -1583,6 +1605,9 @@ mod tests {
                     "lookUpModel",
                     "removeModel",
                     "setModelNodes",
+                    "previewVolumeMove",
+                    "removeVolumeMoveCopy",
+                    "startVolumeMove",
                 ],
             ),
             (

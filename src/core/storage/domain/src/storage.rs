@@ -369,7 +369,7 @@ pub fn volume_consumer_id(work: PermanentWork) -> Uuid {
     engine_uuid(&work)
 }
 
-fn engine_uuid(identity: &impl Serialize) -> Uuid {
+pub(crate) fn engine_uuid(identity: &impl Serialize) -> Uuid {
     let identity = serde_json::to_vec(identity).expect("serializable engine identity");
     let hash = crate::Fingerprint::of(&identity);
     Uuid::from_bytes(hash.bytes()[..16].try_into().expect("fixed length"))

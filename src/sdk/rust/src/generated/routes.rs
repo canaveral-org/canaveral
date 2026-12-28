@@ -1358,6 +1358,46 @@ pub(crate) const DISCARD_VOLUME_COPY: Route = Route {
     body: true,
 };
 
+/// `previewVolumeMove`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview`
+pub(crate) const PREVIEW_VOLUME_MOVE: Route = Route {
+    operation_id: "previewVolumeMove",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview",
+    query: &["nodeId"],
+    versioned: false,
+    body: false,
+};
+
+/// `startVolumeMove`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const START_VOLUME_MOVE: Route = Route {
+    operation_id: "startVolumeMove",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `cancelVolumeMove`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const CANCEL_VOLUME_MOVE: Route = Route {
+    operation_id: "cancelVolumeMove",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `removeVolumeMoveCopy`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy`
+pub(crate) const REMOVE_VOLUME_MOVE_COPY: Route = Route {
+    operation_id: "removeVolumeMoveCopy",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy",
+    query: &["evenIfLast"],
+    versioned: false,
+    body: false,
+};
+
 /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`
 pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
@@ -1585,6 +1625,10 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_VOLUME,
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
+    PREVIEW_VOLUME_MOVE,
+    START_VOLUME_MOVE,
+    CANCEL_VOLUME_MOVE,
+    REMOVE_VOLUME_MOVE_COPY,
     GET_VOLUME_RECOVERY,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
