@@ -12,6 +12,7 @@ pub(super) mod cluster;
 pub(super) mod database;
 mod rejoin;
 mod replace_vm;
+mod restore;
 pub(super) mod work_queue;
 pub use rejoin::{
     promote_rejoined_node, rejoin_node, RejoinCertificate, RejoinCleanup, RejoinRequest,
@@ -20,3 +21,4 @@ pub use replace_vm::{
     lost_vm_needs_release, release_lost_vm, replace_stateless_vm, replacement_receipt,
     StatelessReplacement,
 };
+pub use restore::{supersede_predecessor, Superseded};

@@ -4,7 +4,10 @@ mod render;
 
 use std::{env, error::Error, process::ExitCode};
 
-use canaveral_console::model::{palette::Appearance, route::Route};
+use canaveral_console::model::{
+    palette::{Appearance, Contrast},
+    route::Route,
+};
 use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
@@ -18,13 +21,15 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
+  --contrast <name>      usual or more [usual]
   --session <name>       signed-out, signed-in, connecting, expired or
                          unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
-  --service <name>       How the service does: mixed, healthy, starting,
-                         broken, waiting, stopping or stopped. An image that
-                         is looked up is ready to run with healthy, and is not
-                         found with broken [mixed]
+  --service <name>       How the service does: mixed, healthy, single (one
+                         copy with a volume), starting, broken, waiting,
+                         stopping or stopped. An image that is looked up is
+                         ready to run with healthy, and is not found with
+                         broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
@@ -58,6 +63,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
+        contrast: Contrast::Usual,
         session: FakeSession::SignedOut,
         service: FakeService::Mixed,
         panel: false,
@@ -97,6 +103,13 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     _ => return Err(unknown().into()),
                 }
             }
+            "--contrast" => {
+                snapshot.contrast = match value.as_str() {
+                    "usual" => Contrast::Usual,
+                    "more" => Contrast::More,
+                    _ => return Err(unknown().into()),
+                }
+            }
             "--session" => {
                 snapshot.session = match value.as_str() {
                     "signed-out" => FakeSession::SignedOut,
@@ -112,6 +125,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.service = match value.as_str() {
                     "mixed" => FakeService::Mixed,
                     "healthy" => FakeService::Healthy,
+                    "single" => FakeService::Single,
                     "starting" => FakeService::Starting,
                     "broken" => FakeService::Broken,
                     "waiting" => FakeService::Waiting,

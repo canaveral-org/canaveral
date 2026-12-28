@@ -228,6 +228,11 @@ pub(crate) fn live_vm_admission(
     let entry = ledger(view, id)?.ok_or(StoreError::Corrupt)?;
     let admission = entry.admission();
     let execution = admission.execution;
+    // A VM that a host's executor runs holds the same lease as a service
+    // there, and ends the same way.
+    if matches!(admission.binding, LeaseBinding::Container { work: bound, .. } if bound == work) {
+        return Ok(None);
+    }
     if admission.binding != LeaseBinding::Vm
         || admission.permit_id != work.permit.id
         || execution.execution_generation != id
@@ -564,7 +569,7 @@ pub(crate) fn check_admission(
         LeaseBinding::Container { work, launch } => {
             let Collection::Permanent {
                 project,
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
             } = work.object.collection
             else {
                 return Ok(Err(LeaseRefusal::ExecutionMismatch));

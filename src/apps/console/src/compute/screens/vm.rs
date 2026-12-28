@@ -241,6 +241,7 @@ impl Render for VmScreen {
         let vm = self.vm.clone();
         let loaded = self.vm.read(cx).state().loaded().is_some();
         let actions = loaded.then(|| self.actions(cx));
+        let gaps = self.loaded(cx).map(|read| words::gaps(&read.resource));
         let details = kit::live(
             "vm-data",
             self.vm.read(cx).state(),
@@ -267,12 +268,14 @@ impl Render for VmScreen {
                     .child(details),
                 cx,
             ))
-            .child(kit::section(
-                "vm-gaps",
-                words::GAPS_SECTION,
-                kit::paragraphs("gaps", words::gaps(), cx),
-                cx,
-            ))
+            .children(gaps.map(|gaps| {
+                kit::section(
+                    "vm-gaps",
+                    words::GAPS_SECTION,
+                    kit::paragraphs("gaps", gaps, cx),
+                    cx,
+                )
+            }))
             .into_any_element()
     }
 }

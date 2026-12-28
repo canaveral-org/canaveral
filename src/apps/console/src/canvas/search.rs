@@ -274,7 +274,7 @@ impl CanvasView {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let search = self.search.as_ref()?;
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, kit::system::contrast(cx));
         let listed = search.found.len().min(MOST);
         let names = told_apart(search.found.iter().map(Found::words).collect());
         let rows = search.found.iter().zip(names).take(MOST).enumerate();

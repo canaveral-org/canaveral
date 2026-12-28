@@ -1,10 +1,12 @@
 //! getNodeSystem and what an operator can ask of the operating system of one
-//! machine: restartNode, updateNodeSystem, setNodeUpdateSettings and
-//! goBackNodeSystem.
+//! machine: restartNode, shutDownNode, updateNodeSystem, setNodeUpdateSettings,
+//! goBackNodeSystem and restartNodeService. listNodeServices, readNodeLog and
+//! getNodeHardware ask it to look.
 
 use super::*;
 use crate::node_system::{
-    Answer, GoBack, Hours, Hub, Install, Order, Outcome, System, Track, UpdateSettings, CURRENT,
+    details::LogRequest, Answer, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System,
+    Track, UpdateSettings, CURRENT,
 };
 use axum::{response::IntoResponse, Json};
 use serde::Serialize;
@@ -30,6 +32,10 @@ input!(Settings {
     install: Option<Install>,
     night_hours: Option<Hours>,
     take_older: Option<bool>,
+});
+input!(Named {
+    service: String,
+    start_id: Option<String>,
 });
 input!(Previous {
     boot_id: Uuid,
@@ -66,6 +72,80 @@ pub(super) async fn read<S: Store>(
         system,
     })
     .into_response())
+}
+
+/// Asks one machine about itself. Nothing of the answer stays here.
+pub(super) async fn look<S: Store>(
+    state: &State<S>,
+    endpoint: Endpoint,
+    actor: Actor,
+    ids: &Ids,
+    query: Option<&str>,
+) -> ApiResult<Response> {
+    use crate::node_system::Request as Ask;
+    diagnostics::require_operator(state, actor, Action::ReadNode).await?;
+    let node = existing(state, actor, ids).await?;
+    let request = match endpoint {
+        Endpoint::NodeServices => Ask::Services {},
+        Endpoint::NodeLog => Ask::Log(log_request(query)?),
+        Endpoint::NodeHardware => Ask::Hardware {},
+        _ => return Err(ErrorCode::Internal.into()),
+    };
+    let outcome = match hub(state) {
+        Some(hub) => hub.ask(node, request, crate::now()).await,
+        None => Outcome::Unknown,
+    };
+    let mut reply = serde_json::json!({ "nodeId": node.node_id, "outcome": "answered" });
+    match outcome {
+        Outcome::Answered(Answer::Services(services)) => {
+            reply["services"] = serde_json::json!(services);
+        }
+        Outcome::Answered(Answer::Log(log)) => reply["lines"] = serde_json::json!(log.lines),
+        Outcome::Answered(Answer::Hardware(hardware)) => {
+            reply["hardware"] = serde_json::json!(hardware);
+        }
+        outcome => {
+            let (outcome, message) = match outcome {
+                Outcome::Answered(Answer::Unsupported) => (
+                    "unsupported",
+                    "The operating system of this machine cannot show this.",
+                ),
+                Outcome::Answered(Answer::Refused) => {
+                    ("refused", "The machine could not look at this.")
+                }
+                Outcome::Unknown => (
+                    "undelivered",
+                    "The machine has not reported its operating system in the last minute.",
+                ),
+                Outcome::Undelivered => {
+                    ("undelivered", "The machine did not collect the question.")
+                }
+                _ => ("unknown", "The machine did not answer in time."),
+            };
+            reply["outcome"] = outcome.into();
+            reply["message"] = message.into();
+        }
+    }
+    Ok(Json(reply).into_response())
+}
+
+fn log_request(query: Option<&str>) -> ApiResult<LogRequest> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Options {
+        service: Option<String>,
+        lines: Option<u16>,
+    }
+    let options: Options = serde_urlencoded::from_str(query.unwrap_or_default())
+        .map_err(|_| ErrorCode::InvalidRequest)?;
+    let request = LogRequest {
+        service: options.service,
+        lines: options.lines.unwrap_or(100),
+    };
+    if !request.valid() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(request)
 }
 
 /// Asks one machine for a change, after the operator check.
@@ -106,16 +186,16 @@ async fn asked(
 ) -> ApiResult<crate::node_system::Request> {
     use crate::node_system::Request as Ask;
     Ok(match endpoint {
-        Endpoint::RestartNode | Endpoint::UpdateNodeSystem => {
+        Endpoint::RestartNode | Endpoint::ShutDownNode | Endpoint::UpdateNodeSystem => {
             let Start { boot_id } = body(request).await?;
             let order = Order {
                 boot_id,
                 operation_id,
             };
-            if matches!(endpoint, Endpoint::RestartNode) {
-                Ask::Restart(order)
-            } else {
-                Ask::Update(order)
+            match endpoint {
+                Endpoint::RestartNode => Ask::Restart(order),
+                Endpoint::ShutDownNode => Ask::ShutDown(order),
+                _ => Ask::Update(order),
             }
         }
         Endpoint::NodeUpdateSettings => {
@@ -145,6 +225,18 @@ async fn asked(
             }
             Ask::GoBack(order)
         }
+        Endpoint::RestartNodeService => {
+            let Named { service, start_id } = body(request).await?;
+            let order = ServiceOrder {
+                operation_id,
+                service,
+                start_id,
+            };
+            if !order.valid() {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::RestartService(order)
+        }
         _ => return Err(ErrorCode::Internal.into()),
     })
 }
@@ -154,7 +246,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         Outcome::Answered(Answer::Accepted) => ("accepted", "The machine does it now."),
         Outcome::Answered(Answer::Changed) => (
             "changed",
-            "The machine restarted since you looked, or has another version to go back to. This request did nothing.",
+            "The machine changed since you looked, for example because it restarted. This request did nothing.",
         ),
         Outcome::Answered(Answer::Unsupported) => (
             "unsupported",
@@ -166,7 +258,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         ),
         Outcome::Answered(Answer::Busy) => (
             "busy",
-            "The machine is about to restart already. Nothing was added.",
+            "The machine is about to restart or shut down already. Nothing was added.",
         ),
         Outcome::Answered(Answer::Refused) => {
             ("refused", "The machine could not start it. Nothing was done.")
@@ -175,8 +267,11 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
             "undelivered",
             "The machine did not collect the request. This request did nothing.",
         ),
-        // A machine never answers a request with its status.
-        Outcome::Unanswered | Outcome::Answered(Answer::Status(_)) => (
+        // A machine never answers such a request with what it looks like.
+        Outcome::Unanswered
+        | Outcome::Answered(
+            Answer::Status(_) | Answer::Services(_) | Answer::Log(_) | Answer::Hardware(_),
+        ) => (
             "unknown",
             "The machine collected the request and did not answer. It may do it.",
         ),

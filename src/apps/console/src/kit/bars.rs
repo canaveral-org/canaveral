@@ -9,15 +9,27 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    px, AnyElement, App, FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
     Orientation, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
+    arrows,
     look::{hsla, palette, Symbol},
+    system::is_lined,
     OnSelect,
 };
+
+/// The line around a place. What is chosen has one when its tone alone would
+/// be too faint.
+fn edge(chosen: bool, cx: &App) -> Hsla {
+    if chosen && is_lined(cx) {
+        hsla(palette(cx).edge)
+    } else {
+        gpui_kit::transparent_black()
+    }
+}
 
 /// One place to go to in a bar.
 pub struct Place {
@@ -51,19 +63,8 @@ fn walk(
     orientation: Orientation,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     let handles: Vec<_> = places.iter().map(|place| place.focus.clone()).collect();
-    move |event, window, cx| {
-        let Some(at) = handles.iter().position(|handle| handle.is_focused(window)) else {
-            return;
-        };
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
-            return;
-        }
-        if let Some(next) = step(&keystroke.key, at, handles.len(), orientation) {
-            window.focus(&handles[next], cx);
-            cx.stop_propagation();
-        }
-    }
+    let count = handles.len();
+    arrows::walk(handles, move |key, at| step(key, at, count, orientation))
 }
 
 /// The place that Tab stops at: the one with the focus, or else the current.
@@ -115,7 +116,7 @@ pub fn side_bar(
             .w_16()
             .h(super::points(52.))
             .border_2()
-            .border_color(gpui_kit::transparent_black())
+            .border_color(edge(place.current, cx))
             .rounded(px(12.))
             .cursor_pointer()
             .text_color(color)
@@ -152,6 +153,9 @@ pub fn side_bar(
         .w_20()
         .h_full()
         .bg(hsla(palette(cx).grouped))
+        .when(is_lined(cx), |bar| {
+            bar.border_r_1().border_color(hsla(palette(cx).edge))
+        })
         // Large text in a small window leaves no room for all of them.
         .child(super::scrolling(
             "places-area",
@@ -195,7 +199,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             .h_7()
             .px(super::points(10.))
             .border_2()
-            .border_color(gpui_kit::transparent_black())
+            .border_color(edge(place.current, cx))
             .rounded(px(8.))
             .cursor_pointer()
             .text_sm()

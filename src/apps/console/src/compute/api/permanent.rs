@@ -94,6 +94,8 @@ fn vm_spec(entry: &VmEntry) -> VmSpec {
                     gpu_memory_bytes: resources.gpu_memory_bytes,
                 },
                 secrets: entry.secrets.iter().map(|&id| SecretRef { id }).collect(),
+                ssh_keys: None,
+                stopped: None,
                 volumes: entry.volumes.iter().map(|&id| VolumeRef { id }).collect(),
             },
         },
@@ -583,6 +585,33 @@ pub fn edit_container(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Gives a container of a service a volume at a folder, or takes the volume
+/// from the service when there is no folder. The volume and its data stay.
+pub fn edit_volumes(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (volume, given): (Id, Option<(usize, String)>),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let containers = spec.pointer_mut("/workload/config/containers");
+    let containers = containers.and_then(Value::as_array_mut);
+    let volume = json!(volume);
+    for (index, container) in containers.into_iter().flatten().enumerate() {
+        let Some(volumes) = container.get_mut("volumes").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        // One place in the service: the contract takes a volume once.
+        volumes.retain(|known| known["id"] != volume);
+        if let Some((_, folder)) = given.as_ref().filter(|(to, _)| *to == index) {
+            volumes.push(json!({ "id": volume, "destination": folder }));
+        }
+    }
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Edits a resource of `kind` with a spec typed as JSON, sent as it is, as
 /// `canaveral permanent edit` sends a file.
 pub fn edit_from_json(
@@ -680,6 +709,7 @@ mod tests {
                 "resources": { "cpuMillicores": 1000, "memoryBytes": 1, "diskBytes": 1,
                                "gpuMemoryBytes": 0, "burst": 2 },
                 "secrets": [ { "id": SECRET, "mount": "/run/secret" } ],
+                "sshKeys": ["ssh-ed25519 AAAA example"], "stopped": true,
                 "volumes": [],
             } },
         })

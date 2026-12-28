@@ -121,7 +121,7 @@ impl NaturalExit {
             .max_by_key(|&(member, status)| (status, std::cmp::Reverse(member)))
     }
 
-    fn recover(path: &Path, generation: Uuid) -> Option<(u16, u32)> {
+    pub(super) fn recover(path: &Path, generation: Uuid) -> Option<(u16, u32)> {
         let saved = load::<Self>(path).ok()??;
         (saved.generation == generation).then_some((saved.member, saved.status))
     }

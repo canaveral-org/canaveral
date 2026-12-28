@@ -206,10 +206,19 @@ machine is neither used nor changed. The machine needs the memory controller of
 cgroup v2, 8 GB of free disk space and a few common programs. The installer
 names the packages that are missing and changes nothing then.
 
-Two more services start with the machine, both as root:
+Three more services start with the machine, all as root:
 
+- `canaveral-keeper.service` ends a container that no executor has renewed in
+  time. If it stops, it ends every container. An upgrade leaves it running, so a
+  new version of it starts with the machine's next restart. To start it earlier,
+  drain the node and restart this service, which also restarts the executor.
+  Drain it before you restart the machine too: the containers get no time to end
+  by themselves then.
 - `canaveral-containerd.service` runs the containers.
-- `canaveral-executor.service` starts and stops them for the daemon.
+- `canaveral-executor.service` starts and stops them for the daemon. After an
+  upgrade it takes over the containers that still run. It ends one that uses a
+  volume or a secret, or that it can't fully account for, and the service gets a
+  new copy.
 
 The machine takes work once an administrator dedicates it to an organisation. It
 then stays with that organisation. To give it to another one, remove it with its

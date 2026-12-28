@@ -210,7 +210,7 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
 }
 
 /// Why the control with the focus cannot be seen, if it cannot.
-fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+pub fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let elements = window.elements();

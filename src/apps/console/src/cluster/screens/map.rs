@@ -138,6 +138,8 @@ pub struct MapView {
     light: Light,
     /// Of the card of each machine that was drawn.
     cards: HashMap<Id, FocusHandle>,
+    /// Of the card that adds a machine.
+    add_focus: FocusHandle,
     /// The width that the map was drawn in last.
     width: Option<Pixels>,
     _observing: [Subscription; 3],
@@ -170,6 +172,7 @@ impl MapView {
             selected: None,
             light: Light::default(),
             cards: HashMap::new(),
+            add_focus: cx.focus_handle(),
             width: None,
         };
         this.follow(cx);
@@ -287,8 +290,8 @@ impl MapView {
                 this.point(at.clone(), app, *over, cx);
             }))
             .child(tile);
-        let from = strength(item, self.light.before);
-        let to = strength(item, self.light.on());
+        let from = kit::system::faded(strength(item, self.light.before), cx);
+        let to = kit::system::faded(strength(item, self.light.on()), cx);
         if self.light.changes == 0 || from == to || cx.reduce_motion() {
             return tile.opacity(to).into_any_element();
         }
@@ -363,8 +366,11 @@ impl MapView {
         let hidden = work.loaded().and_then(|work| words::hidden(work.hidden));
         // An app that is lit up says where it is, in the place of the key.
         let lit = self.light.on().and_then(|app| map.spread(app));
-        let lit = lit.map(|(tile, machines)| SharedString::from(words::spread(tile, machines)));
-        let key = lit.clone().unwrap_or_else(|| words::RINGS.into());
+        let lit = lit.map(|(tile, machines)| words::spread(tile, machines));
+        let said = lit.as_ref().map(|lit| SharedString::from(lit.join(" ")));
+        let key = said.clone().unwrap_or_else(|| words::RINGS.into());
+        // A long name gives way to where the app is.
+        let [name, place] = lit.unwrap_or_else(|| [String::new(), words::RINGS.into()]);
         div()
             .flex()
             .flex_wrap()
@@ -391,17 +397,23 @@ impl MapView {
                 // from the pointer when an app is lit up.
                 div()
                     .w(kit::points(width.min(KEY)))
-                    .truncate()
-                    .when(width >= LEAST + 16. + KEY, |this| this.text_right())
+                    .flex()
+                    .gap_1()
+                    .when(width >= LEAST + 16. + KEY, |this| this.justify_end())
                     .text_size(kit::points(12.))
                     .text_color(kit::colors(cx).quiet)
                     .id("ring-key")
                     .role(Role::Label)
-                    .aria_label(key.clone())
-                    .child(key),
+                    .aria_label(key)
+                    .map(|this| match name.is_empty() {
+                        true => this.child(div().min_w_0().truncate().child(place)),
+                        false => this
+                            .child(div().min_w_0().truncate().child(name))
+                            .child(div().flex_none().child(place)),
+                    }),
             )
             // Only the app is read out, and not the key each time it is back.
-            .child(kit::announcement("lit-app", lit.unwrap_or_default()))
+            .child(kit::announcement("lit-app", said.unwrap_or_default()))
     }
 
     fn card(
@@ -476,7 +488,7 @@ impl MapView {
             .child(
                 div()
                     .flex_none()
-                    .when(gone, |this| this.opacity(0.5))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.5, cx)))
                     .child(self::machine(machine.shape, drawing, lamp)),
             )
             .child(
@@ -519,7 +531,7 @@ impl MapView {
                 .flex_col()
                 .items_center()
                 .gap(kit::points(6.))
-                .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
+                .child(gauge(name, part(of.used), part(of.reserved), 54., color))
                 .child(
                     div()
                         .text_size(kit::points(11.))
@@ -560,7 +572,7 @@ impl MapView {
         let gauges = div()
             .flex()
             .gap(kit::points(16.))
-            .when(gone, |this| this.opacity(0.65))
+            .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
             .child(gauge(
                 words::PROCESSOR,
                 machine.processor,
@@ -625,7 +637,7 @@ impl MapView {
             .gap(kit::points(6.))
             .min_h(kit::points(24.))
             .items_center()
-            .when(gone, |this| this.opacity(0.75))
+            .when(gone, |this| this.opacity(kit::system::faded(0.75, cx)))
             .children(
                 placed(&on, shown)
                     .into_iter()
@@ -653,14 +665,14 @@ impl MapView {
     fn small(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
         let gone = machine.condition.is_gone();
-        let gauge = |of: map::Gauge, color| {
+        let gauge = |name, of: map::Gauge, color| {
             let text = of.used.map(|share| format!("{}%", share.percent()));
             let text = text.unwrap_or_else(|| "–".into());
             div()
                 .flex()
                 .items_center()
                 .gap(kit::points(5.))
-                .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
+                .child(gauge(name, part(of.used), part(of.reserved), 18., color))
                 .child(div().text_size(kit::points(11.)).child(text))
         };
         let tiles = &machine.tiles;
@@ -675,7 +687,7 @@ impl MapView {
                 div()
                     .flex()
                     .gap(kit::points(14.))
-                    .when(gone, |this| this.opacity(0.65))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
                     .map(|this| {
                         if machine.only_control && !measured(machine) {
                             // As high as the rings of the others.
@@ -687,8 +699,16 @@ impl MapView {
                                     .child(words::NO_APPS),
                             );
                         }
-                        this.child(gauge(machine.processor, hue::processor(cx)))
-                            .child(gauge(machine.memory, hue::memory(cx)))
+                        this.child(gauge(
+                            words::PROCESSOR,
+                            machine.processor,
+                            hue::processor(cx),
+                        ))
+                        .child(gauge(
+                            words::MEMORY,
+                            machine.memory,
+                            hue::memory(cx),
+                        ))
                     }),
             )
             .child(
@@ -697,7 +717,7 @@ impl MapView {
                     .items_center()
                     .gap(kit::points(4.))
                     .h(kit::points(12.))
-                    .when(gone, |this| this.opacity(0.75))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.75, cx)))
                     .children(placed(&on, shown).into_iter().map(|(place, item)| {
                         let square = square(hue::hue(item.colour, cx), item.tone);
                         self.lit(place, item, square.into_any_element(), cx)
@@ -732,6 +752,7 @@ impl MapView {
         kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
             add(window, cx);
         })
+        .focus(self.add_focus.clone())
     }
 
     /// Which colour is which app, where the cards have no room for names.
@@ -997,17 +1018,23 @@ impl Render for MapView {
         let removed = |machine: &&Machine| machine.condition == Condition::Removed;
         let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
         let cards: Vec<_> = there
-            .into_iter()
+            .iter()
             .map(|machine| self.card(machine, layout, cx).into_any_element())
             .collect();
-        let gone: Vec<_> = gone
-            .into_iter()
+        let removed: Vec<_> = gone
+            .iter()
             .map(|machine| self.card(machine, layout, cx).into_any_element())
             .collect();
+        // In the order of the cards below.
+        let focus = |machine: &&Machine| self.card_focus(machine.id);
+        let handles = there.iter().filter_map(focus);
+        let handles = handles.chain([self.add_focus.clone()]);
+        let handles = handles.chain(gone.iter().filter_map(focus)).collect();
         let machines = div()
             .id("nodes")
             .role(Role::List)
             .aria_label(words::MAP)
+            .on_key_down(kit::between_cards(handles, layout.columns))
             .flex_1()
             .min_w_0()
             .flex()
@@ -1015,7 +1042,7 @@ impl Render for MapView {
             .gap(kit::points(GAP))
             .children(cards)
             .child(self.add_card(layout, cx))
-            .children(gone);
+            .children(removed);
         let waiting = (!map.waiting.is_empty()).then(|| self.waiting(&map.waiting, cx));
         let elsewhere = (!map.elsewhere.is_empty()).then(|| self.elsewhere(&map.elsewhere, cx));
         let body = div().flex().gap(kit::points(GAP * 2.));
