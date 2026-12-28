@@ -133,6 +133,7 @@ fn service(out: &mut Lines, service: &Service) {
     let Service {
         architecture,
         replicas,
+        stopped: _,
         internet,
         containers,
     } = service;
