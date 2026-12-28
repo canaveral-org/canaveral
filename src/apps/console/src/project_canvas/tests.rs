@@ -1,0 +1,529 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use canaveral_sdk::types::{Id, Node, RouteResource, ServiceResource, VolumeResource};
+use serde_json::{json, Value};
+
+use super::{
+    layout::arrange,
+    map::{Answers, Line, Map, Thing},
+    provider::ProjectBlocks,
+    text,
+};
+use crate::canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone};
+
+const NODE: &str = "4d000000-0000-4000-8000-000000000001";
+const SCOPE: &str = "7e000000-0000-4000-8000-000000000001";
+
+fn id(kind: u8, number: usize) -> Id {
+    format!("{kind:02x}000000-0000-4000-8000-{number:012}")
+        .parse()
+        .unwrap()
+}
+
+/// What a test project holds.
+#[derive(Default)]
+struct Project {
+    services: Vec<ServiceResource>,
+    volumes: Vec<VolumeResource>,
+    routes: Vec<RouteResource>,
+    nodes: Vec<Node>,
+}
+
+impl Project {
+    fn map(&self) -> Map {
+        Map::new(Answers {
+            services: &self.services,
+            volumes: &self.volumes,
+            routes: &self.routes,
+            nodes: &self.nodes,
+        })
+    }
+
+    /// A healthy service with these volumes, each in a folder of its own.
+    fn service(&mut self, name: &str, volumes: &[usize]) -> &mut ServiceResource {
+        let number = self.services.len() + 1;
+        let volumes: Vec<_> = volumes
+            .iter()
+            .map(|volume| json!({ "id": id(3, *volume), "destination": format!("/data-{volume}") }))
+            .collect();
+        self.services.push(
+            serde_json::from_value(json!({
+                "id": id(2, number), "version": 1, "generation": 1, "state": "desired",
+                "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+                "observed": [report(0, "ready")],
+                "replicaSteps": [placed(0, NODE)],
+                "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "service",
+                    "config": { "architecture": "aarch64", "replicas": 1, "containers": [{
+                        "name": "main", "image": { "id": id(9, 1) },
+                        "ports": [{ "name": "http", "port": 8080 }],
+                        "resources": { "cpuMillicores": 100, "memoryBytes": 1024,
+                                       "diskBytes": 0, "gpuMemoryBytes": 0 },
+                        "restartPolicy": "always", "secrets": [], "volumes": volumes,
+                    }] } } },
+            }))
+            .unwrap(),
+        );
+        self.services.last_mut().unwrap()
+    }
+
+    fn volume(&mut self, conditions: Value) -> &mut VolumeResource {
+        let number = self.volumes.len() + 1;
+        self.volumes.push(
+            serde_json::from_value(json!({
+                "id": id(3, number), "version": 1, "generation": 1, "state": "desired",
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+                "spec": { "sizeBytes": 10_u64 << 30,
+                          "placement": { "kind": "local", "nodeId": NODE } },
+                "observed": { "attached": true, "copyId": id(4, number),
+                              "sizeBytes": 10_u64 << 30 },
+                "conditions": conditions,
+            }))
+            .unwrap(),
+        );
+        self.volumes.last_mut().unwrap()
+    }
+
+    /// An address of the service with this number, on this port of it.
+    fn route(&mut self, hostname: &str, service: usize, port: &str) -> &mut RouteResource {
+        let backend = json!({ "kind": "service", "serviceId": id(2, service), "port": port });
+        self.route_to(hostname, backend)
+    }
+
+    fn route_to(&mut self, hostname: &str, backend: Value) -> &mut RouteResource {
+        let number = self.routes.len() + 1;
+        self.routes.push(
+            serde_json::from_value(json!({
+                "id": id(1, number), "version": 1, "generation": 1, "state": "desired",
+                "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+                "observed": [], "project": { "organisationId": SCOPE, "projectId": SCOPE },
+                "spec": { "name": format!("site-{number}"), "schemaVersion": 1,
+                    "workload": { "kind": "route", "config": {
+                        "listener": { "kind": "https", "hostname": hostname },
+                        "backend": backend, "audience": "public" } } },
+            }))
+            .unwrap(),
+        );
+        self.routes.last_mut().unwrap()
+    }
+}
+
+fn report(replica: usize, state: &str) -> Value {
+    json!({ "replica": replica, "generation": 1, "state": state, "exits": 0, "restarts": 0,
+            "permitId": 1, "sequence": 1, "stopEvidence": null })
+}
+
+fn placed(replica: usize, node: &str) -> Value {
+    json!({ "replica": replica, "remotePlacement": { "state": "placed", "nodeId": node } })
+}
+
+fn state(map: &Map, thing: Thing) -> (Tone, &str) {
+    let state = map.blocks[&thing].state.as_ref().expect("it has a state");
+    (state.tone, &state.text)
+}
+
+fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
+    let rows = map.blocks[&thing].rows.iter().filter_map(|row| match row {
+        BlockRow::Text { name, value } => Some((name.as_str(), value)),
+        _ => None,
+    });
+    let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
+    rows.chain(facts)
+        .find_map(|(known, value)| (known == name).then_some(value.as_str()))
+}
+
+#[test]
+fn a_project_becomes_blocks_with_the_lines_that_exist() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("shop.example", 1, "http");
+    let map = project.map();
+    let (route, web, volume) = (
+        Thing::Route(id(1, 1)),
+        Thing::Service(id(2, 1)),
+        Thing::Volume(id(3, 1)),
+    );
+    assert_eq!(
+        map.lines,
+        BTreeSet::from([
+            Line {
+                from: route,
+                to: web
+            },
+            Line {
+                from: web,
+                to: volume
+            },
+        ])
+    );
+    assert_eq!(map.blocks[&web].label, "web");
+    assert_eq!(state(&map, web), (Tone::Active, "Healthy"));
+    // The nodes are read only for an operator, and an ID would say nothing.
+    assert_eq!(map.blocks[&web].detail.as_deref(), Some("Service"));
+    assert_eq!(map.blocks[&route].label, "shop.example");
+    assert_eq!(value(&map, route, "Port"), Some("http"));
+    assert_eq!(state(&map, volume), (Tone::Active, "In use"));
+    let detail = map.blocks[&volume].detail.as_deref();
+    assert_eq!(detail, Some("Volume, 10 GiB"));
+    assert_eq!(map.blocks[&volume].label, "/data-1");
+}
+
+#[test]
+fn what_is_gone_is_said_and_gets_no_line() {
+    let mut project = Project::default();
+    project.service("web", &[1]);
+    project.route("gone.example", 2, "http");
+    project.route("port.example", 1, "metrics");
+    project.route_to(
+        "loan.example",
+        json!({ "kind": "environment", "requestId": id(5, 1), "port": 3000 }),
+    );
+    let map = project.map();
+    assert_eq!(map.lines, BTreeSet::new());
+    assert_eq!(
+        state(&map, Thing::Service(id(2, 1))),
+        (Tone::Danger, "Its volume no longer exists")
+    );
+    assert_eq!(
+        state(&map, Thing::Route(id(1, 1))),
+        (Tone::Danger, "Its service no longer exists")
+    );
+    assert_eq!(
+        state(&map, Thing::Route(id(1, 2))),
+        (Tone::Danger, "web has no port metrics")
+    );
+    let loan = Thing::Route(id(1, 3));
+    assert_eq!(
+        value(&map, loan, "Sends to"),
+        Some("Something on loan, port 3000")
+    );
+    // Nothing said whether it is published, so the block does not either.
+    assert_eq!(map.blocks[&loan].state, None);
+}
+
+#[test]
+fn an_address_says_whether_it_takes_traffic() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    let route = project.route("", 1, "http");
+    route.spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    let thing = Thing::Route(id(1, 1));
+    // Only the service says how its address does.
+    let told = |project: &mut Project, state: &str, reason: &str| {
+        project.services[0].ingress_routes = serde_json::from_value(json!([
+            { "routeId": id(1, 1), "state": state, "reason": reason, "port": 5432,
+              "claimGeneration": 1 },
+        ]))
+        .unwrap();
+        let state = project.map().blocks[&thing].state.clone();
+        state.map(|state| (state.tone, state.text))
+    };
+    for (state, reason, tone, text) in [
+        ("serving", "serving", Tone::Active, "Published"),
+        // At its limit it still serves, and refuses who comes next.
+        (
+            "serving",
+            "node_connection_limit_exhausted",
+            Tone::Danger,
+            "Too many connections",
+        ),
+        (
+            "serving",
+            "project_connection_share_exhausted",
+            Tone::Danger,
+            "Too many connections",
+        ),
+        ("inert", "publication_required", Tone::Idle, "Not published"),
+        (
+            "pending",
+            "no_ready_replica",
+            Tone::Warning,
+            "No healthy copy to send to",
+        ),
+    ] {
+        let said = told(&mut project, state, reason);
+        assert_eq!(said, Some((tone, text.into())), "{state} {reason}");
+    }
+
+    // A hostname is claimed and not published, and the API says of every one
+    // that it is not published. That is not how the address does.
+    let listener = json!({ "kind": "https", "hostname": "shop.example" });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(told(&mut project, "inert", "publication_required"), None);
+}
+
+#[test]
+fn the_worst_copy_decides_how_a_service_does() {
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.replicas = 3;
+    let mut stopped = report(1, "not_ready");
+    stopped["exits"] = json!(4);
+    stopped["restarts"] = json!(4);
+    web.observed = serde_json::from_value(json!([report(0, "ready"), stopped])).unwrap();
+    web.replica_steps = serde_json::from_value(json!([
+        placed(0, NODE),
+        placed(1, "4d000000-0000-4000-8000-000000000002"),
+        { "replica": 2, "remotePlacement": { "state": "blocked", "reason": "insufficient_budget" } },
+    ]))
+    .unwrap();
+    let thing = Thing::Service(id(2, 1));
+    let map = project.map();
+    assert_eq!(
+        state(&map, thing),
+        (Tone::Danger, "1 of 3 healthy. Keeps stopping")
+    );
+    assert_eq!(map.blocks[&thing].detail.as_deref(), Some("On 2 nodes"));
+    assert_eq!(
+        map.blocks[&thing].copies,
+        [Tone::Active, Tone::Danger, Tone::Warning]
+    );
+
+    // Without the broken copy, the one that has no node is the worst.
+    project.services[0].observed =
+        serde_json::from_value(json!([report(0, "ready"), report(1, "ready")])).unwrap();
+    assert_eq!(
+        state(&project.map(), thing),
+        (
+            Tone::Warning,
+            "2 of 3 healthy. No node has enough of its budget free"
+        )
+    );
+}
+
+#[test]
+fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
+    let mut project = Project::default();
+    project.volume(json!(["growth_pending", "unavailable", "stale_copy"]));
+    let unused = project.volume(json!([]));
+    unused.observed.as_mut().unwrap().attached = false;
+    // A newer cluster can say more than this Console knows.
+    project.volume(json!(["being_mirrored"]));
+    let map = project.map();
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 1))),
+        (Tone::Danger, "Not available")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 2))),
+        (Tone::Idle, "Not used by a service")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 3))),
+        (Tone::Idle, "Other state (being_mirrored)")
+    );
+}
+
+/// A project of about this many blocks, some joined and some alone.
+fn shop(services: usize) -> Project {
+    let mut project = Project::default();
+    for number in 1..=services {
+        let volumes: Vec<_> = (number % 3 == 0)
+            .then(|| {
+                project.volume(json!([]));
+                project.volumes.len()
+            })
+            .into_iter()
+            .collect();
+        project.service(&format!("service-{number:02}"), &volumes);
+        if number % 4 == 0 {
+            project.route(&format!("site-{number}.example"), number, "http");
+        }
+    }
+    project
+}
+
+fn overlaps(map: &Map, places: &BTreeMap<Thing, BlockPosition>) -> Vec<(Thing, Thing)> {
+    let places: Vec<_> = places.iter().collect();
+    let tall = |thing: &Thing| 100. + 20. * map.blocks[thing].rows.len() as f32;
+    let mut found = Vec::new();
+    for (index, (one, a)) in places.iter().enumerate() {
+        for (other, b) in &places[index + 1..] {
+            if (a.x - b.x).abs() < 240. && a.y < b.y + tall(other) && b.y < a.y + tall(one) {
+                found.push((**one, **other));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_layout_is_the_same_each_time_and_covers_no_block() {
+    for services in [1, 7, 40, 200] {
+        let project = shop(services);
+        let map = project.map();
+        let places = arrange(&map, &BTreeMap::new());
+        assert_eq!(places.len(), map.blocks.len());
+        assert_eq!(overlaps(&map, &places), []);
+        // A line goes from left to right.
+        for line in &map.lines {
+            assert!(places[&line.from].x < places[&line.to].x, "{line:?}");
+        }
+        // The order of the API's answers says nothing about the project.
+        let mut turned = shop(services);
+        turned.services.reverse();
+        turned.volumes.reverse();
+        assert_eq!(arrange(&turned.map(), &BTreeMap::new()), places);
+    }
+}
+
+#[test]
+fn saved_places_stay_and_new_blocks_find_a_free_one() {
+    let mut project = shop(8);
+    let map = project.map();
+    let mut saved = arrange(&map, &BTreeMap::new());
+    let moved = Thing::Service(id(2, 5));
+    saved.insert(moved, BlockPosition { x: -900., y: 40. });
+    // Someone removes a service, and adds a joined and a separate one.
+    let removed = Thing::Service(project.services.remove(0).id);
+    project.route("new.example", 5, "http");
+    project.volume(json!([]));
+    let map = project.map();
+    let places = arrange(&map, &saved);
+    assert!(!places.contains_key(&removed));
+    for (thing, place) in &saved {
+        if *thing != removed {
+            assert_eq!(places[thing], *place);
+        }
+    }
+    assert_eq!(places.len(), map.blocks.len());
+    assert_eq!(overlaps(&map, &places), []);
+    let route = Thing::Route(id(1, project.routes.len()));
+    assert_eq!(places[&route].x, -900. - 340.);
+}
+
+/// The lines on the canvas, by the things at their ends.
+fn lines(blocks: &ProjectBlocks, canvas: &Canvas) -> BTreeSet<Line> {
+    canvas
+        .visible_connections()
+        .map(|(_, line)| {
+            assert_eq!(line.state, ConnectionState::Real);
+            Line {
+                from: blocks.thing(line.start.block).unwrap(),
+                to: blocks.thing(line.end.block).unwrap(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn the_canvas_follows_the_project() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.service("api", &[]);
+    project.route("example.com", 1, "http");
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    let unmoved = BTreeMap::new();
+    let map = project.map();
+    blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
+    assert_eq!(blocks.all().count(), 4);
+    assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
+    let known: BTreeMap<_, _> = blocks.all().collect();
+    let places = |blocks: &ProjectBlocks, canvas: &Canvas| -> BTreeMap<_, _> {
+        blocks
+            .all()
+            .map(|(thing, block)| (thing, canvas.block_position(block).unwrap()))
+            .collect()
+    };
+    let first = places(&blocks, &canvas);
+
+    // The same answer again leaves everything as it was.
+    let before: Vec<_> = canvas.visible_connections().map(|(id, _)| id).collect();
+    blocks.show(map, &unmoved, &mut canvas).unwrap();
+    let after: Vec<_> = canvas.visible_connections().map(|(id, _)| id).collect();
+    assert_eq!(before, after);
+
+    // The address goes to the other service, and the volume is removed.
+    project.routes.clear();
+    project.route("example.com", 2, "http");
+    project.volumes.clear();
+    let map = project.map();
+    blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
+    let volume = Thing::Volume(id(3, 1));
+    assert_eq!(blocks.block(volume), None);
+    assert_eq!(canvas.block_position(known[&volume]), None);
+    assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
+    assert_eq!(map.lines.len(), 1);
+    // What stayed is still the same block, in the same place.
+    let second = places(&blocks, &canvas);
+    for (thing, block) in blocks.all() {
+        assert_eq!(known[&thing], block);
+        assert_eq!(first[&thing], second[&thing]);
+    }
+
+    // What comes later moves nothing, whether or not it is joined.
+    let mut before = second;
+    for add in [
+        |project: &mut Project| {
+            project.route("new.example", 1, "http");
+        },
+        |project: &mut Project| {
+            project.service("alone", &[]);
+        },
+        |project: &mut Project| {
+            project.service("also-alone", &[]);
+        },
+    ] {
+        add(&mut project);
+        let map = project.map();
+        blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
+        let after = places(&blocks, &canvas);
+        assert_eq!(after.len(), before.len() + 1);
+        for (thing, place) in &before {
+            assert_eq!(after[thing], *place);
+        }
+        assert_eq!(overlaps(&map, &after), []);
+        before = after;
+    }
+
+    // A place that is saved later wins, for that block alone.
+    let web = Thing::Service(id(2, 1));
+    let saved = BTreeMap::from([(web, BlockPosition { x: -2000., y: 60. })]);
+    blocks.show(project.map(), &saved, &mut canvas).unwrap();
+    before.extend(saved);
+    assert_eq!(places(&blocks, &canvas), before);
+}
+
+#[test]
+fn only_what_works_may_be_done_with_a_block() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("example.com", 1, "http");
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks
+        .show(project.map(), &BTreeMap::new(), &mut canvas)
+        .unwrap();
+    let answer = |canvas: &Canvas, thing, action| {
+        let block = blocks.block(thing).unwrap();
+        canvas
+            .action(block, action)
+            .map_err(|refusal| refusal.reason)
+    };
+    let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
+    let refused = |reason: &str| Err(reason.to_owned());
+    assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
+    assert_eq!(
+        answer(&canvas, volume, Action::Open),
+        refused(text::VOLUME_NOT_OPENED)
+    );
+    assert_eq!(answer(&canvas, volume, Action::Move), Ok(()));
+    for action in [
+        Action::Change,
+        Action::ConnectFrom,
+        Action::ConnectTo,
+        Action::Remove,
+    ] {
+        assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
+        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
+    }
+
+    // While Canaveral does not answer, a block can still be looked at.
+    assert!(blocks.set_stale(true));
+    assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
+    assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
+    assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
