@@ -1037,6 +1037,12 @@ pub fn vms(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VmRes
     )
 }
 
+/// The virtual machines of a project, if a screen has read them.
+pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<&Live<Vec<VmResource>>> {
+    let ProjectList(kept, kept_project, live) = cx.try_global::<ProjectList<VmResource>>()?;
+    ((*kept, *kept_project) == (organisation, project)).then(|| live.read(cx))
+}
+
 /// One virtual machine: `getVm`.
 pub fn vm(
     organisation: Id,
@@ -1070,6 +1076,11 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
+}
+
+/// Reads the volumes of a project again.
+pub fn reload_volumes(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<VolumeResource>(organisation, project, cx);
 }
 
 /// One route: `getRoute`.

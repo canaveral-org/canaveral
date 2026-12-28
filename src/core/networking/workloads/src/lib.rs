@@ -1071,6 +1071,33 @@ impl<E: Engine> ProjectNetworks<E> {
             .map(|project| project.subnet))
     }
 
+    /// The attachment `handle` names, with the deadline it has now, if it is
+    /// live. An executor that takes over a running replica starts from it.
+    pub fn live_attachment(
+        &mut self,
+        network: Network,
+        handle: AttachmentHandle,
+        floors: &AuthorityFloors,
+    ) -> Result<Option<Endpoint>, Error> {
+        self.refresh(floors)?;
+        let now = self.engine.now()?;
+        Ok(self
+            .active_project(network, now)
+            .and_then(|project| project.endpoints.get(&handle.attachment()))
+            .filter(|endpoint| {
+                endpoint.handle == handle
+                    && matches!(
+                        endpoint.state,
+                        EndpointState::Attached | EndpointState::Ready
+                    )
+                    && endpoint
+                        .spec
+                        .deadline
+                        .is_some_and(|deadline| deadline.valid_at(now))
+            })
+            .cloned())
+    }
+
     /// The attachment `handle` names, if it is live, on a routed slice and
     /// still holds `address`.
     ///
@@ -1091,21 +1118,11 @@ impl<E: Engine> ProjectNetworks<E> {
         let now = self.engine.now()?;
         Ok(self
             .active_project(network, now)
-            .filter(|project| project.subnet.routed())
-            .and_then(|project| project.endpoints.get(&handle.attachment()))
-            .filter(|endpoint| {
-                endpoint.handle == handle
-                    && endpoint.address == address
-                    && matches!(
-                        endpoint.state,
-                        EndpointState::Attached | EndpointState::Ready
-                    )
-                    && endpoint
-                        .spec
-                        .deadline
-                        .is_some_and(|deadline| deadline.valid_at(now))
-            })
-            .cloned())
+            .is_some_and(|project| project.subnet.routed())
+            .then(|| self.live_attachment(network, handle, floors))
+            .transpose()?
+            .flatten()
+            .filter(|endpoint| endpoint.address == address))
     }
 
     /// Replace the cutoff of one exact, still-live attachment. The trusted

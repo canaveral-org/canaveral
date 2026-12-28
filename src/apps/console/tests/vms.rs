@@ -7,7 +7,7 @@ use canaveral_console::{
         errors,
         live::LiveState,
         route::Route,
-        text::{permanent as shared, vms as words},
+        text::{self, permanent as shared, vms as words},
     },
     screens::{change_dialog::Stage, vm::VmScreen},
     shell::Shell,
@@ -500,8 +500,8 @@ async fn a_refused_deletion_is_worded_and_a_deletion_goes_back(cx: &mut TestAppC
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "delete");
     let dialog = detail_dialog(cx, &shell);
-    // A dialog without fields opens on its button.
-    assert_eq!(common::focused(cx, window), shared::DELETE_SUBMIT);
+    // A dialog that takes something away opens on Cancel, not on its button.
+    assert_eq!(common::focused(cx, window), text::CANCEL);
     fixture
         .api
         .reply("deleteVm", FakeResponse::problem(409, "volume_referenced"));
