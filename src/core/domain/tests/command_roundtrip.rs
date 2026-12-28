@@ -1238,6 +1238,7 @@ fn samples() -> Golden {
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {

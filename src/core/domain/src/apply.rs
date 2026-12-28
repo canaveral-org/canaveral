@@ -880,10 +880,12 @@ pub enum CommandRules {
     VmSettings,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::HostDrain;
+    pub const CURRENT: Self = Self::ServiceInternet;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -896,7 +898,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -909,7 +912,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -925,7 +929,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -938,9 +943,11 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => {
-                true
-            }
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -957,7 +964,7 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain => true,
+            Self::HostDrain | Self::ServiceInternet => true,
         }
     }
 
@@ -973,7 +980,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -987,7 +995,9 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceInternet => {
+                true
+            }
         }
     }
 
@@ -1002,7 +1012,24 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet => true,
         }
     }
 
@@ -1017,7 +1044,8 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => ProjectRules::AdminsBuild,
+            | Self::HostDrain
+            | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
 }

@@ -6156,6 +6156,9 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        internetAccess:
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
+          type: boolean
         replicas:
           description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
@@ -6293,7 +6296,7 @@ components:
       - version
       type: object
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
       - no_eligible_host
       - tenancy_not_dedicated
@@ -6306,6 +6309,7 @@ components:
       - host_not_enrolled
       - host_outdated
       - mesh_admission_missing
+      - internet_access_unavailable
       - project_network_pool_exhausted
       - project_host_slices_exhausted
       - project_host_addresses_exhausted
