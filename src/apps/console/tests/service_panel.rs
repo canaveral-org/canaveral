@@ -2,20 +2,28 @@
 //! data. The same panel as a screen of its own is in `services`.
 
 mod common;
+#[path = "service_panel/volumes.rs"]
+mod volumes;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
-    model::route::Route,
+    model::{
+        route::Route,
+        text::{services::standing, volume_use as volume_words, TRY_AGAIN},
+    },
     service_panel::{
         self,
         model::{facts::NameUse, text as words},
     },
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id};
+use canaveral_sdk::{
+    testing::FakeResponse,
+    types::{Id, ServiceResource},
+};
 use common::{
-    click, click_within, dialog_open, open, operations, press, settle, spoken, window_options,
-    Fixture, LAB, PROJECT, SERVICE,
+    click, click_far, click_within, dialog_open, open, operations, press, settle, spoken,
+    window_options, Fixture, LAB, PROJECT, SERVICE,
 };
 use gpui_kit::{AnyWindowHandle, ElementId, TestAppContext};
 use serde_json::{json, Value};
@@ -122,8 +130,8 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         &tree,
         &[
             "example-api",
-            "Healthy. 3 of 3 copies healthy",
-            "Processor: 0.5 CPUs",
+            "3 of 3 healthy",
+            "Processor: 0.5 CPU",
             "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
@@ -138,7 +146,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "10 GB",
             "In use",
             "/var/lib/index",
-            "Being prepared",
+            "Being made",
         ],
     );
     // The other route of the project leads elsewhere, and what only a few
@@ -146,16 +154,31 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
     for hidden in ["5432", common::IMAGE, common::UPLOADS, common::NODE_TWO] {
         assert!(!tree.contains(hidden), "shows {hidden}: {tree}");
     }
-    click(cx, window, "technical");
+    click_far(cx, window, "toggle");
     expect(&said(cx, window), &[common::IMAGE, common::UPLOADS]);
+}
+
+#[gpui_kit::test]
+async fn the_panel_says_of_a_service_what_its_block_says(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    // One of its copies works, and others do not.
+    let service = common::api_service();
+    let read: ServiceResource = serde_json::from_value(service.clone()).unwrap();
+    let (_, words, _) = standing(&read);
+    assert!(words.starts_with("1 of 4 healthy. "), "{words}");
+    let (window, _) = beside(cx, &fixture, service).await;
+    expect(&said(cx, window), &[&words]);
 }
 
 #[gpui_kit::test]
 async fn an_address_is_copied_with_one_click(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
-    for (row, address) in [(0, "https://app.example.com"), (1, "example-api:8080")] {
-        click_within(cx, window, ElementId::from(row as usize), "copy");
+    for (row, address) in [
+        (0_usize, "https://app.example.com"),
+        (1, "example-api:8080"),
+    ] {
+        click_within(cx, window, ElementId::named_usize("address", row), "copy");
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some(address));
     }
@@ -182,9 +205,9 @@ async fn escape_closes_a_dialog_before_the_panel(cx: &mut TestAppContext) {
     click(cx, window, "change");
     expect(
         &said(cx, window),
-        &[words::CHANGES, "Number of copies. Now 3"],
+        &[words::CHANGES, "Size. 3 copies, 0.5 CPU, 512 MB each"],
     );
-    click(cx, window, "change-copies");
+    click(cx, window, "change-size");
     assert!(dialog_open(cx, window));
     press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
@@ -213,20 +236,21 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
+async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::stuck_service()).await;
     let tree = said(cx, window);
     expect(
         &tree,
         &[
-            "Waiting for a machine",
             "Without a machine",
-            "2 copies cannot be placed: no node has enough of its budget free.",
-            "1 copy cannot be placed: the node is draining.",
+            "2 copies cannot be placed: no machine has enough room left.",
+            "1 copy cannot be placed: the machine is draining.",
         ],
     );
-    assert!(!tree.contains(words::VOLUMES), "{tree}");
+    // It has three copies, and says why it cannot have one.
+    expect(&tree, &[words::VOLUMES, volume_words::ONE_COPY]);
+    assert!(!tree.contains(volume_words::NEW), "{tree}");
     assert!(!operations(&fixture)
         .iter()
         .any(|sent| sent == "listVolumes"));
@@ -275,6 +299,10 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         words::USE_UNREAD,
     ];
     expect(&tree, &unread);
+    let aloud = common::said_aloud(cx, window);
+    for text in unread {
+        assert!(aloud.iter().any(|said| said == text), "{aloud:?}");
+    }
     // The volumes are in what the service asks for, so they are shown.
     expect(&tree, &["/var/lib/uploads"]);
     for wrong in ["example-api:8080", words::NO_ADDRESS] {
@@ -354,7 +382,7 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
         &tree,
         &[
             // The copy that uses the most, against what it may use.
-            "Processor, busiest copy: 38% of 0.5 CPUs now. The most in the last hour was",
+            "Processor, busiest copy: 38% of 0.5 CPU now. The most in the last hour was",
             "Memory, busiest copy: 236 MB of 512 MB now. The most in the last hour was",
         ],
     );
@@ -426,7 +454,7 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
         .reply("getServiceMetrics", FakeResponse::problem(403, "forbidden"));
     read_again(cx, &fixture, common::starting_service());
     let tree = said(cx, window);
-    expect(&tree, &[words::USE_UNREAD, "Processor: 0.5 CPUs"]);
+    expect(&tree, &[words::USE_UNREAD, "Processor: 0.5 CPU"]);
     assert!(!tree.contains("9%"), "keeps numbers: {tree}");
 
     // Without any number there is no chart, only what a copy may use.
@@ -437,11 +465,7 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     let tree = said(cx, window);
     expect(
         &tree,
-        &[
-            "Processor: 0.5 CPUs",
-            "Memory: 512 MB",
-            common::NOT_MEASURED,
-        ],
+        &["Processor: 0.5 CPU", "Memory: 512 MB", common::NOT_MEASURED],
     );
     for wrong in ["last hour", "0%"] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
@@ -476,7 +500,7 @@ async fn a_copy_that_runs_no_more_has_no_use_of_now(cx: &mut TestAppContext) {
         let fixture = Fixture::signed_in();
         let window = with_use(cx, &fixture, common::broken_service(), used).await;
         let tree = said(cx, window);
-        expect(&tree, &["Processor: 0.5 CPUs", "Memory: 512 MB"]);
+        expect(&tree, &["Processor: 0.5 CPU", "Memory: 512 MB"]);
         for wrong in ["last hour", "0%", common::ENDED] {
             assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
         }
@@ -521,4 +545,34 @@ async fn use_is_shown_only_for_its_own_settings_and_session(cx: &mut TestAppCont
     settle(cx);
     let tree = said(cx, window);
     assert!(!tree.contains(NUMBER), "keeps numbers: {tree}");
+}
+
+#[gpui_kit::test]
+async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", missing);
+    let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    let tree = said(cx, window);
+    let why = "This cluster doesn't measure what services use yet. Update it to see charts.";
+    expect(&tree, &["Memory: 512 MB", why]);
+    for wrong in [words::USE_UNREAD, TRY_AGAIN] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+
+    // One that answered before does measure, so the service is gone.
+    let fixture = Fixture::signed_in();
+    let used = common::healthy_use();
+    let window = with_use(cx, &fixture, common::healthy_service(), used).await;
+    let gone = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", gone);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(&tree, &[words::USE_UNREAD, "Memory: 512 MB"]);
+    assert!(!tree.contains(why), "blames the cluster: {tree}");
 }

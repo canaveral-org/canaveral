@@ -205,7 +205,6 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
-    row(Co, C, "project_priority", Composed),
     row(Co, C, "settings", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
@@ -281,12 +280,8 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ExecutionVolumes(_)
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
-        | K::VolumeOperationSequence(_)
-        | K::VolumeSnapshotData(_)
-        | K::VolumeSnapshotActive(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) | K::ServiceHistory(_) => {
-            Owner::Container
-        }
+        | K::VolumeOperationSequence(_) => Owner::Storage,
+        K::RemoteProgress(..) | K::ServiceHealth(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -299,9 +294,6 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
-        | K::PriorityLevels
-        | K::ProjectPriority(_)
-        | K::WaitingForRoom
         | K::Settings(_)
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
@@ -395,11 +387,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
-        | Collection::VolumeEngineFloors { .. }
-        | Collection::VolumeMoves
-        | Collection::VolumeSnapshots { .. }
-        | Collection::LiveVolumeSnapshots { .. }
-        | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
+        | Collection::VolumeEngineFloors { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -457,12 +445,6 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
-        // These stage a database with its volume and its service.
-        M::CreateDatabase {
-            launch: Some(_), ..
-        }
-        | M::SetDatabaseRunning { .. }
-        | M::DeleteDatabase { .. } => Owner::Composition,
         M::AddModel { .. }
         | M::SetModelNodes { .. }
         | M::RemoveModel { .. }
@@ -485,19 +467,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BeginVolumeOperation { .. }
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
-        | M::ClearVolumeHold { .. }
-        | M::StartVolumeMove { .. }
-        | M::CancelVolumeMove { .. }
-        | M::RemoveVolumeMoveCopy { .. }
-        | M::ReportVolumeMove { .. }
-        | M::AdvanceVolumeMove { .. }
-        | M::CreateVolumeSnapshot { .. }
-        | M::DeleteVolumeSnapshot { .. }
-        | M::ReportVolumeSnapshot { .. } => Owner::Storage,
+        | M::ClearVolumeHold { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
-        | M::RollBackService { object, .. }
         | M::DeletePermanent { object }
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
@@ -517,10 +490,6 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
-        | M::SetPriorityLevels { .. }
-        | M::SetProjectPriorityMaximum { .. }
-        | M::SetWorkPriority { .. }
-        | M::NoteWaiting { .. }
         | M::ChangeSetting { .. }
         | M::ChangeJoinDefaults { .. }
         | M::CreateJoinToken { .. }
@@ -577,6 +546,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::SubmitEphemeral { .. }
         | M::CancelEphemeral { .. }
         | M::AdmitEphemeral { .. }
+        | M::AdmitOfferedEphemeral { .. }
         | M::ReadyEphemeral { .. }
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }
@@ -618,16 +588,6 @@ pub(crate) fn check_plan(
         ported,
         LEGACY_FOREIGN_WRITES,
     );
-}
-
-/// Checks a part of a composed plan against the owner that staged it.
-#[cfg(any(test, feature = "testing"))]
-pub(crate) fn check_staged(
-    owner: Owner,
-    writes: &[(RecordKey, super::Record)],
-    ported: &[RecordKey],
-) {
-    check_writes(owner, writes, ported, LEGACY_FOREIGN_WRITES);
 }
 
 #[cfg(any(test, feature = "testing"))]

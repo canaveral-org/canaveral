@@ -1,4 +1,5 @@
 use crate::{ContainerSpec, VolumeMount};
+use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Join the complete writer set by volume ID. Two members may each use
@@ -43,19 +44,16 @@ pub(crate) struct DirectoryMount<'a> {
 
 /// OCI rendering accepts only a complete, exact set in declaration order.
 pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -> bool {
+    let mut destinations = BTreeSet::new();
     let mut attachments = BTreeSet::new();
     member.secrets.is_empty()
         && member.volumes.len() == bindings.len()
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
-            mount == binding.mount && attachments.insert(mount.attachment.0)
+            mount == binding.mount
+                && destination_valid(&mount.destination)
+                && destinations.insert(&mount.destination)
+                && attachments.insert(mount.attachment.0)
         })
-        && canaveral_domain::folders_valid(
-            bindings
-                .iter()
-                .map(|binding| &binding.mount.destination)
-                .chain(&member.temporary_folders)
-                .map(String::as_str),
-        )
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -274,7 +272,7 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            if !canaveral_domain::service_volume_destination_valid(destination) {
+            if !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
@@ -606,9 +604,7 @@ mod linux {
                     command: None,
                     args: None,
                     environment: None,
-                    temporary_folders: None,
                 }],
-                engine: None,
                 stopped: false,
             };
             // Exercise the runtime index only. No mount or guest ownership is required.

@@ -9,6 +9,44 @@ pub enum Appearance {
     Dark,
 }
 
+/// How strongly things stand out from what they are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Contrast {
+    #[default]
+    Usual,
+    /// What a person asks the whole system for: text far from its ground, and
+    /// a clear line around everything that has one.
+    More,
+}
+
+impl Contrast {
+    /// How strong a line is that is paler than its colour.
+    pub fn line(self, usual: f32) -> f32 {
+        match self {
+            Self::Usual => usual,
+            Self::More => usual.max(0.7),
+        }
+    }
+
+    /// How strong the ink is on the part of a ring or a meter that is not
+    /// filled.
+    pub fn track(self) -> f32 {
+        match self {
+            Self::Usual => 0.09,
+            Self::More => 0.3,
+        }
+    }
+
+    /// How strong a pale band is that ends in a mark. With more contrast only
+    /// the mark is left: a firmer band would look like what is over it.
+    pub fn band(self, usual: f32) -> f32 {
+        match self {
+            Self::Usual => usual,
+            Self::More => 0.,
+        }
+    }
+}
+
 /// A colour as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u32);
@@ -57,11 +95,31 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub const fn of(appearance: Appearance) -> &'static Palette {
-        match appearance {
-            Appearance::Light => &LIGHT,
-            Appearance::Dark => &DARK,
+    pub const fn of(appearance: Appearance, contrast: Contrast) -> &'static Palette {
+        match (appearance, contrast) {
+            (Appearance::Light, Contrast::Usual) => &LIGHT,
+            (Appearance::Dark, Contrast::Usual) => &DARK,
+            (Appearance::Light, Contrast::More) => &LIGHT_MORE,
+            (Appearance::Dark, Contrast::More) => &DARK_MORE,
         }
+    }
+
+    /// A colour that is not in the palette, in the contrast of this one.
+    pub fn firm(&self, contrast: Contrast, colour: Rgb) -> Rgb {
+        match contrast {
+            Contrast::Usual => colour,
+            Contrast::More => colour.towards(self.ink, 0.45),
+        }
+    }
+}
+
+impl Rgb {
+    pub(crate) fn towards(self, other: Rgb, share: f32) -> Rgb {
+        let mixed = [16, 8, 0].map(|shift| {
+            let [from, to] = [self, other].map(|Rgb(value)| (value >> shift & 0xff) as f32);
+            ((from + (to - from) * share).round() as u32) << shift
+        });
+        Rgb(mixed.iter().sum())
     }
 }
 
@@ -117,9 +175,68 @@ const DARK: Palette = Palette {
     address: Rgb(0xd6d2cb),
 };
 
+const LIGHT_MORE: Palette = Palette {
+    canvas: Rgb(0xfdfcfa),
+    grouped: Rgb(0xf5f3f0),
+    raised: Rgb(0xfefdfb),
+    hover: Rgb(0xebe8e4),
+    selected: Rgb(0xdcd7d1),
+    ink: Rgb(0x14120f),
+    quiet: Rgb(0x403c37),
+    action: Rgb(0x14120f),
+    action_ink: Rgb(0xfdfcfa),
+    edge: Rgb(0x85807a),
+    control_edge: Rgb(0x57534d),
+    focus: Rgb(0x14120f),
+    warning: Rgb(0x4f3f00),
+    danger: Rgb(0x8a1510),
+    alert_ink: Rgb(0xfff8f6),
+    accent: Rgb(0xb03300),
+    good: Rgb(0x0c4a24),
+    tile: Rgb(0xe3dfda),
+    service: Rgb(0x17407f),
+    database: Rgb(0x6e2c05),
+    volume: Rgb(0x4e2a87),
+    vm: Rgb(0x064646),
+    address: Rgb(0x3a3732),
+};
+
+const DARK_MORE: Palette = Palette {
+    canvas: Rgb(0x0d0c0b),
+    grouped: Rgb(0x151413),
+    raised: Rgb(0x1f1e1c),
+    hover: Rgb(0x2a2826),
+    selected: Rgb(0x3a3734),
+    ink: Rgb(0xfaf9f7),
+    quiet: Rgb(0xd6d2cb),
+    action: Rgb(0xfaf9f7),
+    action_ink: Rgb(0x0d0c0b),
+    edge: Rgb(0x7f7a74),
+    control_edge: Rgb(0xb3aea7),
+    focus: Rgb(0xfaf9f7),
+    warning: Rgb(0xf5d46e),
+    danger: Rgb(0xffab9c),
+    alert_ink: Rgb(0x0d0c0b),
+    accent: Rgb(0xff8a55),
+    good: Rgb(0x97e6b6),
+    tile: Rgb(0x34322f),
+    service: Rgb(0xabcdff),
+    database: Rgb(0xffbd96),
+    volume: Rgb(0xdcc4ff),
+    vm: Rgb(0x93e3e1),
+    address: Rgb(0xe9e6e1),
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LOOKS: [(Appearance, Contrast); 4] = [
+        (Appearance::Light, Contrast::Usual),
+        (Appearance::Dark, Contrast::Usual),
+        (Appearance::Light, Contrast::More),
+        (Appearance::Dark, Contrast::More),
+    ];
 
     fn channels(Rgb(value): Rgb) -> [f64; 3] {
         [16, 8, 0].map(|shift| f64::from(value >> shift & 0xff) / 255.)
@@ -136,32 +253,42 @@ mod tests {
         r * 0.2126 + g * 0.7152 + b * 0.0722
     }
 
-    fn assert_contrast(appearance: Appearance, pair: (&str, Rgb), surface: Rgb, minimum: f64) {
+    fn assert_contrast(
+        look: (Appearance, Contrast),
+        pair: (&str, Rgb),
+        surface: Rgb,
+        minimum: f64,
+    ) {
         let (a, b) = (luminance(pair.1), luminance(surface));
         let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
         assert!(
             ratio >= minimum,
-            "{appearance:?}: {} on {surface:06x?} is {ratio:.2}, not {minimum}",
+            "{look:?}: {} on {surface:06x?} is {ratio:.2}, not {minimum}",
             pair.0
         );
     }
 
     #[test]
     fn every_pair_meets_its_contrast_threshold() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let p = Palette::of(appearance);
+        for look in LOOKS {
+            let p = Palette::of(look.0, look.1);
+            // The levels AA and AAA of the WCAG.
+            let (text_level, mark_level) = match look.1 {
+                Contrast::Usual => (4.5, 3.),
+                Contrast::More => (7., 4.5),
+            };
             for surface in [p.canvas, p.grouped, p.raised, p.hover, p.selected, p.tile] {
                 for text in [("ink", p.ink), ("quiet", p.quiet)] {
-                    assert_contrast(appearance, text, surface, 4.5);
+                    assert_contrast(look, text, surface, text_level);
                 }
-                assert_contrast(appearance, ("focus", p.focus), surface, 3.);
+                assert_contrast(look, ("focus", p.focus), surface, mark_level);
             }
             for surface in [p.canvas, p.grouped, p.raised] {
                 for text in [("warning", p.warning), ("danger", p.danger)] {
-                    assert_contrast(appearance, text, surface, 4.5);
+                    assert_contrast(look, text, surface, text_level);
                 }
                 for mark in [("control edge", p.control_edge), ("accent", p.accent)] {
-                    assert_contrast(appearance, mark, surface, 3.);
+                    assert_contrast(look, mark, surface, mark_level);
                 }
             }
             // An icon or a mark on any surface it is drawn on. The word beside it
@@ -178,20 +305,20 @@ mod tests {
                     ("vm", p.vm),
                     ("address", p.address),
                 ] {
-                    assert_contrast(appearance, mark, surface, 4.5);
+                    assert_contrast(look, mark, surface, text_level);
                 }
             }
-            assert_contrast(appearance, ("action ink", p.action_ink), p.action, 4.5);
+            assert_contrast(look, ("action ink", p.action_ink), p.action, text_level);
             for fill in [p.warning, p.danger] {
-                assert_contrast(appearance, ("alert ink", p.alert_ink), fill, 4.5);
+                assert_contrast(look, ("alert ink", p.alert_ink), fill, text_level);
             }
         }
     }
 
     #[test]
     fn neutrals_are_warm_and_never_pure_black_or_white() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let p = Palette::of(appearance);
+        for look in LOOKS {
+            let p = Palette::of(look.0, look.1);
             for neutral in [
                 p.canvas, p.grouped, p.raised, p.hover, p.selected, p.ink, p.quiet, p.edge, p.tile,
             ] {
@@ -204,19 +331,47 @@ mod tests {
 
     #[test]
     fn surfaces_step_darker_in_light_and_lighter_in_dark() {
-        for appearance in [Appearance::Light, Appearance::Dark] {
-            let p = Palette::of(appearance);
+        for look in LOOKS {
+            let p = Palette::of(look.0, look.1);
             let steps = [p.canvas, p.grouped, p.hover, p.selected].map(luminance);
-            assert!(match appearance {
+            assert!(match look.0 {
                 Appearance::Light => steps.is_sorted_by(|a, b| a > b),
                 Appearance::Dark => steps.is_sorted_by(|a, b| a < b),
             });
             // What lies on a card stands out from it.
             let (card, tile) = (luminance(p.raised), luminance(p.tile));
-            assert!(match appearance {
+            assert!(match look.0 {
                 Appearance::Light => card > tile,
                 Appearance::Dark => card < tile,
             });
         }
+    }
+
+    /// Usually an edge only helps. With more contrast it has to be seen.
+    #[test]
+    fn edges_are_clear_with_more_contrast() {
+        for appearance in [Appearance::Light, Appearance::Dark] {
+            let look = (appearance, Contrast::More);
+            let p = Palette::of(look.0, look.1);
+            for surface in [p.canvas, p.grouped, p.raised] {
+                assert_contrast(look, ("edge", p.edge), surface, 3.);
+                let share = look.1.line(0.4);
+                for line in [p.quiet, p.ink, p.service, p.database, p.volume, p.vm] {
+                    let pale = surface.towards(line, share);
+                    assert_contrast(look, ("pale line", pale), surface, 3.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn another_colour_gets_firmer_only_with_more_contrast() {
+        let colour = Rgb(0x2b5fb0);
+        for (appearance, contrast) in LOOKS {
+            let palette = Palette::of(appearance, contrast);
+            let firm = palette.firm(contrast, colour);
+            assert_eq!(firm == colour, contrast == Contrast::Usual);
+        }
+        assert_eq!(Rgb(0x204060).towards(Rgb(0x406020), 0.5), Rgb(0x305040));
     }
 }

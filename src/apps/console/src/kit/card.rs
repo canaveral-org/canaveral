@@ -4,20 +4,27 @@ use gpui_kit::{
     component::ActiveTheme as _, div, prelude::FluentBuilder as _, px, App, Div, Hsla, Styled as _,
 };
 
+use super::system::is_lined;
+
+/// The corners of a card, and of a block of the canvas at its full size.
+pub const RADIUS: f32 = 10.;
+
 /// The line around a card. In the dark a plain edge would be lost.
 pub fn edge(cx: &App) -> Hsla {
     let theme = cx.theme();
-    if theme.is_dark() {
+    if is_lined(cx) {
+        theme.border
+    } else if theme.is_dark() {
         theme.border.blend(theme.input.opacity(0.22))
     } else {
         theme.sidebar_accent
     }
 }
 
-pub fn card(cx: &App) -> Div {
+pub fn surface(cx: &App) -> Div {
     let theme = cx.theme();
     div()
-        .rounded(px(10.))
+        .rounded(px(RADIUS))
         .border_1()
         .border_color(edge(cx))
         .bg(theme.popover)
@@ -27,8 +34,8 @@ pub fn card(cx: &App) -> Div {
 /// The outline of what is not there yet, or not there now.
 pub fn outline(cx: &App) -> Div {
     div()
-        .rounded(px(10.))
+        .rounded(px(RADIUS))
         .border_1()
         .border_dashed()
-        .border_color(cx.theme().input.opacity(0.7))
+        .border_color(cx.theme().input.opacity(super::system::faded(0.7, cx)))
 }

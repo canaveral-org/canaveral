@@ -19,7 +19,7 @@ use std::{
     num::NonZeroU64,
     os::{
         fd::{AsFd, AsRawFd},
-        unix::fs::{DirBuilderExt, FileExt},
+        unix::fs::{DirBuilderExt, FileExt, MetadataExt},
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -84,6 +84,8 @@ fn provision_sized(engine: &LocalVolumes, operation: u64, volume: u128, size: u6
 struct Mounted {
     writer: Attachment,
     path: PathBuf,
+    /// Whether its writes go around the page cache of the node.
+    direct: bool,
     frozen: Mutex<Option<File>>,
     before_pause: Box<dyn Fn() + Send + Sync>,
 }
@@ -105,6 +107,9 @@ impl Mounted {
             assert!(status.success());
         }
         let device = linux::loop_device(disk).unwrap();
+        let number = device.metadata().unwrap().rdev();
+        let (major, minor) = (fs::major(number), fs::minor(number));
+        let direct = std::fs::read_to_string(format!("/sys/dev/block/{major}:{minor}/loop/dio"));
         let path = std::env::temp_dir().join(format!("volume-{}", Uuid::new_v4()));
         std::fs::create_dir(&path).unwrap();
         let source = format!("/proc/self/fd/{}", device.as_raw_fd());
@@ -112,6 +117,7 @@ impl Mounted {
         Self {
             writer,
             path,
+            direct: direct.unwrap().trim() == "1",
             frozen: Mutex::default(),
             before_pause: Box::new(|| {}),
         }
@@ -191,6 +197,7 @@ fn snapshot_under_load(filesystem: &str, clones: bool) {
     let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
     provision(&engine, 1, 1);
     let volume = Mounted::new(&engine, 2, 1, true);
+    assert_eq!(volume.direct, filesystem != "btrfs", "{filesystem}");
     let fill: Vec<u8> = (0..12_u32 << 20).map(|byte| (byte >> 9) as u8).collect();
     std::fs::write(volume.path.join("large"), &fill).unwrap();
     let snapshots = Snapshots::open(&root, LIMITS).unwrap();
@@ -270,6 +277,25 @@ fn fill_up(path: &Path) {
         while fill.write_all(&block).is_ok() {}
     }
     let _ = fill.sync_all();
+}
+
+/// A disk with large sectors cannot take the small writes of a volume, and one
+/// that checks sums must not see a page change while it is written.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_volume_stays_in_the_page_cache_where_its_disk_needs_that() {
+    for filesystem in ["sectors", "stable"] {
+        let root = fixture(filesystem);
+        let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+        provision(&engine, 1, 1);
+        let volume = Mounted::new(&engine, 2, 1, true);
+        assert!(!volume.direct, "{filesystem}");
+        let file = volume.path.join("data");
+        let mut data = File::create(&file).unwrap();
+        data.write_all(b"kept").unwrap();
+        data.sync_all().unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"kept", "{filesystem}");
+    }
 }
 
 #[test]

@@ -36,21 +36,6 @@ fn operator_drain(operator: Actor, host: SubjectId, version: Version, operation:
     })
 }
 
-/// Which copies wait, if that is not what was recorded last.
-async fn waiting_to_note(store: &SqliteStore, controller: NodeActor) -> Option<Vec<(Object, u16)>> {
-    let View::WaitingToNote(slots) = read_settled(store, || Query {
-        actor: Actor::Node(controller),
-        at: now(),
-        kind: QueryKind::WaitingToNote { observed_at: now() },
-    })
-    .await
-    .value
-    else {
-        panic!("missing waiting work");
-    };
-    slots
-}
-
 /// Serves the protected placement endpoint on every voter. Hosts must be
 /// enrolled first: a listener's first TLS snapshot must already include
 /// them.
@@ -91,7 +76,7 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     let follower = (leader + 1) % voters.len();
     let store = &stores[leader];
     let controller = voters[leader].subject.actor();
-    let checkpoint = control_proof::current(store).await.unwrap();
+    let checkpoint = settled_checkpoint(store).await;
     assert!(checkpoint.voter_sets.iter().all(|set| set.len() == 4));
     let mut inventory = canaverald::inventory(voters[leader].directory.path(), false)
         .await
@@ -129,14 +114,14 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     assert!(!unchanged.cluster.placement.draining);
 
     // The leader certifies the four voters; the follower applies the gate.
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while !store.enable_vm_dispatch().await.unwrap_or(false) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("the four voters did not certify cluster VM dispatch");
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while !stores[follower]
             .vm_dispatch_enabled()
             .await
@@ -170,22 +155,11 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
         state: MemberState::vm_lab(addresses[leader], h2_issued, &checkpoint),
     };
 
-    // No host has reported yet, so the VM waits, and the leader records since
-    // when for whichever control node leads next.
-    let object = host_vm(h1.subject, 11);
-    create_cluster_vm(store, operator, controller, h1.subject, object, &inventory).await;
-    assert_eq!(
-        waiting_to_note(store, controller).await,
-        Some(vec![(object, 0)])
-    );
-    let mut reconciler = PlacementReconciler::new(controller);
-    reconcile(&mut reconciler, store).await;
-    let waiting = execution(store, controller, object).await;
-    assert_eq!(waiting.reservation, None, "{waiting:?}");
-    assert_eq!(waiting_to_note(store, controller).await, None);
-
     // Only h1 has reported, so the leader's reconciler places the VM on h1.
     observe(store, h1.subject, &inventory).await;
+    let object = host_vm(h1.subject, 11);
+    create_cluster_vm(store, operator, controller, h1.subject, object, &inventory).await;
+    let mut reconciler = PlacementReconciler::new(controller);
     reconcile(&mut reconciler, store).await;
     reconcile(&mut reconciler, store).await;
     let view = execution(store, controller, object).await;
@@ -313,7 +287,7 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     // revocation or replacement receipt, and h1 stays drained, not fenced.
     let through = store.leader_barrier().await.unwrap().through.index;
     for replica in &stores {
-        tokio::time::timeout(DEADLINE, async {
+        tokio::time::timeout(SETTLE_LIMIT, async {
             while replica.health().await.unwrap().last_applied.unwrap() < through {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

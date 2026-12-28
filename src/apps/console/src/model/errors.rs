@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -116,7 +122,6 @@ pub const NOT_LOADED: Wording = w(
 /// A name field was left empty.
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
-/// The first owner of a new organisation is not an account ID.
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -161,7 +166,7 @@ pub const ROLES_INVALID: Wording = w(
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GiB, 100 GiB, 0 bytes.",
+    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
 );
 
 /// An edit that changes nothing, which the command line tool refuses too.
@@ -172,30 +177,6 @@ pub const NOTHING_CHANGED: Wording = w(
 
 /// A change of a service that changes nothing.
 pub const SERVICE_NOT_CHANGED: Wording = w("Nothing was changed.", "Change something, or cancel.");
-
-/// A number of copies that is not one the contract takes.
-pub const COPIES_INVALID: Wording = w(
-    "The number of copies must be a whole number from 1 to 32.",
-    "Enter how many copies to run.",
-);
-
-/// No copies at all, which would stop the service.
-pub const COPIES_ZERO: Wording = w(
-    "A service has at least one copy.",
-    "Stop the service to run none. It keeps its settings and its number of copies.",
-);
-
-/// More than one copy of a service that writes to a volume.
-pub const COPIES_WITH_VOLUME: Wording = w(
-    "This service uses a volume, and only one copy can write to it.",
-    "Keep it at one copy.",
-);
-
-/// A container that asks for nothing.
-pub const AMOUNTS_ZERO: Wording = w(
-    "A container has to ask for something.",
-    "Enter the CPU and the memory that it needs.",
-);
 
 /// Ports that are not a name and a number each.
 pub const PORTS_INVALID: Wording = w(
@@ -290,7 +271,7 @@ pub const COMMAND_MISSING: Wording = w(
 /// More variables than one container takes.
 pub const VARIABLES_TOO_LARGE: Wording = w(
     "The environment variables are too large.",
-    "Use at most 64, with at most 16 KiB of names and values together.",
+    "Use at most 64, with at most 16 KB of names and values together.",
 );
 
 /// A variable with a name that the contract does not take.
@@ -333,6 +314,95 @@ pub const SERVICE_CHANGE_FOR_ADMINS: Wording = w(
     "Ask an admin of the project to make the change, or to make you an admin too.",
 );
 
+/// A size of a new volume that is not a whole number of GB, or too large.
+pub const VOLUME_SIZE_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, such as 10. The most is 1024 GB.",
+);
+
+/// Where a volume of a service has to be cannot be told.
+pub const VOLUME_HOME_UNKNOWN: Wording = w(
+    "The Console cannot tell which machine keeps the data of this service.",
+    "Use the command line tool to give it another volume.",
+);
+
+/// A new volume for a service that runs nowhere, for someone who cannot choose
+/// a machine.
+pub const VOLUME_NEEDS_MACHINE: Wording = w(
+    "The service does not run on a machine yet.",
+    "Start it first. The volume goes on the machine where it runs.",
+);
+
+/// A new volume while no machine that suits the service takes one, for someone
+/// who sees them all.
+pub const NO_MACHINE_HOLDS: Wording = w(
+    "No machine that can run this service takes a new volume now.",
+    "Give a machine that is for this organisation only the role volume first.",
+);
+
+/// A new volume without the machine that somebody has to choose.
+pub const MACHINE_MISSING: Wording = w(
+    "No machine is chosen.",
+    "Choose the machine that keeps the volume. The service then runs there.",
+);
+
+/// No volume was chosen for a service.
+pub const VOLUME_MISSING: Wording = w(
+    "No volume is chosen.",
+    "Choose the volume that the service gets.",
+);
+
+/// No container was chosen for a volume.
+pub const WRITER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that uses the volume.",
+);
+
+/// A volume that its machine has not made, or that something else has.
+pub const VOLUME_NOT_FREE: Wording = w(
+    "The volume is not ready to be used yet, or something else has it.",
+    "Try again in a moment. If it stays like this, an operator can see on the machine what is wrong.",
+);
+
+/// A volume on a machine where the service cannot run.
+pub const VOLUME_ELSEWHERE: Wording = w(
+    "The service cannot run on the machine that has this volume.",
+    "Close this and choose another volume. An operator can see on the machine what is wrong.",
+);
+
+/// A volume on another machine, while the machines are not read.
+pub const MACHINES_UNREAD: Wording = w(
+    "The Console could not read yet whether the service can run on the machine that has this volume.",
+    "Try again in a moment.",
+);
+
+/// The folder of a volume in a container is not one the contract takes.
+pub const FOLDER_INVALID: Wording = w(
+    "This is not a folder that a volume can have.",
+    "Enter one folder, such as /data. It has lowercase letters, digits and hyphens.",
+);
+
+pub const FOLDER_OF_SYSTEM: Wording = w(
+    "The system in the container needs this folder.",
+    "Enter another folder, such as /data.",
+);
+
+pub const FOLDER_TAKEN: Wording = w(
+    "Another volume of this container has this folder.",
+    "Enter another folder.",
+);
+
+/// The text for a volume that could not be made.
+pub fn describe_new_volume(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project make volumes.",
+            "Ask an admin of the project to make it, or to make you an admin too.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
 /// The removal of a service that a database is connected to.
 pub const SERVICE_HAS_DATABASE: Wording = w(
     "A database is still connected to this service.",
@@ -342,7 +412,7 @@ pub const SERVICE_HAS_DATABASE: Wording = w(
 /// The removal of a service that is not under direct management.
 pub const SERVICE_MANAGED: Wording = w(
     "Something else manages this service.",
-    "Change its management to direct changes first, then remove it.",
+    "Change its management to people and keys first, then remove it.",
 );
 
 /// The text for a failed change of a service.
@@ -415,24 +485,6 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
     "Apply the change instead.",
 );
 
-/// A placement query without an architecture.
-pub const ARCHITECTURE_INVALID: Wording = w(
-    "An architecture is needed, of at most 64 characters.",
-    "Enter one, such as x86_64 or aarch64.",
-);
-
-/// A placement query whose role is not one host role.
-pub const ROLE_INVALID: Wording = w(
-    "The role is not a host role the installation knows.",
-    "Enter one of vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay.",
-);
-
-/// A placement query whose bucket is neither permanent nor ephemeral.
-pub const BUCKET_INVALID: Wording = w(
-    "The bucket is neither permanent nor ephemeral.",
-    "Enter permanent or ephemeral.",
-);
-
 /// A placement query whose CPU is not a whole number of millicores.
 pub const CPU_INVALID: Wording = w(
     "The CPU is not a whole number of millicores.",
@@ -442,25 +494,13 @@ pub const CPU_INVALID: Wording = w(
 /// A size that is not a number of bytes, with or without a binary unit.
 pub const SIZE_INVALID: Wording = w(
     "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KiB, MiB, GiB or TiB, such as 8 GiB.",
+    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
-/// An organisation ID that is not a UUID.
-pub const ORGANISATION_ID_INVALID: Wording = w(
-    "The organisation is not an organisation ID.",
-    "Enter the organisation's ID, or leave the field empty.",
-);
-
-/// A node ID that is not a UUID.
-pub const NODE_ID_INVALID: Wording = w(
-    "The required node is not a node ID.",
-    "Enter the node's ID, or leave the field empty.",
-);
-
-/// A yes-or-no field with something else in it.
-pub const YES_NO_INVALID: Wording = w(
-    "Failover takes yes or no.",
-    "Enter yes or no, or leave the field empty for no.",
+/// A new project key that may do nothing.
+pub const KEY_ACTION_MISSING: Wording = w(
+    "The key may not do anything yet.",
+    "Tick at least one thing that it may do.",
 );
 
 /// A form that needs one of its choices made, such as a role.
@@ -504,15 +544,15 @@ pub const STACK_ID_INVALID: Wording = w(
 
 /// A spec typed as JSON that is not a JSON object.
 pub const SPEC_NOT_JSON: Wording = w(
-    "The spec is not a JSON object.",
-    "Paste the spec as the command line tool takes it in a file.",
+    "The description is not a JSON object.",
+    "Paste the description as the command line tool takes it in a file.",
 );
 
 /// A new spec typed as JSON that does not match the contract, or that has a
 /// field this version does not know. The command line tool refuses it too.
 pub const SPEC_UNKNOWN: Wording = w(
-    "The spec does not match this kind of resource, or has a field this Console does not know.",
-    "Check the spec against the contract, then try again.",
+    "The description does not match this kind of resource, or has a field this Console does not know.",
+    "Check the description against the contract, then try again.",
 );
 
 /// A database name that is not a DNS label, as the contract asks.
@@ -551,10 +591,28 @@ pub const HOSTNAME_MISSING: Wording = w(
     "Enter a hostname, such as app.example.com.",
 );
 
-/// A backend whose service or ephemeral request ID is not a UUID.
-pub const BACKEND_ID_INVALID: Wording = w(
-    "The backend ID is not a UUID.",
-    "Enter the ID of a service, or of an ephemeral request, of this project.",
+/// A backend whose service is neither a name of one nor an ID.
+pub const SERVICE_UNKNOWN: Wording = w(
+    "This project has no service with that name.",
+    "Enter the name of a service of this project, or its ID.",
+);
+
+/// A service typed by a name that several services have.
+pub const SERVICE_NAME_SHARED: Wording = w(
+    "Several services of this project have that name.",
+    "Enter the ID of the one you mean.",
+);
+
+/// A service typed by its name while the services are not read.
+pub const SERVICES_UNREAD: Wording = w(
+    "The services of this project are not read yet, so the name can't be looked up.",
+    "Try again in a moment, or enter the ID of the service.",
+);
+
+/// A backend whose ephemeral request is not an ID.
+pub const REQUEST_ID_INVALID: Wording = w(
+    "An ephemeral request is found by its ID, and this is not one.",
+    "Enter the ID of an ephemeral request of this project.",
 );
 
 /// A backend without a port.
@@ -610,6 +668,20 @@ pub fn describe_project_deletion(error: &Error) -> Wording {
 pub fn describe_services(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => SERVICES_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// A cluster from before it measured what services use.
+pub const USE_NOT_MEASURED: Wording = w(
+    "This cluster doesn't measure what services use yet.",
+    "Update it to see charts.",
+);
+
+/// The text for a failed read of what a service uses.
+pub fn describe_service_use(error: &Error) -> Wording {
+    match error.status() {
+        Some(404) => USE_NOT_MEASURED,
         _ => describe(error),
     }
 }
@@ -1142,14 +1214,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Who manages this resource is not settled.",
             "Settle its management first.",
         ),
-        ServiceVersionNotKept => w(
-            "This earlier version of the service is no longer kept.",
-            "Choose another version.",
-        ),
-        ServiceVersionVolumeMissing => w(
-            "A volume that this version uses no longer exists.",
-            "Choose another version, or change the settings yourself.",
-        ),
         PermanentReportAuthority | PermanentReportStale | PermanentPlacementStale => w(
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
@@ -1224,34 +1288,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
-        VolumeMoving => w(
-            "The volume has a second copy because of a move.",
-            "Wait for the move to end, cancel it, or remove the previous copy.",
-        ),
-        VolumeMoveRefused => w(
-            "The volume cannot move to this node now.",
-            "Read the reason in the preview of the move, or choose another node.",
-        ),
-        VolumeMoveFinished => w(
-            "The volume is already on its new node.",
-            "Start a new move to bring it back.",
-        ),
-        VolumeSnapshotInProgress => w(
-            "A snapshot of the volume is being made.",
-            "Wait until it is ready, then try again.",
-        ),
-        VolumeSnapshotNotReady => w(
-            "The snapshot is not complete.",
-            "Choose a snapshot that is ready.",
-        ),
-        VolumeSnapshotInUse => w(
-            "Volumes are still being filled from this snapshot.",
-            "Wait until they are ready, then try again.",
-        ),
-        VolumeSnapshotUnsupported => w(
-            "The volume's node cannot make snapshots.",
-            "Update Canaveral on that node first.",
-        ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
             "Load it again, then try again.",
@@ -1268,10 +1304,6 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
-        ),
-        PriorityLevelNotAllowed => w(
-            "This project may not choose that priority level.",
-            "Choose a lower level, or ask an operator to raise the project's highest level.",
         ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
@@ -1527,7 +1559,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ClientConnectionLimit => w(
             "Too many connections to services are open.",
-            "Close some, then try again.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })

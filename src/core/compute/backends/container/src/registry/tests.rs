@@ -27,7 +27,7 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         "Env":["HOME=/config"],"Volumes":{"/cache":{},"/config":{}}
     }});
     let parse = |image: &Value, mounts: &[VolumeMount]| {
-        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts, &[])
+        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts)
     };
     let mounts = [config.clone(), cache.clone(), media];
     let process = parse(&image, &mounts).unwrap();
@@ -46,15 +46,6 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         assert_eq!(parse(&image, &rejected), Err(Volumes));
     }
     image["config"]["Healthcheck"] = json!({"Test":["CMD","/check"]});
-    // A folder in memory will do for a directory that need not be kept.
-    let bytes = serde_json::to_vec(&image).unwrap();
-    let temporary = |folders: &[&str]| {
-        let folders: Vec<_> = folders.iter().map(|&path| path.to_owned()).collect();
-        document::image_process_with_mounts(&bytes, &mounts[..1], &folders)
-    };
-    assert_eq!(temporary(&["/cache"]), Ok(process.clone()));
-    assert_eq!(temporary(&["/cache", "/config"]), Err(Volumes));
-    assert_eq!(temporary(&["/other"]), Err(Volumes));
     // The image's own check is never run, so it changes nothing.
     assert_eq!(parse(&image, &mounts), Ok(process));
     image["config"]["Volumes"]["/config"] = json!({"source":"/untrusted"});
@@ -63,6 +54,7 @@ fn declared_image_directories_require_each_exact_writable_destination() {
 
 #[path = "../../tests/support/registry.rs"]
 mod fixture;
+mod local;
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
@@ -424,7 +416,7 @@ fn nginx_unprivileged_linux_config_preserves_the_exact_argument_vector() {
         service(Some(&["/usr/sbin/nginx"]), None),
         ["/usr/sbin/nginx"]
     );
-    assert!(canaveral_domain::start_arguments_valid(&service(
+    assert!(canaveral_domain::process_arguments_valid(&service(
         None, None
     )));
     assert_eq!(
@@ -523,7 +515,7 @@ fn moved_tag_and_index_remain_pinned_to_native_linux_bytes() {
             assert_eq!(image.image_digest(), &pin.image_digest().unwrap());
             assert!(image.image_digest().as_str().ends_with(&digest(&leaf)));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
-            let mut archive = tar::Archive::new(image.archive.try_clone().unwrap());
+            let mut archive = tar::Archive::new(image.archive.unwrap().file);
             let mut staged = BTreeMap::new();
             for entry in archive.entries().unwrap() {
                 let mut entry = entry.unwrap();
@@ -586,11 +578,7 @@ fn inspection_describes_each_platform_without_a_layer() {
         assert_eq!(first.ports, [80, 8080]);
         assert_eq!(
             first.problems,
-            [
-                ImageProblem::HealthCheck,
-                ImageProblem::RunsAsRoot,
-                ImageProblem::PrivilegedPort(80)
-            ]
+            [ImageProblem::HealthCheck, ImageProblem::RunsAsRoot]
         );
         assert!(!first.problems.iter().any(ImageProblem::blocking));
         assert!(first.download_bytes > 0);
@@ -667,11 +655,6 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
     assert_eq!(stateful.launch_problem(&plain), missing);
     assert_eq!(stateful.launch_problem(&mounted("/other")), missing);
     assert_eq!(stateful.launch_problem(&mounted("/data")), None);
-
-    // Of two directories, only the one without a temporary folder is named.
-    let two = config(json!({"Entrypoint": ["/app"], "Volumes": {"/cache": {}, "/data": {}}}));
-    let cached = member(&|member| member["temporaryFolders"] = json!(["/cache"]));
-    assert_eq!(two.launch_problem(&cached), missing);
 
     // An image can list as many directories as fit in its configuration. The
     // answer, which is kept in memory, stays small.
@@ -1595,7 +1578,7 @@ fn project_staging_quota_covers_held_archives_and_releases_on_drop() {
         let registry = serve(image.routes());
         let base = client(1, &dir, PullLimits::default());
         let pin = base.resolve(&reference(&registry)).await.unwrap();
-        let exact = base.pull(&pin).await.unwrap().archive_bytes;
+        let exact = base.pull(&pin).await.unwrap().archive.unwrap().bytes;
         for (limit, expected) in [(exact - 1, false), (exact, true)] {
             let quota = client(
                 1,

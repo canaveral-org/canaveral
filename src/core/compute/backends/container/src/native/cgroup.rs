@@ -27,6 +27,11 @@ impl ExitCutoffs {
         }
     }
 
+    /// Adds the replicas of a later request.
+    pub fn extend(&mut self, later: Self) {
+        self.0.extend(later.0);
+    }
+
     pub(crate) fn live_members(
         &self,
         root: Uuid,
@@ -45,8 +50,9 @@ pub struct CgroupBudget {
 
 impl CgroupBudget {
     /// Contain surviving workloads in this executor's exclusively delegated
-    /// subtree before contacting the engine or replaying its journal.
-    pub fn contain_on_restart(&self) -> Result<ExitCutoffs, Error> {
+    /// subtree before contacting the engine or replaying its journal. The
+    /// groups in `keep`, by name and number, go on: a keeper ends those.
+    pub fn contain_on_restart(&self, keep: &BTreeMap<String, u64>) -> Result<ExitCutoffs, Error> {
         let groups = Cgroups::open(self)?;
         let mut failed = false;
         let mut replicas = Vec::new();
@@ -70,6 +76,10 @@ impl CgroupBudget {
                 continue;
             }
             match open(&groups.parent, name) {
+                Ok(Some(group))
+                    if keep.get(name).is_some_and(|number| {
+                        group.metadata().is_ok_and(|group| group.ino() == *number)
+                    }) => {}
                 Ok(Some(group)) => {
                     // Apply both writes even if freeze reports an error.
                     // Continue across groups so one failure cannot leave
@@ -115,7 +125,7 @@ pub(super) fn frozen_and_empty(group: &File) -> Result<bool, Error> {
         && events.lines().any(|line| line == "populated 0"))
 }
 
-fn request_containment(group: &File) -> Result<(), Error> {
+pub(super) fn request_containment(group: &File) -> Result<(), Error> {
     let frozen = write(group, "cgroup.freeze", "1");
     let killed = write(group, "cgroup.kill", "1");
     frozen.and(killed)
@@ -164,36 +174,48 @@ pub(super) struct Cgroups {
     budget: Limits,
 }
 
+/// The hierarchy, and the group in it that holds every replica of a host.
+pub(super) fn open_parent(path: &Path) -> Result<(File, File, &str), Error> {
+    let hierarchy = File::from(fs::open(UNIFIED, DIRECTORY, Mode::empty())?);
+    if fs::fstatfs(&hierarchy)?.f_type as u32 != CGROUP2
+        || path.parent() != Some(Path::new(UNIFIED))
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::PrivateDirectory)?;
+    if !name.starts_with("canaveral-")
+        || name.len() > 63
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    let parent = File::from(fs::openat(&hierarchy, name, DIRECTORY, Mode::empty())?);
+    if fs::fstatfs(&parent)?.f_type as u32 != CGROUP2
+        || parent.metadata()?.uid() != 0
+        || parent.metadata()?.mode() & 0o022 != 0
+        || !read(&parent, "cgroup.procs")?.trim().is_empty()
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    Ok((hierarchy, parent, name))
+}
+
+/// Whether `name` is the group of one replica.
+pub(super) fn names_replica(name: &str) -> bool {
+    name.strip_prefix("r-").is_some_and(crate::spec::valid_hash)
+}
+
 impl Cgroups {
     pub(super) fn open(config: &CgroupBudget) -> Result<Self, Error> {
-        let hierarchy = File::from(fs::open(UNIFIED, DIRECTORY, Mode::empty())?);
-        if fs::fstatfs(&hierarchy)?.f_type as u32 != CGROUP2
-            || config.parent.parent() != Some(Path::new(UNIFIED))
-            || !config.limits.valid()
-        {
+        if !config.limits.valid() {
             return Err(Error::PrivateDirectory);
         }
-        let name = config
-            .parent
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(Error::PrivateDirectory)?;
-        if !name.starts_with("canaveral-")
-            || name.len() > 63
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        {
-            return Err(Error::PrivateDirectory);
-        }
-        let parent = File::from(fs::openat(&hierarchy, name, DIRECTORY, Mode::empty())?);
-        if fs::fstatfs(&parent)?.f_type as u32 != CGROUP2
-            || parent.metadata()?.uid() != 0
-            || parent.metadata()?.mode() & 0o022 != 0
-            || !read(&parent, "cgroup.procs")?.trim().is_empty()
-        {
-            return Err(Error::PrivateDirectory);
-        }
+        let (hierarchy, parent, name) = open_parent(&config.parent)?;
         let groups = Self {
             hierarchy,
             parent,
@@ -271,6 +293,20 @@ impl Cgroups {
         )?;
         enable(&replica)?;
         Ok(replica)
+    }
+
+    /// The group of a replica that already runs, if it still is the one with
+    /// this number.
+    pub(super) fn running(
+        &self,
+        root: Uuid,
+        execution: Execution,
+        number: u64,
+    ) -> Result<File, Error> {
+        self.verify()?;
+        open(&self.parent, &Self::replica(root, execution))?
+            .filter(|group| group.metadata().is_ok_and(|group| group.ino() == number))
+            .ok_or(Error::NoEffect)
     }
 
     pub(super) fn remove(&self, root: Uuid, execution: Execution) -> Result<(), Error> {
@@ -498,7 +534,7 @@ fn containment_requests_kill_even_when_freeze_fails() {
     assert!(live.is_none());
 }
 
-fn open(parent: &File, name: &str) -> Result<Option<File>, Error> {
+pub(super) fn open(parent: &File, name: &str) -> Result<Option<File>, Error> {
     match fs::openat(parent, name, DIRECTORY, Mode::empty()) {
         Ok(file) => Ok(Some(File::from(file))),
         Err(Errno::NOENT) => Ok(None),
