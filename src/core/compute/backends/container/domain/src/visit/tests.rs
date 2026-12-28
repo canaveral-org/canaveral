@@ -28,6 +28,8 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         generation: 3,
         replicas: 2,
         retiring_replica: None,
+        standin: false,
+        withdrawn: false,
         stopped: false,
         permit: None,
         reservation: None,

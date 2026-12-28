@@ -152,6 +152,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. } => Some(RelayAuthority::Voter),
         Mutation::AssignPermanent { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::SetPermanentProtection { .. }
         | Mutation::PermitPermanentReport { .. }
         | Mutation::FencePermanentExecution { .. }
@@ -169,6 +170,8 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeMove { .. }
+        | Mutation::ReportVolumeUsage { .. }
+        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. } => Some(RelayAuthority::OwnNode),
         Mutation::GrantVolumeAttachments { work } => {
             (work.node() == actor).then_some(RelayAuthority::OwnNode)
@@ -240,6 +243,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
         | Mutation::SetCertificateClock { .. }
+        | Mutation::RegisterSecretsKey { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -276,6 +280,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::FailEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::AssignPermanent { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::WithdrawUnadmittedVm { .. }
         | Mutation::SetPermanentProtection { .. }
         | Mutation::UpdatePermanentRun { .. }
@@ -291,6 +296,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeMove { .. }
         | Mutation::AdvanceVolumeMove { .. }
+        | Mutation::ReportVolumeUsage { .. }
+        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::GrantVolumeAttachments { .. } => false,
         // `relay_authority` unwraps a relative lifetime before this match.
@@ -298,6 +305,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         Mutation::EnrolNode { .. }
         | Mutation::ConfigureNode { .. }
         | Mutation::SetNodeDefaults { .. }
+        | Mutation::SetPriorityLevels { .. }
+        | Mutation::SetProjectPriorityMaximum { .. }
+        | Mutation::SetWorkPriority { .. }
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
@@ -343,8 +353,17 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ManagePermanent { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
+        | Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::StartVolumeMove { .. }

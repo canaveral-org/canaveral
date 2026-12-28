@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 17);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 26);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP55");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP64");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/43");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/52");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -227,7 +227,11 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// `CNVSNP45` at schema 57, `CNVSNP46` at schema 58, `CNVSNP47` at
 /// schema 59, `CNVSNP48` at schema 60, `CNVSNP49` at schema 61, `CNVSNP50` at
 /// schema 62, `CNVSNP51` at schema 63, `CNVSNP52` at schema 64,
-/// `CNVSNP53` at schema 65 and `CNVSNP54` at schema 66.
+/// `CNVSNP53` at schema 65, `CNVSNP54` at schema 66, `CNVSNP55` at
+/// schema 67, `CNVSNP56` at schema 68, `CNVSNP57` at schema 69,
+/// `CNVSNP58` at schema 70,
+/// `CNVSNP59` at schema 71, `CNVSNP60` at schema 72, `CNVSNP61` at
+/// schema 73, `CNVSNP62` at schema 74 and `CNVSNP63` at schema 75.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -239,7 +243,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66] =
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75] =
         [
             "CNVSNP43",
             "CNVSNP44",
@@ -251,6 +255,15 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_models::SNAPSHOT_FORMAT,
             crate::format::before_canvas_places::SNAPSHOT_FORMAT,
             crate::format::before_hostname_backends::SNAPSHOT_FORMAT,
+            crate::format::before_client_ports::SNAPSHOT_FORMAT,
+            crate::format::before_secrets::SNAPSHOT_FORMAT,
+            crate::format::before_database_servers::SNAPSHOT_FORMAT,
+            crate::format::before_vm_settings::SNAPSHOT_FORMAT,
+            crate::format::before_service_moves::SNAPSHOT_FORMAT,
+            crate::format::before_volume_names::SNAPSHOT_FORMAT,
+            crate::format::before_volume_snapshots::SNAPSHOT_FORMAT,
+            crate::format::before_priority_levels::SNAPSHOT_FORMAT,
+            crate::format::before_service_folders::SNAPSHOT_FORMAT,
             crate::format::before_volume_moves::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
@@ -284,6 +297,15 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         (64, "", &sealed_schema_64),
         (65, "", &sealed_schema_65),
         (66, "", &sealed_schema_66),
+        (67, "", &sealed_schema_67),
+        (68, "", &sealed_schema_68),
+        (69, "", &sealed_schema_69),
+        (70, "", &sealed_schema_70),
+        (71, "", &sealed_schema_71),
+        (72, "", &sealed_schema_72),
+        (73, "", &sealed_schema_73),
+        (74, "", &sealed_schema_74),
+        (75, "", &sealed_schema_75),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -395,6 +417,16 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP51",
         b"CNVSNP52",
         b"CNVSNP53",
+        b"CNVSNP54",
+        b"CNVSNP55",
+        b"CNVSNP56",
+        b"CNVSNP57",
+        b"CNVSNP58",
+        b"CNVSNP59",
+        b"CNVSNP60",
+        b"CNVSNP61",
+        b"CNVSNP62",
+        b"CNVSNP63",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",

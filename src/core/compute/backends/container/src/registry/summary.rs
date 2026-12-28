@@ -111,12 +111,12 @@ impl ImageProblem {
             Self::PrivilegedPort(port) => format!("This image listens on port {port}. Canaveral only lets it listen on ports from {FIRST_UNPRIVILEGED_PORT}."),
             Self::WorkingDirectory => "This image starts in a folder that Canaveral can't use.".into(),
             Self::ImageVolumes(volumes) if volumes.unusable => {
-                "This image keeps its data in a directory where Canaveral can't add a volume yet.".into()
+                "This image keeps its data in a folder where Canaveral can't add a volume.".into()
             }
             Self::ImageVolumes(volumes) => format!(
-                "This image keeps its data in {}{}. Add a volume there.",
+                "This image keeps its data in {}{}. Add a volume there, or a temporary folder if nothing needs to be kept.",
                 volumes.paths.join(" and "),
-                if volumes.more { " and more directories" } else { "" }
+                if volumes.more { " and more folders" } else { "" }
             ),
             Self::HealthCheck => "This image has a health check of its own. Canaveral doesn't use it. Add a health check to the service, so it only gets traffic when it works.".into(),
             Self::StartCommand => "This image doesn't say which program to start. Set the command, for example to /usr/bin/app.".into(),
@@ -157,8 +157,9 @@ impl ImageConfig {
                 })
             })
             .collect();
-        match image_process_with_mounts(&self.0, &mounts) {
-            Err(refusal) => self.problem(refusal, &mounts),
+        let temporary = member.temporary_folders.as_deref().unwrap_or_default();
+        match image_process_with_mounts(&self.0, &mounts, temporary) {
+            Err(refusal) => self.problem(refusal, &mounts, temporary),
             Ok(process) => {
                 let command = member.launch_arguments(&process.entrypoint, &process.cmd);
                 (!canaveral_domain::start_arguments_valid(&command))
@@ -172,6 +173,7 @@ impl ImageConfig {
         &self,
         refusal: ImageProcessRefusal,
         mounts: &[VolumeMount],
+        temporary: &[String],
     ) -> Option<ImageProblem> {
         Some(match refusal {
             ImageProcessRefusal::Config | ImageProcessRefusal::Platform => return None,
@@ -179,10 +181,10 @@ impl ImageConfig {
             ImageProcessRefusal::Environment => ImageProblem::Environment,
             ImageProcessRefusal::WorkingDirectory => ImageProblem::WorkingDirectory,
             ImageProcessRefusal::Volumes => ImageProblem::ImageVolumes(ImageVolumes::new(
-                self.hints()
-                    .volumes
-                    .into_keys()
-                    .filter(|path| !mounts.iter().any(|mount| mount.destination == *path)),
+                self.hints().volumes.into_keys().filter(|path| {
+                    !temporary.contains(path)
+                        && !mounts.iter().any(|mount| mount.destination == *path)
+                }),
             )),
         })
     }
@@ -207,7 +209,7 @@ impl ImageConfig {
         // One pass for each field that can be taken out, and one to finish.
         for _ in 0..5 {
             let bytes = serde_json::to_vec(&document).map_err(|_| PullError::InvalidDocument)?;
-            let refusal = match image_process_with_mounts(&bytes, &[]) {
+            let refusal = match image_process_with_mounts(&bytes, &[], &[]) {
                 Ok(process) => {
                     if process.command().is_none()
                         && !problems.contains(&ImageProblem::StartCommand)
@@ -219,7 +221,7 @@ impl ImageConfig {
                 Err(refusal) => refusal,
             };
             problems.push(
-                self.problem(refusal, &[])
+                self.problem(refusal, &[], &[])
                     .ok_or(PullError::InvalidDocument)?,
             );
             let config = document["config"]

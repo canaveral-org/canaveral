@@ -506,6 +506,7 @@ impl Model {
                 self.begin(node, &volume, &copy, VolumeOperation::Detach);
                 return true;
             }
+            Some(RemoteVolumeWork::Grow { .. }) => panic!("nothing grows here"),
             None => {}
         }
         let Some(dispatch) = dispatch(&self.f.tx, node, None).0 else {
@@ -1132,6 +1133,18 @@ fn a_moving_volume_neither_grows_nor_moves_again() {
         model.send(model.f.owner, at, grow),
         Applied::Rejected(ErrorCode::VolumeMoving)
     );
+    // A volume in use can grow in place, but not behind the copy.
+    let edit = Mutation::EditVolume {
+        object,
+        name: None,
+        size_bytes: Some(8192),
+        manager: PermanentManager::Direct,
+    };
+    let at = version(&model);
+    assert_eq!(
+        model.send(model.f.owner, at, edit),
+        Applied::Rejected(ErrorCode::VolumeMoving)
+    );
     let at = version(&model);
     let again = Mutation::StartVolumeMove {
         object,
@@ -1247,4 +1260,194 @@ fn a_preview_says_what_stops_and_what_is_in_the_way() {
         preview(&model, HOST.node_id).block,
         Some(VolumeMoveBlock::NodeFull)
     );
+}
+
+impl Model {
+    /// Both nodes move volumes and make snapshots, and have room for them.
+    fn with_snapshots() -> Self {
+        let mut model = Self::new();
+        for host in [HOST, SECOND] {
+            let features = [crate::VOLUME_MOVE_FEATURE, crate::VOLUME_SNAPSHOT_FEATURE];
+            report_features(&mut model.f.tx, host, &features);
+            let mut node = fixture_node(&model.f.tx, host);
+            node.cluster.budgets.volume_bytes = 16_384;
+            node.inventory.disk = Some(DiskInventory {
+                total_bytes: 32_768,
+                available_bytes: 32_768,
+            });
+            put_node(&mut model.f.tx, node);
+        }
+        model
+    }
+
+    fn snapshot_block(&self) -> Option<VolumeSnapshotBlock> {
+        let object = self.f.volume;
+        let query = QueryKind::VolumeSnapshotPreview { object };
+        match read_as(&self.f.tx, self.f.owner, query).unwrap() {
+            View::VolumeSnapshotPreview(preview) => preview.block,
+            other => panic!("no preview: {other:?}"),
+        }
+    }
+
+    fn move_block(&self, node: NodeActor) -> Option<VolumeMoveBlock> {
+        let query = QueryKind::VolumeMovePreview {
+            object: self.f.volume,
+            node_id: node.node_id,
+        };
+        match read_as(&self.f.tx, self.f.owner, query).unwrap() {
+            View::VolumeMovePreview(preview) => preview.block,
+            other => panic!("no preview: {other:?}"),
+        }
+    }
+
+    fn snapshot(&mut self, number: u128) -> (Object, Applied) {
+        let project = self.f.volume.collection.project().unwrap();
+        let object = crate::volume_snapshot_object(project, id(number));
+        let volume_id = self.f.volume.id;
+        let create = Mutation::CreateVolumeSnapshot { object, volume_id };
+        let applied = self.send(self.f.owner, None, create);
+        (object, applied)
+    }
+
+    fn snapshot_made(&mut self, object: Object, node: NodeActor) {
+        let result = VolumeSnapshotResult {
+            taken_at: 1_000,
+            stored_bytes: 4096,
+            shares_data: false,
+            paused_milliseconds: Some(40),
+            took_seconds: 2,
+        };
+        let report = VolumeSnapshotReport::Created { result };
+        let report = Mutation::ReportVolumeSnapshot { object, report };
+        assert_eq!(self.send(Actor::Node(node), None, report), Applied::Empty);
+    }
+}
+
+#[test]
+fn a_volume_does_not_move_while_a_snapshot_of_it_is_made_nor_the_other_way_round() {
+    let mut model = Model::with_snapshots();
+    let (snapshot, taken) = model.snapshot(7_100);
+    assert!(matches!(taken, Applied::Resource(_)), "{taken:?}");
+    assert_eq!(
+        model.move_block(HOST),
+        Some(VolumeMoveBlock::SnapshotInProgress)
+    );
+    let busy = Applied::Rejected(ErrorCode::VolumeSnapshotInProgress);
+    assert_eq!(model.start(HOST), busy);
+    model.snapshot_made(snapshot, SECOND);
+    assert_eq!(model.move_block(HOST), None);
+
+    let started = model.start(HOST);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    while model.status().phase.is_open() {
+        let blocked = [
+            Some(VolumeSnapshotBlock::MoveInProgress),
+            // Between two passes the volume can be away from its service.
+            Some(VolumeSnapshotBlock::VolumeNotReady),
+        ];
+        assert!(blocked.contains(&model.snapshot_block()));
+        let (_, refused) = model.snapshot(7_101);
+        let moving = Applied::Rejected(ErrorCode::VolumeMoving);
+        let not_ready = Applied::Rejected(ErrorCode::VolumeNotReady);
+        assert!([moving, not_ready].contains(&refused), "{refused:?}");
+        assert!(model.step(), "the move stands still");
+    }
+
+    // It is on its new node with its data, before anything used it there.
+    assert_eq!(model.current().epoch, 1);
+    let (second, taken) = model.snapshot(7_102);
+    assert!(matches!(taken, Applied::Resource(_)), "{taken:?}");
+    model.snapshot_made(second, HOST);
+    model.settle();
+    model.wait_out();
+    model.settle();
+    assert_eq!(model.writer(), Some(HOST));
+    assert!(model.record().is_none());
+    // The first snapshot stays where it was made, also without the volume.
+    for (object, node) in [(snapshot, SECOND), (second, HOST)] {
+        let query = QueryKind::Get(Subject::Object(object));
+        let View::Resource(Resource::VolumeSnapshot(value)) =
+            read_as(&model.f.tx, model.f.owner, query).unwrap()
+        else {
+            panic!("no snapshot")
+        };
+        assert_eq!(value.state, VolumeSnapshotState::Ready);
+        assert_eq!(value.node_id, node.node_id);
+    }
+}
+
+/// Its new node does not have the snapshot, and gets the data from the copy.
+#[test]
+fn a_restored_volume_moves_without_its_snapshot() {
+    let mut model = Model::with_snapshots();
+    let (snapshot, _) = model.snapshot(7_100);
+    model.snapshot_made(snapshot, SECOND);
+    let project = model.f.volume.collection.project().unwrap();
+    let restored = volume_object(project, id(7_200));
+    let create = Mutation::CreateVolume {
+        object: restored,
+        spec: VolumeSpec {
+            name: "restored".into(),
+            size_bytes: 4096,
+            placement: VolumePlacement::Scheduled,
+        },
+        manager: PermanentManager::Direct,
+        snapshot_id: Some(snapshot.id),
+    };
+    let created = model.send(model.f.owner, None, create);
+    assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    let plan = QueryKind::PlanVolume { object: restored };
+    let View::VolumeAllocation(Some(plan)) = model.read(CONTROL, plan) else {
+        panic!("no place")
+    };
+    let allocate = Mutation::AllocateVolume {
+        object: restored,
+        copy_id: id(7_201),
+        node: SECOND,
+        expected_ledger: plan.ledger_revision,
+    };
+    let version = Some(plan.volume_version);
+    let allocated = model.send(Actor::Node(CONTROL), version, allocate);
+    assert!(matches!(allocated, Applied::Resource(_)), "{allocated:?}");
+
+    model.f.volume = restored;
+    assert_eq!(
+        model.move_block(HOST),
+        Some(VolumeMoveBlock::VolumeNotReady),
+        "it is not filled yet"
+    );
+    let provision = |model: &mut Model, node| {
+        let copy = |model: &Model| match node {
+            SECOND => model.current(),
+            _ => model.other().unwrap(),
+        };
+        let volume = model.volume();
+        let before = copy(model);
+        model.begin(node, &volume, &before, VolumeOperation::Provision);
+        let dispatch = copy(model).dispatch.unwrap();
+        let report = VolumeReport {
+            operation_id: dispatch.operation_id,
+            copy_id: before.id,
+            generation: dispatch.generation,
+            epoch: dispatch.epoch,
+            sequence: before.observed_sequence + 1,
+            consumer: None,
+            event: VolumeEvent::Provisioned { size_bytes: 4096 },
+        };
+        let report = Mutation::ReportVolume {
+            object: restored,
+            report,
+        };
+        let applied = model.send(Actor::Node(node), None, report);
+        assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+        dispatch.restore
+    };
+    let source = crate::volume_snapshot_engine_id(snapshot);
+    assert_eq!(provision(&mut model, SECOND), Some(source));
+    assert_eq!(model.move_block(HOST), None);
+    let started = model.start(HOST);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    assert_eq!(provision(&mut model, HOST), None);
+    assert!(model.other().unwrap().provisioned);
+    assert_eq!(model.volume().restored_from, Some(snapshot.id));
 }
