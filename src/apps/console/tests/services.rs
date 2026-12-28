@@ -249,7 +249,7 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     let last_exit = vec![("output".to_owned(), "last_exit".to_owned())];
     assert_eq!(queries, [Vec::new(), last_exit]);
 
-    click_far(cx, window, "technical");
+    click_far(cx, window, "toggle");
     expect(
         &spoken(cx, window),
         &[
@@ -503,7 +503,7 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     expect(&tree, &["/data"]);
     assert!(!tree.contains(NODE_TWO), "{tree}");
-    click_far(cx, window, "technical");
+    click_far(cx, window, "toggle");
     expect(&spoken(cx, window), &[&format!("{NODE_TWO} at /data")]);
 }
 
@@ -516,7 +516,7 @@ async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppCon
     container["environment"] = json!([{ "name": "LOG_LEVEL", "value": "info" },
                                       { "name": "LONG", "value": "x".repeat(100) }]);
     let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
-    click_far(cx, window, "technical");
+    click_far(cx, window, "toggle");
     let long = format!("LOG_LEVEL=info, LONG={}…", "x".repeat(40));
     let image = "docker.io/library/nginx:1.29 (sha256:0123456789ab)";
     let tree = spoken(cx, window);
@@ -553,7 +553,7 @@ async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
         }
         service["spec"]["workload"]["config"]["containers"][0]["image"] = image;
         let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
-        click_far(cx, window, "technical");
+        click_far(cx, window, "toggle");
         let tree = spoken(cx, window);
         expect(
             &tree,
@@ -940,7 +940,7 @@ async fn a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack(cx: &mu
     service["managedBy"] = json!({ "kind": "stack", "id": NODE_TWO });
     let (window, shell) = on_service(cx, &fixture, vec![ok(service)]).await;
     let warning = "After a change here it cannot change the service any more";
-    click_far(cx, window, "technical");
+    click_far(cx, window, "toggle");
     for button in ["change-size", "change-container-0", "edit-json"] {
         match button {
             "edit-json" => click_far(cx, window, button),
@@ -1091,7 +1091,7 @@ async fn a_removal_says_what_is_lost_and_goes_back_to_the_list(cx: &mut TestAppC
 async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_service(cx, &fixture, vec![ok(healthy())]).await;
-    click_far(cx, window, "technical");
+    click_far(cx, window, "toggle");
     click_far(cx, window, "edit-json");
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();

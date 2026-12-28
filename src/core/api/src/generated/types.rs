@@ -12154,6 +12154,89 @@ impl Validate for SharedWebListeners {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SystemImage {
+    pub architecture: SystemImageArchitecture,
+    #[serde(deserialize_with = "validate::present")]
+    pub build: Option<String>,
+    pub checksum: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub download_bytes: Option<u64>,
+    pub id: Id,
+    pub name: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub source: Option<String>,
+    pub superseded: bool,
+    pub system: String,
+    pub used_by: Vec<Id>,
+    #[serde(deserialize_with = "validate::present")]
+    pub version: Option<String>,
+}
+
+impl Validate for SystemImage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.build, "build", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.build.validate().map_err(|e| e.within("build"))?;
+        validate::field(&self.checksum, "checksum", &[Check::Pattern("^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$")])?;
+        self.checksum.validate().map_err(|e| e.within("checksum"))?;
+        validate::field(&self.download_bytes, "downloadBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.download_bytes.validate().map_err(|e| e.within("downloadBytes"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.source, "source", &[Check::MinLength(1), Check::MaxLength(2048)])?;
+        self.source.validate().map_err(|e| e.within("source"))?;
+        self.superseded.validate().map_err(|e| e.within("superseded"))?;
+        validate::field(&self.system, "system", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.system.validate().map_err(|e| e.within("system"))?;
+        self.used_by.validate().map_err(|e| e.within("usedBy"))?;
+        validate::field(&self.version, "version", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SystemImageArchitecture {
+    #[serde(rename = "aarch64")]
+    Aarch64,
+    #[serde(rename = "x86_64")]
+    X8664,
+}
+
+impl SystemImageArchitecture {
+    pub const ALL: &'static [Self] = &[Self::Aarch64, Self::X8664];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::X8664 => "x86_64",
+        }
+    }
+}
+
+impl Validate for SystemImageArchitecture {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SystemImageList {
+    pub images: Vec<SystemImage>,
+}
+
+impl Validate for SystemImageList {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.images.validate().map_err(|e| e.within("images"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TargetCapabilities {
     pub advertisement: TargetCapabilitiesAdvertisement,
     pub channel: Id,

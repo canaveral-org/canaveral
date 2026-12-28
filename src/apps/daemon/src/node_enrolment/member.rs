@@ -2098,6 +2098,7 @@ pub(super) async fn exchange(
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
             | Reply::SimulatorsV1 { .. }
+            | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
