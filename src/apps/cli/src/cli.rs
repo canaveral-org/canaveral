@@ -48,6 +48,8 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
 #[path = "cluster/overview.rs"]
 mod overview;
@@ -152,6 +154,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    /// Make an install medium for Canaveral OS.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
     },
     Setup {
         #[arg(long)]
@@ -1216,6 +1223,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         mcp::run(api, options).await?;
         return Ok(None);
     }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
     if let Operation::RecoveryKey { command } = &args.command {
         if let Some(result) = command.run_offline() {
             return result.map(Some);
@@ -1244,9 +1254,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } | Operation::Completion { .. } => {
-            unreachable!()
-        }
+        Operation::Mcp(_)
+        | Operation::Backup { .. }
+        | Operation::Completion { .. }
+        | Operation::Os { .. } => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,

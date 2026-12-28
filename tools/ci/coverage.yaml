@@ -1874,6 +1874,18 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
   - capabilities:
+      - mcp-tool:ports_open
+      - mcp-tool:ports_close
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_opens_a_port_of_the_target_on_this_computer
+      - job: core/sdk
+        tests:
+          - local_port::a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_ends
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - cli:mcp
       - feature:mcp-stdio-framing
       - feature:mcp-version-negotiation
@@ -5193,6 +5205,23 @@ coverage:
       - job: core/foundation
         tests:
           - client_binary::node_drain_and_undrain_send_the_versioned_placement_put
+  - capabilities:
+      - cli:os
+      - cli:os disks
+      - cli:os medium
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::os::disks::tests::only_a_loose_disk_that_nothing_uses_can_be_chosen
+          - canaveral-bin::cli::os::disks::tests::two_disks_that_look_the_same_are_both_refused
+          - canaveral-bin::cli::os::disks::tests::the_id_belongs_to_this_disk_with_these_contents
+          - canaveral-bin::cli::os::disks::tests::an_open_disk_has_to_be_the_chosen_one
+          - canaveral-bin::cli::os::medium::tests::a_medium_is_the_image_with_keys_of_its_own
+          - canaveral-bin::cli::os::disks::tests::the_kernel_says_which_disks_are_loose_and_in_use
+          - canaveral-bin::cli::os::medium::tests::a_medium_without_a_key_on_this_computer_leaves_nothing_behind
+          - canaveral-bin::cli::os::medium::tests::another_disk_with_the_same_name_is_not_written
+          - canaveral-bin::cli::os::medium::tests::another_image_is_not_written
+          - canaveral-bin::cli::os::medium::tests::a_disk_is_written_only_when_it_is_the_one_that_was_agreed_to
   - capabilities:
       - command:ReplaceNodeEnrolmentKey
     checks:
@@ -11039,6 +11068,7 @@ coverage:
           - canaveral_domain_access::heartbeat_tests::clock_requires_two_samples_after_monotonic_or_wall_gap
   - capabilities:
       - limit:MAX_CAPABILITY_SOCKETS_PER_ORGANISATION
+      - limit:MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION
       - limit:MAX_CAPABILITY_SESSIONS_PER_ORGANISATION
       - limit:MAX_CAPABILITY_ADVERTISEMENTS_PER_LEASE
       - feature:capability-local-incarnation-unavailable
