@@ -6,7 +6,7 @@
 validate:
   platforms: [ubuntu-24.04]
   steps:
-    - run: node --test --test-concurrency=4 tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs
+    - run: node --test --test-concurrency=4 tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs tools/ci/round.test.mjs
 
 core/foundation:
   platforms: [ubuntu-24.04, macos-15]
@@ -37,7 +37,12 @@ core/foundation:
       env:
         CANAVERAL_RFB_QEMU_REQUIRED: "1"
       run: cargo test -p canaverald --locked --test http display_qemu_software_smoke -- --nocapture
-    - run: cargo test -p canaverald --locked --test http ssh_openssh_unprivileged_smoke -- --nocapture
+    - run: |-
+        # The directory is there only while a socket or service of the system runs sshd.
+        [[ $(uname) != Linux ]] || sudo -n install -d -m 0755 /run/sshd
+        cargo test -p canaverald --locked --test http ssh_openssh_unprivileged_smoke -- --nocapture 2>&1 | tee "$RUNNER_TEMP/openssh.log"
+        # Without a server the test passes and proves nothing.
+        ! grep -F 'OpenSSH smoke: skipped' "$RUNNER_TEMP/openssh.log"
     - run: node tools/ci/check-coverage.mjs --job core/foundation
 
 core/foundation-store:
@@ -111,6 +116,13 @@ core/vm-firecracker:
   steps:
     - run: cargo test -p canaveral-vm --features testing --test firecracker_native --locked
     - run: node tools/ci/check-coverage.mjs --job core/vm-firecracker
+
+core/microvm-native:
+  platforms: [ubuntu-24.04, ubuntu-24.04-arm]
+  requires: Disposable Linux guest with KVM, cgroup v2, e2fsprogs and sudo.
+  steps:
+    - run: bash tools/ci/microvm-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/microvm-native
 
 core/lab-linux:
   platforms: [ubuntu-24.04]
@@ -235,6 +247,8 @@ core/container-native:
         (
           source tools/ci/container-fixture.sh
           cargo test -p canaveral-container --features native-fixture --test containerd_native --locked
+          reboot_container_fixture
+          cargo test -p canaveral-container --features native-fixture --test containerd_native --locked -- --after-reboot
           check_container_fixture_cleanup
         )
     - run: cargo test -p canaveral-container --lib --locked resolver_lookup_keeps_absolute_symlinks_under_task_root
@@ -317,4 +331,6 @@ core/console:
 core/console-app:
   platforms: [macos-26]
   steps:
+    - working-directory: src/apps/console
+      run: cargo test --locked --lib update::tests
     - run: node tools/ci/check-coverage.mjs --job core/console-app

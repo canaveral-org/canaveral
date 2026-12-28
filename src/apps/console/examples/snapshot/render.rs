@@ -73,6 +73,9 @@ pub enum FakeService {
     Broken,
     /// No node can take its copies.
     Waiting,
+    /// Someone stopped it, and a copy still has to.
+    Stopping,
+    Stopped,
 }
 
 impl FakeService {
@@ -84,6 +87,20 @@ impl FakeService {
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
+            Self::Stopping => [fixture::stopping_service(), fixture::stopping_service()],
+            Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
+        }
+    }
+
+    /// What `getServiceMetrics` answers.
+    fn used(self) -> serde_json::Value {
+        match self {
+            Self::Mixed => fixture::full_use(),
+            Self::Healthy => fixture::healthy_use(),
+            Self::Starting => fixture::first_use(),
+            Self::Broken => fixture::ended_use(),
+            // One that is stopped has no copies, so the API names none.
+            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
@@ -102,6 +119,8 @@ pub struct Snapshot {
     pub scale: f32,
     /// Shows a cluster of so many machines, for the Cluster screen.
     pub machines: Option<usize>,
+    /// Shows so many projects of all sizes, for the Projects screen.
+    pub projects: Option<usize>,
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
@@ -184,7 +203,15 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         // who owns Example Lab, so its screen and its projects have data as
         // well.
         FakeSession::SignedIn if snapshot.machines.is_some() => {
-            fixture.answer_cluster(snapshot.machines.unwrap_or(1));
+            let count = snapshot.machines.unwrap_or(1);
+            if let Route::Node(id) = snapshot.route {
+                // The panel asks before the map does.
+                fixture.answer_machine(count, &id.to_string());
+            }
+            fixture.answer_cluster(count);
+        }
+        FakeSession::SignedIn if snapshot.projects.is_some() => {
+            answer_projects(&fixture, snapshot.projects.unwrap_or(1));
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
@@ -201,7 +228,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
-            // The workloads of Example Website, for whichever screen is drawn.
+            if snapshot.route == Route::Projects {
+                fixture.answer_empty_projects();
+            }
+            // The workloads of Example Website, for whichever screen is drawn. Two
+            // screens read the services, each with other made-up ones.
+            if snapshot.route == Route::Databases {
+                fixture.answer_databases();
+            }
             fixture.answer_services();
             for answer in snapshot.service.answers() {
                 fixture
@@ -211,9 +245,30 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
-            fixture
-                .api
-                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
+            fixture.api.reply(
+                "getServiceMetrics",
+                FakeResponse::new(200, snapshot.service.used()),
+            );
+            if matches!(snapshot.route, Route::NewService(..)) {
+                // One machine of each kind that the image is for.
+                let mut nodes = fixture::nodes();
+                nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
+                let nodes = FakeResponse::new(200, nodes);
+                fixture.api.reply("listNodes", nodes);
+            }
+            // The healthy one is an image with nothing in its way, and the
+            // broken one is not there.
+            let mut image = fixture::nginx();
+            let version = &mut image["platforms"][0];
+            version["problems"] = serde_json::json!([]);
+            version["ports"] = serde_json::json!([8080]);
+            let ready = serde_json::json!([version.clone()]);
+            let answer = match snapshot.service {
+                FakeService::Healthy => FakeResponse::new(200, fixture::found_image(ready)),
+                FakeService::Broken => FakeResponse::problem(404, "image_not_found"),
+                _ => FakeResponse::new(200, fixture::nginx()),
+            };
+            fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
@@ -291,6 +346,41 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
+}
+
+/// So many projects in Example Lab, from an empty one to a large shop. The
+/// seventh may not be looked into.
+fn answer_projects(fixture: &Fixture, count: usize) {
+    const NAMES: [&str; 8] = [
+        "Website",
+        "Docs",
+        "Shop",
+        "Tools",
+        "Status page",
+        "Reports",
+        "Archive",
+        "Playground",
+    ];
+    const BLOCKS: [usize; 8] = [12, 3, 40, 0, 2, 7, 1, 5];
+    fixture.answer_operator();
+    let projects: Vec<_> = (0..count)
+        .map(|index| {
+            let mut project = fixture::project();
+            project["id"] = format!("9b000000-0000-4000-8000-{:012}", index + 1).into();
+            project["name"] = format!("Example {}", NAMES[index % NAMES.len()]).into();
+            project
+        })
+        .collect();
+    let projects = serde_json::json!({ "items": projects, "nextCursor": null });
+    let reply = |operation, answer| fixture.api.reply(operation, answer);
+    reply("listProjects", FakeResponse::new(200, projects));
+    for index in 0..count.min(12) {
+        if index == 6 {
+            reply("listRoutes", FakeResponse::problem(403, "forbidden"));
+        } else {
+            shop::Shop::new(BLOCKS[index % BLOCKS.len()]).answer(fixture);
+        }
+    }
 }
 
 /// The root of the window: the shell, or a panel alone.

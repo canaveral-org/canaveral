@@ -228,6 +228,12 @@ pub enum QueryKind {
     ProjectEndpoints {
         consumer: crate::PermanentWork,
     },
+    /// What the caller may reach on one named port of a service from outside
+    /// the cluster.
+    ClientTarget {
+        object: Object,
+        port: String,
+    },
     PermanentRunScan {
         after: Option<Uuid>,
     },
@@ -261,6 +267,7 @@ pub enum QueryKind {
         scope: crate::LeaseScope,
         verifier: crate::Verifier,
     },
+    ProjectCanvas(crate::ProjectScope),
     EphemeralPolicy(crate::EphemeralScope),
     EphemeralCeiling {
         organisation_id: Uuid,
@@ -276,6 +283,8 @@ pub enum QueryKind {
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
+    WorkQueue,
+    ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -320,7 +329,16 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// The permits an executor may be asked about again, so it can forget the
+    /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
+    /// everything and asks again later.
+    SettledPermits {
+        node: crate::NodeActor,
+    },
 }
+
+/// How many permits one [`View::SettledPermits`] may leave open.
+pub const MAX_OPEN_PERMITS: usize = 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Page {
@@ -363,6 +381,11 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    CertificateClock {
+        clock: Timestamp,
+        /// Seconds from the service clock to the time of day, once known.
+        ahead: Option<i64>,
+    },
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -426,6 +449,7 @@ pub enum View {
     PermanentScanAfter(Option<Uuid>),
     ServiceEndpoints(crate::ServiceEndpointPage),
     ProjectEndpoints(crate::network::ProjectEndpointSnapshot),
+    ClientTarget(crate::ClientTarget),
     PermanentRunScan {
         work: Option<crate::PermanentWork>,
         next_after: Option<Uuid>,
@@ -441,12 +465,14 @@ pub enum View {
     NodeUsage(crate::NodeUsage),
     JoinMaterial(crate::JoinMaterial),
     CapacityLedger(crate::CapacityLedger),
+    ProjectCanvas(crate::ProjectCanvas),
     EphemeralPolicy(crate::EphemeralPolicy),
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
+    WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
@@ -466,6 +492,13 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Control never asks the node again about a service permit up to `through`
+    /// that is not in `open`. Both come from one committed state, so `through`
+    /// is below every permit committed after it.
+    SettledPermits {
+        through: Version,
+        open: Vec<crate::PermanentWork>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

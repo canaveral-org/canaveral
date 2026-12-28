@@ -96,6 +96,9 @@ pub struct PeerProgress {
     pub matched: Option<LogPosition>,
     pub applied: Option<LogPosition>,
     pub last_contact_age: Option<std::time::Duration>,
+    /// How long the peer usually takes to store a write and answer, as its
+    /// leader sees it. Nine of ten recent writes took no longer.
+    pub write_time: Option<std::time::Duration>,
     pub promotion_blocker: Option<PromotionBlocker>,
 }
 
@@ -105,6 +108,8 @@ pub enum PromotionBlocker {
     UnknownProgress,
     EnrollmentNotApplied,
     BehindLeader,
+    /// It stores writes too slowly to vote: see [`WRITE_TIME_LIMIT`].
+    SlowWrites,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1161,6 +1166,18 @@ impl SqliteStore {
             return Err(MembershipError::IntentConflict);
         }
         Ok(())
+    }
+
+    /// Whether this operation is pending or finished on this node.
+    pub async fn knows_membership_operation(
+        &self,
+        operation_id: Uuid,
+    ) -> Result<bool, MembershipError> {
+        let state = self.read_control_state().await?;
+        let mut finished = state.receipts.values().map(|(intent, ..)| intent);
+        let pending = state.pending.as_ref().map(|pending| &pending.intent);
+        Ok(finished.any(|intent| intent.operation_id == operation_id)
+            || pending.is_some_and(|intent| intent.operation_id == operation_id))
     }
 
     /// The caller authenticates and authorizes the operator before submitting an intent.

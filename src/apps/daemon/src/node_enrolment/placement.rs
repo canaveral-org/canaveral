@@ -97,6 +97,12 @@ pub(super) enum Request {
         nonce: Uuid,
         executions: Vec<Uuid>,
     },
+    /// Which permits this host may still be asked about. A control node that
+    /// does not know the request closes the connection, and the host keeps its
+    /// records.
+    SettledPermits {
+        nonce: Uuid,
+    },
     Volume {
         nonce: Uuid,
         organisation_id: Uuid,
@@ -222,6 +228,14 @@ pub(super) enum Reply {
         recipient: SubjectId,
         fenced: Vec<Uuid>,
     },
+    /// See [`canaveral_domain::View::SettledPermits`].
+    SettledPermits {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        through: Version,
+        open: Vec<PermanentWork>,
+    },
     Volume {
         nonce: Uuid,
         controller: NodeActor,
@@ -266,6 +280,16 @@ pub(super) enum Reply {
 pub(super) struct Proof {
     pub challenge: Uuid,
     pub remaining_ms: u64,
+}
+
+impl Reply {
+    /// Whether an answer to [`Request::SettledPermits`] can be about `node`: it
+    /// lists only the permits of that host, none issued after the read.
+    pub(super) fn settles(&self, node: NodeActor) -> bool {
+        matches!(self, Self::SettledPermits { through, open, .. }
+            if open.len() <= canaveral_domain::MAX_OPEN_PERMITS
+                && open.iter().all(|work| work.node() == node && work.permit.id <= *through))
+    }
 }
 
 /// start is called only after local intent and control acceptance are durable.
@@ -552,6 +576,20 @@ impl Member {
                 }
                 Err(Failure::Api(code)) if definitive_report_refusal(code) => {
                     log_report_refusal(progress, code);
+                    // Control is done with this permit, and it never ran.
+                    // Without this the executor would keep it for good. A host that
+                    // is being drained gets the same answer for a permit it still
+                    // holds; no container host can be drained yet.
+                    if let (
+                        Some(executor),
+                        ErrorCode::PermanentReportAuthority,
+                        RemoteResult::Refused { .. },
+                    ) = (executor, code, progress.result)
+                    {
+                        acknowledge_terminal(executor, progress)?;
+                        // Or a restart would hand the launch over again.
+                        self.forget_observation(progress.work)?;
+                    }
                     self.after = None;
                     let permit = progress.work.permit.id;
                     // The refused report is never sent again, and control
@@ -1078,6 +1116,41 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    #[test]
+    fn an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame() {
+        let (subject, dispatch) = super::super::executor::tests::fixture();
+        let work = dispatch.work;
+        let last = work.permit.id;
+        let reply = |through, open| Reply::SettledPermits {
+            nonce: Uuid::max(),
+            controller: subject.actor(),
+            recipient: subject,
+            through,
+            open,
+        };
+        assert!(reply(last, vec![work]).settles(subject.actor()));
+        assert!(reply(last, Vec::new()).settles(subject.actor()));
+        // A permit issued after the read, and one of another host.
+        assert!(!reply(last - 1, vec![work]).settles(subject.actor()));
+        let mut again = subject.actor();
+        again.incarnation += 1;
+        assert!(!reply(last, vec![work]).settles(again));
+
+        let mut widest = work;
+        widest.replica = u16::MAX;
+        widest.permit.id = u64::MAX;
+        widest.permit.reservation_revision = Some(u64::MAX);
+        widest.permit.generation = u64::MAX;
+        widest.permit.protection = PermanentProtection::FailoverProtected;
+        widest.permit.node.incarnation = u64::MAX;
+        let mut open = vec![widest; canaveral_domain::MAX_OPEN_PERMITS];
+        let full = reply(u64::MAX, open.clone());
+        assert!(full.settles(widest.node()));
+        assert!(serde_json::to_vec(&full).unwrap().len() < REPLY_BYTES);
+        open.push(widest);
+        assert!(!reply(u64::MAX, open).settles(widest.node()));
+    }
+
     struct FakeExecutor {
         starts: AtomicUsize,
         observes: AtomicUsize,
@@ -1342,6 +1415,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1543,6 +1617,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
@@ -1706,6 +1781,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1824,6 +1900,54 @@ mod tests {
         }
     }
 
+    /// Control settled the permit after a refusal whose reply was lost. The
+    /// executor may then forget the launch, but never one that ran.
+    #[tokio::test]
+    async fn a_refused_launch_that_control_settled_is_acknowledged() {
+        let subject = subject();
+        let refused = RemoteResult::Refused {
+            reason: RemoteRefusal::ExecutorRefused,
+        };
+        let exited = RemoteResult::Exited {
+            container: 1,
+            exit_status: 0,
+        };
+        let (probe, _) = mesh::probe_channel();
+        for (result, code, expected) in [
+            (refused, ErrorCode::PermanentReportAuthority, 1),
+            (refused, ErrorCode::PermanentReportStale, 0),
+            (exited, ErrorCode::PermanentReportAuthority, 0),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.retain_observation(&dispatch()).unwrap();
+            let progress = RemoteProgress {
+                work: dispatch().work,
+                sequence: 2,
+                result,
+            };
+            member
+                .set(Journal {
+                    active: Some(Stage::Report { progress }),
+                    ..member.journal
+                })
+                .unwrap();
+            let executor = FakeExecutor::new(RemoteResult::Unknown);
+            let mut refuse = |_, _: mesh::Probe| ready(Err(Failure::Api(code)));
+            member
+                .pass(&probe, Some(&executor), &mut refuse)
+                .await
+                .unwrap();
+            assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), expected);
+            // After a restart, the executor hears only of what is not settled.
+            let observed = executor.observes.load(Ordering::SeqCst);
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.observe_detached(&executor).await.unwrap();
+            let again = executor.observes.load(Ordering::SeqCst) - observed;
+            assert_eq!(again, 1 - expected);
+        }
+    }
+
     /// A report that fails for want of a connection to control is retried
     /// at the next scan step, so after a short cut it reaches control within
     /// a step of the path coming back instead of up to a full pause later.
@@ -1929,6 +2053,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }

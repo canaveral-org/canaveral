@@ -1,7 +1,6 @@
 use super::{digest, valid_digest, ImageProcess, ImageProcessRefusal, PullError, PullLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(super) const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_INDEX: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -293,24 +292,24 @@ impl ImageConfiguration {
         Ok(config)
     }
 
-    pub(super) fn chain(&self) -> Result<String, PullError> {
-        let mut ids = self.rootfs.diff_ids.iter();
-        let mut chain = ids.next().ok_or(PullError::InvalidDocument)?.clone();
-        for layer in ids {
-            let mut hash = Sha256::new();
-            hash.update(chain.as_bytes());
-            hash.update(b" ");
-            hash.update(layer.as_bytes());
-            chain = format!("sha256:{:x}", hash.finalize());
+    /// The engine's name for each unpacked layer, lowest first. A name covers
+    /// every layer below it.
+    pub(super) fn chains(&self) -> Vec<String> {
+        let mut chains: Vec<String> = Vec::new();
+        for layer in &self.rootfs.diff_ids {
+            chains.push(match chains.last() {
+                None => layer.clone(),
+                Some(below) => digest(format!("{below} {layer}").as_bytes()),
+            });
         }
-        Ok(chain)
+        chains
     }
 }
 
 /// This projection controls only the process defaults and environment. The caller still
 /// supplies the sandbox policy, including user, mounts and readiness probes.
 pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRefusal> {
-    image_process_with_mounts(bytes, &[], None)
+    image_process_with_mounts(bytes, &[])
 }
 
 /// An image declaration can require an existing writable guest destination.
@@ -318,7 +317,6 @@ pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRe
 pub(super) fn image_process_with_mounts(
     bytes: &[u8],
     mounts: &[crate::VolumeMount],
-    replaced_check: Option<&[&str]>,
 ) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
@@ -340,14 +338,6 @@ pub(super) fn image_process_with_mounts(
         #[serde(rename = "ArgsEscaped")]
         _args_escaped: Option<bool>,
         volumes: Option<std::collections::BTreeMap<String, Value>>,
-        #[serde(rename = "Healthcheck")]
-        healthcheck: Option<DockerHealthcheck>,
-    }
-
-    #[derive(Deserialize)]
-    struct DockerHealthcheck {
-        #[serde(rename = "Test")]
-        test: Option<Vec<String>>,
     }
 
     let view: Value = serde_json::from_slice(bytes).map_err(|_| Refusal::Config)?;
@@ -361,21 +351,21 @@ pub(super) fn image_process_with_mounts(
             "WorkingDir",
             "ArgsEscaped",
             "Volumes",
-            "Healthcheck",
         ],
     )
     .map_err(|_| Refusal::Config)?;
-    if let Some(healthcheck) = view["config"]
-        .get("Healthcheck")
-        .filter(|field| !field.is_null())
-    {
-        check_keys(healthcheck, &["Test"]).map_err(|_| Refusal::Healthcheck)?;
-    }
     let Config { os, config } = serde_json::from_slice(bytes).map_err(|_| Refusal::Config)?;
     if os != "linux" {
         return Err(Refusal::Platform);
     }
-    if !matches!(config.working_dir.as_deref(), None | Some("" | "/")) {
+    let working_directory = config
+        .working_dir
+        .map(|directory| directory.trim_end_matches('/').to_owned())
+        .filter(|directory| !directory.is_empty());
+    if working_directory
+        .as_deref()
+        .is_some_and(|directory| !crate::spec::working_directory_valid(directory))
+    {
         return Err(Refusal::WorkingDirectory);
     }
     if let Some(volumes) = config.volumes {
@@ -390,15 +380,6 @@ pub(super) fn image_process_with_mounts(
                 return Err(Refusal::Volumes);
             }
         }
-    }
-    let check = config
-        .healthcheck
-        .and_then(|check| check.test)
-        .filter(|test| !test.is_empty() && test != &["NONE"]);
-    match (check, replaced_check) {
-        (None, None) => {}
-        (Some(test), Some(expected)) if test == expected => {}
-        _ => return Err(Refusal::Healthcheck),
     }
     let entrypoint = config.entrypoint.unwrap_or_default();
     let cmd = config.cmd.unwrap_or_default();
@@ -423,6 +404,7 @@ pub(super) fn image_process_with_mounts(
         entrypoint,
         cmd,
         environment,
+        working_directory,
     })
     .ok_or(Refusal::Environment)
 }

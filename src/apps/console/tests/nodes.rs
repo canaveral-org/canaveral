@@ -37,6 +37,7 @@ async fn on_node_one(
     fixture: &Fixture,
 ) -> (AnyWindowHandle, Entity<Shell>) {
     fixture.answer_operator();
+    fixture.answer_nodes();
     fixture.answer_node();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
@@ -104,20 +105,39 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| shell.read(cx).route()), node_one());
     let tree = spoken(cx, window);
     for expected in [
+        // How full it is, a few facts and what one can do.
+        "Healthy. Runs the cluster · 8 CPUs · 16 GB",
+        "Processor: Use not known, 1.5 of 8 CPUs reserved",
+        "Memory: Use not known, 2 of 16 GB reserved",
+        "ARM, 64-bit",
+        "Disk: 100 of 200 GB",
+        "Debian 12",
+        "Every organisation",
+        words::EDIT,
+        words::REMOVE,
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    for technical in ["mesh-key-one", "192.0.2.10:7000", words::ROTATE] {
+        assert!(!tree.contains(technical), "has {technical}: {tree}");
+    }
+
+    click(cx, window, "toggle");
+    let tree = spoken(cx, window);
+    for expected in [
         NODE_ONE,
         "Debian 12",
-        "16.0 GiB",
-        "100.0 GiB free of 200.0 GiB",
+        "16 GB",
+        "100 GB free of 200 GB",
         "Shared by every organisation",
         "mesh-key-one",
         "192.0.2.10:7000",
-        "4 CPUs, 8.0 GiB memory, 100.0 GiB disk, 0 bytes GPU memory",
+        "4 CPUs, 8 GB memory, 100 GB disk, 0 bytes GPU memory",
         // The capacity, each budget beside its use.
         "1.5 CPUs reserved of 4 CPUs, 2.5 CPUs free",
-        "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free",
-        "0 bytes reserved of 4.0 GiB, 4.0 GiB free",
+        "2 GB reserved of 8 GB, 6 GB free",
+        "0 bytes reserved of 4 GB, 4 GB free",
         words::CAPACITY_INTRO,
-        words::EDIT,
         words::ROTATE,
         words::FORCE_REMOVE,
     ] {
@@ -160,9 +180,9 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
         [
             "Node One",
             "control, vm, container",
-            "4000, 8 GiB, 100 GiB, 0 bytes",
-            "2000, 4 GiB, 50 GiB, 0 bytes",
-            "500, 1 GiB, 10 GiB, 0 bytes",
+            "4000, 8 GB, 100 GB, 0 bytes",
+            "2000, 4 GB, 50 GB, 0 bytes",
+            "500, 1 GB, 10 GB, 0 bytes",
         ]
     );
 
@@ -220,6 +240,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     };
     retype(cx, window, &name, "Rack One");
     fixture.answer_operator();
+    fixture.answer_nodes();
     let mut changed = common::node(NODE_ONE, "Rack Nine", true);
     changed["version"] = json!(6);
     changed["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(5000);
@@ -311,9 +332,12 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     }
 
     // Removal with reservations says so, and then reads the node again.
+    click(cx, window, "toggle");
     click(cx, window, "force-remove");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::FORCE_REMOVE_INTRO), "{tree}");
+    // The panel may be scrolled past its name by then.
+    assert!(tree.contains("Machine: Node One"), "{tree}");
     fixture
         .api
         .reply("removeNode", FakeResponse::new(204, json!(null)));

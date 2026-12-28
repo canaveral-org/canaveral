@@ -11,14 +11,20 @@ mod ephemeral;
 mod images;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
+#[path = "../access/api/links.rs"]
+mod links;
 pub mod live;
 #[path = "../cluster/api/map.rs"]
 mod map;
 mod mutations;
 #[path = "../cluster/api/nodes.rs"]
 mod nodes;
+#[path = "../project_canvas/api/outlines.rs"]
+mod outlines;
 #[path = "../compute/api/permanent.rs"]
 mod permanent;
+#[path = "../access/api/places.rs"]
+mod places;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
 #[path = "../access/api/sign_in.rs"]
@@ -46,15 +52,16 @@ pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
 pub use live::{Live, WithSpec};
-pub use map::{cluster_work, node_usages};
+pub use map::{cluster_work, node_metrics, node_usages};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
     set_node_defaults, Membership,
 };
+pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
-    edit_from_json, edit_route, edit_vm, manage, spec_text, Kind, Place,
+    edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,
 };
 
 use crate::{
@@ -82,7 +89,9 @@ pub struct Settings {
     pub ca_certificate: Option<PathBuf>,
     /// `CANAVERAL_CORE_SESSION_FILE`: a lone session file, without a profile.
     pub session_file: Option<PathBuf>,
-    /// `CANAVERAL_CORE_PROFILE`: the profile to use, `default` if unset.
+    /// `CANAVERAL_CORE_PROFILE`: the profile to use. If neither this nor
+    /// another setting is there, it is the one that the Console used last, or
+    /// the only one, or `default`.
     pub profile: Option<OsString>,
     /// Where the profiles are kept. `None` is the folder that the command
     /// line tool shares; tests use a folder of their own.
@@ -99,6 +108,10 @@ pub type Clients = Arc<dyn Fn(ClientOptions) -> Result<CanaveralClient, ConfigEr
 pub struct Connection {
     source: Source,
     clients: Clients,
+    /// The person or the Console itself chose the profile, not a setting.
+    picked: bool,
+    /// Opening it records the profile as the one used last.
+    remember: bool,
 }
 
 impl fmt::Debug for Connection {
@@ -181,6 +194,8 @@ impl Connection {
         Self {
             source,
             clients: Arc::new(CanaveralClient::new),
+            picked: false,
+            remember: true,
         }
     }
 
@@ -204,6 +219,32 @@ impl Connection {
                 ..Settings::default()
             }),
             clients: self.clients.clone(),
+            picked: true,
+            remember: true,
+        }
+    }
+
+    /// Whether no setting says which cluster to use.
+    fn is_free(&self) -> bool {
+        match &self.source {
+            Source::Settings(settings) => {
+                settings.api.is_none()
+                    && settings.ca_certificate.is_none()
+                    && settings.session_file.is_none()
+                    && (self.picked || settings.profile.is_none())
+            }
+            Source::Given { .. } => false,
+        }
+    }
+
+    /// Stays with the profile that the first opening found, whatever another
+    /// program does meanwhile.
+    fn keep_to(&mut self, name: &ProfileName) {
+        if self.is_free() {
+            if let Source::Settings(settings) = &mut self.source {
+                settings.profile = Some(name.as_str().into());
+                self.picked = true;
+            }
         }
     }
 
@@ -218,9 +259,16 @@ impl Connection {
         }
     }
 
+    /// Whether only the profile says where the cluster is.
+    fn asks_the_profile(&self) -> bool {
+        matches!(&self.source, Source::Settings(settings) if settings.api.is_none())
+    }
+
     /// Builds the client and finds the session. This reads files, so it runs
     /// off the UI thread.
     fn open(self) -> Opening {
+        let free = self.is_free();
+        let remember = free && self.remember;
         let clients = self.clients;
         let settings = match self.source {
             Source::Given {
@@ -273,9 +321,9 @@ impl Connection {
             };
         }
         let name = match profile {
-            None => ProfileName::default_profile(),
+            None => None,
             Some(name) => match name.to_str().map(ProfileName::new) {
-                Some(Ok(name)) => name,
+                Some(Ok(name)) => Some(name),
                 _ => return failed(store_wording(StoreError::InvalidProfileName)),
             },
         };
@@ -286,12 +334,19 @@ impl Connection {
                 Err(error) => return failed(store_wording(error)),
             },
         };
+        let name = name
+            .or_else(|| free.then(|| used_before(&profiles)).flatten())
+            .unwrap_or_else(ProfileName::default_profile);
         let profile = Some((profiles, name));
         // Read before the profile, so that a change after it is noticed.
         let generation = generation(profile.as_ref());
         let opened = (|| {
             let (profiles, name) = profile.as_ref().expect("a profile");
             let saved = profiles.get(name).map_err(store_wording)?;
+            if remember && saved.is_some() && profiles.last_used().as_ref() != Some(name) {
+                // Without it the next start asks again, which is no failure.
+                let _ = profiles.set_last_used(name);
+            }
             let (client, address, ca_certificate) =
                 open_client(&clients, api, ca_certificate, saved)?;
             Ok(Opened {
@@ -307,6 +362,17 @@ impl Connection {
             opened,
         }
     }
+}
+
+/// The profile to start with when no setting names one: the one used last, or
+/// the only one.
+fn used_before(profiles: &ProfileStore) -> Option<ProfileName> {
+    profiles
+        .last_used()
+        .or_else(|| match profiles.list().ok()?.as_slice() {
+            [only] => Some(only.name.clone()),
+            _ => None,
+        })
 }
 
 /// The client for the settings and the saved profile, if any, with the address
@@ -388,6 +454,12 @@ pub struct Session {
     /// The account that the person set up in this run, until they sign out or
     /// switch profiles.
     new_account: Option<Id>,
+    /// Whether to keep where the person is for the next start.
+    keeps_places: bool,
+    /// A pasted link, until the person decides about it.
+    reviewing: Option<links::Reviewing>,
+    /// The link that the person made for someone else.
+    made_link: Option<model::MadeLink>,
     connecting: Option<Task<()>>,
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
@@ -419,6 +491,9 @@ pub fn init(connection: Connection, cx: &mut App) {
             attempt: Attempt::Idle,
             working: None,
             new_account: None,
+            keeps_places: false,
+            reviewing: None,
+            made_link: None,
             connecting: None,
             poll: None,
         };
@@ -439,9 +514,42 @@ impl Session {
     }
 
     /// The installation's address, as the person set it or the profile
-    /// recorded it.
+    /// recorded it. Empty if the profile cannot be read.
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// The person's name for the cluster in use, if they gave it one.
+    pub fn cluster_name(&self) -> Option<&str> {
+        self.rows
+            .iter()
+            .find(|row| row.current)
+            .and_then(|row| row.cluster_name.as_deref())
+    }
+
+    /// What the cluster in use is called: the person's name for it, or else
+    /// where it is.
+    pub fn title(&self) -> &str {
+        match self.rows.iter().find(|row| row.current) {
+            Some(row) => row.title(),
+            None if self.address.is_empty() => self.profile().unwrap_or_default(),
+            None if self.is_this_computer() => model::THIS_COMPUTER,
+            None => &self.address,
+        }
+    }
+
+    /// The saved cluster that a sign-in would replace: a setting gives its
+    /// profile another address.
+    pub fn replaced(&self) -> Option<&ProfileRow> {
+        let name = self.profile()?;
+        self.rows
+            .iter()
+            .find(|row| row.name == name && !row.current)
+    }
+
+    fn is_this_computer(&self) -> bool {
+        let address = self.address.parse().ok().map(ApiOrigin::new);
+        matches!(address, Some(Ok(address)) if address.is_this_computer())
     }
 
     /// The name of the profile in use, once it is known. `None` for a lone
@@ -480,21 +588,27 @@ impl Session {
         self.refresh = live::Refresh::default();
         self.set(model::Session::Connecting, cx);
         let connection = self.connection.clone();
+        self.connection.remember = false;
         let opened = bridge::run_blocking(cx, move || {
+            let asks_the_profile = connection.asks_the_profile();
             let opening = connection.open();
-            let current = opening.profile.as_ref().map(|(_, name)| name.clone());
+            let lost = asks_the_profile
+                && opening.opened.is_err()
+                && matches!(&opening.profile, Some((profiles, name)) if profiles.get(name).is_err());
+            let opened = opening.opened.as_ref().ok();
+            let origin = opened.map(|opened| opened.client.origin());
             let rows = opening
                 .profile
                 .as_ref()
-                .map(|(profiles, _)| profiles::rows(profiles, current.as_ref()));
+                .map(|(profiles, name)| profiles::rows(profiles, Some((name, origin))));
             let loaded = opening.opened.map(|opened| {
                 let credentials = opened.store.load(opened.client.origin());
                 (opened, credentials)
             });
-            (opening.profile, opening.generation, rows, loaded)
+            (opening.profile, opening.generation, rows, loaded, lost)
         });
         self.connecting = Some(cx.spawn(async move |this, cx| {
-            let (profile, generation, rows, loaded) = opened.await;
+            let (profile, generation, rows, loaded, lost) = opened.await;
             let loaded = this.update(cx, |this, cx| {
                 this.generation = generation;
                 this.signing = None;
@@ -502,6 +616,7 @@ impl Session {
                     this.rows = rows;
                 }
                 if let Some((profiles, name)) = profile {
+                    this.connection.keep_to(&name);
                     this.profile = Some(name);
                     if this.poll.is_none() {
                         this.poll = Some(poll(profiles.clone(), cx));
@@ -511,6 +626,10 @@ impl Session {
                 let (opened, credentials) = match loaded {
                     Ok(loaded) => loaded,
                     Err(wording) => {
+                        if lost {
+                            // Not the address of the cluster before it.
+                            this.address = String::new();
+                        }
                         this.set(model::Session::SignedOut(SignedOut::Unusable(wording)), cx);
                         return None;
                     }

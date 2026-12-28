@@ -3,6 +3,7 @@
 
 use super::*;
 
+pub(in crate::apply) mod canvas;
 pub(super) mod grant;
 pub(in crate::apply) mod lease_key;
 pub(super) mod operator;
@@ -14,8 +15,8 @@ pub(super) mod testing;
 use records::{
     BootstrapRow, BootstrapSetupKey, GrantRow, MembershipRevisionKey, MembershipsKey,
     OrganisationGrantKey, OrganisationRevisionKey, OrganisationWatchRevisionKey, PasswordKey,
-    PendingSetupKey, ProjectGrantKey, ProjectKeyKey, ProjectWatchRevisionKey, SessionCutoffKey,
-    SessionIdKey, SessionKey, SessionRow, SetupKey,
+    PendingSetupKey, ProjectCanvasKey, ProjectGrantKey, ProjectKeyKey, ProjectWatchRevisionKey,
+    SessionCutoffKey, SessionIdKey, SessionKey, SessionRow, SetupKey,
 };
 // The queries other owners use instead of reading Identity's records.
 // Pruning Identity's expired records, for the receipt sweep and the
@@ -67,6 +68,7 @@ pub(super) enum Identity {
         read: bool,
         ephemeral_use: bool,
         permanent_write: bool,
+        client_connect: bool,
     },
 }
 
@@ -198,6 +200,7 @@ pub(super) fn identify_under(
                             read: key.actions.contains(&KeyAction::ProjectRead),
                             ephemeral_use: key.actions.contains(&KeyAction::EphemeralUse),
                             permanent_write: key.actions.contains(&KeyAction::PermanentWrite),
+                            client_connect: key.actions.contains(&KeyAction::ClientConnect),
                         }
                     }
                 }
@@ -430,7 +433,7 @@ pub(super) fn guard(tx: &impl Reader, identity: Identity, command: &CommandV2) -
 }
 
 /// Identity's reads: the caller's own account, setup and session, the
-/// accounts a project may grant to, and a lease key's previous grant.
+/// accounts a project may grant to, a project's canvas, and a lease key's previous grant.
 pub(super) fn read(
     reader: &impl Reader,
     identity: Identity,
@@ -443,6 +446,9 @@ pub(super) fn read(
             after,
             limit,
         } => View::GrantCandidates(grant_candidates(reader, identity, project, after, limit)?),
+        QueryKind::ProjectCanvas(project) => {
+            View::ProjectCanvas(canvas::read(reader, identity, project)?)
+        }
         QueryKind::LeaseKeyPrevious { scope } => {
             View::LeaseKeyPrevious(lease_key::previous(reader, identity, scope)?)
         }

@@ -2,19 +2,19 @@
 //! of a project's workloads start with. Every screen shares the one choice, so
 //! a person who goes from a project's routes to its databases stays in that
 //! project. Only organisations the person belongs to are offered: the API lets
-//! an operator list the others, but not read their projects. The first of each
-//! is chosen once they are read, and kept while it is still there. A screen
+//! an operator list the others, but not read their projects. Where the
+//! person was last, or else the first of each, is chosen once they are read, and
+//! kept while it is still there. A screen
 //! observes the choice and reads what belongs to the project chosen.
 
 use canaveral_sdk::types::{Id, OrganisationListItem, Project};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, Subscription,
 };
 
 use crate::{
     api::{live, Live, Session},
-    kit,
+    kit::{self, Pick},
     model::{live::LiveState, text, text::permanent as words},
 };
 
@@ -121,7 +121,9 @@ impl ProjectChoice {
         if kept.is_some_and(|kept| items.iter().any(|item| item.id == kept)) {
             return;
         }
-        match items.first() {
+        let last = self.session.read(cx).last_project();
+        let last = last.and_then(|(last, _)| items.iter().find(|item| item.id == last));
+        match last.or(items.first()) {
             Some(first) => self.choose_organisation(first.id, cx),
             None => {
                 self.projects = None;
@@ -130,7 +132,7 @@ impl ProjectChoice {
         }
     }
 
-    /// Lists the projects of `organisation`, and chooses the first.
+    /// Lists the projects of `organisation`, and chooses one of them.
     pub fn choose_organisation(&mut self, organisation: Id, cx: &mut Context<Self>) {
         if self.organisation() == Some(organisation) {
             return;
@@ -165,26 +167,105 @@ impl ProjectChoice {
         {
             return;
         }
-        self.project = items.first().map(|item| item.id);
-        cx.notify();
+        let last = self.session.read(cx).last_project();
+        let last = last.filter(|(organisation, _)| *organisation == projects.organisation);
+        let last = last.and_then(|(_, last)| items.iter().find(|item| item.id == last));
+        match last.or(items.first()).map(|item| item.id) {
+            Some(first) => self.choose_project(first, cx),
+            None => {
+                self.project = None;
+                cx.notify();
+            }
+        }
     }
 
     /// Chooses a project of the organisation chosen.
     pub fn choose_project(&mut self, project: Id, cx: &mut Context<Self>) {
         if self.project != Some(project) {
             self.project = Some(project);
+            if let Some(organisation) = self.organisation() {
+                let session = self.session.read(cx);
+                session.keep_project(organisation, project);
+            }
             cx.notify();
         }
     }
 
-    /// The picker of the organisation, or what there is instead of one.
-    /// `this` is the choice itself.
-    pub fn organisation_picker(&self, this: Entity<Self>, cx: &App) -> AnyElement {
-        let Some(items) = self.offered(cx) else {
-            let organisations = self.organisations.clone();
-            return kit::live(
+    /// The menus of the organisation and, `with_project`, the project, for the
+    /// bar above a screen. With one of them there is nothing to choose.
+    pub fn menus(this: &Entity<Self>, with_project: bool, cx: &App) -> Vec<AnyElement> {
+        let choice = this.read(cx);
+        let organisation = choice.organisation_menu(this, cx);
+        let project = with_project
+            .then(|| choice.project_menu(this, cx))
+            .flatten();
+        organisation.into_iter().chain(project).collect()
+    }
+
+    fn organisation_menu(&self, this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let offered = self.offered(cx)?;
+        let items = self.organisations.read(cx).state().loaded()?;
+        if items.len() < 2 || offered.is_empty() {
+            return None;
+        }
+        let ids: Vec<_> = items.iter().map(|item| item.id).collect();
+        let options = items.iter().map(|item| Pick {
+            label: item.name.clone(),
+            refused: (!offered.iter().any(|offered| offered.id == item.id))
+                .then_some(words::NOT_A_MEMBER),
+        });
+        let selected = ids.iter().position(|id| Some(*id) == self.organisation());
+        let this = this.clone();
+        let menu = kit::pick(
+            "organisation-choice",
+            words::ORGANISATION,
+            options.collect(),
+            selected,
+            move |index, _, cx| {
+                this.update(cx, |this, cx| this.choose_organisation(ids[index], cx));
+            },
+        );
+        Some(menu.into_any_element())
+    }
+
+    fn project_menu(&self, this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let items = self.projects()?.read(cx).state().loaded()?;
+        if let [only] = items.as_slice() {
+            // Nothing to choose, but it says whose things these are.
+            let name = kit::quiet_name(only.name.clone(), cx);
+            let spoken = format!("{}, {}", words::PROJECT, only.name);
+            return Some(kit::spoken("project", spoken, name).into_any_element());
+        }
+        let ids: Vec<_> = items.iter().map(|item| item.id).collect();
+        let options = items.iter().map(|item| Pick {
+            label: item.name.clone(),
+            refused: None,
+        });
+        let selected = ids.iter().position(|id| Some(*id) == self.project);
+        let this = this.clone();
+        let menu = kit::pick(
+            "project-choice",
+            words::PROJECT,
+            options.collect(),
+            selected,
+            move |index, _, cx| {
+                this.update(cx, |this, cx| this.choose_project(ids[index], cx));
+            },
+        );
+        Some(menu.into_any_element())
+    }
+
+    /// Why there is no organisation to look into, while there is none: they are
+    /// being read, the person belongs to none, or they could not be read.
+    pub fn no_organisation(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let choice = this.read(cx);
+        let Some(items) = choice.offered(cx) else {
+            let organisations = choice.organisations.clone();
+            let state = organisations.read(cx).state();
+            let organisations = organisations.clone();
+            let shown = kit::live(
                 "organisations-data",
-                self.organisations.read(cx).state(),
+                state,
                 kit::LiveText {
                     loading: text::LOADING_ORGANISATIONS,
                     empty: Vec::new(),
@@ -192,84 +273,41 @@ impl ProjectChoice {
                 move |_, _, cx| organisations.update(cx, |live, cx| live.reload(cx)),
                 |_| div().into_any_element(),
                 cx,
-            )
-            .into_any_element();
+            );
+            return Some(shown.into_any_element());
         };
-        if items.is_empty() {
-            return kit::paragraphs(
+        items.is_empty().then(|| {
+            kit::paragraphs(
                 "no-organisation",
                 words::NO_ORGANISATION.map(Into::into).into(),
                 cx,
             )
-            .into_any_element();
+            .into_any_element()
+        })
+    }
+
+    /// The same for a project: what a screen of one shows instead of it.
+    pub fn instead(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        if let Some(why) = Self::no_organisation(this, cx) {
+            return Some(why);
         }
-        let ids: Vec<_> = items.iter().map(|item| item.id).collect();
-        let selected = self
-            .organisation()
-            .and_then(|chosen| ids.iter().position(|id| *id == chosen));
-        kit::picker(
-            "organisation-choice",
-            words::ORGANISATION,
-            items.into_iter().map(|item| item.name).collect(),
-            selected,
-            move |index, _, cx| {
-                if let Some(id) = ids.get(index).copied() {
-                    this.update(cx, |this, cx| this.choose_organisation(id, cx));
-                }
+        let live = this.read(cx).projects()?.clone();
+        let state = live.read(cx).state();
+        if state.loaded().is_some() {
+            return None;
+        }
+        let reload = live.clone();
+        let shown = kit::live(
+            "projects-data",
+            state,
+            kit::LiveText {
+                loading: words::LOADING_PROJECTS,
+                empty: words::NO_PROJECT.map(Into::into).into(),
             },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |_| div().into_any_element(),
             cx,
-        )
-        .into_any_element()
-    }
-
-    fn project_picker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let projects = self.projects.as_ref()?;
-        let reload = projects.live.clone();
-        let this = cx.entity();
-        let chosen = self.project;
-        Some(
-            kit::live(
-                "projects-data",
-                projects.live.read(cx).state(),
-                kit::LiveText {
-                    loading: words::LOADING_PROJECTS,
-                    empty: words::NO_PROJECT.map(Into::into).into(),
-                },
-                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                |items| {
-                    let ids: Vec<_> = items.iter().map(|item| item.id).collect();
-                    let selected =
-                        chosen.and_then(|chosen| ids.iter().position(|id| *id == chosen));
-                    kit::picker(
-                        "project-choice",
-                        words::PROJECT,
-                        items.iter().map(|item| item.name.clone()).collect(),
-                        selected,
-                        move |index, _, cx| {
-                            if let Some(id) = ids.get(index).copied() {
-                                this.update(cx, |this, cx| this.choose_project(id, cx));
-                            }
-                        },
-                        cx,
-                    )
-                    .into_any_element()
-                },
-                cx,
-            )
-            .into_any_element(),
-        )
-    }
-}
-
-impl Render for ProjectChoice {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let organisations = self.organisation_picker(cx.entity(), cx);
-        let projects = self.project_picker(cx);
-        div()
-            .flex()
-            .flex_wrap()
-            .gap_4()
-            .child(organisations)
-            .children(projects)
+        );
+        Some(shown.into_any_element())
     }
 }

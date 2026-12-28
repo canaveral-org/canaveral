@@ -5,35 +5,38 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, PermanentState,
-    ServiceResource, VolumeCondition, VolumeResource,
+    ServiceImage, ServiceResource, VolumeCondition, VolumeResource,
 };
 
 use super::map::Thing;
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::{BlockState, BlockVisual, Tone},
     model::{
         format,
-        services::{self, Copy, CopyState},
+        services::{self, Copy, CopyState, Rest},
         text::permanent,
     },
 };
 
 pub use crate::model::text::routes::audience;
 
-pub const NODE: &str = "Node";
+pub const NODE: &str = "Machine";
 pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
+pub const SERVICE: &str = "Service";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
-/// Why a change is off that the canvas cannot make yet.
-pub const NOT_HERE: &str = "This cannot be changed on the canvas yet. Open it to change it.";
-/// The same for what does not open.
-pub const NOT_YET: &str = "This cannot be changed on the canvas yet.";
+/// Why a line stays that leads from an address.
+pub const LINE_OF_ADDRESS: &str =
+    "An address always leads somewhere. Open the address to send it somewhere else.";
+/// Why a line stays that leads from a service to a volume.
+pub const LINE_OF_SERVICE: &str =
+    "The volume is part of the service, which cannot be changed on the canvas yet.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -66,13 +69,31 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
             let node = known.iter().find(|node| node.id == *id)?;
             Some(node.name.clone())
         }
-        (_, others) => Some(format!("{} nodes", others + 1)),
+        (_, others) => Some(format!("{} machines", others + 1)),
     }
 }
 
-/// A volume of this size, such as "Volume, 20 GiB".
+/// The image that a service runs, such as "nginx:1.29", with how many `others`
+/// run beside it. An imported image has only an ID, which would say nothing.
+pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
+    let ServiceImage::RegistryImageRef(image) = image else {
+        return None;
+    };
+    let name = image.repository.rsplit('/').next()?;
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    let more = (others > 0).then(|| format!(" and {others} more"));
+    Some(
+        [name.to_owned()]
+            .into_iter()
+            .chain(tag)
+            .chain(more)
+            .collect(),
+    )
+}
+
+/// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
-    let size = format::bytes(bytes).replace(".0 ", " ");
+    let size = format::bytes(bytes);
     format!("{VOLUME}, {size}")
 }
 
@@ -98,11 +119,30 @@ pub fn removing() -> BlockState {
     state(Tone::Busy, "Being removed")
 }
 
+/// A service that someone is about to make. A block draws only so many
+/// copies, so the words count them when there are more.
+pub fn not_made(copies: usize) -> BlockState {
+    let text = match copies > BlockVisual::MOST_COPIES {
+        true => format!("Not created yet, {copies} copies"),
+        false => "Not created yet".into(),
+    };
+    state(Tone::Idle, text)
+}
+
+fn stopping() -> BlockState {
+    state(Tone::Busy, "Stopping")
+}
+
 /// How a service does. The worst of its copies decides, and how many are
 /// healthy comes first when there are several.
 pub fn service_state(service: &ServiceResource, copies: &[Copy]) -> BlockState {
     if service.state == PermanentState::Deleting {
         return removing();
+    }
+    match services::rest(service) {
+        Some(Rest::Stopping) => return stopping(),
+        Some(Rest::Stopped(_)) => return state(Tone::Idle, "Stopped"),
+        None => {}
     }
     let healthy = services::count(copies, |copy| *copy == CopyState::Healthy);
     let wanted = service.spec.workload.config.replicas as usize;
@@ -135,13 +175,14 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
     match copy {
         CopyState::Healthy => (0, state(Tone::Active, "Healthy")),
         CopyState::Removing => (0, removing()),
+        CopyState::Stopping => (0, stopping()),
         CopyState::Unreported => (1, state(Tone::Idle, "Not reported yet")),
         CopyState::Other(other) => (1, state(Tone::Idle, format!("Other state ({other})"))),
         CopyState::Starting => (2, state(Tone::Busy, "Starting")),
-        CopyState::Waiting => (2, state(Tone::Busy, "Choosing a node")),
+        CopyState::Waiting => (2, state(Tone::Busy, "Choosing a machine")),
         CopyState::Replacing => (2, state(Tone::Busy, "Replacing the old version")),
         CopyState::Unhealthy => (3, state(Tone::Warning, "Not healthy yet")),
-        CopyState::Uncertain => (4, state(Tone::Warning, "Its node does not answer")),
+        CopyState::Uncertain => (4, state(Tone::Warning, "Its machine does not answer")),
         CopyState::Blocked(reason) => {
             let mut reason = permanent::block_reason(reason);
             reason[..1].make_ascii_uppercase();
@@ -169,24 +210,29 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
 fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
     use VolumeCondition::*;
     match condition {
-        AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
+        AllocationPending => (1, state(Tone::Busy, "Choosing a machine")),
         ProvisionPending => (1, state(Tone::Busy, "Being made")),
         AttachmentPending => (1, state(Tone::Busy, "Being attached")),
         GrowthPending => (2, state(Tone::Busy, "Growing")),
         DeletionPending => (3, removing()),
-        DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
-        StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
+        DetachUnconfirmed => (4, state(Tone::Warning, "Its old machine still holds it")),
+        StaleCopy => (4, state(Tone::Warning, "An old copy is left on a machine")),
         Unavailable => (5, state(Tone::Danger, "Not available")),
-        EngineRefused => (5, state(Tone::Danger, "The node refused it")),
+        EngineRefused => (5, state(Tone::Danger, "The machine refused it")),
         Unknown(other) => (0, state(Tone::Idle, format!("Other state ({other})"))),
     }
 }
 
 const NOT_PUBLISHED: &str = "Not published";
 
+/// Nothing is wrong with an address when someone stopped what is behind it.
+fn service_stopped() -> BlockState {
+    state(Tone::Idle, "Its service is stopped")
+}
+
 /// Whether a TCP address takes traffic, or what it waits for. One without a
-/// status was never published.
-pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
+/// status was never published. `stopped` says that someone stopped its service.
+pub fn port_state(status: Option<&IngressStatus>, stopped: bool) -> BlockState {
     use IngressStatusReason::*;
     let Some(status) = status else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -207,15 +253,16 @@ pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
         ListenerPending | ConnectionSharePending => (Tone::Busy, "Being opened"),
         WithdrawalPending => (Tone::Busy, "Being closed"),
         BackendUnresolved => (Tone::Warning, "Its service is not found yet"),
+        NoReadyReplica if stopped => return service_stopped(),
         NoReadyReplica => (Tone::Warning, "No healthy copy to send to"),
-        NodeUnavailable => (Tone::Warning, "Its node does not answer"),
+        NodeUnavailable => (Tone::Warning, "Its machine does not answer"),
         NodeBindingWithdrawn | BindAddressRevoked | DelegationRevoked => {
             (Tone::Danger, "Its port was taken back")
         }
         ProjectConnectionShareExhausted | NodeConnectionLimitExhausted => {
             (Tone::Danger, "Full, new visitors are refused")
         }
-        DescriptorLimitInsufficient => (Tone::Danger, "The node has no room for it"),
+        DescriptorLimitInsufficient => (Tone::Danger, "The machine has no room for it"),
         ListenerAddressInUse => (Tone::Danger, "Its port is already in use"),
         Serving => (Tone::Busy, "Being opened"),
         Unknown(other) => return state(Tone::Idle, format!("Other state ({other})")),
@@ -243,8 +290,9 @@ pub const KNOWN: &str = "Known of it";
 pub const JOINED: &str = "Joined to";
 pub const OPEN: &str = "Open";
 pub const SHOW: &str = "Show";
-/// Whether a hostname takes traffic, or what it waits for.
-pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
+/// Whether a hostname takes traffic, or what it waits for. `stopped` says that
+/// someone stopped its service.
+pub fn hostname_state(claim: Option<&HostnameStatus>, stopped: bool) -> BlockState {
     use HostnameCertificateStatusState::*;
     let Some(claim) = claim else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -280,18 +328,20 @@ pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
     }
     let (ready, all) = (claim.ready_nodes.len(), claim.nodes.len());
     match (ready, &claim.state) {
-        (0, HostnameState::Active) => state(Tone::Danger, "No node takes its traffic"),
+        (0, HostnameState::Active) => state(Tone::Danger, "No machine takes its traffic"),
         (0, _) => state(Tone::Busy, "Being opened"),
         _ if ready < all => state(
             Tone::Warning,
-            format!("{ready} of {all} nodes take its traffic"),
+            format!("{ready} of {all} machines take its traffic"),
         ),
+        _ if stopped => service_stopped(),
         _ => state(Tone::Active, "Published"),
     }
 }
 
 /// Why a volume does not open.
-pub const VOLUME_NOT_OPENED: &str = "A volume has no screen of its own. Select it to see more.";
+pub const VOLUME_NOT_OPENED: &str =
+    "A volume has no screen of its own. What is known of it is beside the canvas.";
 
 pub fn open(label: &str) -> String {
     format!("Open {label}")
@@ -309,7 +359,7 @@ pub fn copy_address(address: &str) -> String {
 pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
-        Thing::Service(_) => "Service",
+        Thing::Service(_) => SERVICE,
         Thing::Volume(_) => VOLUME,
     }
 }

@@ -42,6 +42,7 @@ fn main() {
             size: (800, 600),
             scale,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
         })
@@ -72,6 +73,7 @@ fn main() {
             size: (1300, 860),
             scale: 1.,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
         })
@@ -101,6 +103,7 @@ fn main() {
             size: (1000, 700),
             scale: 1.,
             machines: None,
+            projects: None,
             steps,
             blocks: 12,
         })
@@ -127,9 +130,10 @@ fn canvas_pictures() {
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
         let palette = Palette::of(appearance);
-        let (card, readout) = match appearance {
-            Appearance::Light => (Rgb(0xf0eeea), Rgb(0x99500f)),
-            Appearance::Dark => (Rgb(0x252321), Rgb(0xeda06a)),
+        let card = colour(palette.raised);
+        let readout = match appearance {
+            Appearance::Light => Rgb(0x99500f),
+            Appearance::Dark => Rgb(0xeda06a),
         };
         for moment in [Moment::Rest, Moment::Fits] {
             canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
@@ -145,8 +149,7 @@ fn canvas_pictures() {
             // The first counter and the first readout, right of its name.
             for (x, y) in [(380, 90), (810, 150)] {
                 let faded = moment == Moment::Fits && x == 380;
-                let card = at(x, y) == colour(card);
-                assert_eq!(card, !faded, "{context} at {x}, {y}");
+                assert_eq!(at(x, y) == card, !faded, "{context} at {x}, {y}");
             }
             // The meter of the first readout has the colour of its kind.
             assert_eq!(at(700, 239), colour(readout), "{context}");

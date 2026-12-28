@@ -49,7 +49,7 @@ pub(super) fn tcp_dns_answer(gateway: &str, name: &str) {
 fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut stream = TcpStream::connect((gateway, DNS)).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(1)))
+        .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
     let question = dns_query(name);
     let mut frame = (question.len() as u16).to_be_bytes().to_vec();
@@ -58,7 +58,7 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut header = [0; 2];
     stream.read_exact(&mut header).unwrap();
     let size = usize::from(u16::from_be_bytes(header));
-    assert!(size <= 800);
+    assert!(size <= 4096);
     let mut response = vec![0; size];
     stream.read_exact(&mut response).unwrap();
     (question, response)
@@ -66,14 +66,14 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
 
 /// Runs a fixture client in `guest` while `poll` serves the resolver.
 /// Returns what the client printed.
-fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
+pub(super) fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
     let mut client = guest
         .command(&std::env::current_exe().unwrap())
         .args(args)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         poll();
         if client.try_wait().unwrap().is_some() {
@@ -184,7 +184,7 @@ fn routed_udp_dns(
 /// that decides this on an enrolled host is the executor's, not this crate's.
 /// `dead` is a handle with no live attachment on this host.
 ///
-/// The routed engine accepts no upstream, so a query the resolver chose to
+/// This engine has no upstream, so a query the resolver chose to
 /// forward would get no reply. Each reply here is the resolver's own.
 #[allow(clippy::too_many_arguments)]
 fn routed_project_answers(
@@ -468,7 +468,34 @@ pub(super) fn host(name: &'static str) -> Guest {
         .output()
         .unwrap();
     assert!(output.status.success());
+    filter_bridges(Some(&host), false);
     host
+}
+
+/// Sets whether bridged packets pass the IP filters, in the fixture's own
+/// namespace or in a host's.
+fn filter_bridges(host: Option<&Guest>, on: bool) {
+    let script = format!(
+        "f=/proc/sys/net/bridge/bridge-nf-call-iptables; test ! -e $f || echo {} >$f",
+        u8::from(on)
+    );
+    let mut command = host.map_or_else(
+        || std::process::Command::new("/bin/sh"),
+        |host| host.command(Path::new("/bin/sh")),
+    );
+    assert!(command.args(["-c", &script]).status().unwrap().success());
+}
+
+/// Docker filters bridged packets in the host's namespace. Only the setting
+/// where the project bridges live counts.
+fn verify_bridge_filter_scope(host: &Guest) {
+    filter_bridges(None, true);
+    filter_bridges(Some(host), false);
+    routed_engine(host, None).unwrap();
+    filter_bridges(Some(host), true);
+    assert!(matches!(routed_engine(host, None), Err(Error::Engine)));
+    filter_bridges(Some(host), false);
+    filter_bridges(None, false);
 }
 
 pub(super) fn connect_transit(host: &Guest, suffix: &str, address: &str) {
@@ -723,8 +750,8 @@ fn assert_no_project_routes(guest: &Guest) {
         guest.0
     );
 }
-pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
-    let engine = Linux::new_routed_fixture(
+fn routed_engine(host: &Guest, uplink: Option<&str>) -> Result<Linux, Error> {
+    Linux::new_routed_fixture(
         LinuxConfig {
             ip: tool("/usr/sbin/ip"),
             nft: tool("/usr/sbin/nft"),
@@ -732,13 +759,20 @@ pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempD
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
             denied: vec![],
-            upstream: None,
+            upstream: uplink.map_or_else(Vec::new, |_| {
+                super::internet::RESOLVERS
+                    .map(|address| SocketAddrV4::new(address.parse().unwrap(), 53))
+                    .into()
+            }),
             dns_port: DNS,
         },
         host.ns(),
         LINK.into(),
     )
-    .unwrap();
+}
+
+pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
+    let engine = routed_engine(host, uplink).unwrap();
     let journal = tempfile::tempdir().unwrap();
     std::fs::set_permissions(
         journal.path(),
@@ -806,12 +840,21 @@ pub(super) fn attach(
 }
 
 pub(super) fn run() {
+    // Before the hosts, because it also starts to filter in every namespace
+    // that is there when it loads.
+    let loaded = std::process::Command::new("modprobe")
+        .arg("br_netfilter")
+        .status()
+        .unwrap();
+    assert!(loaded.success());
     let first = host(FIRST);
     let second = host(SECOND);
     ip(&["link", "add", TRANSIT, "type", "bridge"]);
     ip(&["link", "set", TRANSIT, "up"]);
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
+    verify_bridge_filter_scope(&first);
+    println!("native packet proof: bridge filtering counts only where the project bridges live");
 
     let (_journal_a, mut a) = controller(&first, None);
     let (_journal_b, mut b) = controller(&second, None);

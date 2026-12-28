@@ -10,6 +10,13 @@ use crate::model::format;
 pub const LIST: &str = "Projects";
 pub const LOADING: &str = "Loading projects…";
 pub const EMPTY: &str = "This organisation has no project that you can see.";
+pub const EMPTY_TITLE: &str = "No projects yet";
+pub const EMPTY_THEN: &str = "Make the first one with New project.";
+/// On the card of a project that this person may not look into.
+pub const NOT_ADMIN: &str = "Only its admins see what is in it";
+pub const NOT_READ: &str = "Could not read what is in it";
+/// The same when its card still shows what was there before.
+pub const OLD: &str = "Could not read it again";
 pub const NEW: &str = "New project";
 pub const NEW_INTRO: &str = "You become the first admin of the new project.";
 pub const CREATE: &str = "Create";
@@ -41,11 +48,14 @@ pub const CANDIDATES_LOADING: &str = "Loading the members who can get access…"
 pub const CANDIDATES_EMPTY: &str = "Every member of the organisation has access already.";
 pub const ROLE: &str = "Role";
 pub const CHANGE_ROLE: &str = "Change role";
-pub const ROLE_INTRO: &str = "Members can use project apps and borrow environments within the project's limits. Admins can also build, read logs, and manage project access and keys.";
+pub const ROLE_INTRO: &str = "The role applies at once, and in this project only.";
+/// What someone with the role chosen can do.
+pub const ADMIN_ALLOWS: &str = "As an admin they can build in this project, read its logs, and manage its people and keys, including who may publish addresses. They can also use its apps and borrow environments.";
+pub const MEMBER_ALLOWS: &str = "As a member they can use this project's apps, borrow environments within its limits, and see what runs in it. They cannot build, read its logs, or manage its people and keys. Project keys keep working until someone revokes them.";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove access";
 pub const REMOVE_INTRO: &str =
-    "They can no longer use this project. They stay a member of the organisation.";
+    "They can no longer use this project. They stay a member of the organisation. Project keys keep working until someone revokes them.";
 pub const REMOVE_SUBMIT: &str = "Remove access";
 
 pub const KEYS_SECTION: &str = "Keys";
@@ -88,11 +98,21 @@ pub fn role(role: &ProjectRole) -> &'static str {
     }
 }
 
+/// What the role lets someone do, for a role that can be assigned.
+pub fn role_allows(role: &ProjectRole) -> Option<&'static str> {
+    match role {
+        ProjectRole::Admin => Some(ADMIN_ALLOWS),
+        ProjectRole::Member => Some(MEMBER_ALLOWS),
+        ProjectRole::Unknown(_) => None,
+    }
+}
+
 pub fn action(action: &KeyAction) -> &'static str {
     match action {
         KeyAction::ProjectRead => "Read the project",
         KeyAction::EphemeralUse => "Request ephemeral machines",
         KeyAction::PermanentWrite => "Change permanent workloads",
+        KeyAction::ClientConnect => "Connect to services from a computer",
         KeyAction::Unknown(_) => "Something this version does not know",
     }
 }
@@ -103,14 +123,6 @@ pub fn actions(actions: &[KeyAction]) -> String {
         return "Nothing yet".into();
     }
     actions.iter().map(action).collect::<Vec<_>>().join(", ")
-}
-
-pub fn row_detail(project: &Project) -> String {
-    format!("Created {}", format::date(project.created_at))
-}
-
-pub fn row_name(project: &Project) -> String {
-    format!("{}, {}", project.name, row_detail(project))
 }
 
 pub fn open(project: &Project) -> String {
@@ -185,6 +197,10 @@ mod tests {
         assert_eq!(
             actions(&[KeyAction::ProjectRead, KeyAction::PermanentWrite]),
             "Read the project, Change permanent workloads"
+        );
+        assert_eq!(
+            action(&KeyAction::ClientConnect),
+            "Connect to services from a computer"
         );
         assert_eq!(
             action(&KeyAction::Unknown("future:thing".into())),

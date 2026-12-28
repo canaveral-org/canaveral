@@ -26,6 +26,8 @@ const client = 'canaveral-cli';
 const sdk = 'canaveral-sdk';
 const sdkTransport = 'src/sdk/rust/src/transport/http.rs';
 const clientWorkspaceDependencies = new Set([sdk]);
+// What the SDK brings along and offers as its own. A client never declares it.
+const sdkLibraries = new Set(['canaveral-stack']);
 // Development dependencies are not part of a build: the CLI's tests may link
 // these as well, and only through a development dependency of its own. The
 // domain reads its routes from the contract crate, so a test that links the
@@ -47,7 +49,7 @@ const staticAssetCrates = new Set([
 ]);
 const localCommands = new Set([
   'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
-  'MeshWorker', 'MeshLink', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'MeshWorker', 'MeshLink', 'HostNetwork', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
 ]);
 
 export function coreDependencyViolations(metadata, sources = []) {
@@ -68,6 +70,7 @@ export function coreDependencyViolations(metadata, sources = []) {
       if (id !== pkg.id && members.has(id)) {
         const allowed = name === client
           ? clientWorkspaceDependencies.has(dependency.name)
+            || (sdkLibraries.has(dependency.name) && !direct.has(id))
             || (testOnly && clientTestDependencies.has(dependency.name))
             || (behindDomain && isOwner(dependency) && !direct.has(id))
           : !isClient(dependency);
@@ -160,7 +163,8 @@ export function sdkViolations(metadata, sdkSources, clientSources = []) {
       if (pkg.name !== sdk && (isHttpClient(dependency) || clientLibrary.test(dependency.name))) {
         violations.push(`${pkg.name} depends on ${dependency.name} instead of reaching the API through ${sdk}`);
       }
-      if (pkg.name === sdk && dependency.kind !== 'dev' && names.has(dependency.name)) {
+      if (pkg.name === sdk && dependency.kind !== 'dev' && names.has(dependency.name)
+        && !sdkLibraries.has(dependency.name)) {
         violations.push(`${sdk} depends on ${dependency.name}`);
       }
     }

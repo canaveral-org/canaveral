@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{errors, live::LiveState, route::Route, text::services as words},
     screens::{
@@ -19,7 +21,10 @@ use common::{
     blocked, click, click_far, copy_report, dialog_open, open, operations, placed, press, retype,
     running_service, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
+};
 use serde_json::{json, Value};
 
 fn id(text: &str) -> Id {
@@ -63,9 +68,11 @@ fn expect(tree: &str, texts: &[&str]) {
     }
 }
 
-/// The project has no routes, however often a screen reads them.
+/// The project has no routes and nothing measures its services, however often
+/// a screen reads them.
 fn no_routes(fixture: &Fixture) {
     for _ in 0..3 {
+        fixture.api.reply("getServiceMetrics", ok(common::no_use()));
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
         fixture.api.reply("listRoutes", ok(none));
     }
@@ -105,7 +112,7 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
         &spoken(cx, window),
         &[
             "example-api, 1 of 4 copies healthy, 1 not healthy yet",
-            "example-queue, 0 of 1 copy healthy, its images are not resolved yet",
+            "example-queue, 0 of 1 copy healthy, looking up its image",
             "Open service example-api",
         ],
     );
@@ -127,6 +134,40 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     visit(cx, window, &shell, Route::Services);
     common::choose(cx, window, "project-choice", "Example Docs");
     expect(&spoken(cx, window), &[words::EMPTY, words::EMPTY_THEN]);
+}
+
+#[gpui_kit::test]
+async fn the_bar_above_the_services_stays_on_one_line_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    answer_list(&fixture);
+    visit(cx, window, &shell, Route::Services);
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let title = window.find("screen-title").bounds();
+        assert!(title.size.height < px(40.), "{title:?}");
+        // Both ways to make a service are inside the window, beside each other.
+        let json = window.find("new-service-json").bounds();
+        let form = window.find("new-service").bounds();
+        assert!(json.right() <= form.left(), "{json:?} {form:?}");
+        // The names before them keep room for a few letters and their arrow,
+        // and stay out of each other's way.
+        let organisation = window.find("organisation-choice").bounds();
+        let project = window.find("project-choice").bounds();
+        assert!(organisation.size.width > px(90.), "{organisation:?}");
+        assert!(project.size.width > px(90.), "{project:?}");
+        assert!(
+            organisation.right() <= project.left(),
+            "{organisation:?} {project:?}"
+        );
+        assert!(project.right() <= json.left(), "{project:?} {json:?}");
+        assert!(form.right() <= px(720.), "{form:?}");
+    });
 }
 
 #[gpui_kit::test]
@@ -169,15 +210,15 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
     expect(
         &tree,
         &[
-            "1 of 4 copies healthy, 1 broken, 1 without a node",
+            "1 of 4 copies healthy, 1 broken, 1 without a machine",
             // Ada is not an operator, who alone may list the nodes.
-            &format!("Copy 1: healthy. On node {NODE_ONE}."),
-            &format!("Copy 2: starting. On node {NODE_TWO}. Its node is starting it."),
+            &format!("Copy 1: healthy. On machine {NODE_ONE}."),
+            &format!("Copy 2: starting. On machine {NODE_TWO}. Its machine is starting it."),
             "Copy 3: broken.",
             "It stopped and was started again, and does not pass its health check.",
             // The limit in the way, and what a copy asks for.
-            "1 copy cannot be placed: no node has enough of its budget free.",
-            "Each copy asks for 0.5 CPUs, 512.0 MiB memory, 1.0 GiB disk.",
+            "1 copy cannot be placed: no machine has enough room left.",
+            "Each copy asks for 0.5 CPUs, 512 MB memory, 1 GB disk.",
             "error: DATABASE_URL is not set",
         ],
     );
@@ -265,10 +306,10 @@ async fn copies_that_wait_for_different_reasons_are_told_apart(cx: &mut TestAppC
     expect(
         &spoken(cx, window),
         &[
-            "0 of 3 copies healthy, 3 without a node",
-            "2 copies cannot be placed: no node has its architecture.",
-            "The service is made for x86-64. It needs a node with that processor.",
-            "1 copy cannot be placed: the node is draining.",
+            "0 of 3 copies healthy, 3 without a machine",
+            "2 copies cannot be placed: no machine has the processor it needs.",
+            "The service is made for Intel or AMD, 64-bit. It needs a machine with that processor.",
+            "1 copy cannot be placed: the machine is draining.",
         ],
     );
 
@@ -373,7 +414,7 @@ async fn a_copy_that_starts_for_the_first_time_has_no_last_error(cx: &mut TestAp
     let answers = vec![ok(one_copy("starting", 0)), ok(output)];
     let (window, _) = on_service(cx, &fixture, answers).await;
     let tree = spoken(cx, window);
-    expect(&tree, &["Copy 1: starting.", "Its node is starting it."]);
+    expect(&tree, &["Copy 1: starting.", "Its machine is starting it."]);
     assert!(!tree.contains(words::LAST_ERROR_SECTION), "{tree}");
 }
 
@@ -394,9 +435,9 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     expect(
         &tree,
         &[
-            "0 of 1 copy healthy, 1 not confirmed by its node",
+            "0 of 1 copy healthy, 1 not confirmed by its machine",
             "Copy 1: unknown.",
-            "Its node does not confirm whether it runs.",
+            "Its machine does not confirm whether it runs.",
         ],
     );
     assert!(!tree.contains("execution_supervision_lost"), "{tree}");
@@ -411,12 +452,12 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     read_again(cx, &fixture, &shell, unsure);
     expect(
         &spoken(cx, window),
-        &["Its node is not sure of copy 1 (later_reason)."],
+        &["Its machine is not sure of copy 1 (later_reason)."],
     );
     let mut refused = one_copy("ready", 0);
     refused["conditions"] = condition("no_executor", Some("Replica 0, permit 1"));
     read_again(cx, &fixture, &shell, refused);
-    expect(&spoken(cx, window), &["A node refused to start copy 1."]);
+    expect(&spoken(cx, window), &["A machine refused to start copy 1."]);
 }
 
 #[gpui_kit::test]
@@ -515,7 +556,7 @@ async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut
         (
             "host_outdated",
             &public,
-            "Ask the operator to update Canaveral on the nodes.",
+            "Ask the operator to update Canaveral on the machines.",
         ),
     ] {
         let fixture = Fixture::signed_in();
@@ -604,6 +645,76 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
     assert_eq!(edits[1].body, json!({ "spec": spec }));
+}
+
+#[gpui_kit::test]
+async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = healthy();
+    let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
+    click(cx, window, "stop");
+    let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
+    expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
+    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+
+    let mut stopping = running.clone();
+    stopping["spec"]["workload"]["config"]["stopped"] = json!(true);
+    stopping.as_object_mut().unwrap().remove("replicaSteps");
+    stopping["conditions"] = common::stopping_service()["conditions"].clone();
+    let why = "1 copy still has to stop. Waiting for contact with its node to confirm it.";
+    fixture.api.reply("editService", ok(stopping.clone()));
+    fixture.api.reply("getService", ok(stopping.clone()));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    let mut spec = running["spec"].clone();
+    spec["workload"]["config"]["stopped"] = json!(true);
+    let sent_spec = |edit: usize| sent(&fixture, "editService")[edit].body.clone();
+    assert_eq!(sent_spec(0), json!({ "spec": spec }));
+    let tree = spoken(cx, window);
+    expect(&tree, &[r#""Stopping""#, "Copy 1: stopping.", why]);
+    assert!(!tree.contains("healthy"), "{tree}");
+
+    // A node out of contact may still run it, so nobody knows that none runs.
+    let mut stopped = stopping.clone();
+    stopped["observed"] = json!([]);
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    expect(&tree, &[r#""Stopping""#, words::NO_COPY_REPORTED, why]);
+    assert!(!tree.contains(words::NO_COPY), "{tree}");
+
+    stopped["conditions"] = common::stopped_service()["conditions"].clone();
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    let since = "Stopped since 15 December 2025, 00:00 UTC";
+    let said = "Stopped on request. Its settings and volumes are kept.";
+    expect(&tree, &[since, words::NO_COPY, said]);
+    assert!(!tree.contains("healthy"), "{tree}");
+
+    // What is changed now waits for the start.
+    for (what, intro) in [
+        ("change-copies", words::COPIES_LATER_INTRO),
+        ("change-container-0", words::CONTAINER_LATER_INTRO),
+    ] {
+        change(cx, window, what);
+        expect(&spoken(cx, window), &[intro]);
+        press(cx, window, &["escape"]);
+    }
+
+    // A start that the project has no room for says so, and can be sent again.
+    click(cx, window, "start");
+    expect(&spoken(cx, window), &["example-api gets 1 copy again."]);
+    let full = FakeResponse::problem(409, "permanent_quota");
+    fixture.api.reply("editService", full);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    fixture.api.reply("editService", ok(running.clone()));
+    fixture.api.reply("getService", ok(running));
+    answer_list(&fixture);
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    spec["workload"]["config"]["stopped"] = json!(false);
+    assert_eq!(sent_spec(2), json!({ "spec": spec }));
+    expect(&spoken(cx, window), &["1 of 1 copy healthy"]);
 }
 
 #[gpui_kit::test]
@@ -705,7 +816,7 @@ async fn one_of_several_containers_is_changed(cx: &mut TestAppContext) {
     click(cx, window, "submit");
     assert_eq!(stage(cx, &open), Stage::Editing(Some(errors::PORTS_TWICE)));
 
-    fill(cx, window, &open, 0, "250, 128 MiB, 0, 0");
+    fill(cx, window, &open, 0, "250, 128 MB, 0, 0");
     fill(cx, window, &open, 1, "admin 9001");
     fill(cx, window, &open, 2, "admin");
     fixture
@@ -828,4 +939,42 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
         json!({ "spec": spec })
     );
     assert_eq!(sent(&fixture, "listServices").len(), read + 1);
+}
+
+#[gpui_kit::test]
+async fn the_use_of_a_service_is_not_read_while_another_screen_is_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, service_route());
+    let reads = || sent(&fixture, "getServiceMetrics").len();
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_secs(10));
+        settle(cx);
+    };
+    assert_eq!(reads(), 1);
+    wait(cx);
+    assert_eq!(reads(), 2);
+    let number = "busiest copy";
+    expect(&spoken(cx, window), &[number]);
+
+    // The last answer was still on screen, so one more read follows it.
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        wait(cx);
+        assert_eq!(reads(), 3);
+    }
+    // It catches up at once, and the numbers from before are gone until then.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(service_route(), window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert!(!tree.contains(number), "keeps old numbers: {tree}");
+    settle(cx);
+    expect(&spoken(cx, window), &[number]);
+    assert_eq!(reads(), 4);
 }

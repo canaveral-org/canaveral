@@ -104,6 +104,9 @@ pub struct Shell {
     /// Whether the next sign-in leads from the Connection screen to where the
     /// person works. A connection that comes back does not move them.
     leads_home: bool,
+    /// Until it is known whether the project that opened at the start may still
+    /// be opened.
+    restored: Option<Subscription>,
     /// Whether the menu is made for an operator, while someone is signed in.
     menus_for: Option<bool>,
     _appearance: Subscription,
@@ -125,6 +128,9 @@ impl Shell {
 
     fn new(home: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
+        if home {
+            session.update(cx, |session, _| session.follow_places());
+        }
         let observing = cx.observe_in(&session, window, move |shell, _, window, cx| {
             if home {
                 shell.follow_sign_in(window, cx);
@@ -157,6 +163,7 @@ impl Shell {
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
+            restored: None,
             menus_for: None,
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
@@ -169,12 +176,12 @@ impl Shell {
         }
     }
 
-    /// Goes from the Connection screen to where the person works, once each
+    /// Goes from the Connection screen to where the person left off, once each
     /// time they sign in. Someone who went elsewhere meanwhile stays there.
     fn follow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let home = match session.state() {
-            State::SignedIn(me) => Route::home(me),
+        let start = match session.state() {
+            State::SignedIn(me) => Route::start(me, session.last_place()),
             State::SignedOut(_) | State::Expired => {
                 self.leads_home = true;
                 return;
@@ -185,10 +192,32 @@ impl Shell {
         // the person needs to sign in again.
         let stays = session.new_account().is_some();
         if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
-            // Back does not lead to a form that is no longer there.
-            self.history = History::new(home);
+            // Back leads from a project to all of them, but not to a form that is
+            // no longer there.
+            self.history = History::new(start.parent());
+            self.history.visit(start);
             window.focus(&self.content, cx);
+            if let Route::ProjectCanvas(organisation, project) = start {
+                let canvas = self.screens.open_canvas(organisation, project, cx);
+                let restored = cx.observe_in(&canvas, window, move |shell, canvas, window, cx| {
+                    let Some(is_open) = canvas.read(cx).is_open(cx) else {
+                        return;
+                    };
+                    shell.restored = None;
+                    if !is_open && shell.route() == start {
+                        shell.leave_restored(window, cx);
+                    }
+                });
+                self.restored = Some(restored);
+            }
         }
+    }
+
+    /// Goes to all projects instead of one that is gone, or that the person may
+    /// no longer look into. Back does not lead there.
+    fn leave_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::new(Route::Projects);
+        self.moved(true, window, cx);
     }
 
     /// The current screen.
@@ -239,6 +268,8 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        self.screens.left_for(self.route(), cx);
+        self.session.read(cx).keep_place(self.route());
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {
@@ -401,6 +432,7 @@ impl Shell {
         kit::top_bar(
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
+            self.screens.place(self.route(), cx),
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
@@ -439,8 +471,11 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .child(match route {
-                        // A canvas reaches the edges and moves by itself.
-                        Route::ProjectCanvas(..) => content,
+                        // A canvas reaches the edges and moves by itself. The
+                        // form keeps its buttons in sight below what moves.
+                        Route::ProjectCanvas(..) | Route::NewService(..) => content,
+                        // The map and the panel beside it each scroll by themselves.
+                        Route::Nodes | Route::Node(_) => content,
                         _ => kit::scrolling(
                             SharedString::from(format!("{route:?}")),
                             div().p_6().child(content),

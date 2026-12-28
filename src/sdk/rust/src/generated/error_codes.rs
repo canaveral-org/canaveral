@@ -44,6 +44,18 @@ pub enum ErrorCode {
     CapabilityUnsupported,
     /// `certificate_change_forbidden`
     CertificateChangeForbidden,
+    /// `client_connection_limit`
+    ClientConnectionLimit,
+    /// `client_connection_refused`
+    ClientConnectionRefused,
+    /// `client_copy_lost`
+    ClientCopyLost,
+    /// `client_host_unreachable`
+    ClientHostUnreachable,
+    /// `client_no_healthy_copy`
+    ClientNoHealthyCopy,
+    /// `client_port_closed`
+    ClientPortClosed,
     /// `conflict`
     Conflict,
     /// `control_checkpoint_required`
@@ -208,10 +220,14 @@ pub enum ErrorCode {
     MeshFenceCapacity,
     /// `method_not_allowed`
     MethodNotAllowed,
+    /// `model_in_use`
+    ModelInUse,
     /// `model_not_found`
     ModelNotFound,
     /// `model_publisher_unavailable`
     ModelPublisherUnavailable,
+    /// `model_removing`
+    ModelRemoving,
     /// `no_eligible_node`
     NoEligibleNode,
     /// `no_role`
@@ -358,6 +374,12 @@ impl ErrorCode {
         Self::CapabilityUnavailable,
         Self::CapabilityUnsupported,
         Self::CertificateChangeForbidden,
+        Self::ClientConnectionLimit,
+        Self::ClientConnectionRefused,
+        Self::ClientCopyLost,
+        Self::ClientHostUnreachable,
+        Self::ClientNoHealthyCopy,
+        Self::ClientPortClosed,
         Self::Conflict,
         Self::ControlCheckpointRequired,
         Self::ControlLeaderAddressUnavailable,
@@ -440,8 +462,10 @@ impl ErrorCode {
         Self::MembershipFanoutExceeded,
         Self::MeshFenceCapacity,
         Self::MethodNotAllowed,
+        Self::ModelInUse,
         Self::ModelNotFound,
         Self::ModelPublisherUnavailable,
+        Self::ModelRemoving,
         Self::NoEligibleNode,
         Self::NoRole,
         Self::NodeAffinityMismatch,
@@ -525,6 +549,12 @@ impl ErrorCode {
             Self::CapabilityUnavailable => "capability_unavailable",
             Self::CapabilityUnsupported => "capability_unsupported",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
+            Self::ClientConnectionLimit => "client_connection_limit",
+            Self::ClientConnectionRefused => "client_connection_refused",
+            Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientHostUnreachable => "client_host_unreachable",
+            Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ClientPortClosed => "client_port_closed",
             Self::Conflict => "conflict",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeaderAddressUnavailable => "control_leader_address_unavailable",
@@ -607,8 +637,10 @@ impl ErrorCode {
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::MeshFenceCapacity => "mesh_fence_capacity",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::ModelInUse => "model_in_use",
             Self::ModelNotFound => "model_not_found",
             Self::ModelPublisherUnavailable => "model_publisher_unavailable",
+            Self::ModelRemoving => "model_removing",
             Self::NoEligibleNode => "no_eligible_node",
             Self::NoRole => "no_role",
             Self::NodeAffinityMismatch => "node_affinity_mismatch",
@@ -695,6 +727,12 @@ impl From<&str> for ErrorCode {
             "capability_unavailable" => Self::CapabilityUnavailable,
             "capability_unsupported" => Self::CapabilityUnsupported,
             "certificate_change_forbidden" => Self::CertificateChangeForbidden,
+            "client_connection_limit" => Self::ClientConnectionLimit,
+            "client_connection_refused" => Self::ClientConnectionRefused,
+            "client_copy_lost" => Self::ClientCopyLost,
+            "client_host_unreachable" => Self::ClientHostUnreachable,
+            "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
+            "client_port_closed" => Self::ClientPortClosed,
             "conflict" => Self::Conflict,
             "control_checkpoint_required" => Self::ControlCheckpointRequired,
             "control_leader_address_unavailable" => Self::ControlLeaderAddressUnavailable,
@@ -777,8 +815,10 @@ impl From<&str> for ErrorCode {
             "membership_fanout_exceeded" => Self::MembershipFanoutExceeded,
             "mesh_fence_capacity" => Self::MeshFenceCapacity,
             "method_not_allowed" => Self::MethodNotAllowed,
+            "model_in_use" => Self::ModelInUse,
             "model_not_found" => Self::ModelNotFound,
             "model_publisher_unavailable" => Self::ModelPublisherUnavailable,
+            "model_removing" => Self::ModelRemoving,
             "no_eligible_node" => Self::NoEligibleNode,
             "no_role" => Self::NoRole,
             "node_affinity_mismatch" => Self::NodeAffinityMismatch,

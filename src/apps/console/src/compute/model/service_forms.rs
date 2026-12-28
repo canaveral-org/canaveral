@@ -13,7 +13,7 @@ use super::{
 /// The most copies the contract lets a service have.
 pub const MAX_COPIES: u64 = 32;
 /// The most ports of one container.
-pub(super) const MAX_PORTS: usize = 8;
+pub const MAX_PORTS: usize = 8;
 /// The longest name of a port.
 pub(super) const MAX_NAME: usize = 63;
 
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_container_form_is_checked_before_it_is_sent() {
         let spec = spec(0);
-        const AMOUNTS: &str = "250, 128 MiB, 0, 0";
+        const AMOUNTS: &str = "250, 128 MB, 0, 0";
         let read = |form: &ContainerForm<'_>| container(form, &spec, 0);
         let entry = read(&form(AMOUNTS, "http 8080, metrics 9090", " http ")).unwrap();
         assert_eq!(entry.resources.memory_bytes, 128 << 20);
