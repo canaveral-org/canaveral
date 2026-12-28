@@ -29,7 +29,7 @@ pub(super) fn fingerprint(
             return Err(ErrorCode::Internal.into())
         }
         Mutation::VerifyHostname { route, .. } => serde_json::to_vec(&(version, route)),
-        // A request sent before store schema 64 can be repeated after it.
+        // A request sent before settings were stored can be repeated after it.
         Mutation::ChangeJoinDefaults { roles, budgets } => serde_json::to_vec(&(
             version,
             Mutation::SetNodeDefaults {
