@@ -345,7 +345,7 @@ fn rename_before_steps(cluster: &mut Cluster, name: &str) {
         patch_spec(object, json!({ "name": name })),
     );
     edit.at = maintenance::clock(&cluster.tx).unwrap().at;
-    let outcome = apply_under(&mut cluster.tx, edit, CommandRules::HostDrain).unwrap();
+    let outcome = apply_under(&mut cluster.tx, Command::V2(edit), CommandRules::HostDrain).unwrap();
     assert!(
         matches!(outcome, Outcome::V1(Applied::Resource(_))),
         "{outcome:?}"
