@@ -106,6 +106,19 @@ export function coreDependencyViolations(metadata, sources = []) {
           }
           continue;
         }
+        // Ingress forwards a visitor's request to a replica. Confine that
+        // client to the HTTPS worker for the same reason.
+        if (dependency.name === 'hyper' && dependency.features.includes('client')
+          && dependency.features.every(feature => ['client', 'server', 'http1'].includes(feature))
+          && sources.some(([path]) => path === 'src/apps/daemon/src/ingress/https/worker.rs')) {
+          for (const [path, source] of sources) {
+            if (!/^src\/apps\/daemon\/src\/ingress\/https\/worker(?:\/tests)?\.rs$/.test(path)
+              && /\bhyper\s*::\s*(?:client\b|\{[^;]*\bclient\b)|\bclient\s*::\s*conn\b/.test(source)) {
+              violations.add(path + ' uses the ingress HTTP client outside the HTTPS worker');
+            }
+          }
+          continue;
+        }
         if (isHttpClient(dependency)) {
           violations.add(`${daemon} has an HTTP client dependency on ${dependency.name}`);
         }
