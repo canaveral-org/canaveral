@@ -1,6 +1,8 @@
 //! A fake installation and profiles of its own, shared by the tests and by
 //! `examples/snapshot`. The people and organisations are made up.
 
+use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+
 use canaveral_console::api::Connection;
 use canaveral_sdk::{
     generate_credential,
@@ -20,10 +22,19 @@ pub struct Fixture {
     folder: TempDir,
 }
 
+/// A folder that only its owner can change, as the profile store and the
+/// daemon require. By default, others in the group can on Ubuntu.
+pub fn private_folder() -> TempDir {
+    tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
 impl Fixture {
     /// Nobody has signed in.
     pub fn signed_out() -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = private_folder();
         let profiles = ProfileStore::new(folder.path().join("profiles"));
         Self {
             api: FakeApi::new(),

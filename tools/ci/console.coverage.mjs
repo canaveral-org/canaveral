@@ -1,7 +1,7 @@
 // Canaveral Console is its own Cargo workspace, so its tests are listed only in
 // its own job: the central check runs on the core's toolchain. The
 // `snapshot` target has no test harness to list; `cargo test` runs it.
-export const runners = { 'core/console': ['macos-26'], 'core/console-app': ['macos-26'] };
+export const runners = { 'core/console': ['ubuntu-24.04', 'macos-26'], 'core/console-app': ['macos-26'] };
 export const rustRuns = [{
   job: 'core/console',
   command: 'cargo test --locked --features daemon-integration',
