@@ -1163,6 +1163,18 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Whether this operation is pending or finished on this node.
+    pub async fn knows_membership_operation(
+        &self,
+        operation_id: Uuid,
+    ) -> Result<bool, MembershipError> {
+        let state = self.read_control_state().await?;
+        let mut finished = state.receipts.values().map(|(intent, ..)| intent);
+        let pending = state.pending.as_ref().map(|pending| &pending.intent);
+        Ok(finished.any(|intent| intent.operation_id == operation_id)
+            || pending.is_some_and(|intent| intent.operation_id == operation_id))
+    }
+
     /// The caller authenticates and authorizes the operator before submitting an intent.
     pub async fn prepare_membership(
         &self,

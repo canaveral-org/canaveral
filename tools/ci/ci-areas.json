@@ -22,6 +22,10 @@
       "tools/ci/build-firecracker-fixture.sh",
       "tools/ci/run-firecracker-fixture.sh"
     ],
+    "microvm-native": [
+      "tools/ci/microvm-fixture.sh",
+      "tools/build/microvm-image/"
+    ],
     "supervisor": [],
     "capability": [],
     "installer": [],
@@ -154,7 +158,9 @@
       "src/core/storage/domain/api/",
       "src/core/api/fixtures/conformance/"
     ],
-    "storage": [],
+    "storage": [
+      "tools/ci/volume-fixture.sh"
+    ],
     "container": [],
     "container-native": [
       "tools/ci/container-fixture.sh",
@@ -385,6 +391,14 @@
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
+    "tools/release/console-update.mjs",
+    "tools/release/fixtures/console-update.json",
+    "tools/release/assets.mjs",
+    "tools/release/cargo.mjs",
+    "tools/release/licenses.mjs",
+    "tools/release/publish.mjs",
+    "tools/release/signing.mjs",
+    "tools/release/toolchain.mjs",
     "tools/release/console-deb.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
@@ -461,6 +475,7 @@
     "tools/ci/dependency-graph.mjs",
     "tools/ci/dependency-graph.test.mjs",
     "tools/ci/host-executor-fixture.sh",
+    "tools/ci/microvm-fixture.sh",
     "tools/ci/linux-mesh-fixture.test.mjs",
     "tools/ci/repeat-tests.sh",
     "tools/ci/githooks.mjs",
@@ -541,6 +556,18 @@
       ],
       "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
     },
+    "tools/ci/microvm-fixture.sh": {
+      "areas": [
+        "foundation"
+      ],
+      "reason": "Runs, through sudo env, the microvm_native test binary that its literal Cargo command builds, after building the guest agent and an image with tools/build/microvm-image/build.sh. It starts no other Cargo command."
+    },
+    "tools/ci/volume-fixture.sh": {
+      "areas": [
+        "storage"
+      ],
+      "reason": "Runs, through sudo env and unshare --mount, the canaveral-volume test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
+    },
     "tools/ci/linux-mesh-fixture.test.mjs": {
       "areas": [
         "linux-mesh-wire"
@@ -601,6 +628,12 @@
       "vm",
       "vm-firecracker"
     ],
+    "core/microvm-native": [
+      "microvm-native",
+      "vm",
+      "capability",
+      "foundation"
+    ],
     "core/lab-linux": [
       "lab",
       "foundation"
@@ -611,6 +644,8 @@
       "foundation"
     ],
     "core/console-app": [
+      "console",
+      "sdk",
       "console-app"
     ],
     "core/lease-proofs": [
@@ -644,6 +679,9 @@
     ],
     "core/project-network-native": [
       "project-network"
+    ],
+    "core/storage-native": [
+      "storage"
     ],
     "core/host-executor-native": [
       "host-executor",

@@ -1041,3 +1041,202 @@ fn installation_query() -> canaveral_domain::Query {
         kind: QueryKind::Get(Subject::Installation),
     }
 }
+
+/// The leader leaves the voters and stays reachable. It has no voter authority
+/// after the joint step, so a voter that stays has to take over from it.
+#[tokio::test(start_paused = true)]
+async fn a_departing_leader_hands_over_to_a_voter_that_stays() {
+    let group = Group::start_group(564, 3, GateMode::Test, true).await;
+    let leaving = group.node(0);
+    let stable = leaving.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_800),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: [group.id(1), group.id(2)].into(),
+            departing: [(group.id(0), DepartingVoter::Remove)].into(),
+        },
+    };
+    leaving.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leaving.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+
+    let successor = group.node(group.leader(0).await);
+    let joint = successor.view().await.unwrap().committed.revision.unwrap();
+    let (mut stage, mut barrier) = (String::new(), None);
+    let finished = tokio::time::timeout(
+        TEST_TIMEOUT,
+        apply_served_membership(
+            successor,
+            intent.operation_id,
+            joint,
+            &mut stage,
+            &mut barrier,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stuck at {stage}; last barrier {barrier:?}"))
+    .unwrap();
+    group.applied(1, finished.position.index).await;
+    group.applied(2, finished.position.index).await;
+    assert_eq!(
+        successor.view().await.unwrap().committed.voter_sets,
+        vec![BTreeSet::from([group.id(1), group.id(2)])]
+    );
+    group.close().await;
+}
+
+/// A new voter wins the election while the change is halfway. It has no voter
+/// authority before the final step, so a voter of both lists has to take over.
+#[tokio::test(start_paused = true)]
+async fn a_joining_leader_hands_over_to_a_voter_that_stays() {
+    let group = Group::start_config(565, 4, 3, GateMode::Test, true).await;
+    let leaving = group.node(0);
+    let stable = leaving.view().await.unwrap().committed.revision.unwrap();
+    let target = group.ids(&[1, 2, 3]);
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_801),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: target.clone(),
+            departing: [(group.id(0), DepartingVoter::Remove)].into(),
+        },
+    };
+    let staying = [1, 2];
+    for index in staying {
+        group.gates[index]
+            .postpone_campaign
+            .store(true, Ordering::Release);
+    }
+    leaving.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leaving.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+
+    assert_eq!(group.leader(0).await, 3);
+    let joining = group.node(3);
+    assert!(joining.leader_barrier().await.is_err());
+    let led = joining.health().await.unwrap().last_applied.unwrap();
+    for index in 0..3 {
+        group.applied(index, led).await;
+    }
+    for index in staying {
+        group.gates[index]
+            .postpone_campaign
+            .store(false, Ordering::Release);
+    }
+
+    let index = group.leader(3).await;
+    assert!(staying.contains(&index));
+    let successor = group.node(index);
+    let joint = successor.view().await.unwrap().committed.revision.unwrap();
+    let (mut stage, mut barrier) = (String::new(), None);
+    let finished = tokio::time::timeout(
+        TEST_TIMEOUT,
+        apply_served_membership(
+            successor,
+            intent.operation_id,
+            joint,
+            &mut stage,
+            &mut barrier,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stuck at {stage}; last barrier {barrier:?}"))
+    .unwrap();
+    for index in 1..4 {
+        group.applied(index, finished.position.index).await;
+    }
+    assert_eq!(
+        successor.view().await.unwrap().committed.voter_sets,
+        vec![target]
+    );
+    group.close().await;
+}
+
+/// Only one voter can finish the change, and nobody reaches it. The leader
+/// that leaves keeps leading, so that it can renew leases, and hands over once
+/// that voter answers again.
+#[tokio::test(start_paused = true)]
+async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
+    let group = Group::start_config(566, 5, 3, GateMode::Test, true).await;
+    let leaving = group.node(0);
+    let stable = leaving.view().await.unwrap().committed.revision.unwrap();
+    let target = group.ids(&[2, 3, 4]);
+    let remove = |index| (group.id(index), DepartingVoter::Remove);
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_802),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: target.clone(),
+            departing: [remove(0), remove(1)].into(),
+        },
+    };
+    leaving.prepare_membership(intent.clone()).await.unwrap();
+    let cut_off = |cut| {
+        for index in [0, 1, 3, 4] {
+            group.network.cut(group.id(index), group.id(2), cut);
+            group.network.cut(group.id(2), group.id(index), cut);
+        }
+    };
+    // It answers when the change checks every voter that stays, and is gone
+    // before the joint step is stored.
+    let pause = Pause::default();
+    let cluster = leaving.replication.as_ref().unwrap();
+    *cluster.pause_membership_submission.lock().unwrap() = Some(pause.clone());
+    let (halfway, ()) = tokio::join!(
+        leaving.apply_membership(intent.operation_id, stable),
+        async {
+            tokio::time::timeout(TEST_TIMEOUT, pause.entered.notified())
+                .await
+                .unwrap();
+            cut_off(true);
+            tokio::time::sleep(2 * ELECTION_MIN).await;
+            pause.resume.notify_one();
+        }
+    );
+    assert!(
+        matches!(halfway, Err(MembershipError::CheckpointRequired(_))),
+        "{halfway:?}"
+    );
+    let term = || leaving.raft.metrics().borrow_watched().current_term;
+    let led = term();
+    tokio::time::sleep(20 * ELECTION_MIN).await;
+    assert_eq!(term(), led);
+    for index in [0, 1, 3, 4] {
+        let metrics = group.node(index).raft.metrics();
+        assert_eq!(metrics.borrow_watched().current_leader, Some(group.id(0)));
+    }
+
+    cut_off(false);
+    let successor = group.node(2);
+    let (mut stage, mut barrier) = (String::new(), None);
+    tokio::time::timeout(TEST_TIMEOUT, lease_renewed(successor, &mut barrier))
+        .await
+        .unwrap_or_else(|_| panic!("it never led; last barrier {barrier:?}"));
+    let joint = successor.view().await.unwrap().committed.revision.unwrap();
+    let finished = tokio::time::timeout(
+        TEST_TIMEOUT,
+        apply_served_membership(
+            successor,
+            intent.operation_id,
+            joint,
+            &mut stage,
+            &mut barrier,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stuck at {stage}; last barrier {barrier:?}"))
+    .unwrap();
+    for index in 2..5 {
+        group.applied(index, finished.position.index).await;
+    }
+    assert_eq!(
+        successor.view().await.unwrap().committed.voter_sets,
+        vec![target]
+    );
+    group.close().await;
+}

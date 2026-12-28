@@ -27,6 +27,8 @@ pub(in crate::apply) enum GrantRow {
 pub(in crate::apply) struct SessionRow {
     pub session: Session,
     pub revoked: bool,
+    /// The account's password changes before this sign-in.
+    pub generation: u64,
 }
 
 /// The installation's bootstrap setup: pending until it is redeemed.
@@ -101,7 +103,15 @@ impl IdentityValue for Cursor {
 impl IdentityValue for SessionRow {
     fn decode(record: Record) -> StorageResult<Self> {
         match record {
-            Record::Session { session, revoked } => Ok(Self { session, revoked }),
+            Record::Session {
+                session,
+                revoked,
+                generation,
+            } => Ok(Self {
+                session,
+                revoked,
+                generation,
+            }),
             _ => Err(StoreError::Corrupt),
         }
     }
@@ -110,7 +120,21 @@ impl IdentityValue for SessionRow {
         Record::Session {
             session: self.session,
             revoked: self.revoked,
+            generation: self.generation,
         }
+    }
+}
+
+impl IdentityValue for SessionCutoff {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::SessionCutoff(value) => Ok(value),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::SessionCutoff(self)
     }
 }
 
@@ -169,6 +193,19 @@ impl IdentityValue for Verifier {
 
     fn encode(self) -> Record {
         Record::PendingSetup(self)
+    }
+}
+
+impl IdentityValue for ProjectCanvas {
+    fn decode(record: Record) -> StorageResult<Self> {
+        match record {
+            Record::ProjectCanvas(value) => Ok(value),
+            _ => Err(StoreError::Corrupt),
+        }
+    }
+
+    fn encode(self) -> Record {
+        Record::ProjectCanvas(self)
     }
 }
 
@@ -252,6 +289,10 @@ identity_key!(
     ProjectGrantKey(project: ProjectScope, member: Uuid) => ProjectGrant, GrantRow
 );
 identity_key!(
+    /// Where the blocks of a project's canvas stand.
+    ProjectCanvasKey(project: ProjectScope) => ProjectCanvas, ProjectCanvas
+);
+identity_key!(
     /// The project key a verifier is bound to.
     ProjectKeyKey(verifier: Verifier) => ProjectKey, GrantRow
 );
@@ -287,6 +328,10 @@ identity_key!(
 identity_key!(
     /// The index that keeps a session ID unique per account.
     SessionIdKey(account: Uuid, session: Uuid) => SessionId, ()
+);
+identity_key!(
+    /// The sign-ins an account's last password change left valid.
+    SessionCutoffKey(account: Uuid) => SessionCutoff, SessionCutoff
 );
 identity_unit_key!(
     /// The installation's bootstrap setup.

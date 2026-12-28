@@ -13,12 +13,12 @@ use super::{
 /// The most copies the contract lets a service have.
 pub const MAX_COPIES: u64 = 32;
 /// The most ports of one container.
-const MAX_PORTS: usize = 8;
+pub const MAX_PORTS: usize = 8;
 /// The longest name of a port.
-const MAX_NAME: usize = 63;
+pub(super) const MAX_NAME: usize = 63;
 
 /// A whole number that a person typed.
-fn number(text: &str) -> Option<u64> {
+pub(super) fn number(text: &str) -> Option<u64> {
     let text = text.trim();
     let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
     digits.then(|| text.parse().ok()).flatten()
@@ -63,6 +63,19 @@ pub struct CheckEntry {
     pub success_threshold: u64,
 }
 
+impl CheckEntry {
+    /// The check of `port` that a form starts with.
+    pub fn usual(port: &str) -> Self {
+        Self {
+            port: port.to_owned(),
+            interval_seconds: 10,
+            timeout_seconds: 5,
+            failure_threshold: 3,
+            success_threshold: DEFAULT_SUCCESSES,
+        }
+    }
+}
+
 /// A container as the form describes it, checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContainerEntry {
@@ -72,8 +85,8 @@ pub struct ContainerEntry {
     pub check: Option<CheckEntry>,
 }
 
-/// Whether `name` is one that the contract takes for a port.
-fn label(name: &str) -> bool {
+/// Whether `name` is one that the contract takes for a service or a port.
+pub(super) fn label(name: &str) -> bool {
     let ends = |character: Option<char>| character.is_some_and(|one| one != '-');
     name.len() <= MAX_NAME
         && name
@@ -85,7 +98,7 @@ fn label(name: &str) -> bool {
 
 /// Ports that a person typed: a name and a number each, separated by commas,
 /// such as "http 8080, metrics 9090". Nothing typed is no port.
-fn ports(text: &str) -> Result<Vec<(String, u64)>, Wording> {
+pub(super) fn ports(text: &str) -> Result<Vec<(String, u64)>, Wording> {
     let ports: Vec<_> = text
         .split(',')
         .filter(|part| !part.trim().is_empty())

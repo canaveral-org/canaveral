@@ -24,6 +24,7 @@ use tempfile::tempdir;
 mod epoch;
 mod loss_timing;
 mod old_readers;
+mod operators;
 pub(crate) mod project_roles;
 pub(crate) mod recovery_key;
 mod replay;

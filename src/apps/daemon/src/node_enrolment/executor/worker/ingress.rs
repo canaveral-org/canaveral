@@ -34,6 +34,7 @@ pub(super) fn start(host: &Host) -> Result<Option<Task>, Failure> {
         .as_ref()
         .ok_or_else(|| local("ingress_requires_routed_network"))?;
     let runtime_dir = settings.mesh_runtime.clone();
+    let daemon = host.daemon_uid();
     let host = host.clone();
     let subject = host.queue.subject;
     let (stop, closed) = oneshot::channel();
@@ -54,7 +55,7 @@ pub(super) fn start(host: &Host) -> Result<Option<Task>, Failure> {
                     &host.queue.root,
                     subject,
                     Some(Arc::new(platform)),
-                    |controller| std::future::ready(mesh::runtime_grant(&runtime_dir, &host.state_dir, subject, controller)),
+                    |controller| std::future::ready(mesh::runtime_grant(&runtime_dir, &host.state_dir, daemon, subject, controller)),
                     |request| async {
                         let state = host.member()?;
                         let (identity, key) = state.local_identity()?;
@@ -369,14 +370,13 @@ impl IngressHost for Host {
             .controller
             .routed_boundary(row.subnet)
             .map_err(network_error)?;
-        save(
-            &settings.project_guard,
+        self.publish_guard(
+            settings,
             &mesh::ProjectGuard {
                 boot,
                 device: identity.device,
                 inode: identity.inode,
             },
-            true,
         )
         .map_err(|_| unavailable())?;
         let project = row

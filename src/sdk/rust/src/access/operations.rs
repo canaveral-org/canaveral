@@ -40,6 +40,36 @@ crate::operations::operations! {
     edit_me: EDIT_ME
         () if_match [version] json [body: crate::types::AccountPatch]
         -> crate::types::Account;
+    /// Change the signed-in account's password.
+    ///
+    /// `changePassword`: `PUT /me/password`
+    change_password: CHANGE_PASSWORD
+        () json [body: crate::types::PasswordPut]
+        -> ();
+    /// List the installation's operators.
+    ///
+    /// `listOperators`: `GET /operators`
+    list_operators: LIST_OPERATORS
+        () query [page: ListOptions]
+        -> crate::types::OperatorPage;
+    /// Read an operator or an invitation.
+    ///
+    /// `getOperator`: `GET /operators/{operatorId}`
+    get_operator: GET_OPERATOR
+        (operator_id)
+        -> crate::types::Operator;
+    /// Invite an operator with a setup credential.
+    ///
+    /// `inviteOperator`: `PUT /operators/{operatorId}`
+    invite_operator: INVITE_OPERATOR
+        (operator_id) json [body: crate::types::OperatorPut]
+        -> crate::types::Operator;
+    /// Take the operator role away or cancel an invitation.
+    ///
+    /// `removeOperator`: `DELETE /operators/{operatorId}`
+    remove_operator: REMOVE_OPERATOR
+        (operator_id) if_match [version]
+        -> ();
     /// List visible organisations.
     ///
     /// `listOrganisations`: `GET /organisations`
@@ -129,6 +159,18 @@ crate::operations::operations! {
     /// `deleteProject`: `DELETE /organisations/{organisationId}/projects/{projectId}`
     delete_project: DELETE_PROJECT
         (organisation_id, project_id) if_match [version]
+        -> ();
+    /// Read where the blocks of a project's canvas stand.
+    ///
+    /// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
+    get_project_canvas: GET_PROJECT_CANVAS
+        (organisation_id, project_id)
+        -> crate::types::ProjectCanvas;
+    /// Place blocks on a project's canvas.
+    ///
+    /// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
+    place_canvas_blocks: PLACE_CANVAS_BLOCKS
+        (organisation_id, project_id) json [body: crate::types::ProjectCanvas]
         -> ();
     /// Discover a lease's target capabilities.
     ///

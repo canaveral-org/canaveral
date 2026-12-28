@@ -17,6 +17,8 @@ pub mod look;
 pub mod map;
 pub mod palette;
 pub mod route;
+#[path = "../compute/model/service_create.rs"]
+pub mod service_create;
 #[path = "../compute/model/service_forms.rs"]
 pub mod service_forms;
 #[path = "../compute/model/services.rs"]
@@ -25,3 +27,6 @@ pub mod session;
 pub mod specs;
 pub mod text;
 pub mod tone;
+pub mod usage;
+#[path = "../storage/model/volumes.rs"]
+pub mod volumes;

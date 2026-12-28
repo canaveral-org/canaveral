@@ -118,8 +118,7 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     for expected in [
         "Signed in as Ada Example",
         "Ada Example",
-        "15 December 2025",
-        text::OPERATOR,
+        "Account made on 15 December 2025",
         "Example Lab, Owner",
         "Example Works, Member",
     ] {
@@ -127,6 +126,16 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     }
     let notice = common::notice(cx, window);
     assert_eq!(notice, None, "nothing needs attention");
+
+    // An organisation opens from here.
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture.answer_owner_reads();
+    common::click(cx, window, format!("open-{}", common::LAB));
+    let route = cx.update(|cx| shell.read(cx).route());
+    assert_eq!(route, Route::Organisation(common::LAB.parse().unwrap()));
 }
 
 #[gpui_kit::test]
@@ -203,7 +212,7 @@ async fn a_session_for_another_installation_is_not_used(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-async fn an_expired_session_can_be_tried_again(cx: &mut TestAppContext) {
+async fn an_expired_session_ends_with_a_new_sign_in(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
         .api
@@ -215,12 +224,13 @@ async fn an_expired_session_can_be_tried_again(cx: &mut TestAppContext) {
     assert_eq!(notice.as_deref(), Some("Session ended"));
 
     // The person signs in again with the command line tool.
+    // The Console notices by itself, so it does not offer to try again.
+    let tree = common::spoken(cx, window);
+    assert!(!tree.contains(text::TRY_AGAIN), "{tree}");
     fixture.answer_me();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("try-again", cx);
-    })
-    .unwrap();
+    fixture.save_session_for(fixture.api.client().origin());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
     settle(cx);
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 }

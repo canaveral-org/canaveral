@@ -1404,6 +1404,10 @@ fn migrate(
             // Format 61 gates service images by digest, environment variables
             // and node features.
             // Format 62 gates stopped services.
+            // Format 63 gates operator accounts and the password change.
+            // Format 64 gates the records of AI models.
+            // Format 65 gates the places of blocks on a project canvas.
+            // Format 66 gates hostname backend access and route redirects.
             // Format 67 gates moving a volume to another node.
             // None of them changes the SQLite tables.
             56..=67 => {

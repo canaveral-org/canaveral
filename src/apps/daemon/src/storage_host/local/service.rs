@@ -369,7 +369,7 @@ pub(super) mod tests {
         let engine = LocalVolumes::open(
             root,
             Limits {
-                max_volumes: 1,
+                max_volumes: 2,
                 max_receipts: 16,
                 max_logical_bytes: bytes,
             },

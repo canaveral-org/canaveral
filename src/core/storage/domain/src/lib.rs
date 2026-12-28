@@ -14,9 +14,11 @@
 use canaveral_domain_cluster::*;
 use canaveral_domain_foundation::*;
 
+mod models;
 mod moving;
 mod storage;
 
+pub use models::*;
 pub use moving::*;
 pub use storage::*;
 

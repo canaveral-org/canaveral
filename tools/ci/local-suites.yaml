@@ -112,6 +112,13 @@ core/vm-firecracker:
     - run: cargo test -p canaveral-vm --features testing --test firecracker_native --locked
     - run: node tools/ci/check-coverage.mjs --job core/vm-firecracker
 
+core/microvm-native:
+  platforms: [ubuntu-24.04, ubuntu-24.04-arm]
+  requires: Disposable Linux guest with KVM, cgroup v2, e2fsprogs and sudo.
+  steps:
+    - run: bash tools/ci/microvm-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/microvm-native
+
 core/lab-linux:
   platforms: [ubuntu-24.04]
   steps:
@@ -206,6 +213,13 @@ core/storage-local:
   steps:
     - run: cargo test -p canaveral-volume --locked
     - run: node tools/ci/check-coverage.mjs --job core/storage-local
+
+core/storage-native:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with loop devices, xfsprogs, btrfs-progs and jq.
+  steps:
+    - run: bash tools/ci/volume-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/storage-native
 
 core/storage-image:
   platforms: [ubuntu-24.04, macos-15]
@@ -310,4 +324,6 @@ core/console:
 core/console-app:
   platforms: [macos-26]
   steps:
+    - working-directory: src/apps/console
+      run: cargo test --locked --lib update::tests
     - run: node tools/ci/check-coverage.mjs --job core/console-app

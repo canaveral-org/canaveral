@@ -214,7 +214,9 @@ fn redeem(
             Resource::Account(Account {
                 id,
                 display_name: display_name.to_owned(),
-                operator: setup.member.is_none(),
+                operator: setup
+                    .member
+                    .is_none_or(|member| member.collection == Collection::Operators),
                 created_at: at,
                 version: 1,
             }),
@@ -227,7 +229,13 @@ fn redeem(
         };
         Plan::new(Applied::Resource(account))
     };
-    if let (Some(member), Some(audit)) = (setup.member, setup.audit) {
+    if let Some(invitation) = setup
+        .member
+        .filter(|member| member.collection == Collection::Operators)
+    {
+        let existing = new_account.is_none();
+        super::operator::join(reader, &mut plan, invitation, id, existing, at)?;
+    } else if let (Some(member), Some(audit)) = (setup.member, setup.audit) {
         let Resource::OrganisationMember(mut membership) = required(reader, member)? else {
             return Err(StoreError::Corrupt.into());
         };

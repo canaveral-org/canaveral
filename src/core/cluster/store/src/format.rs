@@ -4,6 +4,20 @@
 //! second copy of the volume, and an earlier reader neither knows that copy
 //! nor that no writer may start while its last part is made.
 //!
+//! Schema 66 gates hostname backend access, certificate dates against the
+//! leader's time of day, and a route's HTTP redirect choice. An earlier reader
+//! would drop a hostname's reserved address, refuse a certificate that the
+//! leader accepted and reject the choice on a raw edit.
+//!
+//! Schema 65 gates the places of blocks on a project canvas. An earlier reader
+//! does not know the command or the record.
+//!
+//! Schema 64 gates the records of AI models. An earlier reader knows neither
+//! the rows nor the commands.
+//!
+//! Schema 63 gates operator invitations, the removal of an operator and the
+//! password change. An earlier reader knows neither the commands nor their rows.
+//!
 //! Schema 62 gates stopped services. An earlier reader would drop the field on
 //! a typed create, reject it on a raw edit and place the service again.
 //!
@@ -39,6 +53,36 @@ pub(crate) mod before_volume_moves {
 }
 
 #[cfg(test)]
+pub(crate) mod before_hostname_backends {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP53";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/41";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/41-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_canvas_places {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_models {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_operator_accounts {
+    pub(crate) const SCHEMA_VERSION: u32 = 62;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP50";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/38";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/38-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
+#[cfg(test)]
 pub(crate) mod before_service_stop {
     pub(crate) const SCHEMA_VERSION: u32 = 61;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
@@ -46,7 +90,6 @@ pub(crate) mod before_service_stop {
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
 }
 
-/// Older formats, to prove that they are still refused or migrated.
 #[cfg(test)]
 pub(crate) mod before_service_inputs {
     pub(crate) const SCHEMA_VERSION: u32 = 60;
