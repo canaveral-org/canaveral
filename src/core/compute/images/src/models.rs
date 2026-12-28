@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+pub mod hub;
 mod transfer;
 use transfer::ResumingOrigin;
 pub use transfer::{ModelSource, ModelSourceResponse};

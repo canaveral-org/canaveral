@@ -1290,7 +1290,8 @@ pub fn host_route(destination: std::net::Ipv4Addr) -> io::Result<Option<wire::Ma
 /// The route check the worker runs on every install and gate change, for
 /// fixtures that build a namespace like the mesh's: every unicast route in
 /// the calling thread's network namespace must leave through `underlay`,
-/// loopback, `overlay` or a project bridge's own /26.
+/// loopback, `overlay`, a project bridge's own /26 or the owned internet
+/// link, which only project traffic may use.
 pub fn check_namespace_routes(underlay: &str, overlay: Option<&str>) -> io::Result<()> {
     let index = |name: &str| {
         netlink::link(name)?
@@ -1304,14 +1305,33 @@ fn check_routes(underlay: u32, overlay: Option<u32>) -> io::Result<()> {
     let loopback = netlink::link("lo")?.ok_or_else(wire::malformed)?.index;
     let links =
         netlink::route()?.request(wire::GET_LINK, wire::DUMP, &wire::link_request(0, None))?;
-    let bridges: BTreeSet<_> = links
+    let links = links
         .iter()
         .map(|data| wire::link(data))
-        .collect::<io::Result<Vec<_>>>()?
+        .collect::<io::Result<Vec<_>>>()?;
+    let internet = links
+        .iter()
+        .find(|link| wire::internet_link(link))
+        .map(|link| link.index);
+    let bridges: BTreeSet<_> = links
         .into_iter()
         .filter(wire::project_bridge)
         .map(|link| link.index)
         .collect();
+    if internet.is_some() {
+        let mut request = [0; 12];
+        request[0] = 2; // AF_INET
+        for data in netlink::route()?
+            .request(wire::GET_RULE, wire::DUMP, &request)?
+            .iter()
+        {
+            if !wire::internet_rule(data)? {
+                return Err(invalid(
+                    "mesh namespace routes other traffic to the internet link",
+                ));
+            }
+        }
+    }
     for data in netlink::route()?
         .request(wire::GET_ROUTE, wire::DUMP, &[0; 12])?
         .iter()
@@ -1326,6 +1346,7 @@ fn check_routes(underlay: u32, overlay: Option<u32>) -> io::Result<()> {
                     if ![underlay, loopback].contains(&index)
                         && Some(index) != overlay
                         && !(bridges.contains(&index) && wire::project_bridge_route(data)?)
+                        && !(Some(index) == internet && wire::internet_route(data)?)
                     {
                         return Err(invalid("mesh namespace has a route around the gate"));
                     }
