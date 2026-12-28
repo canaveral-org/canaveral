@@ -579,7 +579,7 @@ test('the console release stays off, builds without keys and publishes without t
   assert.deepEqual(Object.keys(jobs).filter(name => !guarded(name)), []);
   const writes = Object.entries(jobs).filter(([, job]) => Object.values(job.permissions).includes('write')).map(([name]) => name);
   assert.deepEqual(writes, ['publish']);
-  for (const name of ['guard', 'build', 'check', 'publish']) {
+  for (const name of ['guard', 'build', 'check', 'check-promoted', 'publish']) {
     assert.equal(jobs[name].environment, undefined, name);
     assert.doesNotMatch(JSON.stringify(jobs[name]), /secrets/, name);
   }
@@ -589,10 +589,18 @@ test('the console release stays off, builds without keys and publishes without t
     const commands = job.steps.flatMap(step => (step.run ?? '').split('\n'));
     const runs = commands.filter(line => /console-app\.mjs (?:build|check)|Contents\/MacOS|\bopen\b/.test(line) && !line.includes('--without-running'));
     assert.deepEqual(job.environment ? runs : [], [], `${name} has a key and runs the app`);
-    if (name === 'check') assert.equal(runs.length, 1);
+    if (name.startsWith('check')) assert.equal(runs.length, 1);
   }
-  assert.ok(needs('publish').includes('check'));
-  assert.equal(jobs.publish.if, "${{ !cancelled() && needs.check.result == 'success' }}");
+  // Each build is published after its own check only, so an old build that fails
+  // cannot hold up a new one.
+  const downloads = name => jobs[name].steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => [step.with.name, step.if]);
+  assert.deepEqual([needs('check'), downloads('check')], [['sign'], [['console-update-dev', undefined]]]);
+  assert.deepEqual([needs('check-promoted'), downloads('check-promoted')], [['promote'], [['console-update-promoted', undefined]]]);
+  assert.deepEqual(downloads('publish'), [['console-update-dev', "needs.check.result == 'success'"], ['console-update-promoted', "needs.check-promoted.result == 'success'"]]);
+  assert.equal(jobs.publish.if, "${{ !cancelled() && (needs.check.result == 'success' || needs.check-promoted.result == 'success') }}");
+  assert.ok(['check', 'check-promoted'].every(name => needs('publish').includes(name)));
+  // The bundle of an older commit is checked by the script of that commit.
+  assert.equal(jobs['check-promoted'].steps[0].with.ref, '${{ needs.promote.outputs.commit }}');
   // A stable build waits for the reviewer of release-signing.
   assert.equal(jobs.promote.environment, "${{ inputs.track == 'stable' && 'release-signing' || 'console-signing' }}");
   assert.equal(jobs.sign.environment, 'console-signing');
