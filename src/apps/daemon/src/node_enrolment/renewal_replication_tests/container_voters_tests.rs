@@ -143,6 +143,33 @@ impl Container<'_> {
     /// Reads what the host needs for its running container. Only a voter with
     /// a quorum may answer, and one that cannot is not waited for.
     async fn read(&self, work: PermanentWork, step: &str) {
+        for (name, answer, took) in self.answers(work).await {
+            if let Err(error) = answer {
+                panic!("{step}: {name}: {error}");
+            }
+            // A connection to a voter that hangs is given up after 4 seconds.
+            assert!(took < Duration::from_secs(4), "{step}: {name}: {took:?}");
+        }
+    }
+
+    /// The voter that stays may not know the authority of the certificate any
+    /// more. That is no refusal, so the host keeps what it has.
+    async fn read_or_wait(&self, work: PermanentWork, step: &str) {
+        for (name, answer, _) in self.answers(work).await {
+            assert!(
+                matches!(
+                    answer,
+                    Ok(()) | Err(Failure::Network | Failure::Api(ErrorCode::Unavailable))
+                ),
+                "{step}: {name}: {answer:?}"
+            );
+        }
+    }
+
+    async fn answers(
+        &self,
+        work: PermanentWork,
+    ) -> Vec<(&'static str, Result<(), Failure>, Duration)> {
         let member = self.executor.member().unwrap();
         let nonce = Uuid::new_v4();
         let requests = [
@@ -169,23 +196,20 @@ impl Container<'_> {
                 },
             ),
         ];
+        let mut answers = vec![];
         for (name, request) in requests {
-            let asked = format!("{step}: {name}");
             let started = std::time::Instant::now();
             let (probe, _unused) = mesh::probe_channel();
             let reply = member::contact_placement(&member, self.key, request, probe).await;
-            let took = started.elapsed();
-            match reply {
-                Ok(
+            let answer = reply.map(|reply| {
+                assert!(matches!(
+                    reply,
                     placement::Reply::FenceFloor { .. }
-                    | placement::Reply::NetworkSync { .. }
-                    | placement::Reply::ProjectEndpointsV2 { .. },
-                ) => {}
-                Ok(_) => panic!("{asked}: another reply"),
-                Err(error) => panic!("{asked}: {error}"),
-            }
-            // A connection to a voter that hangs is given up after 4 seconds.
-            assert!(took < Duration::from_secs(4), "{asked}: {took:?}");
+                        | placement::Reply::NetworkSync { .. }
+                        | placement::Reply::ProjectEndpointsV2 { .. }
+                ));
+            });
+            answers.push((name, answer, started.elapsed()));
         }
         let request = mesh::Request {
             nonce,
@@ -198,10 +222,8 @@ impl Container<'_> {
         };
         let started = std::time::Instant::now();
         let plan = member::contact_mesh(&member, self.key, request).await;
-        assert!(started.elapsed() < Duration::from_secs(4), "{step}");
-        if let Err(error) = plan {
-            panic!("{step}: network plan: {error}");
-        }
+        answers.push(("network plan", plan.map(drop), started.elapsed()));
+        answers
     }
 
     /// One voter's own final answer to this container.
@@ -620,10 +642,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
             .collect(),
     };
     commit_membership(&stores[new], change, 230, &voters).await;
-    container.read(work, "before it knows the last voter").await;
+    container
+        .read_or_wait(work, "before it knows the last voter")
+        .await;
     let last = control_proof::current(&stores[new]).await.unwrap();
     container.follow(last.position.index).await;
     container.renew("under the last voter").await;
+    container.read(work, "under the last voter").await;
     drop(hanging);
     voters[silent].listener = Some(TcpListener::bind(endpoints[silent]).await.unwrap());
     servers.push(voters[silent].serve_with(stores[silent].clone(), feature));
