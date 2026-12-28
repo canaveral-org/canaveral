@@ -1428,6 +1428,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
         }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
+        }
         QueryKind::ExplainPlacement(request) => {
             check(
                 reader,

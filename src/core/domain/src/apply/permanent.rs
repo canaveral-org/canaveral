@@ -952,6 +952,41 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
     }
 }
 
+/// The permit of a service replica when its node can never report it again.
+/// This is no stop proof either: the container runs on until its lease ends.
+pub(super) fn lost_permit(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> Decision<Option<crate::LostPermit>> {
+    let service = matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    );
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+        return Ok(None);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if !obsolete_node(reader, work)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::LostPermit {
+        permit,
+        execution: crate::cluster_records::live_container_execution(
+            &OwnerView::reader(reader),
+            work,
+        )?,
+        attached: storage::has_grants(reader, permit)?,
+    }))
+}
+
 // Loss of host authority is enough to discard tracking, but is not stop proof.
 fn obsolete_run(reader: &impl Reader, run: PermanentRun) -> Decision<bool> {
     Ok(execution_fenced(reader, run.work.object, run.work.permit)?

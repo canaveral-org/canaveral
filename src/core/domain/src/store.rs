@@ -329,6 +329,11 @@ pub enum QueryKind {
     SettledPermits {
         node: crate::NodeActor,
     },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
+    },
 }
 
 /// How many permits one [`View::SettledPermits`] may leave open.
@@ -487,6 +492,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

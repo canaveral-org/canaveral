@@ -403,6 +403,9 @@ mod volume_cleanup;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
+
 struct ServiceWithVolume {
     tx: MemoryTransaction,
     owner: Actor,
