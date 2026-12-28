@@ -126,7 +126,7 @@ impl ProjectCanvas {
                 cx.observe(&things, |this, _, cx| this.read(cx)),
                 cx.observe(&saved, |this, _, cx| this.read_places(cx)),
                 cx.observe(&Mutations::global(cx), |this, _, cx| this.settle(cx)),
-                cx.on_release(Self::leave),
+                cx.on_release(Self::save_rest),
             ],
             place: (organisation, id),
             session,
@@ -412,7 +412,7 @@ impl ProjectCanvas {
     }
 
     /// Saves what still waits when this screen goes away.
-    fn leave(&mut self, cx: &mut App) {
+    fn save_rest(&mut self, cx: &mut App) {
         if self.unsaved.is_some() {
             return;
         }
