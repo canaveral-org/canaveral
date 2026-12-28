@@ -142,7 +142,8 @@ viewers may already have lost the rights it lists.
 
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the
-signal, after it removed the microVM. A second signal ends the wait for that.
+signal, after it removed the microVM. Once the request has ended, another signal
+ends the wait for the removal.
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. Setup, login and logout cannot be

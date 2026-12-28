@@ -72,8 +72,8 @@ impl Run {
             .await
     }
 
-    /// `stops` gives the exit code of an interrupted run. A second one ends
-    /// the wait for the removal too.
+    /// `stops` gives the exit code of an interrupted run. Once control ended the
+    /// request, another one ends the wait for the removal too.
     async fn run_until(
         self,
         api: &Api,
@@ -95,7 +95,7 @@ impl Run {
         let ran = tokio::select! {
             biased;
             Some(code) = stops.recv() => {
-                say!("Interrupted. Removing the microVM. Interrupt again to stop waiting");
+                say!("Interrupted. Removing the microVM");
                 Err(Failure::Command(code))
             }
             ran = async {
@@ -117,11 +117,7 @@ impl Run {
             _ => true,
         };
         if taken.get() || !ran.as_ref().is_err_and(refused) {
-            let given_back = tokio::select! {
-                given_back = request.give_back(taken.get()) => given_back,
-                Some(_) = stops.recv() => Err(crate::local("interrupted")),
-            };
-            if let Err(failure) = given_back {
+            if let Err(failure) = request.give_back(taken.get(), &mut stops).await {
                 say!(
                     "Request {id} was not confirmed gone ({failure}). See what became of it with: canaveral environment --organisation {organisation} --project {project} show {id}",
                     id = request.id
@@ -166,7 +162,8 @@ fn interrupted() -> mpsc::Receiver<u8> {
             let send = send.clone();
             tokio::spawn(async move {
                 while signal.recv().await.is_some() {
-                    let _ = send.send(kind.as_raw_value() as u8 | 128).await;
+                    // One that waits to be read stands for all of them.
+                    let _ = send.try_send(kind.as_raw_value() as u8 | 128);
                 }
             });
         }
@@ -179,10 +176,20 @@ fn interrupted() -> mpsc::Receiver<u8> {
     let (send, stops) = mpsc::channel(1);
     tokio::spawn(async move {
         while tokio::signal::ctrl_c().await.is_ok() {
-            let _ = send.send(130).await;
+            let _ = send.try_send(130);
         }
     });
     stops
+}
+
+/// How far the end of a request is.
+enum End {
+    /// Nothing of it is left.
+    Gone,
+    /// Control ended it, and its node still has to remove the microVM.
+    Ended,
+    /// It changed meanwhile and has to be read again.
+    Changed,
 }
 
 impl Request<'_> {
@@ -294,14 +301,26 @@ impl Request<'_> {
     }
 
     /// End the request, and wait until its node removed the microVM. `taken`
-    /// says that control confirmed the request.
-    async fn give_back(&self, taken: bool) -> Result<(), Failure> {
+    /// says that control confirmed the request. A signal stops the wait, but only
+    /// once control ended the request: a closing terminal can send several.
+    async fn give_back(&self, taken: bool, stops: &mut mpsc::Receiver<u8>) -> Result<(), Failure> {
         let started = Instant::now();
+        let mut sure = false;
         loop {
-            let ended = self.end().await;
-            let (limit, last) = match ended {
-                Ok(true) => return Ok(()),
-                Ok(false) => (REMOVAL, crate::local("its node did not answer in time")),
+            let end = tokio::select! {
+                end = self.end() => end,
+                Some(_) = stops.recv(), if sure => return Err(crate::local("interrupted")),
+            };
+            let (limit, last) = match end {
+                Ok(End::Gone) => return Ok(()),
+                Ok(End::Ended) => {
+                    if !sure {
+                        while stops.try_recv().is_ok() {}
+                        sure = true;
+                    }
+                    (REMOVAL, crate::local("its node did not answer in time"))
+                }
+                Ok(End::Changed) => (REMOVAL, crate::local("it kept changing")),
                 Err(Failure::Api(refusal)) if refusal.status == 404 => {
                     // It may still arrive when its answer was lost.
                     if taken || started.elapsed() >= SETTLE {
@@ -320,12 +339,15 @@ impl Request<'_> {
             if started.elapsed() >= limit {
                 return Err(last);
             }
-            tokio::time::sleep(POLL).await;
+            tokio::select! {
+                () = tokio::time::sleep(POLL) => {}
+                Some(_) = stops.recv(), if sure => return Err(crate::local("interrupted")),
+            }
         }
     }
 
-    /// Ask for the end of the request once. True when nothing of it is left.
-    async fn end(&self) -> Result<bool, Failure> {
+    /// Ask for the end of the request once.
+    async fn end(&self) -> Result<End, Failure> {
         let (organisation, project, id) = (self.organisation, self.project, self.id);
         let client = &self.api.client;
         let request = self.read().await?;
@@ -340,13 +362,13 @@ impl Request<'_> {
                 self.api.send(call).await
             }
             // Its node still has to remove the microVM.
-            Some("released" | "expired" | "preempted") => return Ok(false),
-            _ => return Ok(true),
+            Some("released" | "expired" | "preempted") => return Ok(End::Ended),
+            _ => return Ok(End::Gone),
         };
         match asked {
             // The request changed since it was read. Read it again.
-            Err(Failure::Api(refusal)) if refusal.status == 409 => Ok(false),
-            asked => asked.map(|_| false),
+            Err(Failure::Api(refusal)) if refusal.status == 409 => Ok(End::Changed),
+            asked => asked.map(|_| End::Ended),
         }
     }
 }
@@ -501,6 +523,30 @@ mod tests {
             1
         );
         assert_eq!(sent.len(), 7);
+    }
+
+    /// A closing terminal can send its signal twice.
+    #[tokio::test]
+    async fn a_second_interrupt_does_not_stop_the_release() {
+        let fake = FakeApi::new();
+        reply(&fake, "submitEphemeral", "waiting");
+        reply(&fake, "getEphemeral", "admitted");
+        // The second one comes before control could be asked.
+        fake.reply("getEphemeral", FakeResponse::problem(503, "unavailable"));
+        reply(&fake, "getEphemeral", "admitted");
+        reply(&fake, "releaseEphemeral", "released");
+        reply(&fake, "getEphemeral", "destroyed");
+        let failure = run(&fake, &[POLL / 2, POLL / 4]).await.unwrap_err();
+        assert!(matches!(failure, Failure::Command(130)));
+        let expected = [
+            "submitEphemeral",
+            "getEphemeral",
+            "getEphemeral",
+            "getEphemeral",
+            "releaseEphemeral",
+            "getEphemeral",
+        ];
+        assert_eq!(sent(&fake), expected);
     }
 
     #[tokio::test]
