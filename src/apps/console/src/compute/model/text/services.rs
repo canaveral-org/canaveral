@@ -158,8 +158,13 @@ pub fn copy_state(state: &CopyState) -> String {
     .into()
 }
 
+/// The number of a copy as people count, from 1. The API counts from 0.
+fn number(replica: u64) -> u64 {
+    replica.saturating_add(1)
+}
+
 pub fn copy_name(copy: &Copy) -> String {
-    format!("Copy {}", copy.replica)
+    format!("Copy {}", number(copy.replica))
 }
 
 pub fn copy_main(copy: &Copy) -> String {
@@ -333,12 +338,12 @@ pub fn removal(service: &ServiceResource) -> Vec<String> {
 /// Which copies a last error is of.
 pub fn error_of(copies: &[u64]) -> String {
     match copies {
-        [one] => format!("Copy {one}"),
+        [one] => format!("Copy {}", number(*one)),
         copies => format!(
             "Copies {}",
             copies
                 .iter()
-                .map(u64::to_string)
+                .map(|copy| number(*copy).to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -414,7 +419,15 @@ fn uncertain(condition: &PermanentCondition) -> String {
         "no_executor" | "remote_executor_refused"
     );
     match services::subject(condition) {
-        Some((replica, _)) if refused => format!("A node refused to start copy {replica}."),
+        Some((replica, _)) if refused => {
+            format!("A node refused to start copy {}.", number(replica))
+        }
+        // Its message has the number that the API gives the copy.
+        Some((replica, _)) => format!(
+            "Its node is not sure of copy {} ({}).",
+            number(replica),
+            condition.reason
+        ),
         _ => permanent::condition(condition),
     }
 }

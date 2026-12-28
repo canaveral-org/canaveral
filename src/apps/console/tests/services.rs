@@ -168,9 +168,9 @@ async fn a_service_shows_each_copy_and_the_last_error(cx: &mut TestAppContext) {
         &[
             "1 of 4 copies healthy, 1 broken, 1 without a node",
             // Ada is not an operator, who alone may list the nodes.
-            &format!("Copy 0: healthy. On node {NODE_ONE}."),
-            &format!("Copy 1: starting. On node {NODE_TWO}. Its node is starting it."),
-            "Copy 2: broken.",
+            &format!("Copy 1: healthy. On node {NODE_ONE}."),
+            &format!("Copy 2: starting. On node {NODE_TWO}. Its node is starting it."),
+            "Copy 3: broken.",
             "It stopped and was started again, and does not pass its health check.",
             // The limit in the way, and what a copy asks for.
             "1 copy cannot be placed: no node has enough of its budget free.",
@@ -225,7 +225,7 @@ async fn an_operator_reads_the_names_of_the_nodes(cx: &mut TestAppContext) {
     fixture.api.reply("listNodes", ok(common::nodes()));
     visit(cx, window, &shell, service_route());
     let tree = spoken(cx, window);
-    expect(&tree, &["Copy 0: healthy. On Node One."]);
+    expect(&tree, &["Copy 1: healthy. On Node One."]);
     // Nothing stopped, so no node is asked what the service wrote.
     assert_eq!(reads(&fixture), 1);
     assert!(!tree.contains(words::LAST_ERROR_SECTION), "{tree}");
@@ -242,7 +242,7 @@ async fn a_member_sees_the_copies_and_who_reads_what_they_wrote(cx: &mut TestApp
     expect(
         &spoken(cx, window),
         &[
-            "Copy 2: not healthy yet.",
+            "Copy 3: not healthy yet.",
             "Only admins of this project read what a service wrote.",
         ],
     );
@@ -329,7 +329,7 @@ async fn a_copy_that_keeps_stopping_keeps_its_last_error(cx: &mut TestAppContext
     expect(
         &tree,
         &[
-            "Copy 0: stopped.",
+            "Copy 1: stopped.",
             "It stopped, and will be started again.",
             "no port",
         ],
@@ -343,7 +343,7 @@ async fn a_copy_that_keeps_stopping_keeps_its_last_error(cx: &mut TestAppContext
         &tree,
         &[
             "0 of 1 copy healthy, 1 broken",
-            "Copy 0: broken.",
+            "Copy 1: broken.",
             "no port",
         ],
     );
@@ -369,7 +369,7 @@ async fn a_copy_that_starts_for_the_first_time_has_no_last_error(cx: &mut TestAp
     let answers = vec![ok(one_copy("starting", 0)), ok(output)];
     let (window, _) = on_service(cx, &fixture, answers).await;
     let tree = spoken(cx, window);
-    expect(&tree, &["Copy 0: starting.", "Its node is starting it."]);
+    expect(&tree, &["Copy 1: starting.", "Its node is starting it."]);
     assert!(!tree.contains(words::LAST_ERROR_SECTION), "{tree}");
 }
 
@@ -391,7 +391,7 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
         &tree,
         &[
             "0 of 1 copy healthy, 1 not confirmed by its node",
-            "Copy 0: unknown.",
+            "Copy 1: unknown.",
             "Its node does not confirm whether it runs.",
         ],
     );
@@ -402,10 +402,17 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     other["conditions"] = condition("later_reason", None);
     read_again(cx, &fixture, &shell, other);
     expect(&spoken(cx, window), &["later_reason"]);
+    let mut unsure = one_copy("ready", 0);
+    unsure["conditions"] = condition("later_reason", Some("Replica 0, permit 1"));
+    read_again(cx, &fixture, &shell, unsure);
+    expect(
+        &spoken(cx, window),
+        &["Its node is not sure of copy 1 (later_reason)."],
+    );
     let mut refused = one_copy("ready", 0);
     refused["conditions"] = condition("no_executor", Some("Replica 0, permit 1"));
     read_again(cx, &fixture, &shell, refused);
-    expect(&spoken(cx, window), &["A node refused to start copy 0."]);
+    expect(&spoken(cx, window), &["A node refused to start copy 1."]);
 }
 
 #[gpui_kit::test]
@@ -579,7 +586,7 @@ async fn what_copies_with_other_settings_wrote_is_not_shown(cx: &mut TestAppCont
     fixed["observed"][0]["generation"] = json!(generation);
     read_again(cx, &fixture, &shell, fixed);
     let tree = spoken(cx, window);
-    expect(&tree, &["Copy 0: not healthy yet."]);
+    expect(&tree, &["Copy 1: not healthy yet."]);
     assert!(!tree.contains("no port"), "{tree}");
 }
 

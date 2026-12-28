@@ -111,7 +111,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "Memory: 512 MiB",
             // Each copy is on the card of its node.
             "Node One",
-            "Copy 0: healthy. On Node One.",
+            "Copy 1: healthy. On Node One.",
             "Restarted once",
             // The route that leads to it, and its own name in the project.
             "https://app.example.com",
