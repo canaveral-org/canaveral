@@ -47,6 +47,7 @@ during setup. Move it offline and keep it secret.
 | `status --local` | Read local state through filesystem permissions, without the network. |
 | `setup-credential` | Print the pending operator setup credential. |
 | `join` | Enrol this machine with a join string from stdin or `--offer-file`. |
+| `restore` | [Restore a lost control node](#restore-a-lost-control-node) from a backup. |
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
 | `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
@@ -54,8 +55,11 @@ during setup. Move it offline and keep it secret.
 | `host-runtime` | Check, fetch, run, configure or release Canaveral's own container runtime on this host, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
+| `host-keeper` | End containers at their deadline when no executor does, or end them all, as root (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
+| `microvm-host` | Run [microVMs](#microvms) on this enrolled worker (Linux, as root). |
+| `simulators` | Lend this Mac's iPhone and iPad [simulators](#simulators), or stop it (macOS). |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -84,6 +88,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `api_advertise` | API address other control nodes use |
 | `enrolment_bind`, `enrolment_advertise` | Join listener and the address members reach (off) |
 | `replication_bind` | Creates a replica. Fixed at creation (off) |
+| `backup_minutes` | Minutes between [backups](#state-and-backups), 1 to 1440 (15) |
+| `backup_dir` | An existing folder that gets a copy of every backup (none) |
 | `node_certificate_seconds` | 60 to 86400 (12 hours) |
 | `node_renew_before_seconds` | 15 to 86400 (2 hours) |
 | `mesh_advertise` | WireGuard address, or `auto` for the node's address on its path to control. Unset disables the mesh |
@@ -92,6 +98,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
+| `model_download_bytes_per_second` | 50000000 |
 | `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
@@ -116,6 +124,67 @@ Other variables:
 
 Logs are JSON lines on stderr.
 
+## MicroVMs
+
+A worker with `/dev/kvm` runs sandbox requests as microVMs while
+`canaverald microvm-host` runs beside its daemon, as root. The process
+downloads the engine this version pins and checks its digest. `--state-dir` is
+the [state directory](#state-and-backups) of the daemon. It reads
+`/etc/canaveral/microvm.json`, or the file from `--config`. Only root may be
+able to change it:
+
+```json
+{
+  "vcpus": 4,
+  "memoryMib": 8192,
+  "images": [
+    {
+      "project": { "organisationId": "…", "projectId": "…" },
+      "name": "small",
+      "directory": "/var/lib/canaveral-images/small"
+    }
+  ]
+}
+```
+
+`vcpus` and `memoryMib` are the largest microVM the node starts. The node's
+ephemeral budget bounds all of them together. An image directory is the output
+of `tools/build/microvm-image/build.sh`. A request uses the image by its name
+and asks for whole processors and whole mebibytes. Without internet access, set
+`engineArchive` to a local copy of the engine's release archive.
+
+Restart the process after you change the file or an image, and after the node
+joins again. Running microVMs stay when the node is still the same.
+
+A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
+Control hands out requests only while it has one voter.
+
+## Simulators
+
+A Mac that joined as a worker can lend iPhone and iPad simulators. It needs
+Xcode with an iOS version, and `idb` with `idb_companion`. Its daemon has to run
+in the account that uses Xcode, not as the system service, and the Mac may not
+be a control node.
+
+An app in a simulator is an ordinary program of that account: it can reach the
+Mac's files and network. So this is off until someone in that account runs:
+
+```sh
+canaverald simulators enable
+```
+
+The command first shows the risk and changes nothing. With `--accept-risk` it
+lends every device the Mac has; `--only iPhone-17e@iOS-27-3` lends one, and
+`canaverald simulators status` lists the names. `canaverald simulators disable`
+stops it and removes what is borrowed, also while the daemon or the control
+node is down. A Mac that lends does not start as a control node. An operator gives the node the role
+`mobile-device`, an ephemeral budget and one organisation of its own.
+
+A simulator starts only while the Mac has 6 GiB free for it and that is left in
+the node's ephemeral budget; other requests wait. It is removed with its apps
+and data when it is given back or its time is up. Simulators that Canaveral did
+not make are left alone.
+
 ## State and backups
 
 | Mode | Configuration file | State directory |
@@ -135,7 +204,8 @@ the installation. A marker without its matching database stops startup.
 
 **A copy of the state directory is a secret.** It holds private keys, such as
 `control-ca.json`, `node-enrolment.json` and `mesh-key.json`, and
-credentials. Stop the daemon, copy the whole directory and encrypt the copy.
+credentials. To copy it yourself, stop the daemon, copy the whole directory and
+encrypt the copy.
 
 The key that seals project secrets, `service-secrets-wrapping-key`, is in it
 too, so a copy opens every secret. To keep the two apart, leave that file out
@@ -150,6 +220,60 @@ Create the first secret, stop the daemon, move the file, set
 the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
 is cleared. The installed service does not support this setting yet: its
 configuration belongs to the installer, which refuses to upgrade a changed one.
+
+A control node with `replication_bind` backs up its cluster's state while it
+runs: every `backup_minutes`, at each start, and when a control node's
+certificate or keys change. Each backup is one file in `backups/` under the
+state directory, encrypted for the installation's recovery key. Every other
+machine of the cluster fetches a copy into `backups/` under its own state
+directory within a minute. It cannot read it.
+
+**In a cluster of one machine, set `backup_dir` to a folder on another disk or
+machine**, or a lost disk takes the backups with it. The Linux service may
+write only to its own directories, so add `ReadWritePaths=FOLDER` with
+`systemctl edit canaveral-core`.
+
+Each place keeps the newest four backups and the last of each day for a week.
+`status --local` on the control node shows when the last backup was made
+(`lastBackupAt`), when the newest one that another machine also has was made
+(`lastCopyAt`), and any problem.
+
+Backups cover a cluster with one control node. They hold services, settings,
+accounts, certificates and secrets, with the keys that open them, not the data
+in volumes.
+
+### Restore a lost control node
+
+You need the recovery key and a backup, for example the newest file in
+`backups/` on another machine of the cluster. The new machine takes over the lost
+one's identity and addresses, so give it the same IP addresses and settings,
+and **do not start the old machine again**. If it does come back, it stops and
+stays stopped as soon as it reaches the new one or another machine shows it that
+it was replaced. Until then it runs its own services again, next to the new ones.
+
+**To try a restore, use a machine that cannot reach the cluster.** Once started,
+it replaces the original for good, also one that still works.
+
+1. [Install](install/README.md) the same release or a later one, with the
+   lost node's configuration, and stop the service. With `--managed-mesh`, also
+   stop `canaveral-network`, which takes `canaveral-mesh` with it. Do not set
+   the node up.
+2. As the service account, run `canaverald restore FILE --system`. It prints a
+   request.
+3. Where the recovery key is, run
+   `canaveral backup unlock --key-file KEY REQUEST`. This works offline. Paste
+   the code it prints into the restore.
+4. Start what you stopped. Your services start after about two minutes, when
+   everything the lost node allowed to run has stopped.
+
+If the lost node's configuration set `acme_wrapping_key_file` or
+`service_secrets_key_file`, move the files that the restore names in
+`wrappingKeyFiles` there before step 4.
+
+Other machines reconnect by themselves. Upgrade one that runs an older release:
+until then, a service with a volume can stay down there. **Everything changed
+after the backup is lost.** A machine that joined after it must join again, and one removed
+after it is back in the list. Volumes on the lost machine itself are gone.
 
 ## Upgrade
 

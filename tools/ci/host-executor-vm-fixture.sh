@@ -37,6 +37,9 @@ settings=(
   "CNV_VM_IMAGES=$images"
   "CNV_VM_ENGINE=$engine"
   "CNV_QEMU_HELPER=$helper"
+  # The whole case runs on one thread, whose usual 2 MiB is too little for it
+  # without optimisation.
+  "RUST_MIN_STACK=$((16 << 20))"
 )
 cases=node_enrolment::control::renewal_tests::host_executor_native
 # The case itself has no way out, so what it needs is fetched before it.
@@ -49,5 +52,13 @@ sudo -n env "${settings[@]}" unshare --net -- sh -ec '
     sysctl -qw net.bridge.bridge-nf-call-iptables=0
   fi
   exec "$1" --exact "$2" --ignored --nocapture
-' fixture "$test_bin" "$cases::enrolled_vm_keeps_its_disk_and_reaches_its_project"
+' fixture "$test_bin" "$cases::enrolled_vm_keeps_its_disk_and_reaches_its_project" || {
+  # A test that crashed leaves its executor behind, which holds the output open.
+  sudo -n sh -c '
+    for process in /proc/[0-9]*; do
+      test "$(readlink "$process/exe")" != "$1" || kill -KILL "${process#/proc/}"
+    done
+  ' leftovers "$test_bin" || true
+  exit 1
+}
 check_container_fixture_cleanup

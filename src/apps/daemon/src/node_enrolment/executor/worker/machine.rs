@@ -62,7 +62,9 @@ impl Settings {
                 local(UNAVAILABLE)
             }
         };
-        self.qemu.container()?;
+        self.qemu
+            .container()
+            .map_err(|error| unavailable("hypervisor program")(&error))?;
         private_file::private_state_dir(&self.root)
             .map_err(|error| unavailable("state folder")(&error))?;
         let subtree = cgroups.join("vm");

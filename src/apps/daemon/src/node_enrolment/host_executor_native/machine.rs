@@ -158,11 +158,15 @@ fn output(command: &mut Tool) -> Option<String> {
 }
 
 impl Guest {
+    /// A guest that ends during the call never closes the connection, so a
+    /// silent one is given up: the daemon of the test waits for this call.
     fn ssh(&self, command: &str) -> Option<String> {
         output(
             Tool::new("nsenter")
                 .arg(format!("--net={}", self.peer.display()))
                 .args([
+                    "timeout",
+                    "120",
                     "ssh",
                     "-q",
                     "-o",
@@ -170,6 +174,7 @@ impl Guest {
                     "-o",
                     "ConnectTimeout=10",
                 ])
+                .args(["-o", "ServerAliveInterval=3", "-o", "ServerAliveCountMax=3"])
                 .args(["-o", "StrictHostKeyChecking=no"])
                 .args(["-o", "UserKnownHostsFile=/dev/null", "-i"])
                 .arg(&self.key)
@@ -258,6 +263,14 @@ impl Seen {
 
 impl Case<'_> {
     async fn propose(&self, mutation: Mutation) {
+        let result = self.try_propose(mutation).await;
+        assert!(
+            matches!(result, Outcome::V1(Applied::Resource(_))),
+            "{result:?}"
+        );
+    }
+
+    async fn try_propose(&self, mutation: Mutation) -> Outcome {
         let operation = Operation {
             id: Uuid::new_v4(),
             fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
@@ -268,8 +281,7 @@ impl Case<'_> {
             }
             _ => None,
         };
-        let result = self
-            .store
+        self.store
             .propose(Command::V2(CommandV2 {
                 actor: self.operator,
                 at: now(),
@@ -278,11 +290,7 @@ impl Case<'_> {
                 mutation,
             }))
             .await
-            .unwrap();
-        assert!(
-            matches!(result, Outcome::V1(Applied::Resource(_))),
-            "{result:?}"
-        );
+            .unwrap()
     }
 
     async fn read(&self, actor: Actor, kind: QueryKind) -> View {
@@ -304,13 +312,12 @@ impl Case<'_> {
         }
     }
 
-    async fn edit(&self, vm: Object, change: serde_json::Value) {
-        self.propose(Mutation::EditPermanent {
+    fn change(vm: Object, change: serde_json::Value) -> Mutation {
+        Mutation::EditPermanent {
             object: vm,
             patch: serde_json::json!({"workload": {"config": change}}),
             manager: PermanentManager::Direct,
-        })
-        .await;
+        }
     }
 
     /// Lets the host and control work until `done` has an answer.
@@ -322,6 +329,7 @@ impl Case<'_> {
     ) -> T {
         let client = executor::socket_fixture(self.socket.to_owned());
         let started = std::time::Instant::now();
+        let mut seen = String::new();
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
@@ -346,13 +354,18 @@ impl Case<'_> {
                 }
             }
             let (state, key) = (self.state, self.key);
-            let passed = self
+            let pass = self
                 .member
                 .pass(&self.probe, Some(client.as_ref()), &mut |request, probe| {
                     contact_placement(state, key, request, probe)
                 })
-                .await
-                .is_ok();
+                .await;
+            let passed = pass.is_ok();
+            let shown = format!("{pass:?}");
+            if shown != seen {
+                println!("{what}: the daemon's pass now gives {shown}");
+                seen = shown;
+            }
             self.planner
                 .step(&self.store, true, Some(self.imports), None)
                 .await
@@ -363,9 +376,58 @@ impl Case<'_> {
             }
             if started.elapsed().as_secs() >= seconds {
                 Seen(self.local.to_owned()).explain();
+                println!("the last pass of the daemon: {pass:?}");
+                self.explain_control(client.as_ref()).await;
                 panic!("timed out: {what}");
             }
             tokio::time::sleep(self.member.next_pause(passed)).await;
+        }
+    }
+
+    /// One second of ordinary work, for what only control can tell.
+    async fn work_on(&mut self) {
+        let started = std::time::Instant::now();
+        self.until("a second passed", 30, || {
+            (started.elapsed().as_secs() >= 1).then_some(())
+        })
+        .await;
+    }
+
+    /// What the executor and control say of each execution, and what it can
+    /// look up.
+    async fn explain_control(&self, client: &dyn Executor) {
+        for entry in std::fs::read_dir(self.local.join("queue")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.to_string_lossy().ends_with("-intent.json") {
+                let intent: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                let dispatch: RemoteDispatch =
+                    serde_json::from_value(intent["dispatch"].clone()).unwrap();
+                let work = dispatch.work;
+                println!("{work:?}: {:?}", client.observe(&dispatch).await);
+                let node = Actor::Node(self.subject.actor());
+                for (actor, kind) in [
+                    (node, QueryKind::ProjectEndpoints { consumer: work }),
+                    (
+                        Actor::Node(self.controller),
+                        QueryKind::PermanentExecution {
+                            object: work.object,
+                            replica: work.replica,
+                        },
+                    ),
+                ] {
+                    let at = now();
+                    let answer = self.store.read(Query { actor, at, kind }).await.unwrap();
+                    println!("{:?}", answer.map(|reply| reply.value));
+                }
+            }
+            for name in ["lasting", "hello"] {
+                let name = format!("{name}.{}", canaveral_network::PROJECT_ZONE);
+                let watch = DnsWatch::start(self.root, &path, &name, "lookup", "watch", 2, None);
+                if watch.is_some() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
         }
     }
 
@@ -443,7 +505,7 @@ impl Case<'_> {
         let mut first = executor_process(self.local, Some(self.socket));
         let seen = Seen(self.local.to_owned());
         let guest = self
-            .until("a new VM answers over SSH", 600, || seen.guest())
+            .until("a new VM answers over SSH", 300, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
         // The server finds the VM by its name, once the host has reported it.
@@ -459,7 +521,7 @@ impl Case<'_> {
         // The server answers one request and then rests for 15 seconds.
         let fetch = format!(
             "curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 60 \
-             http://hello.{}:8080/",
+             http://hello.{}/",
             canaveral_network::PROJECT_ZONE
         );
         assert_eq!(guest.say(&fetch), "hello-canaveral");
@@ -470,6 +532,12 @@ impl Case<'_> {
 
         first.0.kill().unwrap();
         first.0.wait().unwrap();
+        // The daemon asks for its work while nobody answers.
+        let gone = std::time::Instant::now();
+        self.until("the executor is away", 30, || {
+            (gone.elapsed().as_secs() >= 8).then_some(())
+        })
+        .await;
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
         let worker = {
@@ -496,32 +564,48 @@ impl Case<'_> {
         };
         // Nobody asked for this start.
         let (guest, second_boot) = self
-            .until("the VM is back after a crash", 900, next_boot(first_boot))
+            .until("the VM is back after a crash", 300, next_boot(first_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(identity), who);
         let clean = "journalctl -q -b -1 -o cat | grep -c 'Reached target .*Power'";
         assert_eq!(guest.say(clean), "1", "the guest lost its power");
 
-        self.edit(vm, serde_json::json!({"stopped": true})).await;
+        self.propose(Self::change(vm, serde_json::json!({"stopped": true})))
+            .await;
         self.until("the VM is off", 200, || {
             (seen.machines() == 0).then_some(())
         })
         .await;
-        for _ in 0..30 {
-            self.until("the host reports", 30, || Some(())).await;
+        for _ in 0..60 {
             if self.disk(volume).await.attachment.is_none() {
                 break;
             }
+            self.work_on().await;
         }
         assert!(self.disk(volume).await.attachment.is_none());
 
         let more = serde_json::json!({
             "stopped": false, "resources": {"memoryBytes": 2 * MEMORY},
         });
-        self.edit(vm, more).await;
+        // Other settings wait until the host has confirmed the end.
+        let asked = std::time::Instant::now();
+        loop {
+            let result = self.try_propose(Self::change(vm, more.clone())).await;
+            if matches!(result, Outcome::V1(Applied::Resource(_))) {
+                break;
+            }
+            assert!(
+                matches!(
+                    result,
+                    Outcome::V1(Applied::Rejected(ErrorCode::PermanentBusy))
+                ) && asked.elapsed().as_secs() < 60,
+                "{result:?}"
+            );
+            self.work_on().await;
+        }
         let (guest, _) = self
-            .until("the VM is on again", 900, next_boot(second_boot))
+            .until("the VM is on again", 300, next_boot(second_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(clean), "1", "the guest lost its power");

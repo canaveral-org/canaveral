@@ -162,6 +162,7 @@ impl HostnameWorker for Worker {
         &mut self,
         grant: &HostnameHttpsGrant,
         AdmittedSocket { mut stream, prefix }: AdmittedSocket,
+        _: Upstream,
     ) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
         self.events
             .lock()
@@ -200,6 +201,7 @@ struct Fixture {
     clock: Arc<TestClock>,
     projection: IngressProjection,
     delivered: Arc<AtomicBool>,
+    taken: Arc<AtomicBool>,
     binds: Arc<Mutex<Vec<SocketAddr>>>,
     events: Arc<Mutex<Vec<WorkerEvent>>>,
 }
@@ -218,6 +220,8 @@ impl Fixture {
         let bound = Arc::clone(&binds);
         let events = Arc::new(Mutex::new(Vec::new()));
         let delivered = Arc::new(AtomicBool::new(delivered));
+        let taken = Arc::new(AtomicBool::new(false));
+        let refuse = Arc::clone(&taken);
         let worker = Worker {
             delivered: Arc::clone(&delivered),
             events: Arc::clone(&events),
@@ -229,6 +233,9 @@ impl Fixture {
             Box::new(|_| panic!("no port 80 grant")),
             Some((
                 Box::new(move |_| {
+                    if refuse.load(Ordering::Relaxed) {
+                        return Err(io::ErrorKind::AddrInUse.into());
+                    }
                     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
                     bound.lock().unwrap().push(listener.local_addr()?);
                     Ok(listener)
@@ -294,6 +301,7 @@ impl Fixture {
             clock,
             projection,
             delivered,
+            taken,
             binds,
             events,
         }
@@ -308,10 +316,18 @@ impl Fixture {
     }
 
     async fn apply(&self) {
+        self.report().await;
+    }
+
+    async fn report(&self) -> Vec<IngressRuntimeState> {
         self.engine
             .reconcile(self.horizon(), self.projection.clone(), Vec::new())
             .await
-            .unwrap();
+            .unwrap()
+            .hostnames
+            .into_iter()
+            .map(|(_, state)| state)
+            .collect()
     }
 
     fn refresh(&mut self) {
@@ -354,8 +370,12 @@ impl Fixture {
 }
 
 async fn ready(stream: &mut TcpStream) {
+    ready_within(LIMIT, stream).await;
+}
+
+async fn ready_within(limit: Duration, stream: &mut TcpStream) {
     let mut reply = [0; 5];
-    tokio::time::timeout(LIMIT, stream.read_exact(&mut reply))
+    tokio::time::timeout(limit, stream.read_exact(&mut reply))
         .await
         .unwrap()
         .unwrap();
@@ -407,7 +427,7 @@ async fn shared_https_ends_a_certificate_by_its_date() {
     fixture.projection.certificate_clock = Some(1_000_000 - left);
     fixture.apply().await;
     let mut open = fixture.admitted(APP).await;
-    let last = nanos(Duration::from_secs(4));
+    let last = nanos(committed_seconds(4));
     fixture.clock.now.store(last - 1, Ordering::Relaxed);
     echo(&mut open).await;
     fixture.clock.now.store(last, Ordering::Relaxed);
@@ -533,6 +553,39 @@ async fn shared_https_budgets_are_shared_by_scope_and_release_on_close() {
 }
 
 #[tokio::test]
+async fn shared_https_serves_a_burst_after_clients_that_say_nothing() {
+    let fixture = Fixture::new(true, &[(APP, 5)], 256);
+    fixture.apply().await;
+    let mut silent = Vec::new();
+    for _ in 0..80 {
+        silent.push(TcpStream::connect(fixture.address()).await.unwrap());
+    }
+    // Only Linux lets a test connect from a second loopback address.
+    #[cfg(target_os = "linux")]
+    {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+        let mut other = socket.connect(fixture.address()).await.unwrap();
+        other.write_all(&hello(APP, true)).await.unwrap();
+        ready(&mut other).await;
+        // It did not have to wait for a silent client to time out.
+        let status = fixture.engine.https_status().await.unwrap();
+        assert_eq!(status.unattributed, BTreeMap::new());
+    }
+    // From the address of the silent clients, it waits until two groups of
+    // them have run out of time: four seconds, and more on a busy machine.
+    let mut visitor = fixture.request(&hello(APP, true)).await;
+    ready_within(LIMIT * 4, &mut visitor).await;
+    echo(&mut visitor).await;
+    for client in &mut silent {
+        closed_stream(client).await;
+    }
+    let status = fixture.engine.https_status().await.unwrap();
+    let timed_out = BTreeMap::from([(HttpsRefusal::ClientHelloTimeout, 80)]);
+    assert_eq!(status.unattributed, timed_out);
+}
+
+#[tokio::test]
 async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them() {
     let mut fixture = Fixture::new(true, &[(APP, 5), (API, 5)], 8);
     fixture.apply().await;
@@ -544,7 +597,13 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
     fixture.delivered.store(false, Ordering::Relaxed);
     fixture.refresh();
     fixture.apply().await;
-    assert!(!fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    // Until the renewal is delivered, the previous certificate serves on.
+    assert!(fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    assert!(!fixture
+        .events
+        .lock()
+        .unwrap()
+        .contains(&WorkerEvent::Reload(listener, renewal)));
     echo(&mut app).await;
     echo(&mut api).await;
 
@@ -594,15 +653,65 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
 }
 
 #[tokio::test]
-async fn shared_https_freshness_stops_accepts_before_lease_closes_live_flows() {
-    let fixture = Fixture::new(true, &[(APP, 5)], 8);
+async fn shared_https_reports_what_each_name_waits_for() {
+    let mut fixture = Fixture::new(false, &[(APP, 5)], 8);
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::CertificatePending]
+    );
+
+    fixture.delivered.store(true, Ordering::Relaxed);
+    fixture.taken.store(true, Ordering::Relaxed);
+    fixture.refresh();
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::ListenerAddressInUse]
+    );
+
+    fixture.taken.store(false, Ordering::Relaxed);
+    fixture
+        .clock
+        .now
+        .store(nanos(BIND_RETRY), Ordering::Relaxed);
+    fixture.refresh();
+    assert_eq!(fixture.report().await, [IngressRuntimeState::Listening]);
+
+    let _held = fixture.admitted(APP).await;
+    closed_stream(&mut fixture.request(&hello(APP, true)).await).await;
+    fixture.refresh();
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::ProjectConnectionShareExhausted]
+    );
+    fixture.refresh();
+    assert_eq!(fixture.report().await, [IngressRuntimeState::Listening]);
+}
+
+#[tokio::test]
+async fn shared_https_holds_visitors_while_control_is_late_and_closes_with_the_lease() {
+    let mut fixture = Fixture::new(true, &[(APP, 5), (API, 6), (WEB, 7)], 8);
     fixture.apply().await;
     let mut app = fixture.admitted(APP).await;
+    // One visitor connected before the answer became too old, one after it.
+    let mut early = TcpStream::connect(fixture.address()).await.unwrap();
     fixture
         .clock
         .now
         .store(nanos(MAX_SNAPSHOT_AGE), Ordering::Relaxed);
     assert!(!fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    early.write_all(&hello(API, true)).await.unwrap();
+    tokio::time::sleep(WATCH_INTERVAL * 3).await;
+    let mut late = fixture.request(&hello(WEB, true)).await;
+    for visitor in [&mut early, &mut late] {
+        let answer = tokio::time::timeout(WATCH_INTERVAL * 3, visitor.read_u8()).await;
+        assert!(answer.is_err(), "admitted or refused too early: {answer:?}");
+    }
+    echo(&mut app).await;
+    fixture.refresh();
+    fixture.apply().await;
+    ready(&mut early).await;
+    ready(&mut late).await;
+    assert_eq!(fixture.binds.lock().unwrap().len(), 1);
     echo(&mut app).await;
 
     fixture

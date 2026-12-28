@@ -834,6 +834,9 @@ wait_netem_release
 assert_capture relay-deadline "$scratch/queued.log" "$capture" 0
 capture=
 ip netns exec "$a" tc qdisc del dev g-in root
+# Nothing is delayed from here on, so both sides resolve addresses again.
+ip -n "$a" neigh del 198.18.123.2 dev mesh-lan
+ip -n "$b" neigh del 198.18.123.1 dev mesh-lan
 
 stage "SIGKILL drops egress after the process is reaped"
 gate_applied 1 60000

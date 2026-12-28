@@ -47,6 +47,7 @@ pub(super) enum Choice {
     Find,
     ShowAll,
     SelectAll,
+    Arrange,
     Undo,
 }
 
@@ -101,6 +102,8 @@ impl CanvasView {
                     Some(Entry::new("Find a block…", Choice::Find, Ok(()))),
                     Some(Entry::new("Show all", Choice::ShowAll, Ok(()))),
                     Some(Entry::new("Select all", Choice::SelectAll, Ok(()))),
+                    self.may_arrange()
+                        .map(|answer| Entry::new("Arrange all", Choice::Arrange, answer)),
                     // With nothing to undo there is no reason worth reading.
                     self.canvas
                         .may_undo()
@@ -124,7 +127,13 @@ impl CanvasView {
             let answer = self.canvas.offered(id, action)?;
             Some(Entry::new(label, Choice::Do(action), answer))
         };
-        let line = offered(Action::ConnectFrom, "Draw a line").filter(|_| !node.dots.is_empty());
+        let line = offered(Action::ConnectFrom, "Draw a line").and_then(|entry| {
+            if node.dots.iter().any(|dot| dot.starts) {
+                return Some(entry);
+            }
+            let answer = Err(self.refusal_to_start(node)?);
+            Some(Entry { answer, ..entry })
+        });
         let collapse = |group| {
             let mut groups = self.canvas.groups();
             let label = groups.find_map(|(id, label, _)| (id == group).then_some(label));
@@ -339,6 +348,7 @@ impl CanvasView {
             (_, Choice::Find) => self.find(window, cx),
             (_, Choice::ShowAll) => self.fit(cx),
             (_, Choice::SelectAll) => self.select_all(cx),
+            (_, Choice::Arrange) => self.arrange(cx),
             (_, Choice::Undo) => self.undo(cx),
             // The other choices are not in the menu of this subject.
             _ => {}

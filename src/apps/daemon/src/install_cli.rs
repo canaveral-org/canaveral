@@ -102,8 +102,8 @@ impl ServiceCommand {
     }
 
     #[cfg_attr(
-        test,
-        allow(dead_code, reason = "The installer test runs no command line")
+        any(test, not(target_os = "linux")),
+        allow(dead_code, reason = "Only a Linux command line runs containers")
     )]
     pub(crate) fn runs_containers(
         &self,
@@ -118,8 +118,8 @@ impl ServiceCommand {
 
     /// The earlier setup to take over, as given on the command line.
     #[cfg_attr(
-        any(test, not(target_os = "linux")),
-        allow(dead_code, reason = "Only a Linux command line takes over a setup")
+        any(test, not(unix)),
+        allow(dead_code, reason = "The installer test runs no command line")
     )]
     pub(crate) fn adopts(&self) -> Option<&str> {
         match self {

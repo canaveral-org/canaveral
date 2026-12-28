@@ -17,6 +17,7 @@ enum Action {
     /// Write the host executor's settings for this machine.
     Configure,
     /// Refuse while the executor's records still have containers.
+    #[cfg(feature = "installer")]
     Vacant,
     /// Stop what is left of the containers and take the storage out of use.
     /// Images and volumes stay on disk.
@@ -56,7 +57,7 @@ impl HostRuntime {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "installer"))]
 pub(crate) use linux::suitable;
 
 #[cfg(target_os = "linux")]
@@ -115,6 +116,7 @@ mod linux {
                     self.configure().map_err(failed)?;
                     Ok(json!({"configuration": self.root.join("executor.json")}))
                 }
+                #[cfg(feature = "installer")]
                 Action::Vacant => {
                     crate::takeover::vacant()?;
                     Ok(json!({"vacant": true}))
@@ -197,9 +199,7 @@ mod linux {
                         .mode(0o600)
                         .open(&new)?;
                     allocate(&file, bytes)?;
-                    run("mkfs.ext4", |command| {
-                        command.args(["-q", "-E", "nodiscard"]).arg(&new)
-                    })?;
+                    format_disk(&new)?;
                     std::fs::rename(&new, &cache)?;
                 }
                 run("mount", |command| {
@@ -260,6 +260,7 @@ mod linux {
                 "containerdSocket": self.runtime_dir.join("containerd.sock"),
                 "containerdVersion": runtime.version(),
                 "cgroupParent": CGROUP,
+                "keeperSocket": crate::host_keeper::SOCKET,
                 "cpuMillis": machine.cpu_millis,
                 "memoryBytes": machine.container_memory(),
                 "processLimit": 16_384,
@@ -415,6 +416,7 @@ mod linux {
     /// Refuse a machine that cannot run containers, and have the runtime
     /// ready before anything on it changes. A setup that is taken over
     /// brings its disk for images along.
+    #[cfg(feature = "installer")]
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
         fetch(Path::new(STATE))?;
@@ -594,6 +596,17 @@ mod linux {
             })
     }
 
+    /// A power cut must leave the images usable, so their disk needs the
+    /// journal of ext4. The type is named because `run` starts the program by
+    /// its real name, mke2fs, which makes ext2 when it isn't told otherwise.
+    fn format_disk(disk: &Path) -> io::Result<()> {
+        run("mkfs.ext4", |command| {
+            command
+                .args(["-q", "-t", "ext4", "-E", "nodiscard"])
+                .arg(disk)
+        })
+    }
+
     fn run(name: &str, arguments: impl FnOnce(&mut Command) -> &mut Command) -> io::Result<()> {
         let program =
             tool(name).ok_or_else(|| io::Error::other(format!("{name} is not installed")))?;
@@ -746,6 +759,18 @@ mod linux {
             let message = missing_controllers("cpuset cpu io pids\n").unwrap();
             assert!(message.contains("does not limit memory"), "{message}");
             assert!(missing_controllers("").unwrap().contains("version 2"));
+        }
+
+        #[test]
+        fn the_disk_for_images_has_a_journal() {
+            let directory = tempfile::tempdir().unwrap();
+            let disk = directory.path().join("disk");
+            let file = std::fs::File::create(&disk).unwrap();
+            file.set_len(64 << 20).unwrap();
+            format_disk(&disk).unwrap();
+            // The compatible features in the superblock, which starts at 1024.
+            let features = std::fs::read(&disk).unwrap()[1024 + 0x5c];
+            assert_eq!(features & 0x4, 0x4);
         }
 
         #[test]

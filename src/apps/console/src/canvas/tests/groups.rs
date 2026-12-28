@@ -6,7 +6,7 @@ use gpui_kit::{point, px, test::TestWindowExt as _, App, Modifiers, TestAppConte
 use super::{
     super::{
         scene::{Item, Node},
-        view::CanvasEvent,
+        view::{CanvasEvent, Gesture},
     },
     view::{click, double_click, drag, keys, right_click, stage, Stage},
     *,
@@ -85,8 +85,8 @@ fn a_collapsed_group_stands_for_its_blocks(cx: &mut TestAppContext) {
 
         // The keys reach it like a block.
         keys(&["right", "left"], window, cx);
-        let words = "Shelf, 2 blocks, connected to Readout, Readout";
-        assert_eq!(stage.spoken(cx), words);
+        let words = "Shelf, 2 blocks. Connected to Readout, Readout";
+        assert_eq!(stage.view.read(cx).read_out(), words);
         keys(&["enter"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER, OTHER_COUNTER]);
         assert_eq!(stage.spoken(cx), "Shelf expanded, 2 blocks.");
@@ -108,6 +108,59 @@ fn a_collapsed_group_stands_for_its_blocks(cx: &mut TestAppContext) {
         })
         .collect();
     assert_eq!(folded, [(SHELF, true), (SHELF, false)]);
+}
+
+#[gpui_kit::test]
+fn a_line_starts_at_the_block_of_a_group_that_allows_it(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let other = BlockId(8);
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                let place = BlockPosition { x: 400., y: 300. };
+                canvas
+                    .observe_block_at(other, readout::KIND, place)
+                    .unwrap();
+                canvas.create_group(SHELF, "Shelf").unwrap();
+                for block in [COUNTER, READOUT] {
+                    canvas.set_block_group(block, Some(SHELF)).unwrap();
+                }
+                for (from, to) in [(COUNTER, other), (OTHER_COUNTER, READOUT)] {
+                    let start = endpoint(from, counter::OUTPUT);
+                    canvas
+                        .observe_connection(start, endpoint(to, readout::INPUT))
+                        .unwrap();
+                }
+            });
+            view.fold(SHELF, true, cx);
+        });
+        window.render_frame(cx);
+        let start = |keys_pressed: &[&str], window: &mut Window, cx: &mut App| {
+            keys(keys_pressed, window, cx);
+            let view = stage.view.read(cx);
+            match &view.gesture {
+                Gesture::Connect(connect) => Some(view.scene.dot(connect.from).block),
+                _ => None,
+            }
+        };
+        // The readout is on the left, so it comes first.
+        assert_eq!(start(&["c"], window, cx), Some(READOUT));
+        assert_eq!(start(&["c"], window, cx), Some(COUNTER));
+        assert_eq!(start(&["escape"], window, cx), None);
+
+        let refusal = Err(Refusal::new("Not now."));
+        let not_now = Some((Action::ConnectFrom, Some(refusal)));
+        stage.readout.action_override.replace(not_now.clone());
+        stage.refresh(cx);
+        assert_eq!(start(&["c"], window, cx), Some(COUNTER));
+        assert_eq!(start(&["c"], window, cx), Some(COUNTER));
+        assert_eq!(start(&["escape"], window, cx), None);
+
+        // When all of them refuse, it says why.
+        stage.counter.action_override.replace(not_now);
+        stage.refresh(cx);
+        assert_eq!(start(&["c"], window, cx), None);
+        assert_eq!(stage.notice(cx).as_deref(), Some("Not now."));
+    });
 }
 
 #[gpui_kit::test]
@@ -203,7 +256,8 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         stage
             .view
             .update(cx, |view, cx| view.select(Some(READOUT), cx));
-        assert!(stage.spoken(cx).contains("Readout: Almost full"));
+        let words = stage.view.read(cx).read_out();
+        assert!(words.contains("Readout: Almost full"), "{words}");
 
         let refusal = Refusal::new("Hidden.");
         let hidden = Some((Action::Look, Some(Err(refusal))));
@@ -211,6 +265,8 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         stage.refresh(cx);
         assert_eq!(state(stage, cx), None);
         assert_eq!(stage.spoken(cx), "", "it named the hidden block");
+        let words = stage.view.read(cx).read_out();
+        assert!(!words.contains("Readout"), "{words}");
         let detail = stage.shown(cx, |node| node.visual.detail.clone());
         assert_eq!(detail.flatten().as_deref(), Some("2 blocks"));
 

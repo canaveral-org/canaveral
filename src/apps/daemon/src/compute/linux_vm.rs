@@ -31,6 +31,7 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// Room in the volume for the firmware settings and the file system.
 const DISK_RESERVE: u64 = 80 << 20;
 const DISK: &str = "disk.raw";
+const PARTIAL_DISK: &str = "disk.partial";
 const MIB: u64 = 1 << 20;
 
 /// The programs and folders of this host.
@@ -389,12 +390,21 @@ const MISSING: DriverError = DriverError::Refused(ErrorCode::InstanceNotOwned);
 fn disk_bytes(folder: &Path) -> io::Result<u64> {
     let volume = rustix::fs::statvfs(folder)?;
     let free = volume.f_bavail.saturating_mul(volume.f_frsize);
-    let (length, taken) = match folder.join(DISK).symlink_metadata() {
-        Ok(disk) => (disk.len(), disk.blocks() * 512),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (0, 0),
-        Err(error) => return Err(error),
-    };
+    let (length, taken) = own_room(folder)?;
     Ok(fitting_disk(length, taken, free))
+}
+
+/// The length of the disk, and the bytes in the volume that are its own. A
+/// first start that was interrupted leaves a partial disk, which holds room
+/// for a whole one. The next start removes it first.
+fn own_room(folder: &Path) -> io::Result<(u64, u64)> {
+    let file = |name| match folder.join(name).symlink_metadata() {
+        Ok(file) => Ok((file.len(), file.blocks() * 512)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((0, 0)),
+        Err(error) => Err(error),
+    };
+    let (length, taken) = file(DISK)?;
+    Ok((length, taken + file(PARTIAL_DISK)?.1))
 }
 
 fn fitting_disk(length: u64, taken: u64, free: u64) -> u64 {
@@ -418,5 +428,28 @@ mod tests {
         // Something else took the room that was left.
         assert_eq!(fitting_disk(disk, disk, 0), disk);
         assert_eq!(fitting_disk(0, 0, DISK_RESERVE / 2), 0);
+    }
+
+    #[test]
+    fn a_first_start_that_was_interrupted_can_be_done_again() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(own_room(folder.path()).unwrap(), (0, 0));
+        let write = |name, bytes| {
+            let file = File::create(folder.path().join(name)).unwrap();
+            rustix::fs::fallocate(&file, rustix::fs::FallocateFlags::empty(), 0, bytes).unwrap();
+        };
+        // The disk itself is not there, but its room is taken already.
+        write(PARTIAL_DISK, 4 * MIB);
+        let (length, partial) = own_room(folder.path()).unwrap();
+        assert_eq!(length, 0);
+        assert!(partial >= 4 * MIB);
+        assert_eq!(
+            fitting_disk(length, partial, DISK_RESERVE) / MIB,
+            partial / MIB
+        );
+        write(DISK, 2 * MIB);
+        let (length, both) = own_room(folder.path()).unwrap();
+        assert_eq!(length, 2 * MIB);
+        assert!(both >= partial + 2 * MIB);
     }
 }
