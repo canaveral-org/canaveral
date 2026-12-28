@@ -144,6 +144,7 @@ Separate lab records describe the subset observed on each machine.
 | `windows` | `vm-windows-native-install-and-reboot` |
 | `apple` | `vm-apple-native-macos-restore-and-fencing`, `vm-apple-native-protected-renewal`, `vm-apple-native-election`, `vm-apple-native-maintenance`, `vm-apple-native-supervised-move`, `vm-apple-native-boot-and-guest-relay`, `vm-apple-native-fencing-sleep-and-failover` |
 | `capability` | `agent-workspace-own-mount` |
+| `mobile` | `ios-simulator-native-borrow` |
 | `volume` | `local-volume-native-writer-handoff` |
 
 ## Mandatory proof

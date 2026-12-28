@@ -45,7 +45,9 @@ impl Mac {
         }
     }
 
+    /// The daemon with these settings of the owner.
     fn open(world: &Arc<World>, state: &Path, settings: &Settings) -> Arc<Host> {
+        settings.write(state).unwrap();
         let host = Host::open(state, settings, world.clone(), world.clone());
         Arc::new(host.unwrap())
     }
@@ -262,6 +264,21 @@ fn turning_simulators_off_ends_the_borrowed_ones() {
     assert!(!mac.device_set(&next).exists());
 }
 
+/// The owner turns them off while a turn of the worker already waits for control.
+#[test]
+fn a_grant_that_arrives_after_turning_them_off_starts_nothing() {
+    let mut mac = Mac::new();
+    mac.settings.enabled = false;
+    mac.settings.write(mac.state.path()).unwrap();
+    assert_eq!(mac.host.withdraw(), []);
+    let granted = request();
+    assert_eq!(mac.step(&granted), None);
+    assert!(!mac.device_set(&granted).exists());
+    assert_eq!(mac.host.withdraw(), []);
+    assert_eq!(mac.settled(&granted), LeaseOutcome::Failed);
+    assert!(!mac.device_set(&granted).exists());
+}
+
 /// Control is away, and so is the daemon when only the command runs.
 #[tokio::test]
 async fn turning_simulators_off_needs_no_answer_from_control() {
@@ -271,7 +288,6 @@ async fn turning_simulators_off_needs_no_answer_from_control() {
         mac.ready(&first);
         mac.ready(&second);
         mac.settings.enabled = false;
-        mac.settings.write(mac.state.path()).unwrap();
         mac.restart();
         let mut worker = mac.worker(NODE);
         // Nobody may read the record of the third, so nothing is known about it.
@@ -304,8 +320,7 @@ async fn turning_simulators_off_needs_no_answer_from_control() {
 fn a_mac_that_lends_does_not_become_a_control_node() {
     let mut mac = Mac::new();
     let state = mac.state.path().to_owned();
-    refuse_control(&state).unwrap();
-    mac.settings.write(&state).unwrap();
+    refuse_control(private_scratch().path()).unwrap();
     assert!(refuse_control(&state).is_err());
     mac.settings.enabled = false;
     mac.settings.write(&state).unwrap();
@@ -467,7 +482,6 @@ impl Control {
 #[tokio::test]
 async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal() {
     let mac = Mac::new();
-    mac.settings.write(mac.state.path()).unwrap();
     let control = Control::new().await;
     let mut worker = mac.worker(control.node);
     let mut asked = request();
@@ -551,9 +565,8 @@ fn a_lease_without_its_simulator_or_a_known_device_fails() {
 #[test]
 fn simulators_are_off_until_the_owner_turns_them_on() {
     let mac = Mac::new();
+    assert!(Settings::read(private_scratch().path()).unwrap().is_none());
     let state = mac.state.path();
-    assert!(Settings::read(state).unwrap().is_none());
-    mac.settings.write(state).unwrap();
     assert_eq!(Settings::read(state).unwrap().unwrap(), mac.settings);
     // Settings that another account could have written are refused.
     use std::os::unix::fs::PermissionsExt;
