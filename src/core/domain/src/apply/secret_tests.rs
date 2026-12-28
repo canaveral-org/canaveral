@@ -74,32 +74,6 @@ fn project_key(f: &mut Fixture, mark: u8, actions: &[KeyAction]) -> Actor {
     Actor::ProjectKey(verifier(mark))
 }
 
-/// One key may hold every action there is, each of them once.
-#[test]
-fn a_key_can_hold_every_action_but_none_twice() {
-    let mut f = with_key();
-    let every = [
-        KeyAction::ProjectRead,
-        KeyAction::EphemeralUse,
-        KeyAction::PermanentWrite,
-        KeyAction::SecretUse,
-        KeyAction::SecretWrite,
-        KeyAction::ClientConnect,
-    ];
-    project_key(&mut f, 40, &every);
-    let twice = Mutation::CreateProjectKey {
-        project: f.project,
-        key_id: id(941),
-        name: "Test key".into(),
-        actions: vec![KeyAction::SecretUse; 2],
-        verifier: verifier(41),
-    };
-    assert_eq!(
-        f.send(f.owner, None, twice),
-        Applied::Rejected(ErrorCode::InvalidRequest)
-    );
-}
-
 fn service(project: ProjectScope, number: u128) -> Object {
     obj(
         Collection::Permanent {

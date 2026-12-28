@@ -368,11 +368,11 @@ fn plan(
             verifier,
         } => {
             name(new_name)?;
-            if actions.len() > 6
-                || actions
-                    .iter()
-                    .enumerate()
-                    .any(|(i, action)| actions[..i].contains(action))
+            // Without duplicates there are never more than all of them.
+            if actions
+                .iter()
+                .enumerate()
+                .any(|(i, action)| actions[..i].contains(action))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
