@@ -1041,3 +1041,49 @@ fn installation_query() -> canaveral_domain::Query {
         kind: QueryKind::Get(Subject::Installation),
     }
 }
+
+/// The leader leaves the voters and stays reachable. It has no voter authority
+/// after the joint step, so a voter that stays has to take over from it.
+#[tokio::test(start_paused = true)]
+async fn a_departing_leader_hands_over_to_a_voter_that_stays() {
+    let group = Group::start_group(564, 3, GateMode::Test, true).await;
+    let leaving = group.node(0);
+    let stable = leaving.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_800),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: [group.id(1), group.id(2)].into(),
+            departing: [(group.id(0), DepartingVoter::Remove)].into(),
+        },
+    };
+    leaving.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leaving.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+
+    let successor = group.node(group.leader(0).await);
+    let joint = successor.view().await.unwrap().committed.revision.unwrap();
+    let (mut stage, mut barrier) = (String::new(), None);
+    let finished = tokio::time::timeout(
+        TEST_TIMEOUT,
+        apply_served_membership(
+            successor,
+            intent.operation_id,
+            joint,
+            &mut stage,
+            &mut barrier,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stuck at {stage}; last barrier {barrier:?}"))
+    .unwrap();
+    group.applied(1, finished.position.index).await;
+    group.applied(2, finished.position.index).await;
+    assert_eq!(
+        successor.view().await.unwrap().committed.voter_sets,
+        vec![BTreeSet::from([group.id(1), group.id(2)])]
+    );
+    group.close().await;
+}

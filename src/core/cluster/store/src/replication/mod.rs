@@ -815,22 +815,36 @@ impl Replication {
         let local = self.local;
         let jitter = mix(self.options.timing_seed ^ local.node_id.as_u128() as u64 ^ (tick / 10));
         let election_age = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
-        let old_contact = self
+        let silence = self
             .clock()
             .now()
-            .saturating_duration_since(*self.last_contact.lock().unwrap())
-            >= election_age;
+            .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, successor) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
+                let staying = effective.get_joint_config().last();
+                // Only a managed change waits here for its caller. The leader
+                // of another one finishes the change itself.
+                let departs = control::trusted(effective)
+                    && committed.log_id() == effective.log_id()
+                    && staying.is_some_and(|voters| !voters.contains(&local.node_id));
                 let leader = state
                     .vote_ref()
                     .is_committed()
                     .then(|| *state.vote_ref().leader_id().node_id());
                 let is_leader = state.server_state.is_leader();
-                let campaign = local_voter && !is_leader && old_contact;
+                // A departing voter gives those that stay the first chance.
+                let patience = if departs {
+                    2 * election_age
+                } else {
+                    election_age
+                };
+                let campaign = local_voter && !is_leader && silence >= patience;
+                let successor = staying
+                    .filter(|_| departs)
+                    .and_then(|voters| voters.first());
                 let leader = leader.filter(|id| *id != local.node_id).map(|id| {
                     effective
                         .get_node(&id)
@@ -845,6 +859,7 @@ impl Replication {
                     *committed.log_id(),
                     is_leader && local_voter,
                     behind_seed(seed, committed),
+                    successor.copied(),
                 )
             })
             .await
@@ -875,16 +890,23 @@ impl Replication {
 
         if is_leader {
             self.allow_local(&[]).await?;
-            node.trigger()
-                .heartbeat()
-                .await
-                .map_err(|_| unavailable())?;
+            // From the joint step on, a leader that leaves the voters answers
+            // no client, also not the one that has to finish the change, and
+            // its heartbeats would keep every other voter from taking over.
+            // Once that step has committed, it stops both heartbeats and
+            // writes, so that another voter campaigns. The transport carries
+            // no transfer message.
+            match successor {
+                Some(successor) => node.trigger().transfer_leader(successor).await,
+                None => node.trigger().heartbeat().await,
+            }
+            .map_err(|_| unavailable())?;
         }
         if campaign {
             let _guard = self.authority.lock().await;
             self.allow_campaign().await?;
-            // No automatic elect, transfer or former-leader campaign is enabled
-            // on this lane. This is the only explicit election trigger.
+            // No automatic elect or former-leader campaign is enabled on this
+            // lane. This is the only explicit election trigger.
             node.trigger()
                 .elect(true)
                 .await
