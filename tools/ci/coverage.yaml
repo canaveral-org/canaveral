@@ -8125,6 +8125,10 @@ coverage:
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
+          - announcements::a_failed_read_is_said_with_what_to_do
+          - announcements::a_change_is_said_each_time_it_is_made
+          - announcements::a_lost_connection_is_said
+          - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
       - feature:console-theme
@@ -13617,6 +13621,20 @@ coverage:
           - containerd_native::containerd_directory_loss_allows_only_owned_containment
           - canaveral_container::native::only_cleanup_may_use_an_exact_recorded_directory_spec
   - capabilities:
+      - feature:container-file-modes-and-locks
+      - feature:container-parent-death-signal
+      - feature:container-shared-memory-timers-and-signal-files
+      - feature:container-set-user-id-file-gives-nothing
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
+          - canaveral_container::oci::tests::every_rendering_keeps_its_exact_bytes
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
+          - containerd_native::containerd_directory_bindings_survive_reopen_and_gate_task_release
+  - capabilities:
       - feature:container-listens-on-low-ports-without-privilege
       - feature:container-run-directory-in-bounded-memory
       - feature:container-from-before-an-update-stays-owned
@@ -14465,6 +14483,21 @@ coverage:
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:internet-link-rechecks-at-once-after-a-routing-or-firewall-change
+    checks:
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_link_waits_for_a_mesh_that_admits_it_and_goes_with_it
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_link_an_older_worker_refuses_goes_at_once
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_check_repeats_and_a_failed_one_does_not_trigger_itself
+          - canaverald-bin::node_enrolment::mesh::tests::internet_link_needs_a_worker_that_admits_it
+          - canaverald-bin::node_enrolment::mesh::worker::tests::legacy_worker_keeps_forwarding_without_replicated_provenance
   - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:
@@ -15878,6 +15911,36 @@ coverage:
       - job: core/container-native
         tests: [containerd_native::a_pinned_image_starts_again_without_its_registry]
   - capabilities:
+      - feature:container-unused-image-kept-for-a-week
+      - container-operation:Runtime.unused_images
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::registry::tests::local::unused::an_image_stays_for_a_week_after_its_last_use
+          - canaveral_container::registry::tests::local::unused::an_image_a_copy_is_starting_from_stays
+          - canaveral_container::runtime::tests::the_images_of_replicas_in_the_journal_are_not_unused
+      - job: core/container-native
+        tests: [containerd_native::a_pinned_image_starts_after_a_reboot_without_its_registry]
+  - capabilities:
+      - container-error:ImageRoom
+      - feature:container-room-from-images-no-service-has-first
+      - query:PinnedImages
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::registry::tests::local::unused::room_comes_first_from_images_that_no_service_has
+          - canaveral_container::registry::tests::local::unused::room_comes_from_the_image_that_was_unused_for_longest
+          - canaveral_container::registry::tests::local::unused::an_image_a_copy_is_starting_from_stays
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_host_keeps_the_images_of_services_that_run_or_are_stopped
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::placement::tests::a_question_about_images_fits_one_request
+          - canaverald-bin::node_enrolment::placement::tests::control_is_asked_about_every_image
+      - job: core/container-native
+        tests: [containerd_native::a_pinned_image_starts_after_a_reboot_without_its_registry]
+  - capabilities:
       - feature:registry-unambiguous-pax-and-gnu-tar
       - feature:registry-file-capability-is-the-only-extended-attribute
     checks:
@@ -17224,6 +17287,7 @@ coverage:
         tests:
           - canaveral-bin::cli::tests::subcommand_inventory
           - canaverald-bin::node_enrolment::executor::tests::a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal
+          - canaverald-bin::node_enrolment::executor::tests::the_command_that_clears_a_namespace_is_complete
       - job: core/container
         tests:
           - canaveral_container::runtime::tests::an_operator_clears_only_an_empty_namespace_another_journal_labelled
@@ -18212,9 +18276,25 @@ coverage:
           - project_canvas::a_lost_connection_leaves_everything_where_it_was
           - project_canvas::a_session_that_ends_leaves_nothing_of_the_project
           - project_canvas::an_admin_who_is_one_no_more_gets_the_list
+          - project_canvas::a_new_admin_gets_the_canvas_when_they_open_the_project_again
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
-          - project_canvas::a_block_that_was_moved_stays_there_while_the_project_grows
+          - project_canvas::a_move_is_saved_and_stays_while_the_project_grows
+          - project_canvas::moves_that_follow_each_other_are_saved_together
+          - project_canvas::a_move_just_before_leaving_the_project_is_saved
+          - project_canvas::a_first_move_leaves_what_someone_else_arranged_since
+          - project_canvas::a_move_that_was_not_saved_gives_way_to_a_later_one
+          - project_canvas::every_admin_sees_the_blocks_where_they_were_put
+          - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
+          - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
+          - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
+          - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
+          - canaveral_console::project_canvas::places::tests::a_move_that_could_not_be_saved_gives_way_to_a_later_one
+          - canaveral_console::project_canvas::places::tests::a_move_from_before_the_first_answer_is_no_later_one_of_others
+          - canaveral_console::project_canvas::places::tests::a_move_outlasts_an_older_answer_and_a_failed_save
+          - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point
+          - canaveral_console::project_canvas::places::tests::whoever_leaves_sends_only_what_is_not_on_its_way
+          - canaveral_console::project_canvas::places::tests::a_cluster_that_keeps_no_places_gets_no_save
           - project_canvas::an_empty_project_says_so
 
   - capabilities:

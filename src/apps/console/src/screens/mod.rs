@@ -346,6 +346,16 @@ impl Screens {
         }
     }
 
+    /// Tells a screen that was kept that someone comes back to it.
+    pub fn reopened(&self, route: Route, cx: &mut App) {
+        let Route::ProjectCanvas(organisation, project) = route else {
+            return;
+        };
+        if let Some(screen) = self.project_canvas(organisation, project).cloned() {
+            screen.update(cx, |screen, cx| screen.reopened(cx));
+        }
+    }
+
     /// The canvas of a project, if it is the one kept.
     /// The canvas of a project. It is made when it is not the one kept.
     pub fn open_canvas(

@@ -241,6 +241,7 @@ impl NodeScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }
@@ -273,6 +274,7 @@ impl NodeScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }
@@ -304,6 +306,7 @@ impl NodeScreen {
             send: Box::new(move |_, cx| api::remove_node(&live, id, version, force, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, about, window, cx);
     }

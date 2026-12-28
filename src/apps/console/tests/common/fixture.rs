@@ -566,6 +566,9 @@ impl Fixture {
         self.answer_role_history();
         self.api
             .reply("listProjectKeys", FakeResponse::new(200, project_keys()));
+        let places = json!({ "places": [] });
+        self.api
+            .reply("getProjectCanvas", FakeResponse::new(200, places));
     }
 }
 
@@ -1484,6 +1487,7 @@ impl Fixture {
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
                 ("getRoute", web()),
                 ("getHostname", hostname()),

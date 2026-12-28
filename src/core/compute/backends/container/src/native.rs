@@ -7,7 +7,9 @@ use crate::attached_volumes::DirectoryBindings;
 use crate::attached_volumes::DirectoryMount;
 use crate::oci;
 use crate::registry::local::{self, Checks, Importer};
+use crate::registry::unused;
 use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
+use canaveral_domain::ProjectImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
 pub(crate) mod keeper;
@@ -20,7 +22,7 @@ pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
     retain_member_exit, without_task, Engine, EngineMember, ExclusionInventory, PrepareImages,
-    Probe, PruneResult, Target,
+    Probe, PruneResult, Target, UnusedImages,
 };
 use crate::{
     spec, AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName,
@@ -304,10 +306,10 @@ impl Engine for Native {
     fn namespace_claim(
         &mut self,
         root: uuid::Uuid,
-        execution: crate::Execution,
+        organisation: crate::Id,
     ) -> Result<crate::NamespaceClaim, Error> {
         use crate::NamespaceClaim::*;
-        let org = execution.namespace();
+        let org = crate::spec::organisation_namespace(organisation);
         let namespace = self.executor.block_on(self.namespace(&org))?;
         Ok(match namespace {
             None => Absent,
@@ -327,6 +329,7 @@ impl Engine for Native {
         &mut self,
         root: uuid::Uuid,
         organisation: crate::Id,
+        keep_images: bool,
     ) -> Result<Result<usize, crate::ClearRefusal>, Error> {
         use crate::ClearRefusal::*;
         self.executor.block_on(async {
@@ -413,6 +416,9 @@ impl Engine for Native {
                 return Ok(Err(Present(present)));
             }
             let removed = owned.len();
+            if keep_images && removed > 0 {
+                return Ok(Err(ImagesKept(removed)));
+            }
             for image in owned {
                 required(
                     self.rpc::<w::Empty>(
@@ -655,7 +661,7 @@ fn matches_rendered_spec(
 fn containers_of_an_earlier_release_stay_owned_after_an_upgrade() {
     let render = |rendering: oci::Rendering| Ok(format!("{rendering:?}").into_bytes());
     for cleanup in [false, true] {
-        for owned in ["LowPorts", "TcpAndUdp", "AnyProtocol"] {
+        for owned in ["FileCalls", "LowPorts", "TcpAndUdp", "AnyProtocol"] {
             assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
         }
         assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());
@@ -1284,6 +1290,29 @@ impl Native {
 }
 
 impl Shared {
+    /// Runs `task` on the organisation's images, without the runtime. `None`
+    /// means that its namespace is not there.
+    fn with_images<T>(
+        &self,
+        root: uuid::Uuid,
+        owner: crate::Execution,
+        task: impl AsyncFnOnce(&images::Images<'_>) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        let executor = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        executor.block_on(async {
+            let org = owner.namespace();
+            let Some(namespace) = self.namespace(&org).await? else {
+                return Ok(None);
+            };
+            if !owns_namespace(root, owner, Some(owner), &namespace) {
+                return Err(Error::EngineUnavailable);
+            }
+            task(&self.images(root, &org)).await.map(Some)
+        })
+    }
+
     async fn registered_image(
         &self,
         org: &str,
@@ -1323,12 +1352,13 @@ impl Shared {
             "aarch64" => "linux/arm64",
             _ => return Err(Error::NoEffect),
         };
-        self.disk.check_cache(
-            image
-                .bytes
-                .saturating_add(image.expanded)
-                .saturating_add(16 * 1024 * 1024),
-        )?;
+        let bytes = image
+            .bytes
+            .saturating_add(image.expanded)
+            .saturating_add(16 * 1024 * 1024);
+        self.disk
+            .check_cache(bytes)
+            .map_err(|_| Error::ImageRoom(bytes))?;
         let mut archive = image.file.try_clone()?;
         archive.rewind()?;
         let label = format!("{ROOT}={root}");
@@ -1880,18 +1910,40 @@ impl PrepareImages for Shared {
         project: RegistryProject,
         pin: &ResolvedImage,
     ) -> Result<LocalImage, Error> {
-        let executor = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()?;
-        executor.block_on(async {
-            let org = owner.namespace();
-            let Some(namespace) = self.namespace(&org).await? else {
-                return Ok(LocalImage::Absent);
-            };
-            if !owns_namespace(root, owner, Some(owner), &namespace) {
-                return Err(Error::EngineUnavailable);
-            }
-            local::find(&self.images(root, &org), &self.checks, project, pin).await
-        })
+        let found = self.with_images(root, owner, async |store| {
+            local::find(store, &self.checks, project, pin).await
+        });
+        Ok(found?.unwrap_or(LocalImage::Absent))
+    }
+
+    fn unused(&self, images: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error> {
+        let found = self.with_images(images.root, images.owner, async |store| {
+            unused::fetched(store, &self.checks, &images.reserved).await
+        });
+        Ok(found?.unwrap_or_default())
+    }
+
+    fn sweep(&self, images: &UnusedImages, passed: Duration) -> Result<usize, Error> {
+        let removed = self.with_images(images.root, images.owner, async |store| {
+            unused::sweep(store, &self.checks, &images.reserved, passed).await
+        });
+        Ok(removed?.unwrap_or_default())
+    }
+
+    fn make_room(
+        &self,
+        images: &UnusedImages,
+        bytes: u64,
+        needed: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error> {
+        // Nothing makes room for an image that is larger than the disk.
+        if bytes > self.disk.cache_size()? {
+            return Ok(0);
+        }
+        let enough = || self.disk.check_cache(bytes).is_ok();
+        let removed = self.with_images(images.root, images.owner, async |store| {
+            unused::make_room(store, &self.checks, &images.reserved, needed, enough).await
+        });
+        Ok(removed?.unwrap_or_default())
     }
 }
