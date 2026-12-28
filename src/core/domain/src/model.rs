@@ -1,11 +1,11 @@
 use crate::{
-    Account, Actor, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy, EphemeralPreemption,
-    EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken, KeyAction,
-    LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy,
-    Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
-    PermanentManager, PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
+    KeyAction, LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles,
+    NodeTenancy, Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
+    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
+    PlacementRequest, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
@@ -25,6 +25,7 @@ pub enum Resource {
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
+    Model(Box<crate::Model>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -71,6 +72,7 @@ impl Resource {
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
+            Self::Model(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -93,6 +95,7 @@ impl Resource {
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
+            Self::Model(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -114,6 +117,24 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    AddModel {
+        id: Uuid,
+        spec: Box<crate::ModelSpec>,
+        nodes: Vec<Uuid>,
+    },
+    SetModelNodes {
+        id: Uuid,
+        nodes: Vec<Uuid>,
+    },
+    RemoveModel {
+        id: Uuid,
+    },
+    /// A node says what it holds of one model.
+    ReportModel {
+        node: NodeActor,
+        id: Uuid,
+        report: crate::ModelReport,
+    },
     SetHostnameLimits {
         limits: crate::HostnameLimits,
     },
@@ -190,7 +211,7 @@ pub enum Mutation {
         challenge_ack: Option<Version>,
         /// The node serves HTTPS, so its hostnames get backend access. The
         /// entry decides: without it, apply gives the result it gave before
-        /// schema 64.
+        /// schema 66.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,
     },
@@ -606,6 +627,11 @@ pub enum Mutation {
     SetEphemeralPolicy {
         scope: EphemeralScope,
         policy: EphemeralPolicy,
+    },
+    /// Moves blocks on a project's canvas; the others stay where they are.
+    PlaceCanvasBlocks {
+        project: ProjectScope,
+        places: Vec<CanvasPlace>,
     },
     SubmitEphemeral {
         project: ProjectScope,

@@ -1419,9 +1419,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (64, 47));
+    assert_eq!((schema, raft), (66, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP52");
+    assert_eq!(snapshot, "CNVSNP54");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1873,6 +1873,213 @@ async fn start_reporting_host(host: &WorkingDirectory) -> Child {
         )
     });
     child
+}
+
+/// Containers pin the single control node they start under, so another one
+/// would stop them for good. Every other membership change stays possible.
+#[tokio::test]
+async fn another_control_node_is_refused_while_a_service_exists() {
+    let control = WorkingDirectory::new();
+    let host = WorkingDirectory::new();
+    let mut daemon = Daemon::from_child(
+        Daemon::replicated_command(&control, 0)
+            .args(["--enrolment-bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    daemon.login(&control).await;
+    let candidate = join_replication_fixture(&daemon, &control, &host).await;
+    let shown = daemon.cli(&control, &["node", "show", &candidate]).await;
+    let version = shown["version"].as_u64().unwrap().to_string();
+    let roles = control.path().join("roles.json");
+    std::fs::write(&roles, br#"{"control":true,"host":[]}"#).unwrap();
+    let roles = roles.to_str().unwrap();
+    #[rustfmt::skip]
+    let grant = ["node", "update", &candidate, "--version", &version, "--roles-file", roles];
+    daemon.cli(&control, &grant).await;
+    let reserved = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let learner = learner_request(&host, reserved.local_addr().unwrap()).await;
+    let identity = learner["AddLearner"]["peer"]["identity"].clone();
+
+    let session: Value = serde_json::from_slice(&std::fs::read(&control.session).unwrap()).unwrap();
+    let token = session["token"].as_str().unwrap();
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let send =
+        |method: reqwest::Method, path: String, version: Option<u64>, op: Uuid, body: Value| {
+            let mut request = client
+                .request(method, format!("{}/api/v1{path}", daemon.origin()))
+                .bearer_auth(token)
+                .header("Operation-Id", op.to_string());
+            if let Some(version) = version {
+                request = request.header("If-Match", format!("\"{version}\""));
+            }
+            if !body.is_null() {
+                request = request.json(&body);
+            }
+            async move {
+                let response = request.send().await.unwrap();
+                let status = response.status().as_u16();
+                let body = response.bytes().await.unwrap();
+                (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+            }
+        };
+    let submit = |op, body| {
+        let path = "/installation/control-membership".to_owned();
+        send(reqwest::Method::PUT, path, None, op, body)
+    };
+    let current = async || {
+        let status = daemon.cli(&control, &["node", "control-set"]).await;
+        let current = &status["current"];
+        json!({"term":current["term"],"index":current["index"],"leader":current["leader"]})
+    };
+    let prepare = async |op, change: &Value| {
+        let revision = current().await;
+        submit(
+            op,
+            json!({"action":"prepare","expectedRevision":revision,"change":change}),
+        )
+        .await
+    };
+    let apply = async |op| {
+        let revision = current().await;
+        submit(op, json!({"action":"apply","expectedRevision":revision})).await
+    };
+    let withdraw = async |op, prepared: &Value| {
+        let position = &prepared["position"];
+        submit(op, json!({"action":"withdraw","intentPosition":position})).await
+    };
+    let refused = |(status, body): (u16, Value)| {
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["code"], "parent_not_empty", "{body}");
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Container services"), "{body}");
+    };
+
+    let organisation = Uuid::new_v4();
+    let owner = json!({"name":"Example","firstOwnerId":Uuid::new_v4(),"setup":null});
+    let path = format!("/organisations/{organisation}");
+    let (status, body) = send(reqwest::Method::PUT, path, None, Uuid::new_v4(), owner).await;
+    assert_eq!(status, 201, "{body}");
+    let project = format!("/organisations/{organisation}/projects/{}", Uuid::new_v4());
+    let owner = json!({"name":"Web","firstOwnerId":Uuid::new_v4()});
+    let (status, body) = send(
+        reqwest::Method::PUT,
+        project.clone(),
+        None,
+        Uuid::new_v4(),
+        owner,
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let create_service = async || {
+        let service = format!("{project}/services/{}", Uuid::new_v4());
+        let spec = json!({"spec": common::exchanges::service_spec()});
+        let (status, body) = send(
+            reqwest::Method::PUT,
+            service.clone(),
+            None,
+            Uuid::new_v4(),
+            spec,
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        service
+    };
+
+    // A service that arrives after the intent still holds the change back.
+    let held = Uuid::new_v4();
+    let (status, prepared) = prepare(held, &learner).await;
+    assert_eq!(status, 200, "{prepared}");
+    let service = create_service().await;
+    assert_eq!(prepare(held, &learner).await, (200, prepared.clone()));
+    refused(apply(held).await);
+    let (status, withdrawn) = withdraw(held, &prepared).await;
+    assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
+    refused(prepare(Uuid::new_v4(), &learner).await);
+
+    // The control node's own addresses can still change.
+    let mut own = identity.clone();
+    own["node_id"] = current().await["leader"].clone();
+    let endpoints = json!({"UpdateEndpoints":{"identity":own,"leaf_spki":null,
+        "endpoints":{"replication":[],"enrolment":[],"api":daemon.address}}});
+    let moved = Uuid::new_v4();
+    let (status, body) = prepare(moved, &endpoints).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(moved).await;
+    assert_eq!(status, 200, "{body}");
+
+    // Removing the service releases the change.
+    let read = |service: &str| {
+        send(
+            reqwest::Method::GET,
+            service.to_owned(),
+            None,
+            Uuid::new_v4(),
+            Value::Null,
+        )
+    };
+    let version = read(&service).await.1["version"].as_u64();
+    let (status, body) = send(
+        reqwest::Method::DELETE,
+        service.clone(),
+        version,
+        Uuid::new_v4(),
+        Value::Null,
+    )
+    .await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    timeout(TIMEOUT, async {
+        while read(&service).await.0 != 404 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the service was not removed");
+    let added = Uuid::new_v4();
+    let (status, body) = prepare(added, &learner).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(added).await;
+    assert_eq!(status, 200, "{body}");
+
+    // Beside a service, a learner can neither join nor replace the only
+    // voter, but it can leave.
+    create_service().await;
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
+    refused(prepare(Uuid::new_v4(), &promote).await);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    refused(prepare(Uuid::new_v4(), &replace).await);
+    // The command line passes the explanation on.
+    let request = control.path().join("promote.json");
+    let revision = current().await;
+    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
+    std::fs::write(&request, body.to_string()).unwrap();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "membership"])
+        .arg(&request)
+        .args(["--operation-id", &Uuid::new_v4().to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Container services"), "{explained}");
+    let left = Uuid::new_v4();
+    let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(left).await;
+    assert_eq!(status, 200, "{body}");
+    daemon.stop("-TERM").await;
 }
 
 #[tokio::test]

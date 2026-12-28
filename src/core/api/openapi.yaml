@@ -226,6 +226,8 @@ components:
             - properties:
                 code:
                   enum:
+                  - model_in_use
+                  - model_removing
                   - image_access_denied
                   - image_unsupported
                   - volume_shrink
@@ -725,6 +727,38 @@ components:
       description: Lowercase hexadecimal SHA-256 of the certificate DER.
       pattern: ^[a-f0-9]{64}$
       type: string
+    CanvasKind:
+      enum:
+      - service
+      - vm
+      - route
+      - volume
+      - database
+      type: string
+    CanvasPlace:
+      additionalProperties: false
+      description: Where a block stands, by its top left corner.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          $ref: '#/components/schemas/CanvasKind'
+        x:
+          format: int32
+          maximum: 1000000
+          minimum: -1000000
+          type: integer
+        y:
+          format: int32
+          maximum: 1000000
+          minimum: -1000000
+          type: integer
+      required:
+      - kind
+      - id
+      - x
+      - y
+      type: object
     CapabilityByteRange:
       additionalProperties: false
       properties:
@@ -2472,6 +2506,8 @@ components:
       - ephemeral_unsatisfiable
       - ephemeral_admission_changed
       - internal
+      - model_in_use
+      - model_removing
       - model_not_found
       - model_publisher_unavailable
       - unavailable
@@ -3678,10 +3714,44 @@ components:
       - current
       - outdated
       - none
+    MissingRoom:
+      additionalProperties: false
+      description: What is missing on the machine that comes closest.
+      properties:
+        heldBy:
+          description: Running work that would make enough room if all of it ended, and no more than is needed. A project sees only its own work here.
+          items:
+            $ref: '#/components/schemas/WorkRef'
+          type: array
+        missing:
+          allOf:
+          - $ref: '#/components/schemas/ResourceAmounts'
+          description: Shown to operators only.
+      required:
+      - heldBy
+      type: object
     ModelCommit:
       description: The full commit. A branch or tag can move to other files, so it is refused.
       pattern: ^[0-9a-f]{40}$
       type: string
+    ModelCopy:
+      additionalProperties: false
+      properties:
+        inUse:
+          type: boolean
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        progress:
+          $ref: '#/components/schemas/ModelProgress'
+        removing:
+          description: The node has been told to delete its copy.
+          type: boolean
+      required:
+      - nodeId
+      - progress
+      - inUse
+      - removing
+      type: object
     ModelFile:
       additionalProperties: false
       properties:
@@ -3720,6 +3790,11 @@ components:
         needsAccount:
           description: Downloading needs an account that has accepted the publisher's terms.
           type: boolean
+        omittedFiles:
+          description: How many more GGUF files with a checksum there are. They are left out because their name is not supported or the list is full.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
         repository:
           $ref: '#/components/schemas/ModelRepository'
         revision:
@@ -3730,13 +3805,159 @@ components:
       - license
       - needsAccount
       - files
+      - omittedFiles
       type: object
+    ModelNodes:
+      additionalProperties: false
+      properties:
+        nodes:
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 64
+          minItems: 1
+          type: array
+          uniqueItems: true
+      required:
+      - nodes
+      type: object
+    ModelPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ModelResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    ModelProgress:
+      additionalProperties: false
+      description: receivedBytes comes with downloading, and reason with refused.
+      properties:
+        reason:
+          $ref: '#/components/schemas/ModelRefusal'
+        receivedBytes:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        status:
+          enum:
+          - waiting
+          - downloading
+          - ready
+          - refused
+          type: string
+      required:
+      - status
+      type: object
+    ModelPut:
+      additionalProperties: false
+      properties:
+        files:
+          description: In path order, each path once.
+          items:
+            $ref: '#/components/schemas/ModelFile'
+          maxItems: 32
+          minItems: 1
+          type: array
+        license:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The licence as published, or null when the publisher states none. A licence of the publisher's own starts with "other".
+        nodes:
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 64
+          minItems: 1
+          type: array
+          uniqueItems: true
+        repository:
+          $ref: '#/components/schemas/ModelRepository'
+        revision:
+          $ref: '#/components/schemas/ModelCommit'
+      required:
+      - repository
+      - revision
+      - license
+      - files
+      - nodes
+      type: object
+    ModelRefusal:
+      enum:
+      - not_enough_space
+      - checksum_mismatch
+      - needs_account
+      - not_found
+      - host_not_allowed
+      - publisher_unavailable
+      - storage_failed
+      type: string
     ModelRepository:
       description: The published name, as owner/name.
       maxLength: 193
       minLength: 3
       pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
       type: string
+    ModelResource:
+      additionalProperties: false
+      properties:
+        copies:
+          items:
+            $ref: '#/components/schemas/ModelCopy'
+          type: array
+        id:
+          $ref: '#/components/schemas/Id'
+        removing:
+          type: boolean
+        spec:
+          $ref: '#/components/schemas/ModelSpec'
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - id
+      - version
+      - spec
+      - removing
+      - copies
+      type: object
+    ModelSpec:
+      additionalProperties: false
+      properties:
+        files:
+          description: In path order, each path once.
+          items:
+            $ref: '#/components/schemas/ModelFile'
+          maxItems: 32
+          minItems: 1
+          type: array
+        license:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The licence as published, or null when the publisher states none.
+        repository:
+          $ref: '#/components/schemas/ModelRepository'
+        revision:
+          $ref: '#/components/schemas/ModelCommit'
+      required:
+      - repository
+      - revision
+      - license
+      - files
+      type: object
     Name:
       maxLength: 128
       minLength: 1
@@ -5297,6 +5518,17 @@ components:
       - project
       - name
       type: object
+    ProjectCanvas:
+      additionalProperties: false
+      properties:
+        places:
+          items:
+            $ref: '#/components/schemas/CanvasPlace'
+          maxItems: 1000
+          type: array
+      required:
+      - places
+      type: object
     ProjectKey:
       additionalProperties: false
       properties:
@@ -5841,6 +6073,20 @@ components:
           $ref: '#/components/schemas/RouteSpec'
       required:
       - spec
+      type: object
+    RunningWork:
+      additionalProperties: false
+      properties:
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        until:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: When a borrowed environment ends at the latest, unless it is renewed.
+        work:
+          $ref: '#/components/schemas/WorkRef'
+      required:
+      - work
       type: object
     SecretRef:
       properties:
@@ -6823,6 +7069,37 @@ components:
       - desired
       - deleting
       type: string
+    WaitingWork:
+      additionalProperties: false
+      properties:
+        position:
+          description: The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.
+          maximum: 4294967295
+          minimum: 1
+          type: integer
+        reason:
+          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
+          enum:
+          - turn
+          - not_ready
+          - limit
+          - room
+          - too_large
+          - machine
+        room:
+          allOf:
+          - $ref: '#/components/schemas/MissingRoom'
+          description: Present with reason room. Absent for a project whose own work could not make enough room.
+        since:
+          allOf:
+          - $ref: '#/components/schemas/Timestamp'
+          description: When it was requested. Absent for apps and virtual machines.
+        work:
+          $ref: '#/components/schemas/WorkRef'
+      required:
+      - work
+      - reason
+      type: object
     WatchCheckpoint:
       additionalProperties: false
       properties:
@@ -6975,6 +7252,61 @@ components:
       - subject
       - resource
       - resourceVersion
+      type: object
+    WorkQueue:
+      additionalProperties: false
+      properties:
+        running:
+          items:
+            $ref: '#/components/schemas/RunningWork'
+          maxItems: 1000
+          type: array
+        truncated:
+          description: Whether more work exists than these lists hold.
+          type: boolean
+        waiting:
+          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          items:
+            $ref: '#/components/schemas/WaitingWork'
+          maxItems: 400
+          type: array
+      required:
+      - running
+      - waiting
+      - truncated
+      type: object
+    WorkRef:
+      additionalProperties: false
+      description: One piece of work. projectId, id and name are absent when the caller has no access to its project.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - app
+          - vm
+          - sandbox
+          - desktop
+          - browser
+          - simulator
+        name:
+          type: string
+        organisationId:
+          $ref: '#/components/schemas/Id'
+        projectId:
+          $ref: '#/components/schemas/Id'
+        replica:
+          description: The copy of an app. Zero for everything else.
+          maximum: 65535
+          minimum: 0
+          type: integer
+        resources:
+          $ref: '#/components/schemas/ResourceAmounts'
+      required:
+      - kind
+      - organisationId
+      - replica
+      - resources
       type: object
   securitySchemes:
     leaseKey:
@@ -8251,6 +8583,260 @@ paths:
         - operator
         scope: installation
       x-domain-binding: NodeLocal::ModelListing
+  /models:
+    get:
+      operationId: listModels
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the AI models of the installation
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::List(Models)
+  /models/{modelId}:
+    delete:
+      description: The model stays listed as removing until every node has deleted its copy. This is refused while a node uses the model.
+      operationId: removeModel
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Completed
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Remove an AI model from every node
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::RemoveModel
+    get:
+      operationId: getModel
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read an AI model and the state of its copies
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::Get(Models)
+    parameters:
+    - in: path
+      name: modelId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    patch:
+      description: A node that is left out deletes its copy. This is refused while that node uses the model.
+      operationId: setModelNodes
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelNodes'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose the nodes that hold an AI model
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetModelNodes
+    put:
+      description: Send what the look-up showed, with only the wanted files. Each node checks every file against its checksum.
+      operationId: addModel
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelPut'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Add an AI model to chosen nodes
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::AddModel
   /node-metrics:
     get:
       description: The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.
@@ -10142,6 +10728,98 @@ paths:
         - organisation_owner
         scope: organisation
       x-domain-binding: Mutation::CreateProject
+  /organisations/{organisationId}/projects/{projectId}/canvas:
+    get:
+      operationId: getProjectCanvas
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectCanvas'
+          description: The placed blocks. A block without a place has not been moved yet. A place can name something that was removed since.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read where the blocks of a project's canvas stand
+      x-authorization:
+      - action: read_permanent
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::ProjectCanvas
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - $ref: '#/components/parameters/projectId'
+    put:
+      description: Sets the place of each block named. Every other block stays where it is, so two people can arrange a canvas at the same time. The last place given to a block wins. Repeating a request with the same operation ID more than five minutes later places the blocks again. An account or a key places blocks up to 1,024 times in five minutes, and that does not count towards its other changes.
+      operationId: placeCanvasBlocks
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectCanvas'
+        required: true
+      responses:
+        '204':
+          description: The blocks were placed. A block that stands for nothing in the project is left out.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Place blocks on a project's canvas
+      x-authorization:
+      - action: write_permanent
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::PlaceCanvasBlocks
   /organisations/{organisationId}/projects/{projectId}/databases:
     get:
       operationId: listDatabases
@@ -14468,6 +15146,59 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/work-queue:
+    get:
+      description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
+      operationId: getProjectWorkQueue
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueue'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read what runs and what waits for room in a project
+      x-authorization:
+      - action: read_permanent
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::ProjectWorkQueue
   /organisations/{organisationId}/setup-credentials:
     get:
       operationId: listSetupAudit
@@ -14890,5 +15621,44 @@ paths:
         '4401': unauthenticated
         '4403': forbidden
         '4409': cursor_expired
+  /work-queue:
+    get:
+      description: Lists the running and waiting work of every project at a consistent snapshot, with the reason each piece waits and the running work that would make enough room. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.
+      operationId: getWorkQueue
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkQueue'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read what runs and what waits for room
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::WorkQueue
 servers:
 - url: /api/v1

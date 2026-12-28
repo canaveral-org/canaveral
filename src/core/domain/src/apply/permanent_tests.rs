@@ -4154,7 +4154,7 @@ fn permanent_slot_can_claim_failover_reserve_after_fencing() {
 fn receipt_storage(tx: &MemoryTransaction, node: NodeActor) -> (usize, usize) {
     let principal = ReceiptPrincipal::Node(node);
     let owned = |budget: &ReceiptBudget| match budget {
-        ReceiptBudget::Ordinary(owner) => *owner == principal,
+        ReceiptBudget::Ordinary(owner) | ReceiptBudget::Canvas(owner) => *owner == principal,
         ReceiptBudget::Scheduler(owner)
         | ReceiptBudget::Observation(owner)
         | ReceiptBudget::Terminal(owner) => *owner == node,

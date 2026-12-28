@@ -7,7 +7,7 @@
 use super::*;
 
 /// Seconds from the service clock to the time of day. A log from before
-/// schema 64 has none, and its entries keep comparing with the service clock.
+/// schema 66 has none, and its entries keep comparing with the service clock.
 pub(super) fn ahead(reader: &impl Reader) -> StorageResult<Option<i64>> {
     match reader.get(&RecordKey::CertificateClock)? {
         None => Ok(None),

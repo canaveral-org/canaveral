@@ -33,6 +33,8 @@ pub struct ProjectScope {
 pub enum Collection {
     Nodes,
     JoinTokens,
+    /// The AI models an operator added to the installation.
+    Models,
     Permanent {
         project: ProjectScope,
         resource_kind: PermanentKind,
@@ -123,6 +125,7 @@ impl Collection {
             | Self::Organisations
             | Self::Operators
             | Self::JoinTokens
+            | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
             | Self::EphemeralTerminal
@@ -328,6 +331,8 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
+    ModelInUse => ("model_in_use", 409, "A node still uses this model"),
+    ModelRemoving => ("model_removing", 409, "This model is being removed"),
     ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
     ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),
