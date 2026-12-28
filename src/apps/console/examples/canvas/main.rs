@@ -14,7 +14,7 @@ const USAGE: &str = "\
 Usage: cargo run --example canvas -- <file.png> [options]
        cargo run --release --example canvas -- measure
 
-  --moment <name>        rest, selected, drag, fits or refused [rest]
+  --moment <name>        rest, selected, drag, fits, refused or menu [rest]
   --appearance <name>    light or dark [light]
   --size <w>x<h>         Points [1000x720]
   --scale <number>       Pixels for each point [2]

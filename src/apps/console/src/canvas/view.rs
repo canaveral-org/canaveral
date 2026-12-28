@@ -16,12 +16,14 @@ use gpui_kit::{
 
 use super::{
     geometry::{snap, Camera, End, Guide, Place, Rect, Route},
+    menu::Subject,
     paint,
     scene::{Node, Scene, Tip},
-    Action, BlockId, BlockPosition, Canvas, ConnectionId, ConnectionState, Endpoint, Refusal, Side,
+    Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
+    Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
 use crate::{
-    kit,
+    kit::{self, menu::Menu},
     model::palette::{Appearance, Palette},
 };
 
@@ -32,7 +34,7 @@ const GLIDE: Duration = Duration::from_millis(180);
 const PULSE: Duration = Duration::from_millis(1600);
 
 /// What the person did, for the part of the application that shows a canvas.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
     /// The block may be opened, and was asked to.
     Open(BlockId),
@@ -40,8 +42,25 @@ pub enum CanvasEvent {
     Selected,
     /// These blocks have a new place, also after an undo.
     Moved(Vec<BlockId>),
-    /// A line was drawn. It is a draft until it is submitted.
+    /// A line was drawn, or one that was removed is proposed again. It is a
+    /// draft until it is submitted.
     Drafted(ConnectionId),
+    /// Removing a line was proposed. It is a draft until it is submitted.
+    Removing(RemovalDraftId),
+    /// A draft of a line, or of the removal of one, was taken back.
+    Withdrawn,
+    /// The block may be changed, and was asked to.
+    Change(BlockId),
+    /// The block may be removed, and was asked to. It stays until it is
+    /// forgotten.
+    Remove(BlockId),
+    /// An entry that its provider added to the menu of this block.
+    BlockCommand { name: &'static str, block: BlockId },
+    /// An entry of [`CanvasView::set_commands`], chosen for this place.
+    Command {
+        name: &'static str,
+        at: BlockPosition,
+    },
 }
 
 /// Draws a [`Canvas`] and lets a person work with it.
@@ -68,6 +87,9 @@ pub struct CanvasView {
     pub(super) notice: Option<Refusal>,
     pub(super) focus: FocusHandle,
     pub(super) spoken: SharedString,
+    pub(super) menu: Option<(Subject, Menu)>,
+    /// What the menu of an empty spot has for the application.
+    pub(super) commands: Vec<Command>,
     placed: bool,
     glide: Option<(Camera, Camera, Instant)>,
     started: Instant,
@@ -190,6 +212,8 @@ impl CanvasView {
             notice: None,
             focus: cx.focus_handle().tab_stop(true),
             spoken: SharedString::default(),
+            menu: None,
+            commands: Vec::new(),
             placed: false,
             glide: None,
             started: cx.background_executor().now(),
@@ -215,20 +239,21 @@ impl CanvasView {
     /// Asks every provider again. Call this when a block looks different or
     /// an answer changed. It takes effect at once, also halfway a gesture.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let failed =
-            self.scene
-                .lines
-                .iter()
-                .find_map(|line| match self.canvas.connection_state(line.id) {
-                    Some(ConnectionState::Failed(refusal)) => Some(refusal.clone()),
-                    _ => None,
-                });
+        let failed = self.scene.lines.iter().find_map(|line| {
+            let removal = line.removal.and_then(|id| self.canvas.removal_state(id));
+            match (self.canvas.connection_state(line.id), removal) {
+                (Some(ConnectionState::Failed(refusal)), _)
+                | (_, Some(RemovalState::Failed(refusal))) => Some(refusal.clone()),
+                _ => None,
+            }
+        });
         let chosen = match &self.gesture {
             Gesture::Connect(connect) if connect.pointer.is_none() => {
                 connect.target.map(|tip| self.scene.endpoint(tip))
             }
             _ => None,
         };
+        let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
         let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
         let shown = |id: BlockId| self.scene.node(id).is_some();
@@ -249,9 +274,10 @@ impl CanvasView {
         self.selected_line = self
             .selected_line
             .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
-        self.hovered = None;
-        self.hovered_port = None;
-        self.port_refusal = None;
+        // The pointer may rest on a block while its data changes.
+        self.hovered = self.hovered.filter(|&id| self.scene.node(id).is_some());
+        self.hovered_port = hovered_port.and_then(|port| self.scene.tip(&port));
+        self.port_refusal = self.hovered_port.and_then(|tip| self.refusal_from(tip));
 
         let stopped = match &self.gesture {
             Gesture::Connect(connect) => match self.scene.tip(&connect.start) {
@@ -367,6 +393,27 @@ impl CanvasView {
         self.glide_to(from.revealing(area, self.viewport()), cx);
     }
 
+    /// Something beside the canvas may have opened for the selected block and
+    /// left less room. That block stays in sight if it was.
+    fn keep_in_sight(&mut self, before: Place, window: &Window, cx: &mut Context<Self>) {
+        let now = self.viewport();
+        let smaller = now.x < before.x || now.y < before.y;
+        if !smaller || !matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+            return;
+        }
+        let selected = self.only_selected().and_then(|id| self.scene.node(id));
+        let Some(area) = selected.map(|node| node.area) else {
+            return;
+        };
+        let camera = self.glide.map_or(self.camera, |(_, to, _)| to);
+        if area.meets(&camera.shown(before)) {
+            self.reveal(area, cx);
+            if self.glide.is_some() {
+                window.request_animation_frame();
+            }
+        }
+    }
+
     pub(super) fn glide_to(&mut self, camera: Camera, cx: &mut Context<Self>) {
         // Before the first frame there is no place to look from.
         if !self.placed {
@@ -453,11 +500,29 @@ impl CanvasView {
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
-        match self.update(cx, Canvas::undo_move) {
-            Ok(moved) if moved.is_empty() => {}
-            Ok(moved) => cx.emit(CanvasEvent::Moved(moved)),
+        match self.update(cx, Canvas::undo) {
+            Ok(Undone::Nothing) => {}
+            Ok(Undone::Moved(blocks)) => cx.emit(CanvasEvent::Moved(blocks)),
+            Ok(Undone::Withdrawn) => {
+                self.say("Draft taken back.");
+                cx.emit(CanvasEvent::Withdrawn);
+            }
+            Ok(Undone::Removing(id)) => {
+                self.say("Removing this line is a draft now.");
+                cx.emit(CanvasEvent::Removing(id));
+            }
+            Ok(Undone::Drafted(id)) => {
+                self.say("This line is a draft again.");
+                cx.emit(CanvasEvent::Drafted(id));
+            }
             Err(refusal) => self.refuse(refusal),
         }
+    }
+
+    /// Why no line may start at this port.
+    pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
+        let block = self.scene.nodes[port.node].id;
+        self.canvas.action(block, Action::ConnectFrom).err()
     }
 
     /// Starts a line at a port, or says why not.
@@ -571,11 +636,15 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        let asked = [Action::Look, Action::Open]
+    /// Whether this may be done with a block that may be seen.
+    pub(super) fn asked(&self, id: BlockId, action: Action) -> Result<(), Refusal> {
+        [Action::Look, action]
             .into_iter()
-            .try_for_each(|action| self.canvas.action(id, action));
-        match asked {
+            .try_for_each(|action| self.canvas.action(id, action))
+    }
+
+    pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        match self.asked(id, Action::Open) {
             Ok(()) => cx.emit(CanvasEvent::Open(id)),
             Err(refusal) => self.refuse(refusal),
         }
@@ -691,9 +760,12 @@ impl CanvasView {
     }
 
     /// Takes in the place of this frame before it is drawn.
-    fn prepare(&mut self, bounds: Bounds<Pixels>) {
+    fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let before = self.viewport();
         self.bounds = bounds;
-        if !self.placed {
+        if self.placed {
+            self.keep_in_sight(before, window, cx);
+        } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
                 self.camera = Camera::fitting(area, self.viewport());
@@ -716,7 +788,7 @@ impl CanvasView {
                 window.request_animation_frame();
             }
         }
-        let busy = |line: &super::scene::Line| line.state == ConnectionState::Busy;
+        let busy = |line: &super::scene::Line| line.drawn == ConnectionState::Busy;
         if cx.reduce_motion() {
             self.pulse = 0.5;
         } else if self.scene.lines.iter().any(busy) {
@@ -726,7 +798,7 @@ impl CanvasView {
     }
 }
 
-fn words(refusal: &Refusal) -> String {
+pub(super) fn words(refusal: &Refusal) -> String {
     match &refusal.requirement {
         Some(requirement) => format!("{} {requirement}", refusal.reason),
         None => refusal.reason.clone(),
@@ -736,7 +808,10 @@ fn words(refusal: &Refusal) -> String {
 impl Render for CanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.animate(window, cx);
-        self.focused = self.focus.is_focused(window);
+        if !self.menu_applies() {
+            self.close_menu(window, cx);
+        }
+        self.focused = self.focus.is_focused(window) || self.menu.is_some();
         let appearance = self.appearance(window);
         let palette = Palette::of(appearance);
         let view = cx.entity();
@@ -815,6 +890,7 @@ impl Render for CanvasView {
             .cursor(cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_press))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_middle_press))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_press))
             .on_mouse_move(cx.listener(|view, event, _, cx| view.on_move(event, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_release))
@@ -827,7 +903,9 @@ impl Render for CanvasView {
                 drawing(
                     {
                         let view = view.clone();
-                        move |bounds, _, cx| view.update(cx, |view, _| view.prepare(bounds))
+                        move |bounds, window, cx| {
+                            view.update(cx, |view, cx| view.prepare(bounds, window, cx));
+                        }
                     },
                     move |bounds, (), window, cx| {
                         paint::paint(view.read(cx), bounds, window, cx);
@@ -844,6 +922,7 @@ impl Render for CanvasView {
             )
             .children(hint)
             .children(notice)
+            .children(self.menu.as_ref().map(|(_, menu)| menu.render()))
             .child(kit::announcement(
                 "canvas-announcement",
                 self.spoken.clone(),
