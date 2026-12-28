@@ -101,6 +101,12 @@ pub(super) enum Request {
     Tenancy {
         nonce: Uuid,
     },
+    /// Which permits this host may still be asked about. A control node that
+    /// does not know the request closes the connection, and the host keeps its
+    /// records.
+    SettledPermits {
+        nonce: Uuid,
+    },
     Volume {
         nonce: Uuid,
         organisation_id: Uuid,
@@ -234,6 +240,14 @@ pub(super) enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         organisation_id: Option<Uuid>,
     },
+    /// See [`canaveral_domain::View::SettledPermits`].
+    SettledPermits {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        through: Version,
+        open: Vec<PermanentWork>,
+    },
     Volume {
         nonce: Uuid,
         controller: NodeActor,
@@ -278,6 +292,16 @@ pub(super) enum Reply {
 pub(super) struct Proof {
     pub challenge: Uuid,
     pub remaining_ms: u64,
+}
+
+impl Reply {
+    /// Whether an answer to [`Request::SettledPermits`] can be about `node`: it
+    /// lists only the permits of that host, none issued after the read.
+    pub(super) fn settles(&self, node: NodeActor) -> bool {
+        matches!(self, Self::SettledPermits { through, open, .. }
+            if open.len() <= canaveral_domain::MAX_OPEN_PERMITS
+                && open.iter().all(|work| work.node() == node && work.permit.id <= *through))
+    }
 }
 
 /// start is called only after local intent and control acceptance are durable.
@@ -565,7 +589,9 @@ impl Member {
                 Err(Failure::Api(code)) if definitive_report_refusal(code) => {
                     log_report_refusal(progress, code);
                     // Control is done with this permit, and it never ran.
-                    // Without this the executor would keep it for good.
+                    // Without this the executor would keep it for good. A host that
+                    // is being drained gets the same answer for a permit it still
+                    // holds; no container host can be drained yet.
                     if let (
                         Some(executor),
                         ErrorCode::PermanentReportAuthority,
@@ -573,6 +599,8 @@ impl Member {
                     ) = (executor, code, progress.result)
                     {
                         acknowledge_terminal(executor, progress)?;
+                        // Or a restart would hand the launch over again.
+                        self.forget_observation(progress.work)?;
                     }
                     self.after = None;
                     let permit = progress.work.permit.id;
@@ -1100,6 +1128,41 @@ mod tests {
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
+    #[test]
+    fn an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame() {
+        let (subject, dispatch) = super::super::executor::tests::fixture();
+        let work = dispatch.work;
+        let last = work.permit.id;
+        let reply = |through, open| Reply::SettledPermits {
+            nonce: Uuid::max(),
+            controller: subject.actor(),
+            recipient: subject,
+            through,
+            open,
+        };
+        assert!(reply(last, vec![work]).settles(subject.actor()));
+        assert!(reply(last, Vec::new()).settles(subject.actor()));
+        // A permit issued after the read, and one of another host.
+        assert!(!reply(last - 1, vec![work]).settles(subject.actor()));
+        let mut again = subject.actor();
+        again.incarnation += 1;
+        assert!(!reply(last, vec![work]).settles(again));
+
+        let mut widest = work;
+        widest.replica = u16::MAX;
+        widest.permit.id = u64::MAX;
+        widest.permit.reservation_revision = Some(u64::MAX);
+        widest.permit.generation = u64::MAX;
+        widest.permit.protection = PermanentProtection::FailoverProtected;
+        widest.permit.node.incarnation = u64::MAX;
+        let mut open = vec![widest; canaveral_domain::MAX_OPEN_PERMITS];
+        let full = reply(u64::MAX, open.clone());
+        assert!(full.settles(widest.node()));
+        assert!(serde_json::to_vec(&full).unwrap().len() < REPLY_BYTES);
+        open.push(widest);
+        assert!(!reply(u64::MAX, open).settles(widest.node()));
+    }
+
     struct FakeExecutor {
         starts: AtomicUsize,
         observes: AtomicUsize,
@@ -1365,6 +1428,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::Tenancy { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1567,6 +1631,7 @@ mod tests {
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
                     | Request::Tenancy { .. }
+                    | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
@@ -1731,6 +1796,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::Tenancy { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1869,6 +1935,7 @@ mod tests {
         ] {
             let directory = tempfile::tempdir().unwrap();
             let mut member = Member::open(directory.path(), subject).unwrap();
+            member.retain_observation(&dispatch()).unwrap();
             let progress = RemoteProgress {
                 work: dispatch().work,
                 sequence: 2,
@@ -1887,6 +1954,12 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), expected);
+            // After a restart, the executor hears only of what is not settled.
+            let observed = executor.observes.load(Ordering::SeqCst);
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.observe_detached(&executor).await.unwrap();
+            let again = executor.observes.load(Ordering::SeqCst) - observed;
+            assert_eq!(again, 1 - expected);
         }
     }
 
@@ -1996,6 +2069,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::Tenancy { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
