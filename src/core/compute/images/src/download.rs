@@ -447,7 +447,7 @@ impl Downloader {
                         return Err(DownloadError::Changed);
                     }
                     started_over = true;
-                    failures = 0;
+                    (reached, failures) = (0, 0);
                 }
                 Err(Interrupted::Stop(error)) => return Err(error),
                 Err(Interrupted::Retry(error)) => {
