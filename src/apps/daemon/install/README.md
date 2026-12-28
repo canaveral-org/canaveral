@@ -163,7 +163,8 @@ A control node needs more steps, because the cluster must admit it first:
    `control-request --system --replication-address ADDRESS:PORT
    --enrolment-address ADDRESS:PORT`, with the addresses of `replication_bind`
    and `enrolment_bind`. It prints an `AddLearner` change. While container
-   services run, a node without the second address cannot be promoted.
+   services or Linux VMs run, a node without the second address cannot be
+   promoted.
 4. On the existing cluster, commit that change in two calls of
    `canaveral --operation-id ID node membership REQUEST.json`. Choose one new
    UUID as `ID` and use it for both. `REVISION` is the `term`, `index` and

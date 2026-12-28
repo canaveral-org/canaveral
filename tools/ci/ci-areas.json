@@ -14,6 +14,9 @@
       "tools/lab/mesh/provision-linux.sh",
       "tools/lab/mesh/linux-links.sh"
     ],
+    "linux-https-wire": [
+      "tools/lab/https/"
+    ],
     "macos-mesh-wire": [
       "tools/lab/mesh/test-macos.sh"
     ],
@@ -472,6 +475,7 @@
     "src/apps/daemon/src/watch.rs",
     "src/apps/daemon/tests/http.rs",
     "src/apps/daemon/tests/http/compute_vm.rs",
+    "src/apps/daemon/tests/https_linux_wire.rs",
     "src/apps/daemon/tests/mesh_linux_wire.rs",
     "docs/api-reference.md",
     "src/core/cluster/models/lease/check.sh",
@@ -628,6 +632,10 @@
     "core/linux-mesh-wire": [
       "mesh",
       "linux-mesh-wire",
+      "foundation"
+    ],
+    "core/linux-https-wire": [
+      "linux-https-wire",
       "foundation"
     ],
     "core/macos-mesh-wire": [

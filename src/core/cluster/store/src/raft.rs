@@ -1585,6 +1585,10 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
+    },
     // Schema 68 checks the secrets a service names. An entry from before may
     // have been answered without that check.
     ServiceSecrets {
@@ -1670,6 +1674,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
             },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
@@ -1770,6 +1779,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

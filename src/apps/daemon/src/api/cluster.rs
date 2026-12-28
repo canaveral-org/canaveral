@@ -46,6 +46,14 @@ pub(super) const BINDINGS: &[Binding] = &[
         Endpoint::NodeUpdateSettings,
     ),
     (OperationId::GoBackNodeSystem, Endpoint::GoBackNodeSystem),
+    (OperationId::ShutDownNode, Endpoint::ShutDownNode),
+    (OperationId::ListNodeServices, Endpoint::NodeServices),
+    (
+        OperationId::RestartNodeService,
+        Endpoint::RestartNodeService,
+    ),
+    (OperationId::ReadNodeLog, Endpoint::NodeLog),
+    (OperationId::GetNodeHardware, Endpoint::NodeHardware),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -74,6 +82,11 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::UpdateNodeSystem,
     Endpoint::NodeUpdateSettings,
     Endpoint::GoBackNodeSystem,
+    Endpoint::ShutDownNode,
+    Endpoint::NodeServices,
+    Endpoint::RestartNodeService,
+    Endpoint::NodeLog,
+    Endpoint::NodeHardware,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::JoinTokens,
@@ -99,6 +112,8 @@ pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::UpdateNodeSystem,
     Endpoint::NodeUpdateSettings,
     Endpoint::GoBackNodeSystem,
+    Endpoint::ShutDownNode,
+    Endpoint::RestartNodeService,
 ];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and
@@ -128,6 +143,9 @@ pub(super) async fn query<S: Store>(
         Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
         Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
         Endpoint::NodeSystem => Read::Response(system::read(state, actor, ids).await?),
+        Endpoint::NodeServices | Endpoint::NodeLog | Endpoint::NodeHardware => {
+            Read::Response(system::look(state, endpoint, actor, ids, query).await?)
+        }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
         Endpoint::ControlSet => Read::Response(diagnostics::control_set(state, actor).await?),

@@ -20,6 +20,9 @@ lab-raft-faults = ["canaveral-store/lab-raft-faults"]
 # execution, by root-owned request on a marked lab guest.
 # Only tools/lab/build-phase1.sh turns it on.
 lab-sleep-rehearsal = []
+# Points the staging directory at the certificate authority that
+# tools/lab/https runs beside the test node. No release turns it on.
+lab-acme-authority = []
 
 [dependencies]
 canaveral-install = { path = "install", optional = true }

@@ -3,7 +3,7 @@ use canaveral_domain::persistence::Transaction;
 use canaveral_domain::{
     control_relay_allows, eligible_control_learner, remove_control_authority, Actor, Collection,
     Command, ErrorCode, Node, NodeActor, PermanentKind, PublicControlCa, Query, QueryKind,
-    StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE,
+    StorageResult, Store, View, CONTROL_ROLE_EFFECT_VERSION, DEFAULT_PAGE_SIZE, LINUX_VM_FEATURE,
 };
 use canaveral_store::{
     replication::{
@@ -289,8 +289,8 @@ fn voter_without_address(committed: &Configuration, change: &MembershipChange) -
 }
 
 /// Refuses a change of the control nodes after which a running container
-/// service would stop within one lease: its machine has software that cannot
-/// follow the change, or could not find a control node.
+/// service or Linux VM would stop within one lease: its machine has software
+/// that cannot follow the change, or could not find a control node.
 async fn keep_services_running(
     store: &SqliteStore,
     committed: &Configuration,
@@ -311,7 +311,7 @@ async fn keep_services_running(
     if hidden.is_none() && !nodes.iter().any(|node| earlier(&node)) {
         return Ok(());
     }
-    let hosts = service_hosts(store, committed).await?;
+    let hosts = lease_hosts(store, committed, &nodes).await?;
     // Every joined machine has the same name until someone changes it.
     let name = |node: &Node| format!("{} ({})", node.name, node.id);
     let mut running = nodes.iter().filter(|node| hosts.contains(&node.id));
@@ -329,10 +329,12 @@ async fn keep_services_running(
     })
 }
 
-/// The machines on which a container service has its place.
-async fn service_hosts(
+/// The machines on which work has its place that runs on leases from the
+/// leader: a container service, or a VM where an executor runs those too.
+async fn lease_hosts(
     store: &SqliteStore,
     committed: &Configuration,
+    nodes: &[Node],
 ) -> Result<BTreeSet<Uuid>, ErrorCode> {
     let local = store.identity().node_id;
     let actor = committed
@@ -340,6 +342,10 @@ async fn service_hosts(
         .get(&local)
         .map(|peer| Actor::Node(node_actor(peer.identity)))
         .ok_or(ErrorCode::Unavailable)?;
+    let runs_vms = |id: &Uuid| {
+        let node = nodes.iter().find(|node| node.id == *id);
+        node.is_some_and(|node| node.inventory.features.contains(LINUX_VM_FEATURE))
+    };
     let mut hosts = BTreeSet::new();
     let mut after = None;
     loop {
@@ -348,30 +354,32 @@ async fn service_hosts(
         let View::PermanentReconcile { items, next_after } = page else {
             return Err(ErrorCode::Internal);
         };
-        let services = items.iter().filter(|item| {
-            matches!(
-                item.object.collection,
+        let work = items
+            .iter()
+            .filter_map(|item| match item.object.collection {
                 Collection::Permanent {
-                    resource_kind: PermanentKind::Service,
+                    resource_kind: kind @ (PermanentKind::Service | PermanentKind::Vm),
                     ..
-                }
-            )
-        });
-        for (item, replica) in services.flat_map(|item| {
+                } => Some((item, kind)),
+                _ => None,
+            });
+        for (item, kind, replica) in work.flat_map(|(item, kind)| {
             (0..item.replicas)
                 .chain(item.retiring)
-                .map(move |slot| (item, slot))
+                .map(move |slot| (item, kind, slot))
         }) {
             let object = item.object;
-            let kind = QueryKind::PermanentExecution { object, replica };
-            let slot = match view(store, actor, kind).await {
+            let query = QueryKind::PermanentExecution { object, replica };
+            let slot = match view(store, actor, query).await {
                 Ok(View::PermanentExecution(slot)) => slot,
                 Ok(_) => return Err(ErrorCode::Internal),
                 Err(ErrorCode::NotFound) => continue, // removed since the page
                 Err(error) => return Err(error),
             };
-            hosts.extend(slot.permit.map(|permit| permit.node.node_id));
-            hosts.extend(slot.reservation.map(|reservation| reservation.node.node_id));
+            let permitted = slot.permit.map(|permit| permit.node.node_id);
+            let reserved = slot.reservation.map(|reservation| reservation.node.node_id);
+            let places = permitted.into_iter().chain(reserved);
+            hosts.extend(places.filter(|id| kind == PermanentKind::Service || runs_vms(id)));
         }
         if next_after.is_none() {
             return Ok(hosts);

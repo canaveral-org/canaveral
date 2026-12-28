@@ -348,10 +348,10 @@ pub(crate) async fn membership<S: Store>(
             } else if let Some(services) = refusal.services {
                 ApiError::from(refusal.code).with_detail(match services {
                     ServicesAtRisk::EarlierVersion(machine) => format!(
-                        "Container services on {machine} would stop, because it runs an earlier version. Update it before you add or replace a control node. If it was updated or started within the last minute, try again shortly."
+                        "Container services and Linux VMs on {machine} would stop, because it runs an earlier version. Update it before you add or replace a control node. If it was updated or started within the last minute, try again shortly."
                     ),
                     ServicesAtRisk::NoAddress(machine) => format!(
-                        "Container services would stop while {machine} leads, because the other machines do not know its address. A control node needs one while container services run. Announce it with an UpdateEndpoints change, or with control-request --enrolment-address for a node that the cluster has not admitted yet."
+                        "Container services and Linux VMs would stop while {machine} leads, because the other machines do not know its address. A control node needs one while they run. Announce it with an UpdateEndpoints change, or with control-request --enrolment-address for a node that the cluster has not admitted yet."
                     ),
                 })
             } else if let Some(slow) = refusal.slow {
