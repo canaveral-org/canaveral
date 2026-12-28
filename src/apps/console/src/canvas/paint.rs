@@ -73,7 +73,7 @@ impl Colors {
             appearance,
             fade,
             canvas,
-            card: faded(palette.card),
+            card: faded(palette.raised),
             tile: faded(palette.tile),
             // The palette's own edge would be lost against the card.
             edge: mix(
