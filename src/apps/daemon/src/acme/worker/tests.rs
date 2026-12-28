@@ -7,7 +7,7 @@ use canaveral_domain::{
     Actor, Collection, Command, CommandV2, CredentialKind, Fingerprint, HostPlatform, HostRole,
     HostnameCertificateLifetime, HostnameCertificateState, IngressProjection, NodeActor,
     NodeInventory, Operation, PasswordHash, PermanentKind, PermanentManager, Query, Resource,
-    SetupGrant, SharedWebListeners,
+    SetupGrant, SharedWebListeners, EARLIEST_CERTIFICATE_DATE,
 };
 use canaveral_store::{
     replication::{
