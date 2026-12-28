@@ -6263,6 +6263,33 @@
         ],
         "type": "object"
       },
+      "NodeDisk": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "removable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "bytes",
+          "removable"
+        ],
+        "type": "object"
+      },
       "NodeGoBackRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6280,6 +6307,91 @@
         "required": [
           "bootId",
           "version"
+        ],
+        "type": "object"
+      },
+      "NodeHardware": {
+        "additionalProperties": false,
+        "properties": {
+          "hardware": {
+            "$ref": "#/components/schemas/NodeHardwareReport"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeHardwareReport": {
+        "additionalProperties": false,
+        "properties": {
+          "disks": {
+            "items": {
+              "$ref": "#/components/schemas/NodeDisk"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "firmware": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "freeBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "model": {
+            "maxLength": 512,
+            "type": "string"
+          },
+          "networks": {
+            "description": "Empty when the machine could not read them. Its log says why then.",
+            "items": {
+              "$ref": "#/components/schemas/NodeNetworkPort"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "processor": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "spaceBytes": {
+            "description": "The room for everything that the machine keeps, used and free.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "threads": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threads",
+          "memoryBytes",
+          "spaceBytes",
+          "freeBytes",
+          "disks",
+          "networks"
         ],
         "type": "object"
       },
@@ -6423,6 +6535,72 @@
         ],
         "type": "object"
       },
+      "NodeLog": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "description": "The oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/NodeLogLine"
+            },
+            "maxItems": 500,
+            "type": "array"
+          },
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "NodeLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "from": {
+            "description": "The service, or the program when it is none.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "level": {
+            "description": "From 0 for an emergency to 7 for a detail.",
+            "maximum": 7,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 2000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
+        "type": "object"
+      },
+      "NodeLookOutcome": {
+        "description": "answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.",
+        "enum": [
+          "answered",
+          "unsupported",
+          "refused",
+          "undelivered",
+          "unknown"
+        ]
+      },
       "NodeMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -6494,6 +6672,63 @@
         },
         "required": [
           "nodes"
+        ],
+        "type": "object"
+      },
+      "NodeNetworkPort": {
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "description": "With the length of the prefix.",
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "gateways": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "hardwareAddress": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "kind": {
+            "description": "The word of systemd-networkd, for example ether or wlan.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "nameServers": {
+            "items": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "state": {
+            "description": "The word of systemd-networkd, for example routable, carrier or no-carrier.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "state",
+          "addresses",
+          "gateways",
+          "nameServers"
         ],
         "type": "object"
       },
@@ -6609,6 +6844,95 @@
         ],
         "type": "object"
       },
+      "NodeService": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed, in the word of systemd, for example exit-code.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "restartable": {
+            "description": "Whether restartNodeService takes it.",
+            "type": "boolean"
+          },
+          "startId": {
+            "description": "Names the last start of the service.",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "startedAt": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "state": {
+            "description": "The word of systemd, for example active, inactive or failed.",
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "state",
+          "restartable"
+        ],
+        "type": "object"
+      },
+      "NodeServiceRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "The name that listNodeServices returned, for example canaveral-core.service.",
+            "maxLength": 128,
+            "minLength": 9,
+            "type": "string"
+          },
+          "startId": {
+            "description": "The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one.",
+            "maxLength": 64,
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "NodeServices": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "description": "What a person should know when outcome is not answered.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/NodeLookOutcome"
+          },
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/NodeService"
+            },
+            "maxItems": 256,
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodeId",
+          "outcome"
+        ],
+        "type": "object"
+      },
       "NodeState": {
         "enum": [
           "joining",
@@ -6660,7 +6984,7 @@
             "type": "string"
           },
           "outcome": {
-            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that it restarted since, or has another version to go back to, and this request did nothing. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
+            "description": "What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.",
             "enum": [
               "accepted",
               "changed",
@@ -6682,7 +7006,7 @@
         "additionalProperties": false,
         "properties": {
           "actions": {
-            "description": "What this machine can be asked to do, for example restart, update, update-settings or go-back. More can be added.",
+            "description": "What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.",
             "items": {
               "maxLength": 64,
               "type": "string"
@@ -6721,7 +7045,7 @@
             "type": "string"
           },
           "restarting": {
-            "description": "True when the machine is about to restart.",
+            "description": "True when the machine is about to restart or to shut down.",
             "type": "boolean"
           },
           "updates": {
@@ -8126,6 +8450,21 @@
             "maxItems": 8,
             "minItems": 0,
             "type": "array"
+          },
+          "sshKeys": {
+            "description": "Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.",
+            "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 0,
+            "type": "array"
+          },
+          "stopped": {
+            "description": "While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.",
+            "type": "boolean"
           },
           "volumes": {
             "items": {
@@ -15149,6 +15488,148 @@
         "x-domain-binding": "NodeLocal::NodeSystem"
       }
     },
+    "/nodes/{nodeId}/system/hardware": {
+      "get": {
+        "description": "What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.",
+        "operationId": "getNodeHardware",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeHardware"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the hardware, disks and network ports of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/log": {
+      "get": {
+        "description": "The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.",
+        "operationId": "readNodeLog",
+        "parameters": [
+          {
+            "description": "Only the lines of this service, for example canaveral-core.service.",
+            "in": "query",
+            "name": "service",
+            "schema": {
+              "maxLength": 128,
+              "minLength": 9,
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many lines at most, 100 when absent.",
+            "in": "query",
+            "name": "lines",
+            "schema": {
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLog"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the newest lines of the system log of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
     "/nodes/{nodeId}/system/restart": {
       "parameters": [
         {
@@ -15221,6 +15702,234 @@
           }
         ],
         "summary": "Restart one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/restart-service": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.",
+        "operationId": "restartNodeService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeServiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Restart one system service of one machine",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      }
+    },
+    "/nodes/{nodeId}/system/services": {
+      "get": {
+        "description": "The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.",
+        "operationId": "listNodeServices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeServices"
+                }
+              }
+            },
+            "description": "What the machine said. Read outcome, because only answered comes with the rest."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the system services of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeSystem"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
+    },
+    "/nodes/{nodeId}/system/shut-down": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ],
+      "post": {
+        "description": "Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.",
+        "operationId": "shutDownNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeSystemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSystemReceipt"
+                }
+              }
+            },
+            "description": "What became of the request. Read outcome, because only accepted means that the machine does it."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Shut down one machine",
         "x-authorization": [
           {
             "action": "manage_cluster",

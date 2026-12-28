@@ -458,11 +458,61 @@ pub(crate) const GO_BACK_NODE_SYSTEM: Route = Route {
     body: true,
 };
 
+/// `getNodeHardware`: `GET /nodes/{nodeId}/system/hardware`
+pub(crate) const GET_NODE_HARDWARE: Route = Route {
+    operation_id: "getNodeHardware",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/hardware",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `readNodeLog`: `GET /nodes/{nodeId}/system/log`
+pub(crate) const READ_NODE_LOG: Route = Route {
+    operation_id: "readNodeLog",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/log",
+    query: &["service", "lines"],
+    versioned: false,
+    body: false,
+};
+
 /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
 pub(crate) const RESTART_NODE: Route = Route {
     operation_id: "restartNode",
     method: "POST",
     path: "/nodes/{nodeId}/system/restart",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `restartNodeService`: `POST /nodes/{nodeId}/system/restart-service`
+pub(crate) const RESTART_NODE_SERVICE: Route = Route {
+    operation_id: "restartNodeService",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/restart-service",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `listNodeServices`: `GET /nodes/{nodeId}/system/services`
+pub(crate) const LIST_NODE_SERVICES: Route = Route {
+    operation_id: "listNodeServices",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/services",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `shutDownNode`: `POST /nodes/{nodeId}/system/shut-down`
+pub(crate) const SHUT_DOWN_NODE: Route = Route {
+    operation_id: "shutDownNode",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/shut-down",
     query: &[],
     versioned: false,
     body: true,
@@ -1655,7 +1705,12 @@ pub(crate) const ROUTES: &[Route] = &[
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_SYSTEM,
     GO_BACK_NODE_SYSTEM,
+    GET_NODE_HARDWARE,
+    READ_NODE_LOG,
     RESTART_NODE,
+    RESTART_NODE_SERVICE,
+    LIST_NODE_SERVICES,
+    SHUT_DOWN_NODE,
     UPDATE_NODE_SYSTEM,
     SET_NODE_UPDATE_SETTINGS,
     GET_NODE_USAGE,

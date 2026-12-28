@@ -137,6 +137,12 @@ async fn assert_applied_trust_claims_nothing_current(
         ),
         ("output", Request::OutputPollV1 { retained: vec![] }),
         (
+            "backup",
+            Request::BackupV1 {
+                request: Default::default(),
+            },
+        ),
+        (
             "microvm",
             Request::MicroVmV1 {
                 poll: super::super::super::microvm::Poll {
