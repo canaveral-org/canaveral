@@ -89,6 +89,11 @@ struct Machines(PathBuf);
 
 impl Drop for Machines {
     fn drop(&mut self) {
+        // A guest that runs on holds the mounts of the case for 90 seconds.
+        let _ = Tool::new("pkill")
+            .args(["-KILL", "-f", "--"])
+            .arg(&self.0)
+            .status();
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
@@ -165,6 +170,19 @@ impl Guest {
     fn say(&self, command: &str) -> String {
         self.ssh(command)
             .unwrap_or_else(|| panic!("the guest refused {command}"))
+    }
+
+    /// What the server gets for a name, with the settings of its container.
+    fn peer_finds(&self, name: &str) -> Option<String> {
+        output(
+            Tool::new("nsenter")
+                .arg(format!("--net={}", self.peer.display()))
+                .args(["unshare", "--mount", "sh", "-c"])
+                .arg("mount --bind \"$1\" /etc/resolv.conf && getent hosts \"$2\"")
+                .arg("look-up")
+                .args([self.peer.with_file_name("resolv.conf").as_os_str()])
+                .arg(name),
+        )
     }
 }
 
@@ -418,9 +436,12 @@ impl Case<'_> {
             .until("a new VM answers over SSH", 600, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
-        // The other way round, by the name of the VM.
-        let look_up = "getent hosts lasting";
-        assert!(guest.say(look_up).starts_with(&guest.address));
+        // The server finds the VM by its name.
+        let found = guest.peer_finds("lasting").expect("the name is known");
+        assert_eq!(
+            found.split_whitespace().next(),
+            Some(guest.address.as_str())
+        );
         // The server answers one request and then rests for 15 seconds.
         let fetch = format!(
             "curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 60 \
