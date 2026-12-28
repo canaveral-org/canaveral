@@ -573,7 +573,7 @@ pub(crate) struct Listener {
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
-    pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
+    pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -1044,6 +1044,8 @@ struct Admission {
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    /// Connections to agents, apart from the polls that announce them.
+    microvm_agents: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
@@ -1181,6 +1183,7 @@ impl Default for Admission {
             metrics: MemberWindow::new(8).into(),
             // One poll each second, and up to four while a lease changes.
             microvms: MemberWindow::new(32).into(),
+            microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
@@ -1409,7 +1412,7 @@ struct Services<'a> {
     output: &'a canaverald::container_output::Relay,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
-    microvms: &'a canaverald::ephemeral_scheduler::Offers,
+    microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
 }
 
@@ -1657,7 +1660,8 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
-    if let Request::OutputPollV1 { retained } = request {
+    let output_session = matches!(request, Request::OutputPollV2 { .. });
+    if let Request::OutputPollV1 { retained } | Request::OutputPollV2 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
         let (accepted, _) = captured.authenticate(leaf)?;
@@ -1682,7 +1686,10 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
     }
@@ -1700,6 +1707,18 @@ async fn connection(
             },
         };
         return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
+    }
+    if let Request::MicroVmAgentV1 { ticket } = request {
+        let chain = peer.ok_or_else(crypto_error)?;
+        let budget = &services.limits.microvm_agents;
+        let node = microvm_node(services, captured, &chain, budget).await?;
+        let Some(waiting) = services.microvms.waiting(node, ticket) else {
+            let code = ErrorCode::NotFound;
+            return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+        };
+        write_frame(&mut stream, &Reply::MicroVmAgentV1 {}, REPLY_LIMIT).await?;
+        let _ = waiting.send(stream);
+        return Ok(());
     }
     if matches!(request, Request::ClientPollV1) {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
@@ -1898,16 +1917,34 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its microVM poll.
 async fn microvm_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
     poll: super::microvm::Poll,
 ) -> Result<super::microvm::Leases, Failure> {
+    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
+    super::microvm::answer(
+        services.store,
+        services.signal,
+        services.microvms,
+        services.ca.node,
+        node,
+        poll,
+    )
+    .await
+}
+
+/// Authenticate a node that runs microVMs against current trust.
+async fn microvm_node(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    budget: &std::sync::Mutex<MemberWindow>,
+) -> Result<NodeActor, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
-    Admission::node_request(&services.limits.microvms, accepted.node_id)?;
+    Admission::node_request(budget, accepted.node_id)?;
     let current = cluster_for(services.store, services.replicated).await?;
     let (subject, _) = current.authenticate(leaf)?;
     current
@@ -1917,15 +1954,7 @@ async fn microvm_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        subject.actor(),
-        poll,
-    )
-    .await
+    Ok(subject.actor())
 }
 
 async fn placement_reply(
@@ -5826,6 +5855,37 @@ pub(super) mod tests {
         (store, operator)
     }
 
+    /// A write that a fixture needs before its scenario starts. A busy machine
+    /// can hold up a leader for longer than its lease, and it then refuses
+    /// writes for a moment.
+    pub(super) async fn setup_write(
+        store: &SqliteStore,
+        if_match: Option<u64>,
+        actor: Actor,
+        mutation: Mutation,
+        operation: Option<Operation>,
+    ) -> Applied {
+        let applied = renewal_tests::settle(
+            store,
+            Command::V2(CommandV2 {
+                actor,
+                at: now(),
+                operation,
+                if_match,
+                mutation,
+            }),
+        )
+        .await;
+        match (actor, applied) {
+            // A setup credential works once, also for the same operation. Then
+            // the first attempt was applied and only its reply was lost: the
+            // sign-in that follows needs its account.
+            (Actor::Setup(_), Applied::Rejected(ErrorCode::InvalidCredentials)) => Applied::Empty,
+            (_, Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            (_, applied) => applied,
+        }
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await
@@ -5851,7 +5911,7 @@ pub(super) mod tests {
             .verifier(&loaded.setup_credential.unwrap())
             .unwrap();
         let account_id = bootstrap.setup_account_id();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Setup(bootstrap),
@@ -5862,12 +5922,11 @@ pub(super) mod tests {
             },
             operation(b"setup"),
         )
-        .await
-        .unwrap();
+        .await;
         let operator_session = CredentialKind::Session
             .verifier(&CredentialKind::Session.generate().unwrap())
             .unwrap();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Internal,
@@ -5880,8 +5939,7 @@ pub(super) mod tests {
             },
             operation(b"session"),
         )
-        .await
-        .unwrap();
+        .await;
         Actor::Session(operator_session)
     }
 

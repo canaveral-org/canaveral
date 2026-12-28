@@ -5,13 +5,14 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
+    api::Session,
     model::{route::Route, text::map as words},
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
 use common::{
-    click, dialog_open, machine_id, no_use, node_usage, nodes, open, operations, press, settle,
-    spoken, spread, visit, Fixture, NODE_ONE,
+    click, contract, dialog_open, known, machine_id, no_use, node_usage, nodes, open, operations,
+    press, settle, spoken, spread, visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -557,6 +558,27 @@ async fn a_failed_read_of_the_use_leaves_what_is_reserved(cx: &mut TestAppContex
     let tree = spoken(cx, window);
     assert_spoken(&tree, &["% in use"]);
     assert!(!tree.contains(words::METRICS_FAILED), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_older_installation_without_measurements_is_noticed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("listNodeMetrics", missing);
+    fixture.answer_cluster(2);
+    let contract = contract(known("listNodeMetrics"));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
+    let (window, _) = on_map(cx, &fixture).await;
+    settle(cx);
+    // Only the measurements are missing, so the map stays.
+    assert_spoken(&spoken(cx, window), &["% reserved"]);
+    let older = cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        session.compatibility().is_some_and(|found| found.older())
+    });
+    assert!(older);
 }
 
 #[gpui_kit::test]
