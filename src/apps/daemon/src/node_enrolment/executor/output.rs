@@ -56,8 +56,11 @@ mod live {
                 active.remove(&slot(work));
             }
             drop(active);
-            if !retain || !tracked {
+            if !tracked {
                 return;
+            }
+            if !retain {
+                return retained.lose(slot(work));
             }
             retained.stage(slot(work), execution.permit.into(), members, log);
         }
@@ -201,6 +204,17 @@ impl Retained {
             self.staging
                 .entry(permit)
                 .or_insert(Stopped { slot, members, log });
+        } else {
+            self.lose(slot);
+        }
+    }
+
+    /// A run of this slot is not kept. A reader of the one before it must
+    /// hear that.
+    fn lose(&self, slot: Slot) {
+        let kept = self.exits.iter().find(|exit| exit.slot == slot);
+        if let Some(log) = kept.and_then(|exit| exit.log.as_ref()) {
+            log.lose_next_run();
         }
     }
 
@@ -215,6 +229,8 @@ impl Retained {
                 self.exits.push_back(Stopped { slot, ..stopped });
                 self.bound_logs();
             }
+        } else if staged.is_some() {
+            self.lose(slot);
         }
     }
 
@@ -241,11 +257,13 @@ impl Retained {
     fn logs(&self, slot: Slot) -> Vec<(RunLog, bool)> {
         let exits = self.exits.iter().map(|exit| (exit, true));
         let staging = self.staging.values().map(|stopped| (stopped, false));
-        exits
+        let mut logs: Vec<_> = exits
             .chain(staging)
             .filter(|(stopped, _)| stopped.slot == slot)
             .filter_map(|(stopped, exited)| Some((stopped.log.clone()?, exited)))
-            .collect()
+            .collect();
+        logs.sort_by_key(|(log, _)| log.id());
+        logs
     }
 
     fn read(&self, slot: Slot) -> Option<Tail> {
@@ -277,10 +295,55 @@ impl Sweep {
     }
 }
 
+/// What a control node understands. One that closes two session requests in
+/// a row is on the previous version. One alone can be a broken connection.
+#[derive(Default)]
+pub(super) struct Version {
+    previous: Option<tokio::time::Instant>,
+    closed: bool,
+}
+
+impl Version {
+    pub(super) fn session(&self, now: tokio::time::Instant) -> bool {
+        self.previous.is_none_or(|until| now >= until)
+    }
+
+    pub(super) fn served(&mut self) {
+        self.closed = false;
+    }
+
+    pub(super) fn closed(&mut self, now: tokio::time::Instant) {
+        if std::mem::replace(&mut self.closed, !self.closed) {
+            // Ask again now and then, because control gets updated too.
+            self.previous = Some(now + Duration::from_secs(30));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use canaveral_container::StreamTail;
+
+    #[test]
+    fn two_closed_sessions_in_a_row_mean_the_previous_version() {
+        let start = tokio::time::Instant::now();
+        let mut version = Version::default();
+        version.closed(start);
+        assert!(version.session(start));
+        version.served();
+        version.closed(start);
+        assert!(version.session(start));
+        version.closed(start);
+        assert!(!version.session(start + Duration::from_millis(29_999)));
+        // Then it asks again, and needs two more to give up again.
+        let later = start + Duration::from_secs(30);
+        assert!(version.session(later));
+        version.closed(later);
+        assert!(version.session(later));
+        version.closed(later);
+        assert!(!version.session(later));
+    }
 
     #[test]
     fn retained_sweep_runs_once_each_thirty_seconds() {
@@ -482,6 +545,23 @@ mod tests {
         let exited = read(&retained.logs(correct), Some(stopped.next)).unwrap();
         assert!(!exited.dropped && exited.runs[0].exited);
         assert!(exited.runs[0].lines.is_empty());
+
+        // The next run ends without a confirmed exit, so it is not kept. A
+        // reader in it does not get the first one again, and a reader of the
+        // first one hears of the gap once another run starts.
+        let killed = RunLog::default();
+        killed.push("web", LogStream::Stdout, b"again\n", 0);
+        let mut runs = retained.logs(correct);
+        runs.push((killed.clone(), false));
+        let inside = read(&runs, Some(exited.next)).unwrap();
+        let permit = Uuid::from_u128(11);
+        retained.stage(correct, permit, vec![member()], Some(killed));
+        retained.complete(correct, permit, false);
+        let gone = read(&retained.logs(correct), Some(inside.next)).unwrap();
+        assert!(gone.dropped && gone.runs.is_empty());
+        let mut runs = retained.logs(correct);
+        runs.push((RunLog::default(), false));
+        assert!(read(&runs, Some(exited.next)).unwrap().dropped);
 
         for other in [
             slot(2, 3),

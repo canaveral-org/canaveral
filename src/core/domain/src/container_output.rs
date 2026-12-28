@@ -170,7 +170,7 @@ pub struct LogRun {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LogPage {
-    /// Oldest first.
+    /// Oldest first. Empty when the reader has passed all runs that are left.
     pub runs: Vec<LogRun>,
     pub next: LogPosition,
     /// The node already holds lines after `next`.
@@ -185,9 +185,12 @@ impl LogPage {
         // Invalid bytes become a three-byte character. A page holds at least
         // one line, so its last line may pass the limit.
         let line = LOG_LINE_BYTES * 3;
-        !self.runs.is_empty()
-            && self.runs.len() <= 3
-            && self.runs.iter().any(|run| run.id == self.next.run)
+        self.runs.len() <= 3
+            && if self.runs.is_empty() {
+                !self.more
+            } else {
+                self.runs.iter().any(|run| run.id == self.next.run)
+            }
             && lines().all(|entry| member_name(&entry.container) && entry.text.len() <= line)
             && lines()
                 .map(|entry| entry.text.len() + LOG_LINE_COST)

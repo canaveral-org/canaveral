@@ -780,11 +780,11 @@ async fn poll_output(
 ) {
     const RETRY: Duration = Duration::from_secs(2);
     let mut sweep = super::output::Sweep::default();
-    let mut previous_version = None;
+    let mut version = super::output::Version::default();
     let mut retry = RETRY;
     loop {
         let now = tokio::time::Instant::now();
-        let session = previous_version.is_none_or(|until| now >= until);
+        let session = version.session(now);
         let retained = sweep.retained(now, || output.retained_slots());
         let result = tokio::time::timeout(DEADLINE, async {
             member::poll_output(
@@ -804,17 +804,19 @@ async fn poll_output(
         .await;
         let delay = match result {
             Ok(Ok(member::OutputPolled::Served)) => {
+                version.served();
                 retry = RETRY;
                 Duration::from_millis(250)
             }
             Ok(Ok(member::OutputPolled::Unused)) => Duration::from_secs(10),
-            Ok(Ok(member::OutputPolled::PreviousVersion)) => {
-                // Ask again now and then, because control gets updated too.
-                previous_version = Some(now + Duration::from_secs(30));
+            Ok(Ok(member::OutputPolled::Closed)) => {
+                version.closed(now);
+                // Control has not read the list that went with the request.
+                sweep = Default::default();
                 Duration::from_millis(250)
             }
             _ => {
-                previous_version = None;
+                version = Default::default();
                 let delay = retry;
                 retry = (retry * 2).min(Duration::from_secs(10));
                 delay

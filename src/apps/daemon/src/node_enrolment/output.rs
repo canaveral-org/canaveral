@@ -266,10 +266,7 @@ mod tests {
                 let _: serde_json::Value = read_frame(&mut control, REQUEST_LIMIT).await.unwrap();
             },
         );
-        assert_eq!(
-            polled.unwrap(),
-            super::member::OutputPolled::PreviousVersion
-        );
+        assert_eq!(polled.unwrap(), super::member::OutputPolled::Closed);
         let (mut node, mut control) = tokio::io::duplex(8192);
         let slot = service_slot(Uuid::from_u128(2));
         let (polled, ()) = tokio::join!(

@@ -4,7 +4,10 @@ use canaveral_domain::container_output::{
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, MutexGuard, OnceLock,
+    },
 };
 use uuid::Uuid;
 
@@ -19,8 +22,26 @@ const UNFINISHED_MS: u64 = 1000;
 #[derive(Clone)]
 pub struct RunLog(Arc<Mutex<Inner>>);
 
+/// Runs of one process count up behind a random start, so a reader can tell
+/// a run that it has passed from one that it has not seen. A clock could not:
+/// it can go back.
+fn next_run() -> Uuid {
+    static PROCESS: OnceLock<Uuid> = OnceLock::new();
+    static RUNS: AtomicU64 = AtomicU64::new(0);
+    let mut bytes = *PROCESS.get_or_init(Uuid::new_v4).as_bytes();
+    bytes[8..].copy_from_slice(&RUNS.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// Whether `run` started before `other` in the same process.
+fn precedes(run: Uuid, other: Uuid) -> bool {
+    run.as_bytes()[..8] == other.as_bytes()[..8] && run < other
+}
+
 struct Inner {
     id: Uuid,
+    /// A later run of the same replica is gone, with all of its lines.
+    gap_after: bool,
     /// Numbers the lines of all containers together, in the order they came.
     next: u64,
     members: Vec<Member>,
@@ -60,7 +81,8 @@ pub struct Chunk {
 impl Default for RunLog {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(Inner {
-            id: Uuid::new_v4(),
+            id: next_run(),
+            gap_after: false,
             next: 0,
             members: Vec::new(),
         })))
@@ -115,6 +137,11 @@ impl RunLog {
         let number = inner.next;
         inner.next += 1;
         inner.members[index].gone = Some(number);
+    }
+
+    /// Record that the run after this one was not kept.
+    pub fn lose_next_run(&self) {
+        self.lock().gap_after = true;
     }
 
     /// The container has ended, so what is unfinished is its last line.
@@ -248,30 +275,43 @@ impl Inner {
 }
 
 /// Continue in `runs`, oldest first and each with whether it has exited,
-/// after `from`, or from the oldest line without one. `None` when there is
-/// no run to read.
+/// after `from`, or from the oldest line without one. A reader never goes back
+/// to a run before its own. `None` when there is no run to read.
 pub fn read_runs(
     runs: &[(RunLog, bool)],
     from: Option<LogPosition>,
     bytes: usize,
     now: u64,
 ) -> Option<canaveral_domain::container_output::LogPage> {
+    /// Where a reader waits whose run is gone, once it knows that.
+    const GONE: u64 = u64::MAX;
     let ids: Vec<_> = runs.iter().map(|(log, _)| log.id()).collect();
-    let start = from.and_then(|from| ids.iter().position(|id| *id == from.run));
+    let known = from.and_then(|from| ids.iter().position(|id| *id == from.run));
+    let start = match from {
+        Some(from) => known
+            .or_else(|| ids.iter().position(|id| !precedes(*id, from.run)))
+            .unwrap_or(ids.len()),
+        None => 0,
+    };
     let mut page = canaveral_domain::container_output::LogPage {
         runs: Vec::new(),
         next: LogPosition {
-            run: *ids.last()?,
-            next: 0,
+            run: from.map_or(*ids.last()?, |from| from.run),
+            next: GONE,
         },
         more: false,
         // The run that the reader was in is gone, and maybe others after it.
-        dropped: from.is_some() && start.is_none(),
+        // Say so once while there is nothing newer.
+        dropped: from
+            .is_some_and(|from| known.is_none() && (start < ids.len() || from.next != GONE)),
     };
     let mut left = bytes;
-    let mut next = from.filter(|_| start.is_some()).map_or(0, |from| from.next);
+    let mut next = from.filter(|_| known.is_some()).map_or(0, |from| from.next);
     let mut empty = true;
-    for (index, (log, exited)) in runs.iter().enumerate().skip(start.unwrap_or(0)) {
+    for (index, (log, exited)) in runs.iter().enumerate().skip(start) {
+        if index > start {
+            page.dropped |= runs[index - 1].0.lock().gap_after;
+        }
         let chunk = log.read(next, left, empty, now);
         next = 0;
         page.next = LogPosition {
@@ -431,7 +471,7 @@ mod tests {
         let page = read_runs(&runs, None, 1, 0).unwrap();
         assert!(page.more && page.runs.len() == 1 && page.next.run == first.id());
 
-        // The run is gone: start at the oldest one and say so.
+        // The run is gone: start at the next one and say so.
         third.push("web", Stdout, b"third\n", 0);
         let runs = [(second, true), (third, false)];
         let page = read_runs(&runs, Some(end), 10_000, 0).unwrap();
@@ -439,5 +479,45 @@ mod tests {
         assert_eq!(page.runs.len(), 2);
         assert_eq!(page.runs[0].lines[0].text, "start again");
         assert!(read_runs(&[], Some(end), 10_000, 0).is_none());
+
+        // A cursor of another process says nothing about these runs.
+        let elsewhere = LogPosition {
+            run: Uuid::max(),
+            next: 5,
+        };
+        let page = read_runs(&runs, Some(elsewhere), 10_000, 0).unwrap();
+        assert!(page.dropped && page.runs.len() == 2);
+    }
+
+    #[test]
+    fn a_reader_never_returns_to_a_run_before_its_own() {
+        let (kept, lost, next) = (RunLog::default(), RunLog::default(), RunLog::default());
+        kept.push("web", Stderr, b"boom\n", 0);
+        lost.push("web", Stdout, b"start again\n", 0);
+        next.push("web", Stdout, b"and again\n", 0);
+        let before = read_runs(&[(kept.clone(), true)], None, 10_000, 0).unwrap();
+        let both = [(kept.clone(), true), (lost, false)];
+        let inside = read_runs(&both, Some(before.next), 10_000, 0).unwrap();
+        assert_eq!(inside.runs[1].lines[0].text, "start again");
+
+        // The second run was stopped and not kept. What is left was read.
+        kept.lose_next_run();
+        let left = [(kept.clone(), true)];
+        let gone = read_runs(&left, Some(inside.next), 10_000, 0).unwrap();
+        assert!(gone.dropped && gone.runs.is_empty() && !gone.more);
+        assert!(gone.within_limit(10_000));
+        let quiet = read_runs(&left, Some(gone.next), 10_000, 0).unwrap();
+        assert!(!quiet.dropped && quiet.runs.is_empty());
+
+        // A third run is new to a reader of the second and of the first.
+        let runs = [(kept, true), (next, false)];
+        let page = read_runs(&runs, Some(quiet.next), 10_000, 0).unwrap();
+        assert!(page.dropped && page.runs.len() == 1);
+        assert_eq!(page.runs[0].lines[0].text, "and again");
+        let page = read_runs(&runs, Some(before.next), 10_000, 0).unwrap();
+        assert!(page.dropped && page.runs[0].lines.is_empty());
+        assert_eq!(page.runs[1].lines[0].text, "and again");
+        let page = read_runs(&runs, Some(page.next), 10_000, 0).unwrap();
+        assert!(!page.dropped && page.runs[0].lines.is_empty());
     }
 }

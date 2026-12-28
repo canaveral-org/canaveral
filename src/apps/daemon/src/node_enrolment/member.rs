@@ -1984,7 +1984,7 @@ fn pinned_voter(
 /// Which control node, by its advertised address, an output poll goes to and
 /// how. Every control node serves the API, and each one relays reads only to
 /// the nodes that poll it.
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) struct OutputPoll<'a> {
     pub(super) endpoint: usize,
     /// Serve reads until control ends the session. Without it, serve one
@@ -1998,10 +1998,10 @@ pub(super) struct OutputPoll<'a> {
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum OutputPolled {
     Served,
-    /// Control did not know the session request.
-    PreviousVersion,
+    /// Control closed the connection on the session request, as one on the
+    /// previous version does. A broken connection looks the same.
+    Closed,
     /// There is no such address, or its control node is already polled.
-    #[cfg(target_os = "linux")]
     Unused,
 }
 
@@ -2042,7 +2042,7 @@ pub(super) async fn send_metrics(
         .min()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) async fn poll_output(
     state: &MemberState,
     expected: SubjectId,
@@ -2073,7 +2073,7 @@ pub(super) async fn poll_output(
         Some((&key, certificate)),
     )
     .await?;
-    let control = placement_server(
+    let control = pinned_voter(
         &stream,
         state.installation_id,
         &state.authorities,
@@ -2120,8 +2120,7 @@ pub(super) async fn serve_output(
                 expired,
                 more,
             }) if session => (reads, expired, more),
-            // Control closes a connection whose request it cannot read.
-            Err(Failure::Network) if session && first => return Ok(OutputPolled::PreviousVersion),
+            Err(Failure::Network) if session && first => return Ok(OutputPolled::Closed),
             Err(error) => return Err(error),
             Ok(_) => return Err(crypto_error()),
         };
