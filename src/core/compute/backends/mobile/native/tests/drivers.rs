@@ -360,6 +360,7 @@ mod ios {
     const PHONE: &str = "com.apple.CoreSimulator.SimDeviceType.iPhone-17e";
 
     /// `boot` leaves a `launchd_sim` that is no child of the supervisor, as CoreSimulator does.
+    /// It is a program of that name, because a Mac's kernel names a script after its shell.
     const XCRUN: &str = r#"#!/bin/bash
 if [ "$#" = 4 ] && [ "$1 $2 $4" = "simctl list --json" ]; then
   case "$3" in
@@ -397,7 +398,8 @@ case "$verb" in
   boot)
     echo boot >> "$root/run/boots"
     set -m
-    (exec -a launchd_sim /bin/bash "$set/$1/launchd.sh" "$set/$1.pid") < /dev/null > /dev/null 2>&1 &
+    /bin/cp /bin/bash "$root/run/launchd_sim"
+    (exec -a launchd_sim "$root/run/launchd_sim" "$set/$1/launchd.sh" "$set/$1.pid") < /dev/null > /dev/null 2>&1 &
     disown
     for _ in {1..100}; do running "$1" && exit 0; /bin/sleep 0.05; done
     exit 1 ;;

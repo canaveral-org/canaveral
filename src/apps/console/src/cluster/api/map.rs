@@ -5,7 +5,7 @@
 use std::{
     collections::HashMap,
     future::{poll_fn, Future},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     task::Poll,
 };
 
@@ -15,14 +15,18 @@ use canaveral_sdk::{
         Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceMetrics,
         ServiceResource,
     },
-    Call, CanaveralClient, Error, ErrorCode, GetServiceMetricsOptions, GetServiceOptions,
-    ListNodeMetricsOptions, ListOptions,
+    Call, CanaveralClient, Error, ErrorCode, GetNodeMetricsOptions, GetServiceMetricsOptions,
+    GetServiceOptions, ListNodeMetricsOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
-use super::live::{invalid, Live};
-use crate::model::{fills::Uses, map::Work};
+use super::live::{invalid, Answer, Live};
+use crate::model::{
+    fills::Uses,
+    map::Work,
+    usage::{self, MachineHour},
+};
 
 /// How many reads are out at the same time.
 const AT_ONCE: usize = 6;
@@ -144,8 +148,31 @@ pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
             |_| false,
             cx,
         )
+        .always_there()
         .while_seen()
     })
+}
+
+/// What a machine used during the last hour: `getNodeMetrics`. After the first
+/// read, only what is new is asked for.
+pub fn machine_hour(node: Id, cx: &mut App) -> Entity<Live<MachineHour>> {
+    let known = Arc::new(Mutex::new(MachineHour::default()));
+    let read = Arc::new(move |client: &CanaveralClient| -> Answer<MachineHour> {
+        let known = known.clone();
+        let since = known.lock().unwrap_or_else(PoisonError::into_inner).since();
+        let options = GetNodeMetricsOptions {
+            step: Some(usage::STEP),
+            since,
+        };
+        let call = client.get_node_metrics(node, options);
+        Box::pin(async move {
+            let answer = one(call, |value| serde_json::from_value(value).ok()).await?;
+            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.add(answer);
+            Ok(known.clone())
+        })
+    });
+    cx.new(|cx| Live::new(read, |_| false, cx).while_seen())
 }
 
 /// What each copy of the `services` uses now: `getServiceMetrics` for each,

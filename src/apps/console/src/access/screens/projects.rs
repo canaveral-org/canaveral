@@ -275,7 +275,9 @@ impl ProjectsScreen {
             // As the canvas does while what it shows may be old.
             let is_old = matches!(seen, Some(Seen::Old(_)));
             let picture = div()
-                .when(is_old, |picture| picture.opacity(0.5))
+                .when(is_old, |picture| {
+                    picture.opacity(kit::system::faded(0.5, cx))
+                })
                 .child(kit::miniature(picture, cx));
             inside.push(picture.into_any_element());
         }
@@ -326,7 +328,16 @@ impl ProjectsScreen {
                 let cards = cards.map(|(index, project)| {
                     self.card(organisation, project, index < MOST_READ, cx)
                 });
-                kit::large_cards("projects", words::LIST, cards.collect()).into_any_element()
+                let looked_into = projects.iter().take(MOST_READ);
+                let unread = looked_into.filter(|project| {
+                    let seen = self.seen.get(&project.id);
+                    matches!(seen, Some(Seen::Old(_) | Seen::NotRead))
+                });
+                let unread = words::unread(unread.count());
+                div()
+                    .child(kit::large_cards("projects", words::LIST, cards.collect()))
+                    .children(unread.map(|unread| kit::announcement("unread-said", unread)))
+                    .into_any_element()
             },
             cx,
         );

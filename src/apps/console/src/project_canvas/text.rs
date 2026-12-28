@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, ServiceImage,
-    ServiceResource, VolumeResource,
+    ServiceResource, VmResource, VolumeResource,
 };
 
 use super::map::Thing;
@@ -14,7 +14,7 @@ use crate::{
     model::{
         format,
         services::Copy,
-        text::{permanent, services, volumes},
+        text::{permanent, services, vms, volumes},
     },
 };
 
@@ -22,21 +22,25 @@ pub use crate::model::text::{routes::audience, volumes::name as volume_name};
 
 pub const NODE: &str = "Machine";
 pub const PORT: &str = "Port";
+pub const PROCESSOR: &str = "Processor";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
 pub const SERVICE: &str = "Service";
+pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
+/// Why the next service waits for the last one.
+pub const ARRIVING: &str = "The service you just created is not on the canvas yet. Try again soon.";
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
-/// Why a line stays that leads from a service to a volume.
-pub const LINE_OF_SERVICE: &str =
-    "The volume is part of the service, which cannot be changed on the canvas yet.";
+/// Why a line stays that leads to a volume.
+pub const LINE_OF_VOLUME: &str =
+    "The volume is part of what uses it, which cannot be changed on the canvas yet.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -94,6 +98,25 @@ pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
 /// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
     format!("{VOLUME}, {}", format::bytes(bytes))
+}
+
+/// What a virtual machine runs, such as "Virtual machine, Linux".
+pub fn vm_of(vm: &VmResource) -> String {
+    format!("{VM}, {}", vms::system(vm))
+}
+
+pub fn vm_state(vm: &VmResource) -> BlockState {
+    let (tone, text) = vms::standing(vm);
+    state(tone, text)
+}
+
+/// How large a virtual machine is, and for which processors.
+pub fn vm_facts(vm: &VmResource) -> Vec<(&'static str, String)> {
+    let config = &vm.spec.workload.config;
+    vec![
+        (vms::RESOURCES_LABEL, permanent::amounts(&config.resources)),
+        (PROCESSOR, vms::architecture(&config.architecture)),
+    ]
 }
 
 /// Where a service runs.
@@ -205,9 +228,10 @@ pub const NOT_KEPT: &str = "This cluster is too old to keep where you put the bl
 pub const READING_AGAIN: &str = "Trying again…";
 pub const EMPTY: &str = "This project is empty.";
 pub const EMPTY_THEN: &str =
-    "Services, volumes and public addresses show up here as soon as someone makes them.";
+    "Services, virtual machines, volumes and public addresses show up here as soon as someone makes them.";
 pub const ADDRESSES: &str = "Public addresses";
 pub const SERVICES: &str = "Services";
+pub const VMS: &str = "Virtual machines";
 pub const VOLUMES: &str = "Volumes";
 /// The name of the cards with what is known of an address or a volume.
 pub const KNOWN: &str = "Known of it";
@@ -284,6 +308,7 @@ pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
         Thing::Service(_) | Thing::New => SERVICE,
+        Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
     }
 }

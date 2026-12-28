@@ -151,6 +151,15 @@ environment_key!(
     /// The last generation a project assigned.
     GenerationKey(project: ProjectScope) => EphemeralGeneration, u64
 );
+
+/// The counter behind [`GenerationKey`], for a restored control node.
+pub(in crate::apply) fn generation_counter(project: ProjectScope) -> RecordKey {
+    GenerationKey::new(project).record_key()
+}
+
+pub(in crate::apply) fn is_generation_counter(key: &RecordKey) -> bool {
+    matches!(key, RecordKey::EphemeralGeneration(_))
+}
 environment_key!(
     /// The preemption hold on a node.
     HoldKey(node: Uuid) => EphemeralHold, Hold

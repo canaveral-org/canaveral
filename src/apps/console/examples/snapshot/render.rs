@@ -16,7 +16,11 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route, text::new_service as words},
+    model::{
+        palette::{Appearance, Contrast},
+        route::Route,
+        text::new_service as words,
+    },
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -113,6 +117,7 @@ impl FakeService {
 pub struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
+    pub contrast: Contrast,
     pub session: FakeSession,
     pub service: FakeService,
     /// Draw only the panel of the service, as it is beside a canvas.
@@ -130,6 +135,8 @@ pub struct Snapshot {
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// The virtual machines beside them.
+    pub vms: usize,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -193,6 +200,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
+        shop.vm(name, state, None);
+    }
     let creates = snapshot
         .steps
         .iter()
@@ -303,6 +313,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
+            // The Console asks for it when it does not understand an answer.
+            fixture
+                .api
+                .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));
@@ -386,6 +400,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 /// So many projects in Example Lab, from an empty one to a large shop. The
 /// seventh may not be looked into.
+/// Virtual machines and how they do.
+const VMS: [(&str, &str); 3] = [
+    ("builder", "ready"),
+    ("desktop", "starting"),
+    ("tester", "stopped"),
+];
+
 fn answer_projects(fixture: &Fixture, count: usize) {
     const NAMES: [&str; 8] = [
         "Website",
@@ -414,7 +435,25 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         if index == 6 {
             reply("listRoutes", FakeResponse::problem(403, "forbidden"));
         } else {
-            shop::Shop::new(BLOCKS[index % BLOCKS.len()]).answer(fixture);
+            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            if index % 4 == 1 {
+                shop.vm("builder", "ready", None);
+            }
+            if shop.services.is_empty() {
+                // There is nothing to place, so nobody asks for the places.
+                shop.answer_lists(fixture);
+                continue;
+            }
+            // Somebody put the services of every other project under each other.
+            if index % 2 == 0 {
+                let below = |(row, service): (usize, &serde_json::Value)| {
+                    serde_json::json!({
+                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                    })
+                };
+                shop.places = shop.services.iter().enumerate().map(below).collect();
+            }
+            shop.answer(fixture);
         }
     }
 }
@@ -476,7 +515,10 @@ fn open<V: Render>(
     settle(&mut cx);
 
     cx.simulate_window_scale_factor_change(window, snapshot.scale);
-    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    cx.update(|cx| {
+        kit::system::set_contrast(snapshot.contrast, cx);
+        kit::theme::apply(snapshot.appearance, cx);
+    });
     Ok((cx, window, view))
 }
 

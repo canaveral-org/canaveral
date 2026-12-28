@@ -1533,6 +1533,19 @@ impl Validate for GetNodeDefaultsParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetNodeHardwareParams {
+    pub node_id: Id,
+}
+
+impl Validate for GetNodeHardwareParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetNodeMetricsParams {
     pub node_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1558,6 +1571,19 @@ pub struct GetNodeParams {
 }
 
 impl Validate for GetNodeParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetNodeSystemParams {
+    pub node_id: Id,
+}
+
+impl Validate for GetNodeSystemParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         Ok(())
@@ -1979,6 +2005,21 @@ impl Validate for GetWorkQueueParams {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GoBackNodeSystemParams {
+    pub node_id: Id,
+}
+
+impl Validate for GoBackNodeSystemParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type GoBackNodeSystemRequest = NodeGoBackRequest;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum GrowVolumeOkBody {
@@ -2280,6 +2321,21 @@ impl Validate for ListDatabasesParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListEphemeralChoicesParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListEphemeralChoicesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListEphemeralParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2372,6 +2428,19 @@ impl Validate for ListNodeMetricsParams {
         self.since.validate().map_err(|e| e.within("since"))?;
         validate::field(&self.step, "step", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
         self.step.validate().map_err(|e| e.within("step"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListNodeServicesParams {
+    pub node_id: Id,
+}
+
+impl Validate for ListNodeServicesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         Ok(())
     }
 }
@@ -2624,6 +2693,21 @@ impl Validate for ListSetupAuditParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListSystemImagesParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListSystemImagesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListVmsParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2807,6 +2891,27 @@ pub type PublishIngressRequest = IngressPublish;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReadNodeLogParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u64>,
+    pub node_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+}
+
+impl Validate for ReadNodeLogParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.lines, "lines", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(500))])?;
+        self.lines.validate().map_err(|e| e.within("lines"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        validate::field(&self.service, "service", &[Check::MinLength(9), Check::MaxLength(128)])?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RedeemSetupParams {
 }
 
@@ -2929,6 +3034,36 @@ impl Validate for ReplaceSecretParams {
 }
 
 pub type ReplaceSecretRequest = SecretPatch;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestartNodeParams {
+    pub node_id: Id,
+}
+
+impl Validate for RestartNodeParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type RestartNodeRequest = NodeSystemRequest;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestartNodeServiceParams {
+    pub node_id: Id,
+}
+
+impl Validate for RestartNodeServiceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type RestartNodeServiceRequest = NodeServiceRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3093,6 +3228,21 @@ pub type SetNodePlacementRequest = NodePlacementPut;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetNodeUpdateSettingsParams {
+    pub node_id: Id,
+}
+
+impl Validate for SetNodeUpdateSettingsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type SetNodeUpdateSettingsRequest = NodeUpdateSettings;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetOrganisationEphemeralCeilingParams {
     pub organisation_id: Id,
 }
@@ -3152,6 +3302,21 @@ impl Validate for SetSharedWebListenersParams {
 }
 
 pub type SetSharedWebListenersRequest = SharedWebListeners;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShutDownNodeParams {
+    pub node_id: Id,
+}
+
+impl Validate for ShutDownNodeParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type ShutDownNodeRequest = NodeSystemRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3216,6 +3381,21 @@ impl Validate for SubmitEphemeralParams {
 }
 
 pub type SubmitEphemeralRequest = EphemeralSubmit;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateNodeSystemParams {
+    pub node_id: Id,
+}
+
+impl Validate for UpdateNodeSystemParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type UpdateNodeSystemRequest = NodeSystemRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4308,6 +4488,236 @@ impl SetSharedWebListenersResponse {
     }
 }
 
+/// The successes of `getNodeSystem`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetNodeSystemResponse {
+    /// 200
+    Ok(NodeSystem),
+}
+
+impl GetNodeSystemResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `goBackNodeSystem`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GoBackNodeSystemResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl GoBackNodeSystemResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getNodeHardware`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetNodeHardwareResponse {
+    /// 200
+    Ok(NodeHardware),
+}
+
+impl GetNodeHardwareResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `readNodeLog`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReadNodeLogResponse {
+    /// 200
+    Ok(NodeLog),
+}
+
+impl ReadNodeLogResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `restartNode`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RestartNodeResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl RestartNodeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `restartNodeService`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RestartNodeServiceResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl RestartNodeServiceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listNodeServices`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListNodeServicesResponse {
+    /// 200
+    Ok(NodeServices),
+}
+
+impl ListNodeServicesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `shutDownNode`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShutDownNodeResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl ShutDownNodeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `updateNodeSystem`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UpdateNodeSystemResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl UpdateNodeSystemResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setNodeUpdateSettings`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetNodeUpdateSettingsResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl SetNodeUpdateSettingsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `getNodeUsage`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GetNodeUsageResponse {
@@ -5017,6 +5427,29 @@ impl CreateDatabaseResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listEphemeralChoices`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListEphemeralChoicesResponse {
+    /// 200
+    Ok(EphemeralChoices),
+}
+
+impl ListEphemeralChoicesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }
@@ -6282,6 +6715,29 @@ impl ConnectServiceResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::SwitchingProtocols => Ok(None),
+        }
+    }
+}
+
+/// The successes of `listSystemImages`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListSystemImagesResponse {
+    /// 200
+    Ok(SystemImageList),
+}
+
+impl ListSystemImagesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

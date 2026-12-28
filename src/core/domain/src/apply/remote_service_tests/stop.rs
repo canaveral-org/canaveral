@@ -231,7 +231,7 @@ pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     condition
 }
 
-fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
+pub(super) fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     let later = maintenance::clock(tx).unwrap().at + seconds;
     maintenance::advance(tx, later).unwrap();
     later

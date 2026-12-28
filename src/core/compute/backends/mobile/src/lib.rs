@@ -23,6 +23,7 @@ mod lease;
 mod native;
 mod removal;
 mod store;
+mod traces;
 
 pub use android::{
     foreign_mapping, AndroidConfig, AndroidDriver, GUEST_HOST_ALIAS, LEASE_ISOLATION_ARGUMENTS,

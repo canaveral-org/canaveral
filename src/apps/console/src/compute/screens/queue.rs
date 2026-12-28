@@ -142,36 +142,34 @@ impl QueueScreen {
         cx.notify();
     }
 
-    fn installation(&self, cx: &mut Context<Self>) -> AnyElement {
-        let content = match &self.queue {
-            Some((queue, _)) if self.operator(cx) => {
-                let reload = queue.clone();
-                kit::live(
-                    "queue-data",
-                    queue.read(cx).state(),
-                    kit::LiveText {
-                        loading: words::QUEUE_LOADING,
-                        empty: Vec::new(),
-                    },
-                    move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                    |queue| {
-                        kit::paragraphs("waiting", vec![words::waiting(queue.waiting)], cx)
-                            .into_any_element()
-                    },
-                    cx,
-                )
-                .into_any_element()
-            }
-            _ => kit::paragraphs("operator-only", vec![words::OPERATOR_ONLY.into()], cx)
-                .into_any_element(),
-        };
-        kit::section(
-            "installation-queue",
-            words::INSTALLATION_SECTION,
-            content,
+    /// How many requests wait in the whole installation, for an operator.
+    /// Nobody else can read it.
+    fn installation(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (queue, _) = self.queue.as_ref().filter(|_| self.operator(cx))?;
+        let reload = queue.clone();
+        let content = kit::live(
+            "queue-data",
+            queue.read(cx).state(),
+            kit::LiveText {
+                loading: words::QUEUE_LOADING,
+                empty: Vec::new(),
+            },
+            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+            |queue| {
+                kit::paragraphs("waiting", vec![words::waiting(queue.waiting)], cx)
+                    .into_any_element()
+            },
             cx,
+        );
+        Some(
+            kit::section(
+                "installation-queue",
+                words::INSTALLATION_SECTION,
+                content,
+                cx,
+            )
+            .into_any_element(),
         )
-        .into_any_element()
     }
 
     fn list(&self, chosen: &Chosen, cx: &mut Context<Self>) -> AnyElement {
@@ -280,7 +278,7 @@ impl Render for QueueScreen {
             .flex_col()
             .gap_6()
             .max_w_128()
-            .child(installation)
+            .children(installation)
             .children(ProjectChoice::instead(&self.choice, cx));
         if let Some((list, policies)) = project {
             content = content.child(list).child(policies);
