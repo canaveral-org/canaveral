@@ -121,7 +121,7 @@ fn a_bad_release_goes_back_to_the_settings_and_images_that_worked() {
     drive(&mut tx, object);
     for replica in 0..3 {
         let work = work(&tx, object, replica);
-        assert!(work.permit.generation > 3);
+        assert_eq!(work.permit.generation, 3, "a stop makes no version");
         report(&mut tx, work, 1, RemoteResult::Accepted);
         report(&mut tx, work, 2, RemoteResult::Started);
     }
