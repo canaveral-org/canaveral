@@ -1,12 +1,10 @@
 //! What something used over time, against the most that it may use.
 
 use gpui_kit::{
-    canvas, div, point, px, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    canvas, component::ActiveTheme as _, div, point, px, App, Bounds, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
-
-use super::ActiveTheme as _;
 
 /// One line of a chart, in parts where something was not measured. Its places
 /// go from 0 to 1, from the left and from the bottom.
