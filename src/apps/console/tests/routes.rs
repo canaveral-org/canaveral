@@ -351,7 +351,8 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
 async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
-    assert_eq!(count(&fixture, "getHostname"), 0);
+    // The cards of the list asked for the one of the other route.
+    assert_eq!(count(&fixture, "getHostname"), 1);
     let tree = spoken(cx, window);
     for expected in ["Serving", "it serves", words::WITHDRAW_PUBLICATION] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");

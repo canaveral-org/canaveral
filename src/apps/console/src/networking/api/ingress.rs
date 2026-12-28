@@ -26,7 +26,7 @@ use crate::model::errors::Wording;
 /// What a route publishes, or none where it publishes nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Published {
-    Hostname(Option<HostnameStatus>),
+    Hostname(Option<Box<HostnameStatus>>),
     Port(Option<IngressStatus>),
 }
 
@@ -50,7 +50,8 @@ pub fn published(
                             let published = if has_hostname {
                                 let call = client.get_hostname(organisation, project, id);
                                 let read = one(call, |value| serde_json::from_value(value).ok());
-                                found(read.await)?.map(Published::Hostname)
+                                found(read.await)?
+                                    .map(|claim| Published::Hostname(claim.map(Box::new)))
                             } else {
                                 let call =
                                     client.get_ingress_publication(organisation, project, id);

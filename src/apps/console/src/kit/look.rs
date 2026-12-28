@@ -32,7 +32,7 @@ icon_assets!(
     Pictures,
     [
         House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        Braces
+        Braces, Building2, Users
     ]
 );
 

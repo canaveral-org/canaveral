@@ -70,7 +70,7 @@ impl Reach {
             Self::Failed => None,
         };
         let state = match read {
-            Some(Published::Hostname(claim)) => canvas::hostname_state(claim.as_ref(), stopped),
+            Some(Published::Hostname(claim)) => canvas::hostname_state(claim.as_deref(), stopped),
             Some(Published::Port(status)) => canvas::port_state(status.as_ref(), stopped),
             None => return Some((Tone::Idle, words::STATE_UNREAD.into())),
         };
