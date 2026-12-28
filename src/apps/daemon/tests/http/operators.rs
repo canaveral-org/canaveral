@@ -254,16 +254,22 @@ async fn a_busy_session_cannot_block_the_password_change() {
     // Two sessions of one account: the second one stands for a stolen one.
     let (own, stolen) = (f.auth("operator"), f.auth("operator_member"));
     let me = get(&server, "/me", own).await.json();
-    let first = me["account"]["version"].as_u64().unwrap();
+    let mut version = me["account"]["version"].as_u64().unwrap();
     let edit = |auth, version| {
         let body = Some(json!({"displayName": "Busy name"}));
         server.send(Method::PATCH, "/me", auth, body, Some(version))
     };
-    let last = first + u64::from(RECEIPT_QUOTA);
-    for version in first..last {
-        edit(stolen, version).await.assert_status(200);
+    // The setup of the test already used a part of the account's budget.
+    for _ in 0..RECEIPT_QUOTA {
+        if edit(stolen, version).await.status == 200 {
+            version += 1;
+        }
     }
-    edit(own, last).await.code(ErrorCode::ReceiptQuotaExceeded);
+    for auth in [stolen, own] {
+        edit(auth, version)
+            .await
+            .code(ErrorCode::ReceiptQuotaExceeded);
+    }
     let body = password_body(PASSWORD, NEW_PASSWORD);
     put(&server, "/me/password", own, body)
         .await
