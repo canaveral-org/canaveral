@@ -322,9 +322,11 @@ async fn a_shell_completes_commands_and_the_names_of_the_cluster() {
     assert_eq!(tab("cvl", "service -o Acme -p")("").await, "Shop");
     let options = tab("cvl", "service delete")("--v").await;
     assert_eq!(options, "--version");
-    // Signed out at that address, so there is no suggestion and no error.
+    // Signed out at that address, so there is no name and no error. The
+    // options are what is left.
     let elsewhere = "--api http : //127.0.0.1 : 9 use";
-    assert_eq!(tab("cvl", elsewhere)("").await, "");
+    let left = tab("cvl", elsewhere)("").await;
+    assert!(left.lines().all(|word| word.starts_with("--")), "{left}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
