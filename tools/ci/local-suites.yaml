@@ -94,7 +94,7 @@ core/linux-https-wire:
   requires: Disposable Linux guest with conntrack, Go, iproute2, Node, nftables and openssl. It downloads the pinned containerd and runc.
   steps:
     - run: cargo build -p canaveral-cli --locked
-    - run: cargo test -p canaverald --features lab-acme-authority --locked --test https_linux_wire -- --ignored --nocapture
+    - run: cargo test -p canaverald --features lab-acme-authority --locked --test https_linux_wire -- --ignored --nocapture --test-threads=1
     - run: node tools/ci/check-coverage.mjs --job core/linux-https-wire
 
 core/apple-helper:
