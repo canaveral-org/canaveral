@@ -53,6 +53,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         }),
         manager: PermanentManager::Direct,
@@ -446,7 +447,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("service_inputs"));
+    assert!(logged(&lost, 822).unwrap().contains("service_stop"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);

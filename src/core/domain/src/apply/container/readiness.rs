@@ -257,7 +257,7 @@ fn ready_replica(
     service: &ServiceSpec,
     now: Timestamp,
 ) -> Decision<Option<(PermanentWork, Timestamp)>> {
-    if replica >= service.replicas {
+    if replica >= service.desired_replicas() {
         return Ok(None);
     }
     let Some(permit) = report_permit(reader, object, replica)? else {
@@ -339,7 +339,7 @@ fn ready_replicas<'a, R: Reader>(
     service: &'a ServiceSpec,
     now: Timestamp,
 ) -> impl Iterator<Item = Decision<(u16, PermanentWork, Timestamp)>> + 'a {
-    (0..service.replicas).filter_map(move |replica| {
+    (0..service.desired_replicas()).filter_map(move |replica| {
         ready_replica(reader, object, replica, value, service, now)
             .map(|ready| ready.map(|(work, valid_until)| (replica, work, valid_until)))
             .transpose()
