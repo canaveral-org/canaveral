@@ -600,3 +600,74 @@ fn a_stop_releases_the_volume_only_after_its_cleanup_and_keeps_the_data() {
     assert_eq!(next.node(), SECOND);
     assert_eq!(f.copy().id, copy.id);
 }
+
+#[test]
+fn a_planned_stop_or_start_names_no_lost_replica_while_its_host_answers() {
+    let (mut tx, object, owner, works) = running();
+    let holds = |tx: &MemoryTransaction| -> Vec<(String, Option<String>)> {
+        shown(tx, owner, object)
+            .conditions
+            .into_iter()
+            .filter(|condition| condition.kind == PermanentConditionType::HostUncertain)
+            .map(|condition| (condition.reason, condition.message))
+            .collect()
+    };
+    let lost = |work: PermanentWork, reason: &str| {
+        let message = format!("Replica {}, permit {}", work.replica, work.permit.id);
+        (reason.to_owned(), Some(message))
+    };
+
+    // Nobody asked for this one, so it shows although its host answers.
+    let mut unplanned = tx.clone();
+    report(&mut unplanned, works[1], 3, RemoteResult::Unknown);
+    let supervision = [lost(works[1], PermanentHold::SUPERVISION_LOST)];
+    assert_eq!(holds(&unplanned), supervision);
+
+    // The same answer after a stop is the clean-up itself.
+    stop(&mut tx, owner, object, 50);
+    drive(&mut tx, object);
+    report(&mut tx, works[1], 3, RemoteResult::Unknown);
+    assert_eq!(
+        execution(&tx, object, 1).runs[0].hold,
+        Some(PermanentHold::Start)
+    );
+    let value = shown(&tx, owner, object);
+    assert_eq!(only(&value).kind, PermanentConditionType::Stopping);
+    assert!(only(&value).choices.is_empty());
+
+    // It shows as soon as the host is away, and when the end takes too long.
+    let mut away = tx.clone();
+    tick(&mut away, 5);
+    assert_eq!(holds(&away), supervision);
+    attest(&mut away, SECOND);
+    assert!(holds(&away).is_empty());
+    tick(&mut away, 116);
+    attest(&mut away, SECOND);
+    assert_eq!(holds(&away), supervision);
+
+    // After a start the old replicas still have to go, and new ones follow.
+    start(&mut tx, owner, object, 51);
+    assert!(holds(&tx).is_empty());
+    for (work, sequence) in [(works[0], 3), (works[1], 4), (works[2], 3)] {
+        report(&mut tx, work, sequence, RemoteResult::Absent);
+    }
+    drive(&mut tx, object);
+    let next = work(&tx, object, 1);
+    assert!(next.permit.id > works[2].permit.id);
+    report(&mut tx, next, 1, RemoteResult::Accepted);
+    report(&mut tx, next, 2, RemoteResult::Unknown);
+    assert!(holds(&tx).is_empty());
+    assert!(shown(&tx, owner, object)
+        .conditions
+        .iter()
+        .any(|condition| {
+            condition.kind == PermanentConditionType::ReadinessPending
+                && condition.message.as_deref()
+                    == Some("Waiting for its node to confirm the start of replica 1.")
+        }));
+    tick(&mut tx, 5);
+    let host = next.node();
+    let other = if host == HOST { SECOND } else { HOST };
+    attest(&mut tx, other);
+    assert_eq!(holds(&tx), [lost(next, PermanentHold::LAUNCH_UNCONFIRMED)]);
+}

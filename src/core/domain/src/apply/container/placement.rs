@@ -435,6 +435,7 @@ pub(in crate::apply) fn project_status(
     value: &mut PermanentResource,
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
+    project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
     project_stopping(reader, object, value)?;
@@ -452,6 +453,71 @@ pub(in crate::apply) fn project_status(
             message: Some(format!("Replica {replica}")),
             ..PermanentConditionType::PlacementBlocked.condition()
         });
+    }
+    Ok(())
+}
+
+/// How long a stopped service may take before a hold on one of its replicas
+/// counts as more than its own clean-up. A replica gets 10 seconds to end, and
+/// letting go of a volume can take half a minute.
+const PLANNED_END_SECONDS: u64 = 120;
+
+/// Leave out the holds that a planned end or a start brings by itself. The
+/// host answers "unknown" while it cleans up a replica that has to go, and
+/// while a launch is under way. As long as control is in contact with it, the
+/// host settles both without anyone's help, so nobody has to clear them. A
+/// launch that waits is still named, as part of the readiness it holds up.
+fn project_expected_holds(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    if !value
+        .conditions
+        .iter()
+        .any(|condition| PermanentHold::is_start_reason(&condition.reason))
+    {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let overdue = value.conditions.iter().any(|condition| {
+        condition.kind == PermanentConditionType::Stopping
+            && condition
+                .since
+                .is_some_and(|since| clock.saturating_sub(since) > PLANNED_END_SECONDS)
+    });
+    for (work, launching) in permanent::held_remote_starts(reader, object)? {
+        let leaving = value.state == PermanentState::Deleting
+            || work.generation() != value.generation
+            || work.replica >= value.spec.replica_count();
+        if overdue || !(leaving || launching) {
+            continue;
+        }
+        let host = match mutation::cluster_view::node_at(reader, work.node()) {
+            Ok(host) if host.cluster.state != NodeState::Removed => host,
+            Ok(_) | Err(Failure::Rejected(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
+            continue;
+        }
+        let shown = permanent::hold_message(work);
+        value.conditions.retain(|condition| {
+            !PermanentHold::is_start_reason(&condition.reason)
+                || condition.message.as_ref() != Some(&shown)
+        });
+        if leaving {
+            continue;
+        }
+        if let Some(pending) = value.conditions.iter_mut().find(|condition| {
+            condition.kind == PermanentConditionType::ReadinessPending
+                && condition.message.is_none()
+        }) {
+            pending.message = Some(format!(
+                "Waiting for its node to confirm the start of replica {}.",
+                work.replica
+            ));
+        }
     }
     Ok(())
 }
