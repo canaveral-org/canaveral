@@ -630,7 +630,14 @@ impl Check {
         let defined = keys(fields, "ports");
         let mut clients = BTreeSet::new();
         for (name, line) in items {
-            if !ports.contains_key(name) && !defined.contains(name) {
+            // A value pasted here by mistake must not end up in a log.
+            if !label(name) {
+                self.problem(
+                    line,
+                    "\"clients\" lists names of ports. A name has lowercase letters, digits and \
+                     hyphens",
+                );
+            } else if !ports.contains_key(name) && !defined.contains(name) {
                 let message = format!("{} has no port {name:?}", fields.what);
                 self.problem(line, message);
             } else if clients.insert(name.to_owned()) {
