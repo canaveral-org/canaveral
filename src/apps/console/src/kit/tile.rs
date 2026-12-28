@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::mark::mark;
-use crate::model::tone::Tone;
+use crate::model::look::Tone;
 
 /// `glyph` says what it is where it is not an app, and `count` how many there
 /// are where that is more than one.

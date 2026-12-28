@@ -278,7 +278,7 @@ impl NewServiceScreen {
                 .children(content(cx))
                 .children(wrong.map(|wording| problem("wrong", Tone::Danger, &wording, cx)))
         });
-        kit::card::card(cx)
+        kit::card::surface(cx)
             .w_full()
             .child(head)
             .children(content)

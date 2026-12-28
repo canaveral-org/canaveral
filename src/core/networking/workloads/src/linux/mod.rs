@@ -2,6 +2,7 @@ mod guest;
 mod ingress;
 mod internet;
 mod internet_changes;
+mod internet_probe;
 mod routed;
 mod upstream;
 
