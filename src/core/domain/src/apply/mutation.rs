@@ -389,6 +389,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 | CreateOrganisationMember { .. }
                 | IssueSetup { .. }
                 | IssueFirstOwnerSetup { .. }
+                | InviteOperator { .. }
                 | SignIn { .. }
                 | SubmitEphemeral { .. }
                 | RenewEphemeral { .. }
@@ -526,6 +527,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Organisation(organisation_id),
             &[organisation_id],
         ),
+        InviteOperator { operator_id, .. } => (
+            route(OperationId::InviteOperator),
+            Target::Installation,
+            &[operator_id],
+        ),
+        RemoveOperator { operator_id } => (
+            route(OperationId::RemoveOperator),
+            Target::Object(obj(Collection::Operators, operator_id)),
+            &[operator_id],
+        ),
         CreateProject { project, .. } => (
             route(OperationId::CreateProject),
             Target::Organisation(project.organisation_id),
@@ -585,6 +596,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             });
         }
         EditMe { .. } => (route(OperationId::EditMe), Target::Public, &[]),
+        ChangePassword { .. } => (route(OperationId::ChangePassword), Target::Public, &[]),
         RedeemSetup { .. } | AcceptSetup { .. } => {
             (route(OperationId::RedeemSetup), Target::Public, &[])
         }
@@ -793,8 +805,12 @@ pub(super) fn prepare_under(
         | Mutation::IssueFirstOwnerSetup { .. }
         | Mutation::RedeemSetup { .. }
         | Mutation::AcceptSetup { .. } => identity::setup::prepare(reader, identity, command),
-        Mutation::SignIn { .. } | Mutation::SignOut | Mutation::EditMe { .. } => {
-            identity::session::prepare(reader, identity, command)
+        Mutation::SignIn { .. }
+        | Mutation::SignOut
+        | Mutation::EditMe { .. }
+        | Mutation::ChangePassword { .. } => identity::session::prepare(reader, identity, command),
+        Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
+            identity::operator::prepare(reader, identity, command)
         }
         Mutation::CreateOrganisation { .. }
         | Mutation::EditOrganisation { .. }

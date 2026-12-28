@@ -58,6 +58,8 @@ macro_rules! id {
     };
 }
 
+pub mod snapshot;
+
 id!(VolumeId);
 id!(CopyId);
 id!(ConsumerId);
@@ -862,7 +864,7 @@ impl LocalVolumes {
         }
         #[cfg(test)]
         self.root.hook(crate::disk::Hook::BeforeTransferLock);
-        if !lock(&file)? {
+        if !lock(&file)? || snapshot::unfinished(&file)? {
             return Ok(Err(Refusal::Busy));
         }
         Ok(Ok((file, marker, entry.logical)))
@@ -1305,6 +1307,9 @@ impl LocalVolumes {
         }
         if usage(&file)?.logical != entry.logical {
             return refused(Refusal::Ownership);
+        }
+        if matches!(intent.action, Action::Attach(_)) && snapshot::unfinished(&file)? {
+            return refused(Refusal::Busy);
         }
         Ok(None)
     }

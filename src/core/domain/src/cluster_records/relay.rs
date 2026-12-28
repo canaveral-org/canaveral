@@ -64,6 +64,11 @@ pub fn relay_authority(
         return relay_authority(&inner, sender, installation_id);
     }
     match command.actor {
+        // The domain cannot check the current password. Only a control voter,
+        // which checked it itself, may pass the change on.
+        Actor::Session(_) if matches!(command.mutation, Mutation::ChangePassword { .. }) => {
+            Some(RelayAuthority::Voter)
+        }
         Actor::Anonymous
         | Actor::Session(_)
         | Actor::ProjectKey(_)
@@ -252,6 +257,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetPlacementHold { .. }
         | Mutation::Unassign { .. }
         | Mutation::SignIn { .. }
+        | Mutation::ChangePassword { .. }
         // Clock ticks and remote placement require leader authority.
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
@@ -300,6 +306,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::EditOrganisationMember { .. }
         | Mutation::IssueSetup { .. }
         | Mutation::IssueFirstOwnerSetup { .. }
+        | Mutation::InviteOperator { .. }
+        | Mutation::RemoveOperator { .. }
         | Mutation::CreateProject { .. }
         | Mutation::EditProject { .. }
         | Mutation::CreateProjectMember { .. }
