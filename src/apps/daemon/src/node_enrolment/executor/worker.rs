@@ -2373,12 +2373,13 @@ impl Host {
         }
         // From here an exit is the answer to the request, not one of its own.
         driver.ending();
-        let Some((_, began)) = self.queue.sample() else {
-            return;
-        };
         let asked = match self.runtime.lock() {
             Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
             Err(_) => return,
+        };
+        // Another execution can have held the runtime, so count from the request.
+        let Some((_, began)) = self.queue.sample() else {
+            return;
         };
         let mut left = asked.len();
         while left != 0 {
