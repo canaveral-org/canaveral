@@ -18,6 +18,7 @@ use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
+use serde_json::Value;
 
 use super::secret_dialog;
 use crate::{
@@ -113,7 +114,13 @@ pub struct Change {
     /// Empties the fields after a refusal, as for a credential that does not
     /// work.
     pub clear_on_refusal: bool,
+    /// What is said of the answer once the change is made, where the answer
+    /// decides what came of it. Otherwise it is said that it was accepted.
+    pub outcome: Option<Outcome>,
 }
+
+/// Words the API's answer to a change.
+pub type Outcome = fn(&Value) -> String;
 
 impl Change {
     /// A change whose failures are worded by [`describe`] and whose fields
@@ -133,6 +140,7 @@ impl Change {
             send,
             describe,
             clear_on_refusal: false,
+            outcome: None,
         }
     }
 }
@@ -158,6 +166,7 @@ pub struct ChangeDialog {
     send: SendChange,
     describe: fn(&Error) -> Wording,
     clear_on_refusal: bool,
+    outcome: Option<Outcome>,
     fields: Vec<Field>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
@@ -283,6 +292,7 @@ impl ChangeDialog {
             send: change.send,
             describe: change.describe,
             clear_on_refusal: change.clear_on_refusal,
+            outcome: change.outcome,
             fields,
             choices: form.choices,
             choice_help: form.choice_help,
@@ -392,8 +402,13 @@ impl ChangeDialog {
         };
         let state = Mutations::global(cx).read(cx).state(id).cloned();
         match state {
-            Some(MutationState::Done(_)) => {
+            Some(MutationState::Done(answer)) => {
                 kit::close_dialog(window, cx);
+                let said = match self.outcome {
+                    Some(outcome) => outcome(&answer),
+                    None => text::dialogs::accepted(self.title),
+                };
+                kit::announce(&said, cx);
                 if let Some(on_done) = self.on_done.take() {
                     on_done(window, cx);
                 }
@@ -558,12 +573,7 @@ impl Render for ChangeDialog {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
             .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-announcement", wording.what))
+                this.child(kit::problem("problem", &wording, cx))
             })
             .child(kit::row("actions", vec![primary, cancel]))
     }
