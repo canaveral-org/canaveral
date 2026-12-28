@@ -219,6 +219,16 @@ impl MemberState {
         Ok(state)
     }
 
+    /// The node enrolled in `directory`, as the files of `account` say it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
+        let state = Self::read_from(directory, account)?;
+        let (subject, _) = state
+            .ok_or_else(|| local("node is not enrolled"))?
+            .local_identity()?;
+        Ok(subject)
+    }
+
     pub(crate) fn vm_placement(directory: &Path) -> Result<serde_json::Value, Failure> {
         let state = Self::read(directory)?.ok_or_else(|| local("node is not enrolled"))?;
         let (subject, _) = state.local_identity()?;
@@ -2379,6 +2389,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let settled = match &request {
+            placement::Request::SettledPermits { nonce } => Some(*nonce),
+            _ => None,
+        };
         let endpoints = match &request {
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
@@ -2614,6 +2628,21 @@ async fn exchange_placement(
                     recipient,
                     fenced,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::SettledPermits {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if settled == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && reply.settles(recipient.actor()) =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:

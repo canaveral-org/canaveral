@@ -302,6 +302,8 @@ struct TestGate {
     refuse_appends: AtomicBool,
     /// Refuses appends whose leader commit reaches this index; 0 is off.
     withhold_commit: std::sync::atomic::AtomicU64,
+    /// Stores the next final voter list, then withholds its commit.
+    withhold_stored_uniform: AtomicBool,
     saw_command: AtomicBool,
     empty_appends: std::sync::atomic::AtomicUsize,
     refuse_membership_appends: AtomicBool,
@@ -726,6 +728,14 @@ impl ConsensusGate for TestGate {
             }
             if entries.is_empty() {
                 self.empty_appends.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.withhold_stored_uniform.load(Ordering::Acquire) {
+                let mut uniform = entries
+                    .iter()
+                    .filter(|entry| entry.voter_sets.is_some_and(|sets| sets.len() == 1));
+                if let Some(index) = uniform.next_back().and_then(|entry| entry.index) {
+                    self.withhold_commit.store(index, Ordering::Release);
+                }
             }
             if entries.iter().any(|entry| entry.command.is_some()) {
                 self.saw_command.store(true, Ordering::Release);
@@ -4405,6 +4415,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             None,
             CommandRules::ServiceStop,
         ),
+        (
+            serde_json::json!({"route_redirects": {"command": bare}}),
+            None,
+            CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"route_redirects": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::RouteRedirects,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4427,7 +4447,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceStop, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::RouteRedirects, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4437,6 +4457,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
+        serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }

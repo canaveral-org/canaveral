@@ -11,8 +11,11 @@ use std::{
 
 use canaveral_sdk::{
     collect_pages,
-    types::{Id, NodeUsage, OrganisationListItem, Project, ServiceResource},
-    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListOptions,
+    types::{
+        Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceResource,
+    },
+    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListNodeMetricsOptions,
+    ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
@@ -121,6 +124,26 @@ pub fn node_usages(nodes: Vec<Id>, cx: &mut App) -> Entity<Live<HashMap<Id, Node
             |_| false,
             cx,
         )
+        .while_seen()
+    })
+}
+
+/// What each machine uses now, as it was measured last: `listNodeMetrics`.
+pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(|client: &CanaveralClient| {
+                let call = client.list_node_metrics(ListNodeMetricsOptions::default());
+                Box::pin(async move {
+                    let list: NodeMetricsList =
+                        one(call, |value| serde_json::from_value(value).ok()).await?;
+                    Ok(list.nodes.into_iter().map(|of| (of.node_id, of)).collect())
+                })
+            }),
+            |_| false,
+            cx,
+        )
+        .while_seen()
     })
 }
 
@@ -129,6 +152,7 @@ async fn project_work(
     client: CanaveralClient,
     organisation: Id,
     project: Id,
+    name: String,
 ) -> Result<Option<Work>, Error> {
     let lists = client.clone();
     let services = all(
@@ -166,6 +190,7 @@ async fn project_work(
         services,
         vms,
         volumes,
+        projects: HashMap::from([(project, name)]),
         hidden: 0,
     }))
 }
@@ -189,13 +214,13 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
             let projects = visible(projects.await)?.unwrap_or_default();
             Ok(projects
                 .into_iter()
-                .map(|project| (organisation, project.id))
+                .map(|project| (organisation, project.id, project.name))
                 .collect::<Vec<_>>())
         }
     });
     let projects: Vec<_> = projects.await?.into_iter().flatten().collect();
-    let read = each(projects, |(organisation, project)| {
-        project_work(client.clone(), organisation, project)
+    let read = each(projects, |(organisation, project, name)| {
+        project_work(client.clone(), organisation, project, name)
     });
     let mut found = Work::default();
     let mut seen = 0;
@@ -204,6 +229,7 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
         found.services.extend(project.services);
         found.vms.extend(project.vms);
         found.volumes.extend(project.volumes);
+        found.projects.extend(project.projects);
     }
     found.hidden = counted.saturating_sub(seen);
     Ok(found)
@@ -217,5 +243,6 @@ pub fn cluster_work(cx: &mut App) -> Entity<Live<Work>> {
             |_| false,
             cx,
         )
+        .while_seen()
     })
 }

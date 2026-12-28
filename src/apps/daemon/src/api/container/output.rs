@@ -182,10 +182,9 @@ pub(super) async fn placement_routes<S: Store>(
         let View::PermanentExecution(view) = current.value else {
             continue;
         };
-        let Some(held) = view
-            .reservation
-            .filter(|held| held.node.node_id == node_id && held.generation == service.generation)
-        else {
+        let Some(held) = view.reservation.filter(|held| {
+            held.node.node_id == node_id && held.generation == view.resource.generation
+        }) else {
             continue;
         };
         let Some(reservation_revision) = view.reservation_revision else {
@@ -197,7 +196,7 @@ pub(super) async fn placement_routes<S: Store>(
                 held.node,
                 Slot {
                     object,
-                    generation: service.generation,
+                    generation: held.generation,
                     replica: step.replica,
                     reservation_revision,
                 },
