@@ -83,6 +83,41 @@ impl Container<'_> {
             .map_err(|error| error.to_string());
     }
 
+    /// Reports as the daemon does, until control knows that the executor of
+    /// `host` serves its volumes.
+    async fn report_volumes(&mut self, store: &SqliteStore, host: Uuid) {
+        let (observed, _latest) = tokio::sync::watch::channel(self.member.clone());
+        // Control refuses a report soon after the last one.
+        let (early, soon) = tokio::sync::watch::channel(());
+        early.send(()).unwrap();
+        let reporting = member::report_inventory(
+            &mut self.member,
+            self.directory,
+            self.key,
+            0,
+            true,
+            observed,
+            soon,
+        );
+        let known = async {
+            loop {
+                let node = fixture_node(store, host).await;
+                if node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, async {
+            tokio::select! {
+                () = reporting => unreachable!("the reports ended"),
+                () = known => {}
+            }
+        })
+        .await
+        .expect("control does not know who serves the volumes");
+    }
+
     /// Follows the voters to `position`. That alone never moves the deadline.
     async fn follow(&mut self, position: u64) {
         let due = self.due();
@@ -831,6 +866,10 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         assert_eq!(refused.outcome, Some(ss::Outcome::WrongRenewalPolicy));
         assert_eq!(container.due(), due);
     }
+
+    container
+        .report_volumes(&stores[new], issued.subject.node_id)
+        .await;
 
     // It outlives its first lease and ends with its last one.
     container.advance_to(first_due.max(container.elapsed) + 1);

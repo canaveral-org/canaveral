@@ -13096,6 +13096,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::member::tests::a_control_node_says_when_its_executor_serves_its_volumes
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
@@ -18755,6 +18756,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::reserved_volume_explains_lost_contact_before_the_offer
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::offered_volume_explains_lost_contact_before_the_grant
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::running_volume_explains_lost_contact_without_withdrawing_the_writer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_became_a_control_node_explains_lost_contact
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::edited_service_explains_lost_contact_until_the_old_writer_can_retire
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::stopped_volume_explains_lost_contact_while_detach_is_pending
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::placed_service_explains_its_volume_wait_until_attachment_is_confirmed
