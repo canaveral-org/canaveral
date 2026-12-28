@@ -85,7 +85,7 @@ pub fn card(
     name: impl Into<SharedString>,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> Card {
     Card {
         id: id.into(),
         name: name.into(),

@@ -8,7 +8,6 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-        Disableable as _,
     },
     deferred, div, px, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role, SharedString,

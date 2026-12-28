@@ -194,6 +194,14 @@ impl Render for Pieces {
                 cx,
             )
             .into_any_element(),
+            kit::card(
+                "on-panel",
+                "Copy 1",
+                None,
+                vec![kit::status("copy", Tone::Active, "On Node One", cx).into_any_element()],
+            )
+            .on_panel(cx)
+            .into_any_element(),
             technical,
         ];
         let panel = kit::side_panel("panel", "orders", |_, _| {}, panel, cx);

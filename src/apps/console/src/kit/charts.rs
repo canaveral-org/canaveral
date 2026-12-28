@@ -3,10 +3,9 @@
 //! reader reads. What is not known is drawn as unknown, never as zero.
 
 use gpui_kit::{
-    component::StyledExt as _, div, point, px, relative, App, Bounds, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, LineCap, ParentElement as _, PathBuilder, PathStyle,
-    Pixels, Point, Role, SharedString, StatefulInteractiveElement as _, StrokeOptions, Styled as _,
-    Window,
+    div, point, px, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Point, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window,
 };
 
 use super::look::{hsla, kind_color, palette, Symbol};

@@ -7,7 +7,7 @@ use gpui_kit::{
 
 use super::{map::Thing, text as words};
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::BlockState,
     kit::{self, colors, Symbol},
     model::look,
 };

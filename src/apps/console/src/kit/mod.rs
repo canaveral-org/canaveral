@@ -33,8 +33,7 @@ use gpui_kit::{
         live_region::LiveRegion,
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
-        TitleBar, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
@@ -444,6 +443,16 @@ impl RenderOnce for Pressable {
     }
 }
 
+/// A button that is in use, with the surface that a tab in use has.
+#[derive(IntoElement)]
+struct Chosen(Button);
+
+impl RenderOnce for Chosen {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.bg(look::hsla(palette(cx).tile))
+    }
+}
+
 /// Ways to look at the same thing, side by side, of which one is in use.
 pub fn views<const N: usize>(
     id: &'static str,
@@ -456,14 +465,15 @@ pub fn views<const N: usize>(
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
         let button = Button::new(label).label(label);
-        let button = if index == chosen {
-            button
-                .selected(true)
-                .accessibility_label(format!("{label}, shown now"))
+        let button = button
+            .ghost()
+            .on_click(move |_, window, cx| on_change(&index, window, cx));
+        if index == chosen {
+            let name = format!("{label}, shown now");
+            Chosen(button.accessibility_label(name)).into_any_element()
         } else {
-            button.ghost()
-        };
-        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+            button.into_any_element()
+        }
     });
     div()
         .id(id)
