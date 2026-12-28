@@ -13,6 +13,7 @@ struct Drawing {
     fixture: Fixture,
     shop: Shop,
     window: AnyWindowHandle,
+    shell: Entity<Shell>,
     screen: Entity<ProjectCanvas>,
     volume: String,
 }
@@ -24,12 +25,13 @@ impl Drawing {
         shop.service("api", 1);
         let volume = shop.free_volume();
         prepare(&mut shop, &volume);
-        let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+        let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
         spoken(cx, window);
         Self {
             fixture,
             shop,
             window,
+            shell,
             screen,
             volume,
         }
@@ -57,6 +59,23 @@ impl Drawing {
     fn draw(&self, cx: &mut TestAppContext) {
         self.at_volume(cx);
         press(cx, self.window, &["c", "left", "enter"]);
+    }
+
+    /// Opens another project, whose canvas takes the place of this one, and
+    /// comes back to a new canvas.
+    fn open_again(&mut self, cx: &mut TestAppContext) {
+        let old = self.screen.entity_id();
+        let other = Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2)));
+        for route in [other, canvas_route()] {
+            answer_again(&self.fixture, &self.shop);
+            visit(cx, self.window, &self.shell, route);
+        }
+        self.screen = cx.update(|cx| {
+            let screens = self.shell.read(cx).screens();
+            let screen = screens.project_canvas(parsed(LAB), parsed(PROJECT));
+            screen.expect("the project is on screen").clone()
+        });
+        assert_ne!(self.screen.entity_id(), old);
     }
 
     fn says(&self, cx: &mut TestAppContext) -> String {
@@ -127,6 +146,43 @@ async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
     drawing.draw_from(cx, 0);
     assert!(drawing.says(cx).contains(WAITS));
     assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+}
+
+#[gpui_kit::test]
+async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    // Only the window of the app keeps anything.
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+
+    drawing.open_again(cx);
+    let tree = drawing.says(cx);
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    click(cx, window, "review");
+    assert!(drawing.says(cx).contains("in /data."));
+    click(cx, window, "not-yet");
+
+    // Someone made that line meanwhile.
+    let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
+    drawing.shop.attach(0, volumes);
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+
+    drawing.at_volume(cx);
+    press(cx, window, &["l", "delete"]);
+    drawing.open_again(cx);
+    assert!(drawing.says(cx).contains(WAITS));
+    // Taken back, it does not come back.
+    click(cx, window, "take-back");
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
 }
 
 #[gpui_kit::test]

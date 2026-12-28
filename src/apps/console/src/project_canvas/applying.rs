@@ -21,7 +21,7 @@ use super::{
     text as words,
 };
 use crate::{
-    api::{self, MutationId, MutationState, Mutations},
+    api::{self, MutationId, MutationState, Mutations, Session},
     canvas::{Canvas, ConnectionId, Refusal},
     kit,
     model::errors::{self, Wording},
@@ -38,6 +38,8 @@ pub struct Waiting {
     landed: BTreeMap<Id, u64>,
     /// Why changes were dropped that are not possible any more.
     dropped: Vec<String>,
+    /// What is kept of the changes on this computer, once that was read.
+    kept: Option<Option<String>>,
 }
 
 impl ProjectCanvas {
@@ -125,9 +127,40 @@ impl ProjectCanvas {
         cx.notify();
     }
 
+    /// Finds the changes that waited here before, once it is known what the
+    /// project has.
+    fn find_changes(&mut self, cx: &App) {
+        let known = self.known_things().is_some() && !self.is_lost();
+        if self.waiting.kept.is_some() || !known || !self.is_theirs(cx) {
+            return;
+        }
+        let (_, project) = self.project_place();
+        let kept = Session::global(cx).read(cx).last_drafts(project);
+        self.waiting
+            .changes
+            .read(kept.as_deref().unwrap_or_default());
+        self.waiting.kept = Some(kept);
+    }
+
+    /// Keeps the changes on this computer until they are applied or taken back.
+    pub(super) fn keep_changes(&mut self, cx: &App) {
+        if !self.is_theirs(cx) {
+            return;
+        }
+        let written = self.waiting.changes.written();
+        let kept = &mut self.waiting.kept;
+        if kept.as_ref().is_some_and(|kept| *kept != written) {
+            let (_, project) = self.project_place();
+            let session = Session::global(cx).read(cx);
+            session.keep_drafts(project, written.as_deref());
+            self.waiting.kept = Some(written);
+        }
+    }
+
     /// Makes the canvas and the changes agree after the project was read: what
     /// is as it was wanted is no change any more, and the rest is drawn.
     pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
+        self.find_changes(cx);
         let mut over: Vec<_> = Vec::new();
         let mut applied = false;
         for (service, landed) in self.waiting.landed.clone() {

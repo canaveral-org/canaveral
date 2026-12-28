@@ -18921,6 +18921,7 @@ coverage:
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
+          - project_canvas::changing::a_draft_waits_until_the_project_opens_again
           - project_canvas::changing::a_refused_service_leaves_the_others_applied
           - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
@@ -18931,6 +18932,8 @@ coverage:
           - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
           - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
           - canaveral_console::project_canvas::changes::tests::a_change_that_could_not_be_drawn_is_not_taken_back
+          - canaveral_console::project_canvas::changes::tests::what_is_written_is_read_again
+          - canaveral_console::project_canvas::changes::tests::what_cannot_be_read_is_left_out
           - canaveral_console::project_canvas::changes::tests::a_folder_is_one_that_the_api_takes
           - canaveral_console::api::permanent::tests::volumes_come_and_go_without_touching_the_rest_of_a_service
           - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one

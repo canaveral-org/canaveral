@@ -102,7 +102,7 @@ pub struct ProjectCanvas {
     navigate: Navigate,
     /// Hears of a service that was made while its form was out of sight.
     form_changed: Option<Subscription>,
-    _observing: [Subscription; 7],
+    _observing: [Subscription; 8],
 }
 
 /// Moves that follow each other this closely are saved together, such as
@@ -132,6 +132,7 @@ impl ProjectCanvas {
                     this.settle(cx);
                     this.settle_changes(cx);
                 }),
+                cx.observe_self(|this, cx| this.keep_changes(cx)),
                 cx.on_release(Self::save_rest),
             ],
             place: (organisation, id),
@@ -204,6 +205,12 @@ impl ProjectCanvas {
     /// What was read last.
     pub(super) fn known_things(&self) -> Option<&ProjectThings> {
         self.known.as_ref().map(|(things, _)| things)
+    }
+
+    /// Whether what is here is of the person who is signed in.
+    pub(super) fn is_theirs(&self, cx: &App) -> bool {
+        let me = self.session.read(cx).state().me();
+        me.is_some_and(|me| Some(me.account.id) == self.account)
     }
 
     /// Whether what is known may be old.
