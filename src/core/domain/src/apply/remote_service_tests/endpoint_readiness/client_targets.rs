@@ -223,3 +223,29 @@ fn only_healthy_copies_on_usable_hosts_are_offered() {
     stale.tick(left);
     assert_eq!(copies(&stale), []);
 }
+
+#[test]
+fn a_stopped_service_offers_no_copy() {
+    let mut base = published();
+    let owner = base.owner;
+    let service = base.service;
+    let version = base.row().version;
+    let stopped = base.send(
+        owner,
+        Some(version),
+        Mutation::EditPermanent {
+            object: service,
+            patch: serde_json::json!({"workload": {"config": {"stopped": true}}}),
+            manager: PermanentManager::Direct,
+        },
+    );
+    assert!(matches!(stopped, Applied::Resource(_)), "{stopped:?}");
+    // Opening the port meanwhile does not start it.
+    let before = base.row();
+    let opened = base.set_clients(Some(true));
+    assert!(matches!(opened, Applied::Resource(_)), "{opened:?}");
+    let after = base.row();
+    assert_eq!(after.generation, before.generation);
+    assert_eq!(after.conditions, before.conditions);
+    assert_eq!(base.target(owner, "http").unwrap().copies, []);
+}

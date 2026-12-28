@@ -381,6 +381,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         containers: Vec::new(),
                         replicas: 1,
+                        stopped: false,
                     }),
                 },
                 version: 1,

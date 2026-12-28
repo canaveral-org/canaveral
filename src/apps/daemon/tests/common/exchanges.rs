@@ -563,6 +563,7 @@ pub fn service_spec() -> Value {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     })
     .unwrap()

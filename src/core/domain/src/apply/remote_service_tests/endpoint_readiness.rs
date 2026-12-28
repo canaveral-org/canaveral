@@ -39,11 +39,6 @@ struct Seen {
     status: (IngressState, IngressReason),
 }
 
-fn at_committed_clock(tx: &mut MemoryTransaction, mut command: CommandV2) -> Applied {
-    command.at = maintenance::clock(tx).unwrap().at;
-    run(tx, command)
-}
-
 fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
@@ -512,6 +507,59 @@ fn an_unready_replica_leaves_dns_and_ingress_together() {
         back.status,
         (IngressState::Pending, IngressReason::ListenerPending)
     );
+}
+
+#[test]
+fn stopping_a_service_withdraws_its_names_and_route_backends_at_once() {
+    let mut published = published();
+    let [_, work] = published.works;
+    let version = permanent::row(&published.tx, published.service)
+        .ok()
+        .unwrap()
+        .version;
+    let seq = published.next();
+    let applied = at_committed_clock(
+        &mut published.tx,
+        command(
+            published.owner,
+            seq,
+            Some(version),
+            patch_spec(
+                published.service,
+                serde_json::json!({"workload":{"config":{"stopped":true}}}),
+            ),
+        ),
+    );
+    resource_reply(applied);
+    // Both copies still run, and a report from one of them changes nothing.
+    for replayed in [false, true] {
+        if replayed {
+            published.tick(1);
+            report(&mut published.tx, work, 4, probe(true, 2));
+        }
+        let stopped = published.seen();
+        // No other service finds it, and its own copies are on their way out.
+        let rows = published
+            .works
+            .map(|work| (work.node(), permanent_assignment(work.object, work.replica)));
+        assert_eq!(
+            endpoint_projection::project_candidates(
+                &published.tx,
+                published.service.collection,
+                &rows,
+                published.now(),
+            )
+            .ok()
+            .unwrap(),
+            []
+        );
+        assert_eq!(stopped.dns, Err(ErrorCode::NotFound));
+        assert!(stopped.backends.is_empty());
+        assert_eq!(
+            stopped.status,
+            (IngressState::Pending, IngressReason::NoReadyReplica)
+        );
+    }
 }
 
 #[test]

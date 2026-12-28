@@ -811,6 +811,8 @@ pub enum CommandRules {
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
+    /// Also recognizes a stopped service in an edit.
+    ServiceStop,
     /// Also recognizes ports open to clients in an edit.
     ServiceClients,
 }
@@ -824,6 +826,7 @@ impl CommandRules {
             Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs
+            | Self::ServiceStop
             | Self::ServiceClients => true,
         }
     }
@@ -831,7 +834,18 @@ impl CommandRules {
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceClients => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::ServiceClients => true,
+        }
+    }
+
+    fn service_stop(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::ServiceStop | Self::ServiceClients => true,
         }
     }
 
@@ -841,7 +855,8 @@ impl CommandRules {
             | Self::OwnersBuild
             | Self::ServiceEdit
             | Self::AdminsBuild
-            | Self::ServiceInputs => false,
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
             Self::ServiceClients => true,
         }
     }
@@ -850,7 +865,10 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceClients => {
+            Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::ServiceClients => {
                 ProjectRules::AdminsBuild
             }
         }
@@ -1526,10 +1544,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     return Err(StoreError::Corrupt.into());
                 };
                 let value = permanent::row(reader, object)?;
+                let retiring = permanent::retiring_replica(reader, object, &value)?;
                 items.push(PermanentReconcileItem {
                     object,
-                    replicas: value.spec.replica_count(),
-                    retiring: permanent::retiring_replica(reader, object, &value)?,
+                    // Replicas of a stopped service retire together.
+                    replicas: match retiring {
+                        Some(last) if value.spec.stopped() => last,
+                        _ => value.visited_slots(),
+                    },
+                    retiring,
                 });
                 next_after = Some(index.id);
             }

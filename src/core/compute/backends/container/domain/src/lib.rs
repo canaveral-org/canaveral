@@ -278,6 +278,9 @@ pub struct ServiceSpec {
     pub architecture: String,
     pub containers: Vec<ServiceContainer>,
     pub replicas: u16,
+    /// No replica runs, and every setting stays, including `replicas`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -377,10 +380,10 @@ pub type ServiceImages = BTreeMap<Uuid, RegistryImageDescriptor>;
 
 /// Digest of everything a container host launches from at one generation:
 /// the committed spec, including each container's command and arguments,
-/// and the pinned images. A count-only replica change keeps the generation,
-/// so the replica count is excluded. Which ports are open to clients changes
-/// nothing on the host, and a host that predates the field must reach the
-/// same digest, so that is excluded too.
+/// and the pinned images. A change of the replica count, a stop and a start
+/// keep the generation, so they are excluded. Which ports are open to clients
+/// changes nothing on the host, and a host that predates the field must reach
+/// the same digest, so that is excluded too.
 pub fn service_launch_digest(
     schema_version: u16,
     name: &str,
@@ -403,6 +406,7 @@ pub fn service_launch_digest(
 
     let mut service = service.clone();
     service.replicas = 0;
+    service.stopped = false;
     service.clear_client_ports();
     let spec = Spec {
         schema_version,
@@ -422,6 +426,15 @@ pub struct PinnedServiceImages {
 }
 
 impl ServiceSpec {
+    /// The replicas that should run now: none while the service is stopped.
+    pub fn desired_replicas(&self) -> u16 {
+        if self.stopped {
+            0
+        } else {
+            self.replicas
+        }
+    }
+
     /// Validate the workload fields before composition checks the total charge.
     pub fn valid_workload(&self) -> Result<bool, ErrorCode> {
         if !architecture(&self.architecture)
