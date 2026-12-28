@@ -593,8 +593,11 @@ async fn only_organisations_of_ones_own_are_offered(cx: &mut TestAppContext) {
     assert!(request(&fixture, "listProjects").path.contains(WORKS));
     let tree = spoken(cx, window);
     assert!(tree.contains("Organisation, Example Works"), "{tree}");
-    click(cx, window, "organisation-choice");
-    assert!(!spoken(cx, window).contains("Example Lab"));
+    // The other one is in the menu, with why it cannot be chosen.
+    let refused = format!("Example Lab. {}", text::permanent::NOT_A_MEMBER);
+    common::choose(cx, window, "organisation-choice", &refused);
+    assert_eq!(count(&fixture, "listProjects"), 1);
+    assert!(spoken(cx, window).contains("Organisation, Example Works"));
 }
 
 #[gpui_kit::test]

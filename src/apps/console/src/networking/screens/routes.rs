@@ -274,7 +274,7 @@ impl Render for RoutesScreen {
             .flex_col()
             .gap_6()
             .max_w_128()
-            .child(self.choice.clone())
+            .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()
     }

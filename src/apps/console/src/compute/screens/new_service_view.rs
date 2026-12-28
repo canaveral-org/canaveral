@@ -420,7 +420,8 @@ impl NewServiceScreen {
             .p(px(14.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
-            .rounded(px(16.))
+            // Inside the edge of the card.
+            .rounded(px(9.))
             .hover(move |style| style.bg(hover))
             .child(
                 div()
@@ -461,10 +462,8 @@ impl NewServiceScreen {
                 .children(content(cx))
                 .children(wrong.map(|wording| problem("wrong", Tone::Danger, &wording, cx)))
         });
-        div()
+        kit::card::card(cx)
             .w_full()
-            .rounded(px(16.))
-            .bg(hue(palette.card))
             .child(head)
             .children(content)
             .into_any_element()

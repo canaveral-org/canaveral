@@ -10,8 +10,8 @@ use gpui_kit::{
     div, point,
     prelude::FluentBuilder as _,
     px, AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
@@ -22,25 +22,29 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    let cards = cards.into_iter().enumerate().map(|(index, card)| {
+    let place = move || {
         div()
-            .id(index)
-            .role(Role::ListItem)
             .flex()
             .flex_grow(1.)
             .flex_basis(px(260.))
+            .min_w_0()
             .max_w(px(400.))
-            .child(card)
-    });
-    // Without these the last row would be shared by fewer and wider cards.
-    let rest = (0..6).map(|_| div().flex_grow(1.).flex_basis(px(260.)).max_w(px(400.)));
+    };
+    let cards = cards
+        .into_iter()
+        .enumerate()
+        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place());
     div()
         .id(id)
         .role(Role::List)
         .aria_label(name)
         .flex()
         .flex_wrap()
-        .gap_4()
+        .gap_x_4()
+        .mb(px(-16.))
         .children(cards)
         .children(rest)
 }
@@ -52,35 +56,70 @@ pub fn card(
     name: impl Into<SharedString>,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
-    cx: &App,
 ) -> impl IntoElement {
-    let hover = hsla(palette(cx).tile);
-    let surface = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .w_full()
-        .min_w_0()
-        // The edge is there all the time, so the focus moves nothing.
-        .p(px(14.))
-        .border_2()
-        .border_color(gpui_kit::transparent_black())
-        .rounded(px(16.))
-        .bg(hsla(palette(cx).card))
-        .children(children);
-    match on_open {
-        Some(on_open) => {
-            let surface = surface.hover(|style| style.bg(hover));
-            super::pressable(id, name, surface, move |_, window, cx| on_open(window, cx))
-                .into_any_element()
-        }
-        None => surface
-            .id(id)
-            .test_support()
-            .role(Role::Group)
-            .aria_label(name)
-            .into_any_element(),
+    Card {
+        id: id.into(),
+        name: name.into(),
+        on_open,
+        children,
     }
+}
+
+#[derive(IntoElement)]
+struct Card {
+    id: ElementId,
+    name: SharedString,
+    on_open: Option<OnSelect>,
+    children: Vec<AnyElement>,
+}
+
+impl RenderOnce for Card {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The same surface as a machine on the map of the cluster.
+        let surface = super::card::card(cx)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w_full()
+            .min_w_0()
+            .p_4()
+            .children(self.children);
+        let Some(on_open) = self.on_open else {
+            return surface
+                .id(self.id)
+                .test_support()
+                .role(Role::Group)
+                .aria_label(self.name)
+                .into_any_element();
+        };
+        let hover = cx.theme().input;
+        let surface = surface.hover(|style| style.border_color(hover));
+        super::pressable(self.id, self.name, surface, move |_, window, cx| {
+            on_open(window, cx);
+        })
+        .into_any_element()
+    }
+}
+
+/// Someone, by the first letters of their name. It is only a picture: the name
+/// stands beside it.
+pub fn person(name: &str, cx: &App) -> impl IntoElement {
+    let words = name.split_whitespace();
+    let letters: String = words
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_12()
+        .rounded_full()
+        .bg(hsla(palette(cx).tile))
+        .font_semibold()
+        .child(letters)
 }
 
 /// The top of a card: what it is, by its symbol, its name and a quiet line.
@@ -116,6 +155,51 @@ pub fn card_head(
                         .child(detail.into()),
                 ),
         )
+}
+
+/// A few words of less weight, which are never cut off.
+pub fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    div()
+        .flex_none()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(text.into())
+}
+
+/// A name of less weight, which is cut off where there is no room for it.
+pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .max_w_64()
+        .truncate()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(name.into())
+}
+
+/// Words that a screen reader reads on their own. Inside a card that opens as a
+/// whole they are part of its name instead.
+pub fn spoken(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    shown: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(words)
+        .min_w_0()
+        .child(shown)
+}
+
+/// The name of a card that starts with a picture instead of a symbol.
+pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .font_semibold()
+        .child(title.into())
 }
 
 /// Details of one thing, at the right of the work it belongs to. Its close

@@ -314,7 +314,7 @@ impl Render for VmsScreen {
             .flex_col()
             .gap_6()
             .max_w_128()
-            .child(self.choice.clone())
+            .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .child(kit::section(
                 "vm-gaps",
