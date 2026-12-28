@@ -16,7 +16,7 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route},
+    model::{palette::Appearance, route::Route, text::new_service as words},
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -25,12 +25,12 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
-    div, platform, px, size,
+    div, platform, point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Result, Styled as _, Window,
-    WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, Styled as _,
+    Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -62,6 +62,10 @@ pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
+    /// Opens the menu of what is at this point.
+    RightClick(f32, f32),
+    /// Creates the service of the form beside the canvas.
+    Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
@@ -192,6 +196,11 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let mut shop = shop::Shop::new(snapshot.blocks);
+    let creates = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Create));
     let fixture = match snapshot.session {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
@@ -220,10 +229,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedIn => {
             fixture.answer_operator();
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                let shop = shop::Shop::new(snapshot.blocks);
                 shop.answer(&fixture);
-                // The arrow to the right selects this service first.
-                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                // Only the shop answers for a service that is made, first
+                // without it.
+                if !creates && !shop.services.is_empty() {
+                    // The arrow to the right selects this service first.
+                    shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                }
                 // A move is not saved, which is the only outcome that shows. The
                 // places are read again before.
                 let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
@@ -246,20 +258,29 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if snapshot.route == Route::Databases {
                 fixture.answer_databases();
             }
-            fixture.answer_services();
-            for answer in snapshot.service.answers() {
+            if !creates {
+                fixture.answer_services();
+                for answer in snapshot.service.answers() {
+                    fixture
+                        .api
+                        .reply("getService", FakeResponse::new(200, answer));
+                }
                 fixture
                     .api
-                    .reply("getService", FakeResponse::new(200, answer));
+                    .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+                fixture.api.reply(
+                    "getServiceMetrics",
+                    FakeResponse::new(200, snapshot.service.used()),
+                );
+                fixture.answer_routes();
+                fixture
+                    .api
+                    .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            fixture
-                .api
-                .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
-            fixture.api.reply(
-                "getServiceMetrics",
-                FakeResponse::new(200, snapshot.service.used()),
-            );
-            if matches!(snapshot.route, Route::NewService(..)) {
+            if matches!(
+                snapshot.route,
+                Route::NewService(..) | Route::ProjectCanvas(..)
+            ) {
                 // One machine of each kind that the image is for.
                 let mut nodes = fixture::nodes();
                 nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
@@ -282,7 +303,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
-            fixture.answer_databases();
+            if !creates {
+                fixture.answer_databases();
+            }
             fixture.api.reply(
                 "listShownApps",
                 FakeResponse::new(200, fixture::shown_apps(true)),
@@ -299,9 +322,6 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("getRoute", FakeResponse::new(200, fixture::web()));
-            fixture
-                .api
-                .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             fixture.api.reply(
                 "getEphemeral",
                 FakeResponse::new(200, fixture::waiting_request()),
@@ -360,11 +380,22 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     settle(&mut cx);
     // A step acts on what is on screen, such as a button that a read brought.
     for step in &snapshot.steps {
+        let created =
+            matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             take(step, window, cx);
             window.render_frame(cx);
         })?;
+        if let Some(answer) = created {
+            cx.run_until_parked();
+            shop.create(&fixture, answer);
+            // The form leaves when it is drawn again, and then all is read.
+            for _ in 0..2 {
+                settle(&mut cx);
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+            }
+        }
         settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -482,42 +513,48 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
                 window.input(text.trim_end(), cx);
             }
         },
+        Step::RightClick(x, y) => {
+            click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
+        }
+        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()
                 .into_iter()
                 .rfind(|element| element.label() == Some(name) && element.visible())
                 .unwrap_or_else(|| panic!("no control is named {name}"));
-            let position = target.bounds().center();
-            let modifiers = Modifiers::default();
-            let button = MouseButton::Left;
-            for event in [
-                MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers,
-                }
-                .to_platform_input(),
-                MouseDownEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                    first_mouse: false,
-                }
-                .to_platform_input(),
-                MouseUpEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                }
-                .to_platform_input(),
-            ] {
-                window.dispatch_event(event, cx);
-                window.render_frame(cx);
-            }
+            click(MouseButton::Left, target.bounds().center(), window, cx);
         }
+    }
+}
+
+fn click(button: MouseButton, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let modifiers = Modifiers::default();
+    for event in [
+        MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        }
+        .to_platform_input(),
+        MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ] {
+        window.dispatch_event(event, cx);
+        window.render_frame(cx);
     }
 }
 
