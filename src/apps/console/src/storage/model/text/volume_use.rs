@@ -38,7 +38,7 @@ pub const FOLDER: &str = "/data";
 pub const HIDES: &str =
     "Files that the app already has in this folder are hidden while it has the volume.";
 /// A service without a volume goes where its first one is.
-pub const FOLLOWS: &str = "The service then runs on the machine that has the volume.";
+pub const FOLLOWS: &str = "The service then runs on the machine that has the volume. If that machine has too little room left, the app stays away until it has more.";
 
 pub const TAKE: &str = "Take away";
 pub const TAKE_TITLE: &str = "Take a volume from the service";

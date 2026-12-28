@@ -1,15 +1,17 @@
 //! The buttons that give a service a volume.
 
-use canaveral_sdk::types::{PermanentState, ServiceResource};
+use canaveral_sdk::types::{PermanentState, ServiceResource, VmResource, VolumeResource};
 use gpui_kit::{AnyElement, App, Context, IntoElement, Styled as _};
 
-use super::{
-    view::{answered, said},
-    ServicePanel,
-};
+use super::{view::said, ServicePanel};
 use crate::{
     kit::{self, colors},
-    model::{errors, errors::Wording, text::volume_use as words, volume_use},
+    model::{
+        errors,
+        errors::Wording,
+        text::volume_use as words,
+        volume_use::{self, Around, Offer},
+    },
     screens::new_volume::{self, Machine},
 };
 
@@ -34,7 +36,7 @@ impl ServicePanel {
             return vec![quiet("one-copy", words::ONE_COPY.into())];
         }
         let volumes = self.volumes.as_ref();
-        let Some(volumes) = volumes.and_then(|live| answered(live.read(cx).state())) else {
+        let Some(volumes) = volumes.and_then(|live| live.read(cx).state().items()) else {
             return Vec::new();
         };
         let containers = &service.spec.workload.config.containers;
@@ -57,10 +59,11 @@ impl ServicePanel {
             }
             Err(why) => parts.push(quiet("no-machine", format!("{} {}", why.what, why.then))),
         }
-        // Without the services it is not known which volumes are free.
-        let services = answered(self.services.read(cx).state());
-        let offers = services.map(|services| volume_use::offers(service, volumes, services));
-        if let Some(offers) = offers.filter(|offers| !offers.is_empty()) {
+        // Without the virtual machines it is not known which volumes are free.
+        let vms = self.vms.as_ref();
+        let vms = vms.and_then(|live| live.read(cx).state().items());
+        let offers = vms.map_or_else(Vec::new, |vms| self.offers(service, vms, cx));
+        if !offers.is_empty() {
             let give = cx.listener(move |this, _, window, cx| {
                 let offers = offers.clone();
                 this.service
@@ -75,11 +78,34 @@ impl ServicePanel {
         parts
     }
 
+    /// The volumes that the service can have, when `vms` are the virtual
+    /// machines of the project. None while something of it is not known.
+    pub(super) fn offers(
+        &self,
+        service: &ServiceResource,
+        vms: &[VmResource],
+        cx: &App,
+    ) -> Vec<Offer> {
+        let volumes = self.volumes.as_ref();
+        let volumes = volumes.and_then(|live| live.read(cx).state().items());
+        let services = self.services.read(cx).state().items();
+        let (Some(volumes), Some(services)) = (volumes, services) else {
+            return Vec::new();
+        };
+        let around = Around {
+            volumes,
+            services,
+            vms,
+            nodes: self.service.read(cx).nodes(cx),
+        };
+        around.offers(service)
+    }
+
     /// The machine for a new volume, or those to choose from.
     fn machine(
         &self,
         service: &ServiceResource,
-        volumes: &[canaveral_sdk::types::VolumeResource],
+        volumes: &[VolumeResource],
         cx: &App,
     ) -> Result<Machine, Wording> {
         let nodes = self.service.read(cx).nodes(cx);
@@ -90,7 +116,9 @@ impl ServicePanel {
         if nodes.is_empty() {
             return Err(errors::VOLUME_NEEDS_MACHINE);
         }
-        let nodes = nodes.iter().filter(|node| volume_use::holds(node));
+        let nodes = nodes.iter();
+        let nodes =
+            nodes.filter(|node| volume_use::holds(node) && volume_use::suits(node, service));
         let machines: Vec<_> = nodes.map(|node| (node.id, node.name.clone())).collect();
         if machines.is_empty() {
             return Err(errors::NO_MACHINE_HOLDS);
@@ -103,7 +131,7 @@ impl ServicePanel {
             return;
         };
         let volumes = self.volumes.as_ref();
-        let Some(volumes) = volumes.and_then(|live| answered(live.read(cx).state())) else {
+        let Some(volumes) = volumes.and_then(|live| live.read(cx).state().items()) else {
             return;
         };
         let Ok(machine) = self.machine(&service, volumes, cx) else {

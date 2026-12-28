@@ -20,7 +20,7 @@ mod volumes;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
+use canaveral_sdk::types::{RouteResource, ServiceResource, VmResource, VolumeResource};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
@@ -62,6 +62,9 @@ pub struct ServicePanel {
     /// The volumes of its project, once the service turns out to use one or to
     /// be able to.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// The virtual machines of its project, once there is a volume that it can
+    /// have unless one of them does.
+    vms: Option<Entity<Live<Vec<VmResource>>>>,
     /// What its copies use, for the settings they have. Other settings start
     /// other copies, which use something else.
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
@@ -103,13 +106,14 @@ impl ServicePanel {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
-                cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&services, |this, _, cx| this.follow(cx)),
             ],
             place,
             service,
             routes,
             services,
             volumes: None,
+            vms: None,
             usage: None,
             used: None,
             measures: false,
@@ -164,8 +168,20 @@ impl ServicePanel {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);
             self._observing
-                .push(cx.observe(&volumes, |_, _, cx| cx.notify()));
+                .push(cx.observe(&volumes, |this, _, cx| this.follow(cx)));
             self.volumes = Some(volumes);
+        }
+        let service = self.service.read(cx);
+        let read = service.service().read(cx).state().loaded();
+        let offers = read.is_some_and(|read| {
+            volume_use::takes(&read.resource) && !self.offers(&read.resource, &[], cx).is_empty()
+        });
+        if self.vms.is_none() && offers {
+            let (organisation, project, _) = self.place;
+            let vms = live::vms(organisation, project, cx);
+            self._observing
+                .push(cx.observe(&vms, |_, _, cx| cx.notify()));
+            self.vms = Some(vms);
         }
         cx.notify();
     }

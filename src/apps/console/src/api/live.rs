@@ -1004,6 +1004,12 @@ pub fn vms(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VmRes
     )
 }
 
+/// The virtual machines of a project, if a screen has read them.
+pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<&Live<Vec<VmResource>>> {
+    let ProjectList(kept, kept_project, live) = cx.try_global::<ProjectList<VmResource>>()?;
+    ((*kept, *kept_project) == (organisation, project)).then(|| live.read(cx))
+}
+
 /// One virtual machine: `getVm`.
 pub fn vm(
     organisation: Id,

@@ -17,7 +17,7 @@ use crate::{
         service_forms::{self, ContainerForm},
         services::{self, Copy, CopyState},
         text::{permanent as shared, services as words, volume_use as volume_words},
-        volume_use::{self, Offer},
+        volume_use::{self, Around, Offer},
     },
 };
 
@@ -324,6 +324,7 @@ impl ServiceScreen {
             Some(_) => volume_words::GIVE_LATER_INTRO,
         };
         let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let screen = cx.weak_entity();
         let send = Box::new(move |values: &Values, cx: &mut App| {
             let mut chosen = values.choices.iter().copied();
             let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
@@ -333,16 +334,10 @@ impl ServiceScreen {
             let (container, _) = writer.ok_or(errors::WRITER_MISSING)?;
             let folder = volume_use::folder(&values.text[0], &service, *container)?;
             let (organisation, project, _) = place;
-            // The copy that runs is replaced, so a volume that cannot be used
-            // yet would keep the app away.
-            let volumes = live::volumes(organisation, project, cx);
-            let free = volumes.read(cx).state().loaded().is_some_and(|volumes| {
-                let mut volumes = volumes.iter().filter(|volume| volume.id == offer.id);
-                volumes.any(volume_use::ready)
-            });
-            if !free {
+            // Much may have changed since the dialog opened.
+            if let Err(why) = still_free(place, offer.id, &service, &screen, cx) {
                 live::reload_volumes(organisation, project, cx);
-                return Err(errors::VOLUME_NOT_FREE);
+                return Err(why);
             }
             let given = (offer.id, Some((*container, folder)));
             let (version, reload) = (version(cx)?, reload.clone());
@@ -540,4 +535,37 @@ impl ServiceScreen {
         let copies = services::with_output(services::copies(service), self.output(cx));
         Some((service.clone(), copies))
     }
+}
+
+/// Whether the service of `screen` can have a volume, by what was read last.
+fn still_free(
+    (organisation, project, _): (Id, Id, Id),
+    volume: Id,
+    service: &ServiceResource,
+    screen: &WeakEntity<ServiceScreen>,
+    cx: &mut App,
+) -> Result<(), Wording> {
+    let volumes = live::volumes(organisation, project, cx);
+    let services = live::service_resources(organisation, project, cx);
+    // Nothing read them for a volume that was just made, which none has.
+    let vms = match live::known_vms(organisation, project, cx) {
+        Some(vms) => vms.state().items(),
+        None => Some(&[][..]),
+    };
+    let volumes = volumes.read(cx).state().items();
+    let services = services.read(cx).state().items();
+    let (Some(volumes), Some(services), Some(vms)) = (volumes, services, vms) else {
+        return Err(errors::VOLUME_NOT_FREE);
+    };
+    let screen = screen.upgrade();
+    let screen = screen.as_ref().map(|screen| screen.read(cx));
+    let now = screen.and_then(|screen| screen.service.read(cx).state().loaded());
+    let around = Around {
+        volumes,
+        services,
+        vms,
+        nodes: screen.map_or(&[], |screen| screen.nodes(cx)),
+    };
+    let service = now.map_or(service, |now| &now.resource);
+    around.check(service, volume).map(|_| ())
 }

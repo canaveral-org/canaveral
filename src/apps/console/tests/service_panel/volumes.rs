@@ -9,6 +9,7 @@ use super::*;
 
 const GB: u64 = 1 << 30;
 const FREE: &str = "7a000000-0000-4000-8000-000000000003";
+const TAKEN: &str = "7a000000-0000-4000-8000-000000000004";
 
 /// A volume of 10 GB, once its machine has made it.
 fn volume(id: &str, node: &str, made: bool) -> Value {
@@ -28,10 +29,14 @@ fn listed(volumes: &[Value]) -> FakeResponse {
     FakeResponse::new(200, page)
 }
 
-/// The machines, of which these take volumes.
+/// The machines, which can all run the service, and of which these take
+/// volumes.
 fn machines(holding: &[&str]) -> Value {
     let mut nodes = common::nodes();
     for node in nodes["items"].as_array_mut().unwrap() {
+        node["inventory"]["architecture"] = json!("x86_64");
+        node["cluster"]["tenancy"] = json!({ "kind": "dedicated", "organisationId": LAB });
+        node["cluster"]["identity"]["enrolmentPublicKey"] = json!("made-up");
         if holding.iter().any(|id| node["id"] == *id) {
             node["cluster"]["roles"]["host"] = json!(["container", "volume"]);
         }
@@ -51,6 +56,7 @@ async fn with_volumes(
     fixture.api.reply("listVolumes", listed(volumes));
     answer("listServices", services(&service));
     answer("listNodes", machines);
+    answer("listVms", common::vms());
     // Read again and again while the panel is open.
     for _ in 0..16 {
         answer("getServiceMetrics", common::no_use());
@@ -106,6 +112,7 @@ fn change(
         fixture.api.reply("listVolumes", listed(volumes));
         answer("listServices", services(&service));
         answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
+        answer("listVms", common::vms());
         answer("getService", service.clone());
         cx.executor().advance_clock(Duration::from_secs(16));
         settle(cx);
@@ -216,6 +223,61 @@ async fn a_volume_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext
     assert_eq!(volumes_of(&edit), &json!([]));
     expect(&said(cx, window), &[volume_words::NONE]);
     assert!(sent(&fixture, "deleteVolume").is_empty());
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_something_else_got_is_not_given(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let volumes = [volume(FREE, NODE_ONE, true), volume(TAKEN, NODE_ONE, true)];
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    // A virtual machine that does not run has the other one.
+    let mut vms = common::vms();
+    vms["items"][1]["spec"]["workload"]["config"]["volumes"] =
+        json!([{ "id": TAKEN, "destination": "/data" }]);
+    answer("listVms", vms);
+    let service = one_copy(json!([]));
+    let nodes = machines(&[NODE_ONE, NODE_TWO]);
+    let window = with_volumes(cx, &fixture, (service.clone(), &volumes), nodes).await;
+    click(cx, window, "use-volume");
+    let tree = said(cx, window);
+    expect(&tree, &["volume-000000000003, 10 GB, on Node One"]);
+    assert!(!tree.contains("volume-000000000004"), "{tree}");
+
+    // Meanwhile someone gives it to a service that does not run either.
+    let mut others = services(&service);
+    others["items"][1]["spec"]["workload"]["config"]["containers"][0]["volumes"] =
+        json!([{ "id": FREE, "destination": "/data" }]);
+    for _ in 0..2 {
+        fixture.answer_operator();
+        answer("listRoutes", common::routes());
+        fixture.api.reply("listVolumes", listed(&volumes));
+        answer("listServices", others.clone());
+        answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
+        answer("listVms", common::vms());
+        answer("getService", service.clone());
+        cx.executor().advance_clock(Duration::from_secs(16));
+        settle(cx);
+    }
+    fixture.api.reply("listVolumes", listed(&volumes));
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::VOLUME_NOT_FREE.what]);
+    assert!(sent(&fixture, "editService").is_empty());
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_cannot_run_the_service_gets_no_volume_for_it(cx: &mut TestAppContext) {
+    // Node One runs the service and takes no volumes. Node Two takes them and
+    // has another processor.
+    let fixture = Fixture::signed_in();
+    let volumes = [volume(FREE, NODE_TWO, true)];
+    let mut nodes = machines(&[NODE_TWO]);
+    nodes["items"][1]["inventory"]["architecture"] = json!("aarch64");
+    let read = (one_copy(json!([])), &volumes[..]);
+    let window = with_volumes(cx, &fixture, read, nodes).await;
+    let tree = said(cx, window);
+    expect(&tree, &[&errors::NO_MACHINE_HOLDS.what]);
+    assert!(!tree.contains(volume_words::NEW), "{tree}");
+    assert!(!tree.contains(volume_words::USE), "{tree}");
 }
 
 #[gpui_kit::test]

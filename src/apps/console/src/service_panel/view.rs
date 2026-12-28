@@ -45,15 +45,6 @@ const COLUMN: f32 = 300.;
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
 type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
 
-/// The items of a list that was read, also when there are none.
-pub(super) fn answered<T>(state: &LiveState<Vec<T>>) -> Option<&[T]> {
-    match state {
-        LiveState::Loaded(items) => Some(items),
-        LiveState::Empty => Some(&[]),
-        _ => None,
-    }
-}
-
 impl ServicePanel {
     fn act(
         &self,
@@ -591,8 +582,8 @@ impl ServicePanel {
         let has_port = facts::has_port(service);
         let routes = self.routes.read(cx).state();
         let services = self.services.read(cx).state();
-        let name = facts::name_use(service, answered(services));
-        let addresses = facts::addresses(service, answered(routes).unwrap_or(&[]), name);
+        let name = facts::name_use(service, services.items());
+        let addresses = facts::addresses(service, routes.items().unwrap_or(&[]), name);
         let unread = |state: &'static str, text, live: Reload| self.unread(state, text, live, cx);
         let mut notes = Vec::new();
         if matches!(routes, LiveState::Failed(_)) {
@@ -655,7 +646,7 @@ impl ServicePanel {
     fn volumes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.volumes.as_ref();
         let state = state.map(|volumes| volumes.read(cx).state());
-        let volumes = facts::volumes(service, state.and_then(answered));
+        let volumes = facts::volumes(service, state.and_then(LiveState::items));
         let adding = self.add_volume(service, cx);
         if volumes.is_empty() && adding.is_empty() {
             return None;

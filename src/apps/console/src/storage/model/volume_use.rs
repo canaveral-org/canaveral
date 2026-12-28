@@ -6,8 +6,8 @@
 //! with volumes on two machines it would never start again.
 
 use canaveral_sdk::types::{
-    HostRoleV1, Id, Node, NodeState, ServiceResource, VolumeCondition, VolumePlacement,
-    VolumeResource, VolumeState,
+    HostRoleV1, Id, Node, NodeInventoryPlatform, NodeState, NodeTenancy, ServiceResource,
+    VmResource, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -90,9 +90,7 @@ pub fn place(
         Home::On(node) => Ok(Some(node)),
         Home::Unknown => Err(errors::VOLUME_HOME_UNKNOWN),
         Home::Free => {
-            let runs = services::copies(service)
-                .into_iter()
-                .find_map(|copy| copy.node);
+            let runs = runs_on(service);
             // Only an operator reads the machines, and knows better.
             let known = nodes.iter().find(|node| Some(node.id) == runs);
             Ok(runs.filter(|_| known.is_none_or(holds)))
@@ -100,13 +98,35 @@ pub fn place(
     }
 }
 
-/// Whether a machine can get a new volume now.
-pub fn holds(node: &Node) -> bool {
+/// The machine that a service runs on, where the API says so.
+fn runs_on(service: &ServiceResource) -> Option<Id> {
+    let copies = services::copies(service);
+    copies.iter().find_map(|copy| copy.node)
+}
+
+/// Whether a machine gets anything new for this role now.
+fn open(node: &Node, role: &HostRoleV1) -> bool {
     let cluster = &node.cluster;
     cluster.state == NodeState::Active
-        && cluster.roles.host.contains(&HostRoleV1::Volume)
+        && cluster.roles.host.contains(role)
         && !cluster.placement.draining
         && !cluster.placement.fenced
+}
+
+/// Whether a machine can get a new volume now.
+pub fn holds(node: &Node) -> bool {
+    open(node, &HostRoleV1::Volume)
+}
+
+/// Whether a service that runs elsewhere, or nowhere, can run on a machine. On
+/// one that refuses it, it would never start. These are the rules of the API.
+pub fn suits(node: &Node, service: &ServiceResource) -> bool {
+    let ours = matches!(&node.cluster.tenancy, NodeTenancy::Dedicated(one)
+        if one.organisation_id == service.project.organisation_id);
+    ours && open(node, &HostRoleV1::Container)
+        && node.inventory.platform == NodeInventoryPlatform::Linux
+        && node.inventory.architecture == service.spec.workload.config.architecture.as_str()
+        && node.cluster.identity.enrolment_public_key.is_some()
 }
 
 /// Whether a volume can be given away: its machine has made it, and nothing
@@ -148,35 +168,72 @@ impl Offer {
     }
 }
 
-/// The volumes of the project that `service` can have. `services` are all of
-/// the project, also those that are being removed.
-pub fn offers(
-    service: &ServiceResource,
-    volumes: &[VolumeResource],
-    services: &[ServiceResource],
-) -> Vec<Offer> {
-    let home = home(service, volumes);
-    let used = |id: Id| {
-        let services = services.iter().chain([service]);
-        let mut containers = services.flat_map(|service| &service.spec.workload.config.containers);
-        containers.any(|container| container.volumes.iter().any(|used| used.id == id))
-    };
-    let fits = |volume: &&VolumeResource| match home {
-        Home::On(node) => machine(volume) == Some(node),
-        Home::Free => true,
-        Home::Unknown => false,
-    };
-    let offers = volumes.iter().filter(|volume| ready(volume)).filter(fits);
-    offers
-        .filter(|volume| !used(volume.id))
-        .map(Offer::of)
-        .collect()
+/// What decides which volumes a service can have: everything of its project
+/// that has volumes, also what is being removed, and the machines, for whoever
+/// may see them.
+#[derive(Clone, Copy)]
+pub struct Around<'a> {
+    pub volumes: &'a [VolumeResource],
+    pub services: &'a [ServiceResource],
+    pub vms: &'a [VmResource],
+    pub nodes: &'a [Node],
+}
+
+impl Around<'_> {
+    /// Whether anything has this volume in its settings. It may not run, and
+    /// take the volume once it does.
+    fn uses(&self, id: Id) -> bool {
+        let services = self.services.iter();
+        let containers = services.flat_map(|service| &service.spec.workload.config.containers);
+        let mut services = containers.flat_map(|container| &container.volumes);
+        let vms = self.vms.iter();
+        let mut vms = vms.flat_map(|vm| &vm.spec.workload.config.volumes);
+        services.any(|used| used.id == id) || vms.any(|used| used.id == id)
+    }
+
+    /// Whether `service` can run on the machine of a volume.
+    fn runs(&self, service: &ServiceResource, volume: &VolumeResource) -> bool {
+        let Some(on) = machine(volume) else {
+            return false;
+        };
+        let known = self.nodes.iter().find(|node| node.id == on);
+        match home(service, self.volumes) {
+            Home::On(node) => {
+                node == on && known.is_none_or(|node| open(node, &HostRoleV1::Container))
+            }
+            Home::Free if runs_on(service) == Some(on) => {
+                known.is_none_or(|node| open(node, &HostRoleV1::Container))
+            }
+            // Who does not see the machine cannot tell.
+            Home::Free => known.is_some_and(|node| suits(node, service)),
+            Home::Unknown => false,
+        }
+    }
+
+    /// Why a service cannot have volume `id` now. The copy that runs is
+    /// replaced by one that waits for the volume, so each of these would keep
+    /// the app away.
+    pub fn check(&self, service: &ServiceResource, id: Id) -> Result<&VolumeResource, Wording> {
+        let volume = self.volumes.iter().find(|volume| volume.id == id);
+        let free = volume.filter(|volume| ready(volume) && !self.uses(id));
+        let volume = free.ok_or(errors::VOLUME_NOT_FREE)?;
+        match self.runs(service, volume) {
+            true => Ok(volume),
+            false => Err(errors::VOLUME_ELSEWHERE),
+        }
+    }
+
+    /// The volumes of the project that a service can have.
+    pub fn offers(&self, service: &ServiceResource) -> Vec<Offer> {
+        let volumes = self.volumes.iter();
+        let offers = volumes.filter_map(|volume| self.check(service, volume.id).ok());
+        offers.map(Offer::of).collect()
+    }
 }
 
 /// Whether a service that gets one of these may leave the machine it runs on.
 pub fn moves(service: &ServiceResource, offers: &[Offer]) -> bool {
-    let copies = services::copies(service);
-    let runs = copies.iter().find_map(|copy| copy.node);
+    let runs = runs_on(service);
     let containers = &service.spec.workload.config.containers;
     containers.iter().all(|one| one.volumes.is_empty())
         && offers.iter().any(|offer| offer.machine != runs)
@@ -290,13 +347,46 @@ mod tests {
         .unwrap()
     }
 
-    fn offered(service: &ServiceResource, volumes: &[VolumeResource]) -> Vec<String> {
+    fn offered(
+        service: &ServiceResource,
+        volumes: &[VolumeResource],
+        nodes: &[Node],
+    ) -> Vec<String> {
         let other = super::tests::service("other", &[&[3]], None);
-        let offers = offers(service, volumes, &[other]);
-        offers
-            .into_iter()
-            .map(|offer| offer.id.to_string())
-            .collect()
+        let around = Around {
+            volumes,
+            services: &[other, service.clone()],
+            vms: &[],
+            nodes,
+        };
+        let offers = around.offers(service).into_iter();
+        offers.map(|offer| offer.id.to_string()).collect()
+    }
+
+    /// A machine that takes the service of these tests, with `changes`.
+    fn machine(id: &str, changes: &[(&str, Value)]) -> Node {
+        let amounts = json!({ "cpuMillicores": 1, "memoryBytes": 1, "diskBytes": 1,
+                              "gpuMemoryBytes": 0 });
+        let mut node = json!({
+            "id": id, "name": "Birch", "createdAt": 1, "version": 1,
+            "inventory": { "architecture": "aarch64", "platform": "linux", "logicalCpus": 4,
+                "memoryBytes": 1, "reportedAt": 1, "osName": "Debian", "osVersion": "13",
+                "disk": { "availableBytes": 1, "totalBytes": 1 } },
+            "cluster": {
+                "budgets": { "permanent": amounts, "ephemeral": amounts, "headroom": amounts },
+                "controlCa": null,
+                "identity": { "certificateFingerprint": null, "endpoints": [],
+                              "enrolmentPublicKey": "key", "meshPublicKey": "key", "revision": 1 },
+                "incarnation": 1, "joinedAt": 1, "ledgerRevision": 1, "overCommitted": false,
+                "placement": { "draining": false, "fenced": false }, "reservationLimit": 1024,
+                "roles": { "control": false, "host": ["container", "volume"] }, "state": "active",
+                "tenancy": { "kind": "dedicated", "organisationId": ONE }, "updatedAt": 1,
+            },
+        });
+        for (path, value) in changes {
+            *node.pointer_mut(path).unwrap() = value.clone();
+        }
+        serde_json::from_value(node).unwrap()
     }
 
     #[test]
@@ -316,18 +406,24 @@ mod tests {
             ),
         ];
         let free = service("web", &[&[]], Some(ONE));
-        assert_eq!(offered(&free, &volumes), [id(1), id(2), id(4), id(5)]);
+        let nodes = [machine(ONE, &[]), machine(TWO, &[])];
+        assert_eq!(offered(&free, &volumes, &nodes), [id(1), id(2), id(4)]);
+        // Who may not see the machines cannot tell whether it runs on another.
+        assert_eq!(offered(&free, &volumes, &[]), [id(1), id(2)]);
+        let stopped = service("web", &[&[]], None);
+        assert_eq!(offered(&stopped, &volumes, &[]), Vec::<String>::new());
         assert_eq!(place(&free, &volumes, &[]), Ok(Some(ONE.parse().unwrap())));
 
         // With volumes on two machines it would never start again.
         let bound = service("web", &[&[1], &[]], Some(ONE));
         assert_eq!(home(&bound, &volumes), Home::On(ONE.parse().unwrap()));
-        assert_eq!(offered(&bound, &volumes), [id(2)]);
+        assert_eq!(offered(&bound, &volumes, &nodes), [id(2)]);
+        assert_eq!(offered(&bound, &volumes, &[]), [id(2)]);
 
         // One whose machine is not known gets none, new or not.
         for unknown in [5, 9] {
             let service = service("web", &[&[unknown]], Some(ONE));
-            assert_eq!(offered(&service, &volumes), Vec::<String>::new());
+            assert_eq!(offered(&service, &volumes, &nodes), Vec::<String>::new());
             assert_eq!(
                 place(&service, &volumes, &[]),
                 Err(errors::VOLUME_HOME_UNKNOWN)
@@ -337,6 +433,38 @@ mod tests {
             place(&service("web", &[&[]], None), &volumes, &[]),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn a_service_goes_only_to_a_machine_that_can_run_it() {
+        let volumes = [volume(1, ONE, json!({})), volume(4, TWO, json!({}))];
+        let web = service("web", &[&[]], Some(ONE));
+        let offered = |on: &str, change: (&str, Value)| {
+            let other = if on == ONE { TWO } else { ONE };
+            let nodes = [machine(on, &[change]), machine(other, &[])];
+            offered(&web, &volumes, &nodes)
+        };
+        let moved_only = [
+            ("/inventory/architecture", json!("x86_64")),
+            ("/inventory/platform", json!("macos")),
+            ("/cluster/tenancy", json!({ "kind": "shared" })),
+            ("/cluster/tenancy/organisationId", json!(TWO)),
+            ("/cluster/identity/enrolmentPublicKey", Value::Null),
+        ];
+        for change in moved_only {
+            assert_eq!(offered(TWO, change.clone()), [id(1)], "{change:?}");
+            // It runs there, so the machine takes it.
+            assert_eq!(offered(ONE, change.clone()), [id(1), id(4)], "{change:?}");
+        }
+        for change in [
+            ("/cluster/roles/host", json!(["volume"])),
+            ("/cluster/state", json!("removed")),
+            ("/cluster/placement/draining", json!(true)),
+            ("/cluster/placement/fenced", json!(true)),
+        ] {
+            assert_eq!(offered(TWO, change.clone()), [id(1)], "{change:?}");
+            assert_eq!(offered(ONE, change.clone()), [id(4)], "{change:?}");
+        }
     }
 
     #[test]

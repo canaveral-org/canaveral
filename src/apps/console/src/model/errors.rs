@@ -333,10 +333,11 @@ pub const VOLUME_NEEDS_MACHINE: Wording = w(
     "Start it first. The volume goes on the machine where it runs.",
 );
 
-/// A new volume while no machine takes one, for someone who sees them all.
+/// A new volume while no machine that suits the service takes one, for someone
+/// who sees them all.
 pub const NO_MACHINE_HOLDS: Wording = w(
-    "No machine takes a new volume now.",
-    "Give a machine the role volume first.",
+    "No machine that can run this service takes a new volume now.",
+    "Give a machine that is for this organisation only the role volume first.",
 );
 
 /// A new volume without the machine that somebody has to choose.
@@ -361,6 +362,12 @@ pub const WRITER_MISSING: Wording = w(
 pub const VOLUME_NOT_FREE: Wording = w(
     "The volume is not ready to be used yet, or something else has it.",
     "Try again in a moment. If it stays like this, an operator can see on the machine what is wrong.",
+);
+
+/// A volume on a machine where the service cannot run.
+pub const VOLUME_ELSEWHERE: Wording = w(
+    "The service cannot run on the machine that has this volume.",
+    "Close this and choose another volume. An operator can see on the machine what is wrong.",
 );
 
 /// The folder of a volume in a container is not one the contract takes.
