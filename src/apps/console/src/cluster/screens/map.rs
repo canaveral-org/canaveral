@@ -287,8 +287,8 @@ impl MapView {
                 this.point(at.clone(), app, *over, cx);
             }))
             .child(tile);
-        let from = strength(item, self.light.before);
-        let to = strength(item, self.light.on());
+        let from = kit::system::faded(strength(item, self.light.before), cx);
+        let to = kit::system::faded(strength(item, self.light.on()), cx);
         if self.light.changes == 0 || from == to || cx.reduce_motion() {
             return tile.opacity(to).into_any_element();
         }
@@ -485,7 +485,7 @@ impl MapView {
             .child(
                 div()
                     .flex_none()
-                    .when(gone, |this| this.opacity(0.5))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.5, cx)))
                     .child(self::machine(machine.shape, drawing, lamp)),
             )
             .child(
@@ -569,7 +569,7 @@ impl MapView {
         let gauges = div()
             .flex()
             .gap(kit::points(16.))
-            .when(gone, |this| this.opacity(0.65))
+            .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
             .child(gauge(
                 words::PROCESSOR,
                 machine.processor,
@@ -634,7 +634,7 @@ impl MapView {
             .gap(kit::points(6.))
             .min_h(kit::points(24.))
             .items_center()
-            .when(gone, |this| this.opacity(0.75))
+            .when(gone, |this| this.opacity(kit::system::faded(0.75, cx)))
             .children(
                 placed(&on, shown)
                     .into_iter()
@@ -684,7 +684,7 @@ impl MapView {
                 div()
                     .flex()
                     .gap(kit::points(14.))
-                    .when(gone, |this| this.opacity(0.65))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.65, cx)))
                     .map(|this| {
                         if machine.only_control && !measured(machine) {
                             // As high as the rings of the others.
@@ -706,7 +706,7 @@ impl MapView {
                     .items_center()
                     .gap(kit::points(4.))
                     .h(kit::points(12.))
-                    .when(gone, |this| this.opacity(0.75))
+                    .when(gone, |this| this.opacity(kit::system::faded(0.75, cx)))
                     .children(placed(&on, shown).into_iter().map(|(place, item)| {
                         let square = square(hue::hue(item.colour, cx), item.tone);
                         self.lit(place, item, square.into_any_element(), cx)

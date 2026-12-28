@@ -4349,6 +4349,21 @@ components:
       - roles
       - budgets
       type: object
+    NodeGoBackRequest:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+        version:
+          description: The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+      - bootId
+      - version
+      type: object
     NodeIdentityPatch:
       additionalProperties: false
       properties:
@@ -4505,6 +4520,22 @@ components:
       required:
       - nodes
       type: object
+    NodeNightHours:
+      additionalProperties: false
+      description: Full hours in UTC. They can cross midnight, and must differ.
+      properties:
+        from:
+          maximum: 23
+          minimum: 0
+          type: integer
+        to:
+          maximum: 23
+          minimum: 0
+          type: integer
+      required:
+      - from
+      - to
+      type: object
     NodePage:
       additionalProperties: false
       properties:
@@ -4601,7 +4632,7 @@ components:
           description: The outcome in plain words.
           type: string
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that it restarted since, and this request did nothing. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that it restarted since, or has another version to go back to, and this request did nothing. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum:
           - accepted
           - changed
@@ -4617,6 +4648,13 @@ components:
     NodeSystemReport:
       additionalProperties: false
       properties:
+        actions:
+          description: What this machine can be asked to do, for example restart, update, update-settings or go-back. More can be added.
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 32
+          type: array
         bootId:
           $ref: '#/components/schemas/Id'
           description: Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing.
@@ -4654,6 +4692,7 @@ components:
       - bootId
       - health
       - restarting
+      - actions
       type: object
     NodeSystemRequest:
       additionalProperties: false
@@ -4670,13 +4709,15 @@ components:
         checkedAt:
           $ref: '#/components/schemas/Timestamp'
         install:
-          description: When a new version is installed.
+          description: When a new version is installed, for example at-once, night or approval.
           maxLength: 64
           type: string
         message:
           description: The last result in plain words.
           maxLength: 512
           type: string
+        nightHours:
+          $ref: '#/components/schemas/NodeNightHours'
         onTrial:
           description: True until the present version has proved that it works.
           type: boolean
@@ -4718,6 +4759,35 @@ components:
         - kind
         - organisationId
         type: object
+    NodeUpdateSettings:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+        install:
+          description: When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.
+          enum:
+          - at-once
+          - night
+          - approval
+        nightHours:
+          $ref: '#/components/schemas/NodeNightHours'
+          description: Only with the install rule night. Without this, the machine uses its own hours.
+        takeOlder:
+          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
+          type: boolean
+        track:
+          description: Where new versions come from. With none, the machine looks for no new version.
+          enum:
+          - none
+          - dev
+          - nightly
+          - stable
+      required:
+      - bootId
+      - track
+      type: object
     NodeUsage:
       additionalProperties: false
       properties:
@@ -9884,6 +9954,55 @@ paths:
       x-domain-binding: NodeLocal::NodeSystem
     parameters:
     - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/go-back:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.
+      operationId: goBackNodeSystem
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeGoBackRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Start the previous version of one machine again
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
   /nodes/{nodeId}/system/restart:
     parameters:
     - $ref: '#/components/parameters/nodeId'
@@ -9976,6 +10095,55 @@ paths:
       - sessionCookie: []
       - sessionBearer: []
       summary: Install the newest version on one machine now
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/update-settings:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    put:
+      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.
+      operationId: setNodeUpdateSettings
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeUpdateSettings'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose which versions one machine installs and when
       x-authorization:
       - action: manage_cluster
         actors:

@@ -1013,7 +1013,7 @@ impl Render for CanvasView {
         }
         self.focused = self.focus.is_focused(window) || self.menu.is_some();
         let appearance = self.appearance(window);
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, kit::system::contrast(cx));
         let view = cx.entity();
         let cursor = match &self.gesture {
             Gesture::Pan { moved: true, .. } | Gesture::Map { .. } => CursorStyle::ClosedHand,

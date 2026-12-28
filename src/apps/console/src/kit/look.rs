@@ -15,16 +15,12 @@ use gpui_kit::{
 use super::mark::mark;
 use crate::model::{
     look::{Kind, Tone},
-    palette::{Appearance, Palette, Rgb},
+    palette::{Palette, Rgb},
 };
 
 /// The palette in use.
 pub fn palette(cx: &App) -> &'static Palette {
-    Palette::of(if cx.theme().is_dark() {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    })
+    Palette::of(super::theme::shown(cx), super::system::contrast(cx))
 }
 
 pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {

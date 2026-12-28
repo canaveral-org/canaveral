@@ -148,6 +148,12 @@ crate::operations::operations! {
     get_node_system: GET_NODE_SYSTEM
         (node_id)
         -> crate::types::NodeSystem;
+    /// Start the previous version of one machine again.
+    ///
+    /// `goBackNodeSystem`: `POST /nodes/{nodeId}/system/go-back`
+    go_back_node_system: GO_BACK_NODE_SYSTEM
+        (node_id) json [body: crate::types::NodeGoBackRequest]
+        -> crate::types::NodeSystemReceipt;
     /// Restart one machine.
     ///
     /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
@@ -159,6 +165,12 @@ crate::operations::operations! {
     /// `updateNodeSystem`: `POST /nodes/{nodeId}/system/update`
     update_node_system: UPDATE_NODE_SYSTEM
         (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Choose which versions one machine installs and when.
+    ///
+    /// `setNodeUpdateSettings`: `PUT /nodes/{nodeId}/system/update-settings`
+    set_node_update_settings: SET_NODE_UPDATE_SETTINGS
+        (node_id) json [body: crate::types::NodeUpdateSettings]
         -> crate::types::NodeSystemReceipt;
     /// Read aggregate node budget usage.
     ///
