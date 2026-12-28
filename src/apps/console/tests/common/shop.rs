@@ -237,7 +237,12 @@ impl Shop {
                 .api
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
-        // The services tell whether another one has the same name.
+        self.answer_lists(fixture);
+    }
+
+    /// Answers the lists that the panel shares with other screens. The Console
+    /// keeps them, so they are read again after the panel is gone.
+    pub fn answer_lists(&self, fixture: &Fixture) {
         for (operation, items) in [
             ("listServices", &self.services),
             ("listRoutes", &self.routes),

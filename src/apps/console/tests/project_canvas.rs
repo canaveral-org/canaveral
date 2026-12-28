@@ -331,6 +331,7 @@ async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContex
     assert_eq!(positions(cx, &screen), moved);
 
     answer_again(&fixture, &shop);
+    shop.answer_lists(&fixture);
     click(cx, window, "read-again");
     let tree = spoken(cx, window);
     assert!(!tree.contains("This is how the project was on"), "{tree}");
@@ -410,6 +411,7 @@ async fn the_panel_stops_reading_when_the_list_is_shown(cx: &mut TestAppContext)
     };
     let before = reads(&fixture);
     answer_again(&fixture, &shop);
+    shop.answer_lists(&fixture);
     wait(cx);
     // Only the project reads its services again.
     assert_eq!(reads(&fixture) - before, shop.services.len());
