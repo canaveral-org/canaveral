@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs,
-    before_service_internet as before_gate, before_service_stop, before_volume_destinations,
-    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
+    before_volume_destinations, before_volume_names, before_volume_snapshots as before_gate, ALPN,
+    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -364,6 +364,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
 
     let object = volume_object(project, Uuid::from_u128(VOLUME));
     let create = |object, name: &str| Mutation::CreateVolume {
+        snapshot_id: None,
         object,
         spec: VolumeSpec {
             name: name.into(),
