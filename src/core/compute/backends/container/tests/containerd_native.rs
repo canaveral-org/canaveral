@@ -530,6 +530,16 @@ mod linux {
             .iter()
             .all(|member| member.lifecycle == Lifecycle::Running));
         check_isolation(&root, &cgroup);
+        let usage = runtime.usage_reader(cgroup.clone());
+        let used = usage.read(request(4, 1).execution);
+        assert!(used.cpu_micros.is_some_and(|micros| micros > 0), "{used:?}");
+        assert!(
+            used.memory_bytes
+                .is_some_and(|bytes| (1..64 << 20).contains(&bytes)),
+            "{used:?}"
+        );
+        // This replica has no network.
+        assert_eq!(used.network, None);
         let cache = member("web").image;
         assert_eq!(
             runtime
@@ -551,6 +561,8 @@ mod linux {
             matches!(stopped.replica, Lifecycle::Absent { sequence: 1.. }),
             "{stopped:?}"
         );
+        // A stopped replica has no numbers, not zeros.
+        assert_eq!(usage.read(request(4, 1).execution), ReplicaUsage::default());
         assert_eq!(
             runtime.destroy(request(8, 1), &floors).unwrap(),
             Outcome::Applied(Effect::Destroy)
@@ -735,6 +747,19 @@ mod linux {
         assert_eq!(
             std::fs::read(format!("/proc/{pid}/root/etc/resolv.conf")).unwrap(),
             contents
+        );
+        // Only the interfaces of the replica's own namespace count.
+        let usage = runtime.usage_reader(cgroup.clone());
+        assert_eq!(usage.read(request(1203, 3).execution).network, None);
+        assert!(Command::new("nsenter")
+            .arg(format!("--net={}", namespace.0.display()))
+            .args(["ip", "link", "add", "usage0", "type", "dummy"])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            usage.read(request(1203, 3).execution).network,
+            Some(NetworkTotals::default())
         );
         watchdog.renew(boottime_ns() + 250_000_000).unwrap();
         let until = Instant::now() + Duration::from_secs(8);
