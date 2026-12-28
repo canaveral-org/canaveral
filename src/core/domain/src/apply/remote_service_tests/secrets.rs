@@ -339,6 +339,12 @@ fn a_secret_says_which_lost_machine_has_its_current_value() {
 
     change(&mut start, |node| node.cluster.state = NodeState::Removed);
     assert_eq!(left_on(&start, one), [HOST.node_id]);
+    // Another machine under the same ID does not bring the first one back.
+    change(&mut start, |node| {
+        node.cluster.state = NodeState::Active;
+        node.cluster.incarnation += 1;
+    });
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
     start.replace(one, 2, 7);
     assert!(left_on(&start, one).is_empty());
     assert_eq!(left_on(&start, two), [HOST.node_id]);

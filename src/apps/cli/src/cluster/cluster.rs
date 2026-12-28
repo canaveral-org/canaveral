@@ -49,8 +49,11 @@ pub(super) enum Node {
         #[arg(long)]
         tenancy_file: Option<PathBuf>,
     },
-    /// Remove a node for good. Services on it may have received secrets: the
-    /// admins of each project see in `secret list` which ones to replace.
+    /// Remove a node for good.
+    ///
+    /// Services on it may have received secrets. The admins of each project see
+    /// in `secret list` which ones to replace. If it was ever a control node, it
+    /// may have been able to read every secret: have all of them replaced.
     Remove {
         node_id: Uuid,
         #[arg(long)]
@@ -160,7 +163,8 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
 }
 
 const SECRETS_LEFT: &str = "Services on this node may have received secrets. \
-     The admins of each project see in `canaveral secret list` which ones to replace.";
+     The admins of each project now see in `canaveral secret list` which ones to replace. \
+     If the node was ever a control node, have every secret of every project replaced.";
 
 static NODES: Listing = Listing {
     columns: &[

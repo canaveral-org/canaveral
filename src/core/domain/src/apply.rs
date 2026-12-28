@@ -1472,7 +1472,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Secret(secret) = &mut value {
-                storage::secrets::project_left_on(reader, secret)?;
+                storage::secrets::project_left_on(reader, &mut Default::default(), secret)?;
             }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
@@ -2169,6 +2169,7 @@ fn list(
         }
         (_, watch) => watch,
     };
+    let mut reach = secrets::Reach::default();
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
@@ -2216,7 +2217,7 @@ fn list(
             last = Some(object.id);
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Secret(secret) = &mut value {
-                storage::secrets::project_left_on(reader, secret)?;
+                storage::secrets::project_left_on(reader, &mut reach, secret)?;
             }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);

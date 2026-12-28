@@ -27,8 +27,8 @@ pub struct Secret {
     pub name: String,
     /// Rises with every new value. The current one was sealed for it.
     pub version: Version,
-    /// The machines that received the current value and have since been removed
-    /// or fenced as lost. Filled in when a secret is read, never stored.
+    /// The machines that received the current value and have since been
+    /// removed. Filled in when a secret is read, never stored.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_on: Vec<Uuid>,
 }

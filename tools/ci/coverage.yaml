@@ -17942,7 +17942,7 @@ coverage:
         tests:
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
-          - canaveral-bin::cli::secret::tests::a_list_marks_what_a_lost_machine_still_has
+          - canaveral-bin::cli::secret::tests::a_list_marks_what_a_removed_machine_received
           - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
           - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
       - job: core/sdk

@@ -29,7 +29,7 @@ const OLD_VALUE: &str = "Running copies keep the old value until they start agai
      Stop the service and start it to give all of them the new one.";
 
 const LEFT_ON: &str =
-    "A removed or lost machine still has the value of a secret marked \"replace\". \
+    "A machine that was removed received the value of each secret marked \"replace\". \
      Withdraw that value where it is used, then store a new one with `secret replace`.";
 
 #[derive(Subcommand)]
@@ -48,7 +48,10 @@ pub(super) enum Command {
         value: ValueSource,
     },
     /// List names and versions, and mark each secret whose current value a
-    /// removed or lost machine still has. No command shows a value.
+    /// machine received that was removed since. No command shows a value.
+    ///
+    /// A stolen or lost machine counts only once an operator has removed it. If
+    /// it was ever a control node, replace every secret, marked or not.
     List(Page),
     Show {
         id: Uuid,
@@ -242,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_marks_what_a_lost_machine_still_has() {
+    fn a_list_marks_what_a_removed_machine_received() {
         let page = json!({"items": [
             {"id": Uuid::nil(), "name": "one", "version": 3},
             {"id": Uuid::nil(), "name": "two", "version": 1, "leftOn": [Uuid::nil()]},

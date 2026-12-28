@@ -202,14 +202,18 @@ impl NodeFact {
     }
 }
 
-/// Whether nobody can count on `node_id` any more: it was removed, fenced as
-/// lost, or left no record.
-pub(in crate::apply) fn out_of_reach(reader: &impl Reader, node_id: Uuid) -> StorageResult<bool> {
+/// The incarnation of `node_id` that this installation still counts on. None
+/// once it was removed or fenced, or when it left no record.
+pub(in crate::apply) fn in_reach(
+    reader: &impl Reader,
+    node_id: Uuid,
+) -> StorageResult<Option<u64>> {
     match object_resource(reader, node_object(node_id))? {
         Some(Resource::Node(node)) => {
-            Ok(node.cluster.state == NodeState::Removed || node.cluster.placement.fenced)
+            let gone = node.cluster.state == NodeState::Removed || node.cluster.placement.fenced;
+            Ok((!gone).then_some(node.cluster.incarnation))
         }
-        None => Ok(true),
+        None => Ok(None),
         Some(_) => Err(StoreError::Corrupt),
     }
 }
