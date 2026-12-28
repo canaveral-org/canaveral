@@ -156,10 +156,14 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
     expect(&said(cx, window), &[common::IMAGE, common::UPLOADS]);
 
     // They stay open over a moment in which the service cannot be read.
+    for _ in 0..8 {
+        let none = FakeResponse::new(200, common::no_use());
+        fixture.api.reply("getServiceMetrics", none);
+    }
     let failed = FakeResponse::problem(403, "permission_denied");
-    fixture.api.reply("getService", failed);
-    cx.executor().advance_clock(Duration::from_secs(16));
-    settle(cx);
+    // The first of these reads still gets the answer from before.
+    read_again_as(cx, &fixture, [failed]);
+    read_again(cx, &fixture, common::healthy_service());
     let tree = said(cx, window);
     assert!(!tree.contains(common::IMAGE), "{tree}");
     read_again(cx, &fixture, common::healthy_service());
@@ -356,14 +360,24 @@ async fn with_use(
 
 /// Waits until everything that the panel reads each 15 seconds was read again.
 fn read_again(cx: &mut TestAppContext, fixture: &Fixture, service: Value) {
+    let answers = [service.clone(), service].map(|service| FakeResponse::new(200, service));
+    read_again_as(cx, fixture, answers);
+}
+
+/// The same, with these answers for the service.
+fn read_again_as<const N: usize>(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    services: [FakeResponse; N],
+) {
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
-    for _ in 0..2 {
+    for service in services {
         fixture.answer_operator();
         answer("listRoutes", common::routes());
         answer("listVolumes", common::volumes());
         answer("listServices", common::service_resources());
         answer("listNodes", common::nodes());
-        answer("getService", service.clone());
+        fixture.api.reply("getService", service);
     }
     cx.executor().advance_clock(Duration::from_secs(16));
     settle(cx);
