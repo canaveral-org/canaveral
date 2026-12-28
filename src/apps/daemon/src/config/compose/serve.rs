@@ -852,6 +852,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             let _ = local_volumes;
             std::future::ready(())
         };
+        let copies = Arc::new(state_backup::copies::Copies::new(
+            &state,
+            store.identity(),
+        ));
+        if backup.is_some() {
+            enrolment.offer_backups(Arc::clone(&copies));
+        }
         // After a restore, anything that lets work run waits. The API answers.
         let held = state_backup::hold(&state).shared();
         let stop = stop_receiver.clone();
@@ -893,7 +900,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
         let backups = async {
             match backup {
-                Some(settings) => state_backup::run(&store, settings, backup_sender).await,
+                Some(settings) => state_backup::run(&store, settings, &copies, backup_sender).await,
                 None => std::future::pending().await,
             }
         };

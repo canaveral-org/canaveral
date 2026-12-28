@@ -1139,6 +1139,7 @@ fn the_vm_view_stages_only_vm_records_as_compute() {
         view.restart(1, Some(restart)),
         view.restart(1, None),
         view.protection(Some(PermanentProtection::Local)),
+        view.replica_span(Some(1)),
     ]
     .map(scope::Staged::into_write);
     assert_eq!(
@@ -1153,6 +1154,10 @@ fn the_vm_view_stages_only_vm_records_as_compute() {
             (
                 RecordKey::PermanentProtection(vm),
                 Record::PermanentProtection(PermanentProtection::Local)
+            ),
+            (
+                RecordKey::ServiceReplicaSpan(vm),
+                Record::ServiceReplicaSpan(1)
             ),
         ]
     );
