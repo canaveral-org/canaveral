@@ -257,6 +257,17 @@ mod tests {
         for program in ["/bin/server", "./server"] {
             assert!(!launch(program, None).environment.contains_key("PATH"));
         }
+        // Arguments of the service take the place of the image's `Cmd`.
+        let mut shell = process();
+        (shell.entrypoint, shell.cmd) = (Vec::new(), vec!["/bin/sh".into()]);
+        let mut web = member("web");
+        (web.command, web.args) = (None, Some(vec!["sleep".into(), "100".into()]));
+        let spec = replica_spec(&service(vec![web]), &images(Ok(shell)), 64).unwrap();
+        assert_eq!(spec.containers[0].command, ["sleep", "100"]);
+        assert_eq!(
+            spec.containers[0].environment["PATH"],
+            crate::spec::DEFAULT_PATH
+        );
     }
 
     /// The service's own value wins over the image's, and the image keeps
