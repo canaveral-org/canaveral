@@ -723,18 +723,37 @@ async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
     let value = "Zmlyc3QgbGluZQpzZWNvbmQgbGluZQo=";
     assert_eq!(first.body, json!({ "valueBase64": value }));
 
+    // The field itself leaves out tabs, which would break a settings file.
+    for (text, note, value) in [
+        (
+            "{\n\t\"a\": 1\n}\n",
+            "3 lines pasted. The line breaks and tabs are kept.",
+            "ewoJImEiOiAxCn0K",
+        ),
+        ("a\tb\n", "Pasted with its tabs.", "YQli"),
+    ] {
+        press(cx, window, &["secondary-a"]);
+        paste(cx, text);
+        expect(&spoken(cx, window), &[note]);
+        let refused = FakeResponse::problem(403, "forbidden");
+        fixture.api.reply("replaceSecret", refused);
+        click(cx, window, "submit");
+        let sent = sent(&fixture, "replaceSecret");
+        assert_eq!(sent.last().unwrap().body, json!({ "valueBase64": value }));
+    }
+
     // The line break after a password was only copied with it.
     press(cx, window, &["secondary-a"]);
     paste(cx, "password\r\n");
-    assert!(!said(cx, window).contains("lines pasted"));
+    assert!(!said(cx, window).contains("asted"));
     let replaced = common::secret(common::DATABASE_PASSWORD, "database-password", 4);
     let replaced = FakeResponse::new(200, replaced);
     fixture.api.reply("replaceSecret", replaced);
     let read = FakeResponse::new(200, common::secrets(4));
     fixture.api.reply("listSecrets", read);
     click(cx, window, "submit");
-    let second = &sent(&fixture, "replaceSecret")[1];
-    assert_eq!(second.body, json!({ "valueBase64": "cGFzc3dvcmQ=" }));
+    let last = &sent(&fixture, "replaceSecret")[3];
+    assert_eq!(last.body, json!({ "valueBase64": "cGFzc3dvcmQ=" }));
     assert!(!dialog_open(cx, window));
 }
 

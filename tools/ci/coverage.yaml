@@ -8646,6 +8646,7 @@ coverage:
           - service_panel::a_service_without_volumes_does_not_read_them
           - service_panel::a_new_secret_is_given_to_the_service_and_never_shown
           - service_panel::a_new_value_keeps_the_lines_of_a_pasted_key
+          - dialogs::a_change_with_a_secret_is_not_kept_after_its_dialog
           - service_panel::a_secret_of_the_project_is_given_and_taken_away
           - service_panel::only_an_admin_sees_which_secrets_there_are
           - service_panel::a_name_that_two_services_have_is_no_address

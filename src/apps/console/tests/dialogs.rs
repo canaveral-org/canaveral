@@ -4,10 +4,10 @@
 mod common;
 
 use canaveral_console::{
-    api::{MutationState, Mutations},
+    api::{self, MutationState, Mutations},
     model::{errors, route::Route, text},
     screens::{
-        change_dialog::{ChangeDialog, Stage},
+        change_dialog::{self, Change, ChangeDialog, FieldSpec, SendChange, Stage},
         secret_dialog,
     },
     shell::Shell,
@@ -383,4 +383,71 @@ async fn a_lost_answer_stays_to_be_tried_again_after_the_dialog_closes(cx: &mut 
     assert!(!dialog_open(cx, window));
     // The outcome is unknown, so the change is kept with its operation ID.
     assert!(cx.update(|cx| Mutations::global(cx).read(cx).may_have_committed(id)));
+}
+
+/// A dialog that gives a secret a new value, with one typed into it.
+fn new_value(cx: &mut TestAppContext, window: AnyWindowHandle) -> Entity<ChangeDialog> {
+    let place = [common::LAB, common::PROJECT, common::DATABASE_PASSWORD];
+    let [organisation, project, secret] = place.map(|id| id.parse().unwrap());
+    let send: SendChange = Box::new(move |values, cx| {
+        let value = Secret::new(values.text[0].clone());
+        let place = (organisation, project, secret);
+        api::replace_secret(place, 1, &value, |_| {}, cx)
+    });
+    let field = FieldSpec {
+        id: "secret-value",
+        label: "Value",
+        secret: true,
+        value: String::new(),
+    };
+    let change = Change::new("New value", "A made-up change.", vec![field], "Save", send);
+    let dialog = cx
+        .update_window(window, move |_, window, cx| {
+            change_dialog::open(change, window, cx)
+        })
+        .unwrap();
+    let field = cx.update(|cx| dialog.read(cx).fields()[0].clone());
+    retype(cx, window, &field, "made up value");
+    dialog
+}
+
+#[gpui_kit::test]
+async fn a_change_with_a_secret_is_not_kept_after_its_dialog(cx: &mut TestAppContext) {
+    let (fixture, window, _shell) = on_account(cx).await;
+    let kept = |cx: &mut TestAppContext, id| {
+        cx.update(|cx| Mutations::global(cx).read(cx).state(id).is_some())
+    };
+
+    // Closed while it is on its way: it is still made, and then forgotten.
+    let dialog = new_value(cx, window);
+    let answer = fixture.api.reply_later("replaceSecret");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("submit", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let id = cx.update(|cx| dialog.read(cx).mutation()).unwrap();
+    drop(dialog);
+    press(cx, window, &["escape"]);
+    assert!(!dialog_open(cx, window));
+    assert!(kept(cx, id));
+    let made = common::secret(common::DATABASE_PASSWORD, "database-password", 2);
+    answer.send(FakeResponse::new(200, made));
+    settle(cx);
+    assert!(!kept(cx, id));
+
+    // Closed after its answer was lost: only the dialog could try it again.
+    let dialog = new_value(cx, window);
+    fixture.api.disconnect("replaceSecret");
+    fixture.api.disconnect("replaceSecret");
+    click(cx, window, "submit");
+    assert!(matches!(stage(cx, &dialog), Stage::Uncertain(_)));
+    let id = cx.update(|cx| dialog.read(cx).mutation()).unwrap();
+    assert!(kept(cx, id));
+    drop(dialog);
+    press(cx, window, &["escape"]);
+    settle(cx);
+    assert!(!dialog_open(cx, window));
+    assert!(!kept(cx, id));
 }

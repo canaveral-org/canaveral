@@ -50,7 +50,7 @@ use canaveral_sdk::Secret;
 
 use crate::model::{
     live::LiveState,
-    text::{pasted_lines, TRY_AGAIN},
+    text::{pasted, TRY_AGAIN},
 };
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
@@ -289,26 +289,16 @@ pub struct Field {
     label: &'static str,
     state: Entity<InputState>,
     secret: bool,
-    /// A secret of several lines, as it was pasted.
+    /// A secret that a field of one line cannot hold, as it was pasted.
     pasted: Entity<Option<Pasted>>,
 }
 
-/// A text of several lines for a field of one. The field would turn the line
-/// breaks into spaces, which breaks a private key without a word.
+/// A text with line breaks or tabs for a field of one line. The field leaves
+/// them out, which breaks a private key or a settings file without a word.
 struct Pasted {
     whole: Secret,
     /// What the field holds for it.
     line: Secret,
-}
-
-impl Pasted {
-    fn new(text: &str) -> Self {
-        let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
-        Self {
-            whole: Secret::new(text.to_owned()),
-            line: Secret::new(line),
-        }
-    }
 }
 
 impl Field {
@@ -336,7 +326,7 @@ impl Field {
         }
     }
 
-    /// The pasted text of several lines, while the field holds nothing else.
+    /// The pasted text as it was, while the field holds nothing else.
     fn whole<'a>(&self, cx: &'a App) -> Option<&'a Secret> {
         let pasted = self.pasted.read(cx).as_ref()?;
         let same = self.state.read(cx).value() == pasted.line.expose();
@@ -344,13 +334,22 @@ impl Field {
     }
 
     /// Pastes into a secret field. A line break at the end of a password was
-    /// only copied with it. Several lines take the place of what the field
-    /// holds, and are kept as they are.
+    /// only copied with it. A text with other line breaks or with tabs takes the
+    /// place of what the field holds, and is kept as it is.
     fn paste(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
         let line = text.trim_end_matches(['\r', '\n']);
-        if line.contains(['\r', '\n']) {
-            let pasted = Pasted::new(text);
-            self.set(pasted.line.expose(), window, cx);
+        if line.contains(['\r', '\n', '\t']) {
+            let several = line.contains(['\r', '\n']);
+            let whole = if several { text } else { line };
+            // Words on two lines stay two words for who edits them here.
+            let shown = whole.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.set(&shown, window, cx);
+            // What the field made of it, which is not always what it was given.
+            let held = self.state.read(cx).value().to_string();
+            let pasted = Pasted {
+                whole: Secret::new(whole.to_owned()),
+                line: Secret::new(held),
+            };
             self.pasted.update(cx, |held, cx| {
                 *held = Some(pasted);
                 cx.notify();
@@ -398,7 +397,7 @@ impl Field {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
-        let lines = self.whole(cx).map(|whole| whole.expose().lines().count());
+        let kept = self.whole(cx).map(|whole| pasted(whole.expose()));
         let mut input = Input::new(&self.state).id("input").aria_label(self.label);
         if self.secret {
             let field = self.clone();
@@ -421,8 +420,8 @@ impl Field {
                     .text_color(cx.theme().muted_foreground),
             )
             .child(input)
-            .children(lines.map(|lines| {
-                Label::new(pasted_lines(lines))
+            .children(kept.map(|kept| {
+                Label::new(kept)
                     .id("lines")
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)

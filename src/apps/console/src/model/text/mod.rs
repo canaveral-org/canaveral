@@ -59,9 +59,15 @@ pub const FORWARD: &str = "Forward";
 pub const GO_MENU: &str = "Go";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
-/// What a hidden field says of a pasted text of several lines.
-pub fn pasted_lines(lines: usize) -> String {
-    format!("{lines} lines pasted. The line breaks are kept.")
+/// What a hidden field says of a pasted text that it keeps as it was.
+pub fn pasted(text: &str) -> String {
+    let lines = text.lines().count();
+    let kept = match text.contains('\t') {
+        _ if lines < 2 => return "Pasted with its tabs.".into(),
+        true => "line breaks and tabs",
+        false => "line breaks",
+    };
+    format!("{lines} lines pasted. The {kept} are kept.")
 }
 
 pub const CONNECTING: &str = "Connecting…";
