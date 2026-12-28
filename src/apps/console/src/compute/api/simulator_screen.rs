@@ -11,17 +11,23 @@ use canaveral_sdk::{
     types::{EphemeralGeneration, EphemeralRequest, Id},
     CanaveralClient, CapabilityCall, CapabilitySession, Credentials, DisplayFrame, Error,
 };
-use gpui_kit::{App, AppContext as _, AsyncApp, Context, Entity, Global, Task, WeakEntity};
+use gpui_kit::{
+    App, AppContext as _, AsyncApp, Context, Entity, Global, Subscription, Task, WeakEntity,
+};
 use image::ImageFormat;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
-use super::changes::{client, report};
+use super::{
+    changes::{client, report},
+    Session,
+};
 use crate::{
     bridge,
     model::{
         errors::{self, Wording},
         screen_keys::Press,
+        session,
         simulator_keys::code,
     },
 };
@@ -46,21 +52,52 @@ pub enum SimulatorState {
     Ended(Wording),
 }
 
-/// The leases whose key this Console holds. The API gives a key once, so they stay for
-/// as long as the same person is signed in.
+/// Who borrowed a simulator, and where: nobody else may use its key.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Borrower {
+    installation: String,
+    account: Id,
+}
+
+impl Borrower {
+    /// The person who is signed in now.
+    fn of(session: &Session) -> Option<Self> {
+        session.state().me().map(|me| Self {
+            installation: session.address().to_owned(),
+            account: me.account.id,
+        })
+    }
+}
+
+/// The leases whose key this Console holds. The API gives a key once, so they stay until
+/// their borrower signs out, also while the API does not answer.
 #[derive(Default)]
 struct Held {
-    epoch: Option<u64>,
-    leases: HashMap<Id, Arc<Lease>>,
+    leases: HashMap<(Borrower, Id), Arc<Lease>>,
+    session: Option<Subscription>,
 }
 
 impl Global for Held {}
 
+/// Forgets the keys of this installation that are not of the person who is signed in.
+fn forget(session: Entity<Session>, cx: &mut App) {
+    let session = session.read(cx);
+    let now = Borrower::of(session);
+    // In every other state it is not known yet who goes on.
+    if now.is_none() && !matches!(session.state(), session::Session::SignedOut(_)) {
+        return;
+    }
+    let installation = session.address().to_owned();
+    let leases = &mut cx.default_global::<Held>().leases;
+    leases.retain(|(borrower, _), _| {
+        borrower.installation != installation || Some(borrower) == now.as_ref()
+    });
+}
+
 struct Lease {
-    client: CanaveralClient,
     request: EphemeralRequest,
     id: Id,
-    line: tokio::sync::Mutex<Line>,
+    line: Arc<tokio::sync::Mutex<Line>>,
 }
 
 /// The way into the simulator. Whoever has it makes the next change, so they arrive one
@@ -76,6 +113,7 @@ struct Line {
 
 struct Opened {
     frames: canaveral_sdk::EventStream<DisplayFrame>,
+    channel: Id,
     view: u64,
     buttons: Vec<String>,
 }
@@ -118,12 +156,11 @@ impl Line {
 }
 
 impl Lease {
-    async fn claim(&self) -> Result<CapabilitySession, Error> {
+    async fn claim(&self, client: &CanaveralClient) -> Result<CapabilitySession, Error> {
         let scope = &self.request.project;
         let (organisation, project) = (scope.organisation_id, scope.project_id);
         let generation = self.request.generation;
-        let issued = self
-            .client
+        let issued = client
             .issue_lease_key(
                 organisation,
                 project,
@@ -138,16 +175,14 @@ impl Lease {
             let reason = "the lease key is not one";
             Error::InvalidRequest { reason }
         })?;
-        Ok(self
-            .client
-            .capability_session(organisation, project, self.request.id, self.id, key))
+        Ok(client.capability_session(organisation, project, self.request.id, self.id, key))
     }
 
-    async fn open(&self) -> Result<Opened, Error> {
+    async fn open(&self, client: &CanaveralClient) -> Result<Opened, Error> {
         let mut line = self.line.lock().await;
         let session = match &line.session {
             Some(session) => session.clone(),
-            None => line.session.insert(self.claim().await?).clone(),
+            None => line.session.insert(self.claim(client).await?).clone(),
         };
         let channel = session.get_capabilities().await?.value()?.value.channel;
         if line.channel != channel {
@@ -169,6 +204,7 @@ impl Lease {
         let buttons = controls["buttons"].as_array().into_iter().flatten();
         Ok(Opened {
             frames: session.display_frames(channel, view),
+            channel,
             view,
             buttons: buttons
                 .filter_map(|button| Some(button.as_str()?.to_owned()))
@@ -179,8 +215,8 @@ impl Lease {
 
 /// Opens the screen in a task of its own. The API gives the key once, so its answer has
 /// to arrive also when the person closes the screen meanwhile.
-async fn open(lease: Arc<Lease>) -> Result<Opened, Error> {
-    match tokio::spawn(async move { lease.open().await }).await {
+async fn open(client: CanaveralClient, lease: Arc<Lease>) -> Result<Opened, Error> {
+    match tokio::spawn(async move { lease.open(&client).await }).await {
         Ok(opened) => opened,
         Err(error) if error.is_panic() => panic::resume_unwind(error.into_panic()),
         // The Console quits.
@@ -190,21 +226,18 @@ async fn open(lease: Arc<Lease>) -> Result<Opened, Error> {
 
 /// The key that this Console holds for a lease, or will claim for it.
 fn lease(request: &EphemeralRequest, id: Id, cx: &mut App) -> Result<Arc<Lease>, Wording> {
-    let client = client(cx)?;
-    let epoch = super::Session::global(cx).read(cx).epoch();
-    let held = cx.default_global::<Held>();
-    if held.epoch != epoch {
-        *held = Held {
-            epoch,
-            ..Held::default()
-        };
+    let session = Session::global(cx);
+    let borrower = Borrower::of(session.read(cx)).ok_or(errors::NOT_SIGNED_IN)?;
+    if cx.default_global::<Held>().session.is_none() {
+        let watching = cx.observe(&session, forget);
+        cx.default_global::<Held>().session = Some(watching);
     }
-    let lease = held.leases.entry(id).or_insert_with(|| {
+    let leases = &mut cx.default_global::<Held>().leases;
+    let lease = leases.entry((borrower, id)).or_insert_with(|| {
         Arc::new(Lease {
-            client,
             request: request.clone(),
             id,
-            line: tokio::sync::Mutex::default(),
+            line: Arc::default(),
         })
     });
     Ok(lease.clone())
@@ -267,6 +300,9 @@ impl Acts {
 
     fn point(&self, at: (u16, u16), down: bool) {
         let mut waiting = self.waiting();
+        if waiting.over {
+            return;
+        }
         match (waiting.finger, down) {
             // Nothing hovers over a touch screen.
             (None, false) => return,
@@ -286,6 +322,9 @@ impl Acts {
 
     fn key(&self, code: String, down: bool) {
         let mut waiting = self.waiting();
+        if waiting.over {
+            return;
+        }
         let changed = if down {
             waiting.keys.insert(code.clone())
         } else {
@@ -299,8 +338,11 @@ impl Acts {
     }
 
     fn press(&self, button: String) {
-        self.waiting().acts.push_back(Act::Press { button });
-        self.more.notify_one();
+        let mut waiting = self.waiting();
+        if !waiting.over {
+            waiting.acts.push_back(Act::Press { button });
+            self.more.notify_one();
+        }
     }
 
     /// Lets go of everything. Nothing comes after it.
@@ -332,15 +374,21 @@ impl Acts {
     }
 }
 
-/// Carries out what the borrower does until they close the screen.
-async fn follow(lease: Arc<Lease>, view: u64, acts: Arc<Acts>) {
+/// Carries out what the borrower does until the screen closes or ends.
+async fn follow(line: Arc<tokio::sync::Mutex<Line>>, channel: Id, view: u64, acts: Arc<Acts>) {
     while let Some(act) = acts.next().await {
+        let mut line = line.lock().await;
+        // On another channel nothing of this screen is held down.
+        if line.channel != channel {
+            return;
+        }
         let (operation, arguments) = act.call();
         // The picture shows what came of it. When the lease ended, it ends too.
-        let _ = lease.line.lock().await.change(operation, arguments).await;
+        let _ = line.change(operation, arguments).await;
     }
-    let mut line = lease.line.lock().await;
-    if line.view == Some(view) {
+    let mut line = line.lock().await;
+    // The numbers of the views start again on every channel.
+    if (line.channel, line.view) == (channel, Some(view)) {
         line.close().await;
     }
 }
@@ -377,13 +425,13 @@ impl Drop for SimulatorScreen {
 impl SimulatorScreen {
     /// `id` is the lease of the request.
     pub fn open(request: &EphemeralRequest, id: Id, cx: &mut App) -> Entity<Self> {
-        let lease = lease(request, id, cx);
+        let lease = client(cx).and_then(|client| Ok((client, lease(request, id, cx)?)));
         cx.new(|cx| {
             let acts = Arc::<Acts>::default();
             let (state, task) = match lease {
-                Ok(lease) => (
+                Ok((client, lease)) => (
                     SimulatorState::Connecting,
-                    Self::watch(lease, acts.clone(), cx),
+                    Self::watch(client, lease, acts.clone(), cx),
                 ),
                 Err(wording) => (SimulatorState::Ended(wording), Task::ready(())),
             };
@@ -396,11 +444,17 @@ impl SimulatorScreen {
         })
     }
 
-    fn watch(lease: Arc<Lease>, acts: Arc<Acts>, cx: &mut Context<Self>) -> Task<()> {
-        let opened = bridge::run(cx, open(lease.clone()));
+    fn watch(
+        client: CanaveralClient,
+        lease: Arc<Lease>,
+        acts: Arc<Acts>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let opened = bridge::run(cx, open(client, lease.clone()));
         cx.spawn(async move |this, cx| {
             let Opened {
                 mut frames,
+                channel,
                 view,
                 buttons,
             } = match opened.await {
@@ -408,7 +462,9 @@ impl SimulatorScreen {
                 Err(error) => return Self::ended(&this, &error, cx),
             };
             // It goes on after the screen is closed, to let go of what is held down.
-            cx.update(|cx| bridge::listen(cx, follow(lease, view, acts)).detach());
+            cx.update(|cx| {
+                bridge::listen(cx, follow(lease.line.clone(), channel, view, acts)).detach()
+            });
             if this.update(cx, |this, _| this.buttons = buttons).is_err() {
                 return;
             }
@@ -444,6 +500,7 @@ impl SimulatorScreen {
     fn ended(this: &WeakEntity<Self>, error: &Error, cx: &mut AsyncApp) {
         let _ = this.update(cx, |this, cx| {
             this.state = SimulatorState::Ended(errors::describe_simulator_screen(error));
+            this.acts.end();
             cx.notify();
             report(error, cx);
         });
@@ -479,7 +536,68 @@ impl SimulatorScreen {
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+
+    use canaveral_sdk::{
+        generate_credential,
+        testing::{FakeApi, FakeResponse},
+        CredentialKind,
+    };
+
     use super::*;
+
+    fn block_on<T>(future: impl Future<Output = T>) -> T {
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        runtime.unwrap().block_on(future)
+    }
+
+    #[test]
+    fn a_screen_that_ended_leaves_the_one_after_it_alone() {
+        let id = |last: u8| Id::from_bytes([last; 16]);
+        let (first, second) = (id(1), id(2));
+        // Every channel counts its views from the start.
+        for (now, sent) in [
+            (first, &["input.pointer", "display.close"][..]),
+            (second, &[]),
+        ] {
+            let api = FakeApi::new();
+            for _ in sent {
+                api.reply("invokeCapability", FakeResponse::new(200, json!({})));
+            }
+            let key = generate_credential(CredentialKind::LeaseKey).unwrap();
+            let key = Credentials::lease_key(key.expose().to_owned()).unwrap();
+            let session = api
+                .client()
+                .capability_session(id(3), id(4), id(5), id(6), key);
+            let line = Arc::new(tokio::sync::Mutex::new(Line {
+                session: Some(session),
+                channel: now,
+                last: 1,
+                view: Some(1),
+            }));
+            let acts = Arc::<Acts>::default();
+            acts.point((2, 2), true);
+            acts.waiting().acts.clear();
+            acts.end();
+            block_on(follow(line.clone(), first, 1, acts));
+            let requests = api.requests().into_iter();
+            let requests: Vec<_> = requests
+                .map(|sent| sent.body["request"]["operation"].clone())
+                .collect();
+            assert_eq!(requests, sent);
+            assert_eq!(block_on(line.lock()).view.is_some(), now == second);
+        }
+    }
+
+    #[test]
+    fn nothing_is_held_down_after_the_end() {
+        let acts = Acts::default();
+        acts.end();
+        acts.point((1, 1), true);
+        acts.key("KeyA".into(), true);
+        acts.press("home".into());
+        assert_eq!(block_on(acts.next()), None);
+    }
 
     #[test]
     fn a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go() {
@@ -492,8 +610,7 @@ mod tests {
         acts.key("KeyA".into(), true);
         acts.point((5, 5), true);
         acts.end();
-        let runtime = tokio::runtime::Builder::new_current_thread().build();
-        let done = runtime.unwrap().block_on(async {
+        let done = block_on(async {
             let mut done = Vec::new();
             while let Some(act) = acts.next().await {
                 done.push(act);

@@ -897,9 +897,9 @@ impl Fixture {
         );
     }
 
-    /// What a borrowed simulator answers when its screen opens, and to `changes`
-    /// after that.
-    pub fn answer_screen(&self, reopened: bool, changes: usize) {
+    /// What a borrowed simulator answers when its screen opens on `channel`, and to
+    /// `changes` after that.
+    pub fn answer_screen(&self, channel: &str, reopened: bool, changes: usize) {
         let limits = [
             "list_entries",
             "list_bytes",
@@ -935,7 +935,7 @@ impl Fixture {
             "getCapabilities",
             FakeResponse::new(
                 200,
-                json!({ "channel": PROJECT, "advertisement": {
+                json!({ "channel": channel, "advertisement": {
                     "version": 1, "operations": operations, "limits": limits } }),
             ),
         );

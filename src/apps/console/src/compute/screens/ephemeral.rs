@@ -196,6 +196,8 @@ impl EphemeralScreen {
             window,
             cx,
         );
+        // A phone has no wheel, so it scrolls the page.
+        view.update(cx, |view, _| view.leave_wheel());
         window.focus(&view.focus_handle(cx), cx);
         self.screen = Some(OpenScreen {
             _pictures: cx.observe(&connection, |this, connection, cx| {

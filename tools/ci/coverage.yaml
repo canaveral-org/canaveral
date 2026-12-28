@@ -8955,9 +8955,15 @@ coverage:
         tests:
           - queue::a_borrower_watches_and_controls_their_simulator
           - queue::a_key_that_arrives_after_the_screen_closed_is_kept
+          - queue::a_short_outage_costs_nobody_their_simulator
+          - queue::only_who_is_signed_in_uses_the_key_of_a_simulator
+          - queue::a_picture_that_breaks_during_a_drag_lets_go_of_it
+          - queue::the_page_scrolls_past_a_screen_in_use
           - queue::a_simulator_that_is_not_theirs_or_ends_says_so
           - queue::only_a_simulator_that_runs_has_a_screen
           - canaveral_console::api::simulator_screen::tests::a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go
+          - canaveral_console::api::simulator_screen::tests::a_screen_that_ended_leaves_the_one_after_it_alone
+          - canaveral_console::api::simulator_screen::tests::nothing_is_held_down_after_the_end
           - canaveral_console::model::simulator_keys::tests::every_character_of_a_us_keyboard_has_its_key
           - canaveral_console::model::screen_keys::tests::a_us_keyboard_types_as_it_is
           - canaveral_console::model::screen_keys::tests::another_keyboard_writes_the_same_characters

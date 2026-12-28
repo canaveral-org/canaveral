@@ -3,8 +3,13 @@
 mod common;
 
 use canaveral_console::{
-    api::SimulatorState,
-    model::{errors, route::Route, session::Session, text::queue as words},
+    api::{self, SimulatorScreen, SimulatorState},
+    model::{
+        errors,
+        route::Route,
+        session::{self, Session},
+        text::queue as words,
+    },
     screens::{
         change_dialog::{ChangeDialog, Stage},
         ephemeral::EphemeralScreen,
@@ -14,7 +19,7 @@ use canaveral_console::{
 use canaveral_sdk::{
     generate_credential,
     testing::{FakeResponse, FakeStream},
-    types::Id,
+    types::{EphemeralRequest, Id},
     CredentialKind, ErrorCode,
 };
 use common::{
@@ -22,7 +27,8 @@ use common::{
     PROJECT, WAITING,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    point, px, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, InputEvent as _,
+    MouseButton, MouseDownEvent, ScrollDelta, TestAppContext,
 };
 use serde_json::json;
 
@@ -414,8 +420,16 @@ fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> b
 }
 
 fn answer_screen(fixture: &Fixture, reopened: bool, changes: usize) -> FakeStream {
-    fixture.answer_screen(reopened, changes);
+    fixture.answer_screen(PROJECT, reopened, changes);
     fixture.api.accept("streamCapabilities")
+}
+
+/// Opens the screen of the page, which `stream` then shows.
+fn open_screen(cx: &mut TestAppContext, window: AnyWindowHandle, stream: &FakeStream) {
+    click(cx, window, "open-screen");
+    stream.send(json!({ "type": "open" }));
+    picture(stream, 1);
+    until(cx, |cx| spoken(cx, window).contains(words::SCREEN_OPEN));
 }
 
 /// A picture of 4 by 2 red pixels.
@@ -426,9 +440,13 @@ fn picture(stream: &FakeStream, sequence: u64) {
 
 /// Every numbered change of the simulator so far, in the order of their numbers.
 fn changes(fixture: &Fixture) -> Vec<(String, serde_json::Value)> {
+    changes_on(fixture, PROJECT)
+}
+
+fn changes_on(fixture: &Fixture, channel: &str) -> Vec<(String, serde_json::Value)> {
     let sent = fixture.api.requests().into_iter();
     let mut last = 0;
-    sent.filter(|sent| sent.operation == "invokeCapability")
+    sent.filter(|sent| sent.operation == "invokeCapability" && sent.body["channel"] == channel)
         .filter_map(|sent| {
             let request = &sent.body["request"];
             let number = request["mutation"].as_u64()?;
@@ -519,7 +537,7 @@ async fn a_key_that_arrives_after_the_screen_closed_is_kept(cx: &mut TestAppCont
     let answer = common::borrowed_simulator();
     let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
     let key = fixture.api.reply_later("issueLeaseKey");
-    fixture.answer_screen(false, 0);
+    fixture.answer_screen(PROJECT, false, 0);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("open-screen", cx);
@@ -549,6 +567,175 @@ async fn a_key_that_arrives_after_the_screen_closed_is_kept(cx: &mut TestAppCont
         operations,
         ["display.open", "display.close", "display.open"]
     );
+}
+
+#[gpui_kit::test]
+async fn a_short_outage_costs_nobody_their_simulator(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = common::borrowed_simulator();
+    let (window, _) = on_request(cx, &fixture, LEASED, answer.clone(), true).await;
+    fixture.answer_lease_key();
+    let stream = answer_screen(&fixture, false, 1);
+    open_screen(cx, window, &stream);
+
+    let ask_who = |cx: &mut TestAppContext| {
+        cx.update(|cx| api::Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
+        settle(cx);
+    };
+    fixture.api.disconnect("getMe");
+    ask_who(cx);
+    assert!(matches!(common::state(cx), Session::ConnectionLost(_)));
+    until(cx, |_| changes(&fixture).len() == 2);
+    drop(stream);
+
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
+    answer_request(&fixture, answer, true);
+    ask_who(cx);
+    settle(cx);
+    let stream = answer_screen(&fixture, false, 1);
+    open_screen(cx, window, &stream);
+    assert_eq!(count(&fixture, "issueLeaseKey"), 1);
+}
+
+#[gpui_kit::test]
+async fn only_who_is_signed_in_uses_the_key_of_a_simulator(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let fixture = Fixture::signed_in();
+    let someone_else = {
+        let mut me = common::me();
+        me["account"]["id"] = json!(DOCS);
+        me
+    };
+    // Each time: who is signed in after the Console read its session again, and how
+    // many keys were claimed until then.
+    let answer = |who| {
+        fixture.api.reply("getMe", FakeResponse::new(200, who));
+        fixture.answer_lease_key();
+    };
+    let request: EphemeralRequest = serde_json::from_value(common::borrowed_simulator()).unwrap();
+    let lease = request.lease.as_ref().unwrap().id;
+    let watch = |cx: &mut TestAppContext| {
+        settle(cx);
+        let stream = answer_screen(&fixture, false, 1);
+        let screen = cx.update(|cx| SimulatorScreen::open(&request, lease, cx));
+        stream.send(json!({ "type": "open" }));
+        picture(&stream, 1);
+        until(cx, |cx| {
+            cx.update(|cx| matches!(screen.read(cx).state(), SimulatorState::Shown(_)))
+        });
+        let closed = |fixture: &Fixture| {
+            let requests = fixture.api.requests().into_iter();
+            requests
+                .filter(|sent| sent.body["request"]["operation"] == "display.close")
+                .count()
+        };
+        let before = closed(&fixture);
+        cx.update(|_| drop(screen));
+        until(cx, |_| closed(&fixture) == before + 1);
+        count(&fixture, "issueLeaseKey")
+    };
+    let connect = |cx: &mut TestAppContext| {
+        cx.update(|cx| api::Session::global(cx).update(cx, |session, cx| session.connect(cx)));
+        settle(cx);
+    };
+
+    answer(common::me());
+    cx.update(|cx| api::init(fixture.connection(), cx));
+    assert_eq!(watch(cx), 1);
+    // The same person goes on after the Console read its session again.
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
+    connect(cx);
+    assert_eq!(watch(cx), 1);
+    answer(someone_else);
+    connect(cx);
+    assert_eq!(watch(cx), 2);
+    // Nothing is left for the first person when they come back, nor after signing out.
+    answer(common::me());
+    connect(cx);
+    assert_eq!(watch(cx), 3);
+    let origin = fixture.api.client().origin().clone();
+    std::fs::remove_file(fixture.store.path()).unwrap();
+    connect(cx);
+    let signed_out = session::SignedOut::NotSignedIn;
+    assert_eq!(common::state(cx), Session::SignedOut(signed_out));
+    fixture.save_session_for(&origin);
+    answer(common::me());
+    connect(cx);
+    assert_eq!(watch(cx), 4);
+}
+
+#[gpui_kit::test]
+async fn a_picture_that_breaks_during_a_drag_lets_go_of_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = common::borrowed_simulator();
+    let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
+    fixture.answer_lease_key();
+    let stream = answer_screen(&fixture, false, 3);
+    open_screen(cx, window, &stream);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: window.find("screen").bounds().center(),
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+    })
+    .unwrap();
+    until(cx, |_| changes(&fixture).len() == 2);
+    let problem = json!({ "type": "about:blank", "title": "Lost", "status": 409,
+        "code": "capability_channel_lost" });
+    stream.send(json!({ "type": "problem", "problem": problem }));
+    until(cx, |cx| {
+        spoken(cx, window).contains(&*errors::SIMULATOR_AWAY.what)
+    });
+    until(cx, |_| changes(&fixture).len() == 4);
+    let expected = [
+        ("input.pointer", json!({ "x": 2, "y": 1, "buttons": 1 })),
+        ("input.pointer", json!({ "x": 2, "y": 1, "buttons": 0 })),
+        ("display.close", json!({ "view": 1 })),
+    ]
+    .map(|(operation, arguments)| (operation.to_owned(), arguments));
+    assert_eq!(changes(&fixture)[1..], expected);
+
+    // The next screen has its own channel, and nothing comes from the one before.
+    fixture.answer_screen(LEASED, false, 2);
+    let stream = fixture.api.accept("streamCapabilities");
+    open_screen(cx, window, &stream);
+    click(cx, window, "screen");
+    until(cx, |_| changes_on(&fixture, LEASED).len() == 3);
+    let operations = changes_on(&fixture, LEASED).into_iter();
+    let operations: Vec<_> = operations.map(|(name, _)| name).collect();
+    assert_eq!(
+        operations,
+        ["display.open", "input.pointer", "input.pointer"]
+    );
+    assert_eq!(changes(&fixture).len(), 4);
+}
+
+#[gpui_kit::test]
+async fn the_page_scrolls_past_a_screen_in_use(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = common::borrowed_simulator();
+    let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
+    fixture.answer_lease_key();
+    let stream = answer_screen(&fixture, false, 2);
+    open_screen(cx, window, &stream);
+    click(cx, window, "screen");
+    assert_eq!(common::focused(cx, window), "Screen of iPhone 17e");
+    let moved = cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let before = window.find("screen").bounds().origin.y;
+        window.scroll("screen", ScrollDelta::Pixels(point(px(0.), px(-40.))), cx);
+        window.render_frame(cx);
+        before - window.find("screen").bounds().origin.y
+    });
+    assert!(moved.unwrap() > px(0.));
 }
 
 #[gpui_kit::test]

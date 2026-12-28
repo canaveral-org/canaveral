@@ -43,6 +43,7 @@ pub struct Screen {
     keys: Keys,
     buttons: u8,
     turned: f32,
+    has_wheel: bool,
     on_input: OnInput,
     _watching: [Subscription; 4],
 }
@@ -67,6 +68,7 @@ impl Screen {
                 keys: Keys::default(),
                 buttons: 0,
                 turned: 0.,
+                has_wheel: true,
                 on_input: Box::new(on_input),
                 _watching: [
                     // Before the Console's own keys, such as Tab.
@@ -92,6 +94,11 @@ impl Screen {
                 focus,
             }
         })
+    }
+
+    /// Leaves the wheel to the page, for a machine that has none.
+    pub fn leave_wheel(&mut self) {
+        self.has_wheel = false;
     }
 
     /// Shows a picture: rows from the top, each pixel as blue, green, red and
@@ -198,7 +205,7 @@ impl Screen {
     /// Turns the machine's wheel while the screen has the focus. Otherwise the
     /// page scrolls, so a person can get past the screen.
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus.is_focused(window) {
+        if !self.has_wheel || !self.focus.is_focused(window) {
             return;
         }
         cx.stop_propagation();

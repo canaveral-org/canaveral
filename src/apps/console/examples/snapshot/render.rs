@@ -356,7 +356,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             if matches!(snapshot.route, Route::Ephemeral(_, _, id) if id == borrowed()) {
                 request = fixture::borrowed_simulator();
                 fixture.answer_lease_key();
-                fixture.answer_screen(false, snapshot.steps.len());
+                fixture.answer_screen(fixture::PROJECT, false, snapshot.steps.len());
                 screen = Some(answer_picture(&fixture));
             }
             fixture
