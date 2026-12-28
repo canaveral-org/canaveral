@@ -165,18 +165,26 @@ impl MachineHour {
         }
     }
 
-    /// The most that was used at one moment.
+    /// The most that was used at one moment. A machine that had more before
+    /// than it has now cannot have used more than all of it.
     pub fn peak(&self, measure: Measure) -> Option<Share> {
-        Share::new(self.history.peak(measure)?, self.whole(measure))
+        let whole = self.whole(measure);
+        Share::new(self.history.peak(measure)?.min(whole), whole)
     }
 
-    /// The lines of a chart as high as the whole machine.
+    /// The lines of a chart as high as the whole machine, and none where the
+    /// machine does not say how much it has.
     pub fn lines(&self, measure: Measure) -> Vec<Vec<(f32, f32)>> {
-        let whole = self.whole(measure).max(1) as f32;
+        let whole = self.whole(measure) as f32;
+        if whole == 0. {
+            return Vec::new();
+        }
         let runs = self.history.runs(measure).into_iter();
         runs.map(|run| {
             let places = run.into_iter();
-            places.map(|(at, used)| (at, used as f32 / whole)).collect()
+            places
+                .map(|(at, used)| (at, (used as f32 / whole).min(1.)))
+                .collect()
         })
         .collect()
     }
@@ -362,8 +370,21 @@ mod tests {
         assert_eq!(hour.silent(), Some(600));
         let end = hour.lines(Memory).last().unwrap().last().unwrap().0;
         assert!((end - 3000. / 3600.).abs() < 0.001, "{end}");
+        // A machine that had more memory before was at most full.
+        let mut smaller = answer(4230, 4220, json!([40]));
+        smaller.capacity.memory_bytes = 60;
+        hour.add(smaller);
+        assert_eq!(hour.peak(Memory), Share::new(60, 60));
+        let lines = hour.lines(Memory).concat();
+        assert!(lines.iter().all(|(_, used)| *used <= 1.), "{lines:?}");
+        // One that does not say how much it has is not full.
+        let mut unknown = answer(4240, 4230, json!([40]));
+        unknown.capacity.memory_bytes = 0;
+        hour.add(unknown);
+        assert_eq!((hour.peak(Memory), hour.lines(Memory)), (None, Vec::new()));
+        assert!(!hour.is_empty() && !hour.lines(Processor).is_empty());
         // After an hour nothing is left of it.
-        let mut none = answer(7230, 0, json!([]));
+        let mut none = answer(7840, 0, json!([]));
         none.points = None;
         hour.add(none);
         assert!(hour.is_empty() && hour.silent().is_none());

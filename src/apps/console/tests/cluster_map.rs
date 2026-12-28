@@ -226,6 +226,43 @@ async fn the_last_hour_of_a_machine_ends_where_it_went_silent(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_machine_that_does_not_say_how_much_it_has_is_not_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let hour = json!({
+        "nodeId": machine_id(1), "now": 1_765_756_800, "state": "current",
+        "capacity": { "cpuMillicores": 4000, "memoryBytes": 0 },
+        "points": { "start": 1_765_756_780, "stepSeconds": 10,
+                    "cpuMillicores": [1000, 2000, 1000], "memoryBytes": [100, 200, 100],
+                    "networkReceiveBytesPerSecond": [0, 0, 0],
+                    "networkSendBytesPerSecond": [0, 0, 0] },
+    });
+    let reply = FakeResponse::new(200, hour);
+    fixture.api.reply("getNodeMetrics", reply);
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(2, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Processor in the last hour: at most 50%"]);
+    assert!(!tree.contains("Memory in the last hour"), "{tree}");
+
+    // The next look asks only for what is new.
+    fixture.answer_cluster(2);
+    fixture.answer_machine(2, &machine_id(1));
+    next_look(cx, window);
+    let queries: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|sent| sent.operation == "getNodeMetrics")
+        .map(|sent| format!("{:?}", sent.query))
+        .collect();
+    assert_eq!(queries.len(), 2);
+    assert!(!queries[0].contains("since"), "{queries:?}");
+    assert!(queries[1].contains("1765756800"), "{queries:?}");
+}
+
+#[gpui_kit::test]
 async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let failed = FakeResponse::problem(500, "internal");
