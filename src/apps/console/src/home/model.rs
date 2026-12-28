@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use canaveral_sdk::types::Id;
+use canaveral_sdk::types::{Id, PermanentRouteConfigBackend};
 
 use super::text;
 use crate::{
@@ -11,6 +11,7 @@ use crate::{
         look::{Kind, Tone},
         map::{ClusterMap, Gauge, Kind as Of, Machine, Work},
         route::Route,
+        services,
         text::map as map_text,
     },
     project_canvas::map::{Answers, Map, Thing},
@@ -191,20 +192,49 @@ pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, S
     if let Some(worst) = concerns.first() {
         return (worst.tone, text::look_at(concerns.len()));
     }
+    let all = work.hidden == 0;
     let nothing = map.machines.is_empty() && map.waiting.is_empty() && map.elsewhere.is_empty();
     if nothing {
-        return (Tone::Idle, text::NOTHING.into());
+        let says = if all {
+            text::NOTHING
+        } else {
+            text::NOTHING_SEEN
+        };
+        return (Tone::Idle, says.into());
     }
-    let summary = map_text::summary(map, true);
-    let changing = blocks(work).blocks.into_iter().filter(|(thing, block)| {
-        let busy = block.state.as_ref().map(|state| state.tone) == Some(Tone::Busy);
-        matches!(thing, Thing::Route(_)) && busy
+    let (tone, says) = map_text::summary(map, all);
+    if tone != Tone::Active {
+        return (tone, says);
+    }
+    match addresses(work) {
+        Some(but) => (Tone::Busy, but.into()),
+        None if all => (tone, says),
+        None => (tone, text::SEEN_HEALTHY.into()),
+    }
+}
+
+/// What keeps the addresses from being all well, which the map of the cluster
+/// does not know. Nobody expects one to work whose service someone stopped.
+fn addresses(work: &Work) -> Option<&'static str> {
+    let blocks = blocks(work).blocks;
+    let stopped = |id: Id| {
+        let service = work.services.iter().find(|service| service.id == id);
+        service.is_some_and(|service| services::rest(service).is_some())
+    };
+    let expected = work.routes.iter().filter(|route| {
+        let backend = &route.spec.workload.config.backend;
+        !matches!(backend, PermanentRouteConfigBackend::Service(to) if stopped(to.service_id))
     });
-    match (summary.0, changing.count()) {
-        // The map does not know the addresses.
-        (Tone::Active, 1..) => (Tone::Busy, text::ADDRESSES_CHANGING.into()),
-        _ => summary,
+    let mut unchecked = None;
+    for route in expected {
+        let block = blocks.get(&Thing::Route(route.id));
+        match block.and_then(|block| block.state.as_ref()) {
+            Some(state) if state.tone == Tone::Active => {}
+            Some(_) => return Some(text::ADDRESSES_NOT_READY),
+            None => unchecked = Some(text::ADDRESSES_UNCHECKED),
+        }
     }
+    unchecked
 }
 
 /// How much there is of each, under the headline.
@@ -338,6 +368,14 @@ mod tests {
         assert_eq!(says(&[], &nothing), (Tone::Idle, text::NOTHING.into()));
         let healthy = (Tone::Active, "Everything is healthy".into());
         assert_eq!(says(&nodes, &nothing), healthy);
+        // What nobody may see could be broken.
+        let hidden = Work {
+            hidden: 1,
+            ..Work::default()
+        };
+        assert_eq!(says(&[], &hidden), (Tone::Idle, text::NOTHING_SEEN.into()));
+        let seen = (Tone::Active, text::SEEN_HEALTHY.into());
+        assert_eq!(says(&nodes, &hidden), seen);
         // Its copy has not said yet that it runs.
         let work = Work {
             services: vec![api(vec![on(TWO)], vec![], json!([]))],
@@ -391,8 +429,25 @@ mod tests {
         assert!(concerns.is_empty(), "{concerns:?}");
         // Someone still has to add its DNS record.
         let (says, concerns) = look(&site("http", "pending"));
-        assert_eq!(says, (Tone::Busy, text::ADDRESSES_CHANGING.into()));
+        let not_ready = (Tone::Busy, text::ADDRESSES_NOT_READY.into());
+        assert_eq!(says, not_ready);
         assert!(concerns.is_empty(), "{concerns:?}");
+        // Nobody claimed its hostname, or nobody does any more.
+        let mut unclaimed = site("http", "released");
+        assert_eq!(look(&unclaimed).0, not_ready);
+        unclaimed.hostnames.clear();
+        assert_eq!(look(&unclaimed).0, not_ready);
+        // Someone stopped its service, so it need not work.
+        unclaimed.services[0].spec.workload.config.stopped = Some(true);
+        assert_ne!(look(&unclaimed).0, not_ready);
+        // A list does not tell how a port does that leads to something on loan.
+        let mut on_loan = site("http", "active");
+        let config = &mut on_loan.routes[0].spec.workload.config;
+        config.listener = serde_json::from_value(json!({ "kind": "tcp", "port": 22 })).unwrap();
+        let backend = json!({ "kind": "environment", "requestId": ONE, "port": 22 });
+        config.backend = serde_json::from_value(backend).unwrap();
+        let unchecked = (Tone::Busy, text::ADDRESSES_UNCHECKED.into());
+        assert_eq!(look(&on_loan).0, unchecked);
         // Its service does not have the port that it sends to.
         let (says, concerns) = look(&site("gone", "active"));
         assert_eq!(says, (Tone::Danger, "1 thing needs a look".into()));

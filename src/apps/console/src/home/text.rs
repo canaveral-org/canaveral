@@ -23,9 +23,15 @@ pub fn look_at(count: usize) -> String {
     }
 }
 
+/// The same where some projects are hidden from them.
+pub const NOTHING_SEEN: &str = "Nothing runs that you can see";
+/// The headline when all is well, where some projects are hidden.
+pub const SEEN_HEALTHY: &str = "Everything you can see is healthy";
 /// The headline when all is well but for an address that does not take traffic
 /// yet, or not any more.
-pub const ADDRESSES_CHANGING: &str = "Healthy, but not every address is ready";
+pub const ADDRESSES_NOT_READY: &str = "Healthy, but not every address is ready";
+/// The headline when all is well, and nothing says how an address does.
+pub const ADDRESSES_UNCHECKED: &str = "Healthy, but not every address could be checked";
 
 /// How a virtual machine does that is not well.
 pub fn vm(tone: Tone) -> &'static str {
