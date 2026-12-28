@@ -15,6 +15,7 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     str::FromStr,
+    sync::PoisonError,
 };
 use uuid::Uuid;
 
@@ -71,9 +72,38 @@ pub struct Context {
     pub project: Option<Named>,
 }
 
+/// The organisation and project that a command did not give by their ID.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Led {
+    pub organisation: Option<Uuid>,
+    pub project: Option<Uuid>,
+}
+
 impl Api {
     fn remembered(&self) -> Option<Context> {
         self.context.as_ref()?.load(self.client.origin())
+    }
+
+    /// Where names and the remembered choice led this command so far.
+    pub(super) fn led(&self) -> Led {
+        *self.led.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lead(&self, to: impl FnOnce(&mut Led)) {
+        to(&mut self.led.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+
+    /// The API knows a repeated operation by the IDs in its path. A name, or
+    /// the choice of `use`, can lead elsewhere by then, and the repeat would
+    /// be a new change there.
+    fn may_look_up(&self) -> Result<(), Failure> {
+        if self.operation_id.is_none() {
+            return Ok(());
+        }
+        Err(crate::local(
+            "--operation-id needs the IDs of the organisation and the project: a name, or the \
+             choice of `canaveral use`, can lead to another one by now",
+        ))
     }
 }
 
@@ -230,8 +260,10 @@ impl Place {
                 project,
             });
         }
+        api.may_look_up()?;
         // A remembered project belongs to the remembered organisation only.
-        api.remembered()
+        let scope = api
+            .remembered()
             .filter(|context| context.organisation.id == organisation)
             .and_then(|context| context.project)
             .map(|project| Scope {
@@ -241,23 +273,30 @@ impl Place {
             .ok_or(crate::local(
                 "no project chosen. Add --project NAME, or choose one for every command with: \
                  canaveral use ORGANISATION PROJECT",
-            ))
+            ))?;
+        api.lead(|led| led.project = Some(scope.project));
+        Ok(scope)
     }
 }
 
 /// The organisation of a command, by its ID or name or as remembered.
 pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, Failure> {
-    match named {
-        Some(Reference::Id(id)) => Ok(*id),
-        Some(name) => Ok(find_organisation(api, name).await?.id),
+    if let Some(Reference::Id(id)) = named {
+        return Ok(*id);
+    }
+    api.may_look_up()?;
+    let id = match named {
+        Some(name) => find_organisation(api, name).await?.id,
         None => api
             .remembered()
             .map(|context| context.organisation.id)
             .ok_or(crate::local(
                 "no organisation chosen. Add --organisation NAME, or choose one for every \
                  command with: canaveral use ORGANISATION PROJECT",
-            )),
-    }
+            ))?,
+    };
+    api.lead(|led| led.organisation = Some(id));
+    Ok(id)
 }
 
 /// The ID of a project. An ID is not looked up, so it costs no request.
@@ -266,10 +305,13 @@ pub async fn project_id(
     organisation: Uuid,
     project: &Reference,
 ) -> Result<Uuid, Failure> {
-    match project {
-        Reference::Id(id) => Ok(*id),
-        name => Ok(find_project(api, organisation, name).await?.id),
+    if let Reference::Id(id) = project {
+        return Ok(*id);
     }
+    api.may_look_up()?;
+    let id = find_project(api, organisation, project).await?.id;
+    api.lead(|led| led.project = Some(id));
+    Ok(id)
 }
 
 /// Every organisation that the account can see.
@@ -470,6 +512,75 @@ mod tests {
         };
         clear.run(&api).await.unwrap();
         assert!(place(None, None).resolve(&api).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_repeat_reaches_the_same_organisation_and_project_or_none() {
+        use super::super::resources::Project;
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = super::super::fake_api(&fake, directory.path());
+        api.context = Some(ContextFile {
+            path: directory.path().join("context.json"),
+        });
+        let delete = |project: &str| Project::Delete {
+            id: project.parse().unwrap(),
+            version: 1,
+        };
+        let lost = || FakeResponse::problem(503, "unavailable");
+
+        // The answer is lost: the message gives the ID that the name led to.
+        fake.reply("listProjects", page(&[(11, "shop"), (12, "Shop")]));
+        fake.reply("deleteProject", lost());
+        let failure = delete("shop").run(&api, id(1)).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 8);
+        assert_eq!(failure.json()["projectId"], json!(id(11)));
+        assert!(failure.json().get("organisationId").is_none());
+        assert!(failure.to_string().contains(&id(11).to_string()));
+
+        // So does it for the choice of `use`.
+        fake.reply("listOrganisations", page(&[(1, "Acme")]));
+        fake.reply("listProjects", page(&[(11, "shop")]));
+        choose("Acme", Some("shop")).run(&api).await.unwrap();
+        let scope = place(None, None).resolve(&api).await.unwrap();
+        fake.reply("deleteProject", lost());
+        let call = api
+            .client
+            .delete_project(scope.organisation, scope.project, 1);
+        let failure = api.send(call).await.unwrap_err();
+        assert_eq!(failure.json()["organisationId"], json!(id(1)));
+        assert_eq!(failure.json()["projectId"], json!(id(11)));
+
+        // `shop` is gone now, and its name would lead to `Shop`. A repeat by
+        // name or by that choice sends nothing, not even a look-up.
+        api.operation_id = Some(id(7));
+        let asked = fake.requests().len();
+        let acme = id(1).to_string();
+        let shop = id(11).to_string();
+        for failure in [
+            delete("shop").run(&api, id(1)).await.unwrap_err(),
+            place(Some("Acme"), Some(&shop))
+                .resolve(&api)
+                .await
+                .unwrap_err(),
+            place(Some(&acme), Some("shop"))
+                .resolve(&api)
+                .await
+                .unwrap_err(),
+            place(Some(&acme), None).resolve(&api).await.unwrap_err(),
+            place(None, Some(&shop)).resolve(&api).await.unwrap_err(),
+        ] {
+            assert_eq!(failure.exit_code(), 2);
+            assert!(failure.to_string().contains("--operation-id needs the IDs"));
+        }
+        assert_eq!(fake.requests().len(), asked);
+
+        // By ID it goes to that project with the operation ID.
+        fake.reply("deleteProject", lost());
+        delete(&shop).run(&api, id(1)).await.unwrap_err();
+        let request = fake.requests().pop().unwrap();
+        assert_eq!(request.operation_id, api.operation_id);
+        assert!(request.path.contains(&shop));
     }
 
     #[test]

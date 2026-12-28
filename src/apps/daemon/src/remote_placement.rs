@@ -1,4 +1,5 @@
 mod images;
+mod lost;
 mod routes;
 
 use crate::{local, local_cli::Failure};
@@ -49,7 +50,8 @@ const SLOT_VISITS: usize = 3;
 /// What one visit to a slot did.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Visit {
-    /// Handed the old permit back for cleanup; the slot can move on now.
+    /// Handed the old permit back for cleanup, or settled one that was lost
+    /// with its node; the slot can move on now.
     CleanedUp,
     /// Anything else.
     Done,
@@ -263,6 +265,7 @@ pub(crate) struct PlacementReconciler {
     #[cfg(test)]
     test_time: Option<PlacementTime>,
     backoff: BackoffHolds,
+    lost: lost::LostNodes,
     /// Slots and generations this controller reserved a host for and has
     /// not yet offered a permit, for the offer milestone only.
     reserved: BTreeSet<(Object, u16, Version)>,
@@ -319,6 +322,7 @@ impl PlacementReconciler {
             after: None,
             current: None,
             backoff: BackoffHolds::default(),
+            lost: lost::LostNodes::default(),
             reserved: BTreeSet::new(),
             images: ImageResolutions::default(),
             #[cfg(test)]
@@ -506,6 +510,9 @@ impl PlacementReconciler {
                     }
                 )
             }) {
+                if self.confirm_vm_removal(store, signal, item.object).await? {
+                    return Ok(true);
+                }
                 if replicated
                     && store.leader_command_authority().await.is_ok()
                     && store.vm_dispatch_enabled().await.unwrap_or(false)
@@ -788,6 +795,13 @@ impl PlacementReconciler {
         let action = loop {
             let action = match plan_visit(&view, placement.as_ref(), replica) {
                 VisitAction::Done => return Ok(Visit::Done),
+                VisitAction::AwaitReport => {
+                    let now = self.placement_time()?;
+                    return self
+                        .settle_lost(store, signal, &view, object, replica, now)
+                        .await
+                        .map_err(Failure::Api);
+                }
                 VisitAction::CleanupOffer {
                     permit,
                     withdrawing: true,

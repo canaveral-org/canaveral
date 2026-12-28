@@ -1,5 +1,5 @@
 pub(super) use super::context::Scope;
-use super::{context::Place, permanent, Api, Failure};
+use super::{context::Place, permanent, reference::Reference, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -132,7 +132,11 @@ pub(super) enum Hostname {
 
 #[derive(Subcommand)]
 pub(super) enum Service {
-    Show { id: Uuid },
+    Show {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
+    },
 }
 
 impl Service {
@@ -511,7 +515,7 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id }, ..
+            command: Service::Show { id: crate::cli::reference::Reference::Id(id) }, ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);
