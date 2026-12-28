@@ -245,7 +245,8 @@
                         "certificate_change_forbidden",
                         "recovery_key_signature_invalid",
                         "permission_denied",
-                        "ingress_port_not_delegated"
+                        "ingress_port_not_delegated",
+                        "client_port_closed"
                       ]
                     },
                     "status": {
@@ -365,6 +366,11 @@
                         "volume_writer_busy",
                         "volume_detach_held",
                         "volume_report_stale",
+                        "secret_quota",
+                        "secret_in_use",
+                        "secret_unresolved",
+                        "secrets_single_control",
+                        "secrets_key_unavailable",
                         "permanent_quota",
                         "permanent_busy",
                         "permanent_management_conflict",
@@ -495,7 +501,7 @@
         "description": "Resource version changed",
         "headers": {
           "ETag": {
-            "description": "Current resource version on authorized permanent, volume and database mutations.",
+            "description": "Current resource version on authorized permanent, volume, database and secret mutations.",
             "schema": {
               "type": "string"
             }
@@ -685,7 +691,8 @@
                         "receipt_quota_exceeded",
                         "rate_limited",
                         "capability_busy",
-                        "hostname_verification_limited"
+                        "hostname_verification_limited",
+                        "client_connection_limit"
                       ]
                     },
                     "status": {
@@ -748,7 +755,8 @@
                     "code": {
                       "enum": [
                         "io",
-                        "ssh_host_key_changed"
+                        "ssh_host_key_changed",
+                        "client_connection_refused"
                       ]
                     },
                     "status": {
@@ -760,7 +768,7 @@
             }
           }
         },
-        "description": "Target capability I/O failed"
+        "description": "Target capability I/O failed, or the service did not accept the connection"
       },
       "Problem503": {
         "content": {
@@ -790,7 +798,10 @@
                         "control_leader_required",
                         "control_leader_address_unavailable",
                         "hostname_wrapping_key_unavailable",
-                        "model_publisher_unavailable"
+                        "model_publisher_unavailable",
+                        "client_no_healthy_copy",
+                        "client_host_unreachable",
+                        "client_copy_lost"
                       ]
                     },
                     "status": {
@@ -2650,6 +2661,24 @@
                     "unknown_progress",
                     "enrolment_not_applied",
                     "behind_leader",
+                    "slow_writes",
+                    null
+                  ]
+                },
+                "writeMillis": {
+                  "description": "How long the node usually takes to store a change and answer the leader. Nine of ten recent changes took no longer. Null when the answering node does not lead, for that node itself, and until it has seen enough changes.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "writeSpeed": {
+                  "description": "What writeMillis means. From slow on, changes take clearly longer once this node votes. A node that is too_slow cannot be made a voter.",
+                  "enum": [
+                    "good",
+                    "slow",
+                    "too_slow",
                     null
                   ]
                 }
@@ -3594,6 +3623,11 @@
           "volume_detach_held",
           "volume_report_stale",
           "volume_report_authority",
+          "secret_quota",
+          "secret_in_use",
+          "secret_unresolved",
+          "secrets_single_control",
+          "secrets_key_unavailable",
           "lease_key_already_issued",
           "lease_key_claim_raced",
           "capability_not_found",
@@ -3694,6 +3728,12 @@
           "ephemeral_clock_unavailable",
           "service_clock_unavailable",
           "hostname_wrapping_key_unavailable",
+          "client_port_closed",
+          "client_no_healthy_copy",
+          "client_host_unreachable",
+          "client_copy_lost",
+          "client_connection_refused",
+          "client_connection_limit",
           "ephemeral_policy_denied",
           "ephemeral_unsatisfiable",
           "ephemeral_admission_changed",
@@ -5165,10 +5205,14 @@
         "type": "string"
       },
       "KeyAction": {
+        "description": "secret:use lets a key name a secret in a service and change a service that names one. It needs permanent:write to change the service at all. Whoever can change a service's image can read its secrets. secret:write lets a key list, create, replace and delete secrets, without reading a value back. No other action allows either.",
         "enum": [
           "project:read",
           "ephemeral:use",
-          "permanent:write"
+          "permanent:write",
+          "secret:use",
+          "secret:write",
+          "client:connect"
         ],
         "type": "string"
       },
@@ -7161,6 +7205,7 @@
             "$ref": "#/components/schemas/PermanentRestartPolicy"
           },
           "secrets": {
+            "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.",
             "items": {
               "$ref": "#/components/schemas/SecretRef"
             },
@@ -7578,6 +7623,10 @@
       },
       "PermanentServicePort": {
         "properties": {
+          "clients": {
+            "description": "Whether people and project keys may reach the port from their own device with connectService. Omit it to keep the port closed to them. Changing only this keeps the service's generation and its running copies.",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 63,
             "minLength": 1,
@@ -8017,7 +8066,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 6,
             "type": "array",
             "uniqueItems": true
           },
@@ -8091,7 +8140,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 6,
             "type": "array",
             "uniqueItems": true
           },
@@ -8855,7 +8904,79 @@
         ],
         "type": "object"
       },
+      "SecretName": {
+        "maxLength": 63,
+        "minLength": 1,
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        "type": "string"
+      },
+      "SecretPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecretResource"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watchCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "watchCursor"
+        ],
+        "type": "object"
+      },
+      "SecretPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "valueBase64": {
+            "$ref": "#/components/schemas/SecretValue"
+          }
+        },
+        "required": [
+          "valueBase64"
+        ],
+        "type": "object"
+      },
+      "SecretPut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/SecretName"
+          },
+          "valueBase64": {
+            "$ref": "#/components/schemas/SecretValue"
+          }
+        },
+        "required": [
+          "name",
+          "valueBase64"
+        ],
+        "type": "object"
+      },
       "SecretRef": {
+        "description": "A secret by ID. Services cannot use secrets yet, so a service that names one does not start.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -8865,6 +8986,39 @@
           "id"
         ],
         "type": "object"
+      },
+      "SecretResource": {
+        "additionalProperties": false,
+        "description": "A secret's name and version. The version rises with every new value.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "$ref": "#/components/schemas/SecretName"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SecretValue": {
+        "description": "The value's bytes in standard base64 with padding. The value holds 1 to 32768 bytes. No response contains it.",
+        "format": "byte",
+        "maxLength": 43692,
+        "minLength": 4,
+        "type": "string",
+        "writeOnly": true
       },
       "ServiceCopyMetrics": {
         "additionalProperties": false,
@@ -10509,7 +10663,8 @@
               "service",
               "route",
               "volume",
-              "database"
+              "database",
+              "secret"
             ],
             "type": "string"
           },
@@ -10575,6 +10730,9 @@
               },
               {
                 "$ref": "#/components/schemas/DatabaseResource"
+              },
+              {
+                "$ref": "#/components/schemas/SecretResource"
               }
             ]
           },
@@ -21242,6 +21400,512 @@
         "x-domain-binding": "Mutation::PublishIngress"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/secrets": {
+      "get": {
+        "description": "Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.",
+        "operationId": "listSecrets",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretPage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List secrets",
+        "x-authorization": [
+          {
+            "action": "read_secret",
+            "actors": [
+              "project_admin",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Secrets)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}": {
+      "delete": {
+        "description": "Returns secret_in_use while a service in the project names it. The ID cannot be used again.",
+        "operationId": "deleteSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Delete a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_admin",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::DeleteSecret"
+      },
+      "get": {
+        "description": "Never returns the value.",
+        "operationId": "getSecret",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read a secret's name and version",
+        "x-authorization": [
+          {
+            "action": "read_secret",
+            "actors": [
+              "project_admin",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Get(Secrets)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "patch": {
+        "description": "The name and ID stay. Running copies of a service keep the old value until they start again.",
+        "operationId": "replaceSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Replace the value of a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_admin",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ReplaceSecret"
+      },
+      "put": {
+        "description": "Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nNeeds a cluster with one control node for now.",
+        "operationId": "createSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Create a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_admin",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::CreateSecret"
+      }
+    },
     "/organisations/{organisationId}/projects/{projectId}/services": {
       "get": {
         "operationId": "listServices",
@@ -22035,6 +22699,151 @@
           "required": true,
           "schema": {
             "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect": {
+      "get": {
+        "description": "Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
+        "operationId": "connectService",
+        "parameters": [
+          {
+            "description": "Must offer canaveral.connect.v1.",
+            "in": "header",
+            "name": "Sec-WebSocket-Protocol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade accepted. The connection to the copy is open."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "426": {
+            "$ref": "#/components/responses/Problem426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Open one TCP connection to a service port over WebSocket",
+        "x-authorization": [
+          {
+            "action": "connect_client",
+            "actors": [
+              "project_admin",
+              "member",
+              "client_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ClientTarget",
+        "x-websocket-refusals": {
+          "1013": [
+            "client_copy_lost",
+            "service_clock_unavailable",
+            "unavailable"
+          ],
+          "4400": [
+            "invalid_request",
+            "limit_exceeded"
+          ],
+          "4401": [
+            "unauthenticated",
+            "invalid_credentials"
+          ],
+          "4403": [
+            "forbidden",
+            "client_port_closed"
+          ],
+          "4404": "not_found"
+        },
+        "x-websocket-subprotocols": {
+          "canaveral.connect.v1": {
+            "binary": true,
+            "control": {
+              "$ref": "#/components/schemas/NetworkControl"
+            },
+            "event": {
+              "$ref": "#/components/schemas/NetworkEvent"
+            },
+            "problem": {
+              "$ref": "#/components/schemas/CapabilityFrame"
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "portName",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+            "type": "string"
           }
         }
       ]
