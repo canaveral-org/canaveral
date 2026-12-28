@@ -2,8 +2,11 @@
 //! and back to one, over real stores and the real renewal listener.
 
 use super::{
-    super::renewal_tests::project_endpoint_tests::{
-        container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
+    super::renewal_tests::{
+        fixture_node,
+        project_endpoint_tests::{
+            container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
+        },
     },
     *,
 };

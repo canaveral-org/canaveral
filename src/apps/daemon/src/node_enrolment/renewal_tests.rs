@@ -461,7 +461,7 @@ async fn read_settled(
     .expect("fixture read did not settle")
 }
 
-async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
+pub(super) async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
     let read = read_settled(store, || Query {
         actor: Actor::Internal,
         at: now(),
