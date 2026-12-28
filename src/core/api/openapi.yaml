@@ -6164,6 +6164,9 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        internetAccess:
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
+          type: boolean
         replicas:
           description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
@@ -6301,7 +6304,7 @@ components:
       - version
       type: object
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
       - no_eligible_host
       - tenancy_not_dedicated
@@ -6314,6 +6317,7 @@ components:
       - host_not_enrolled
       - host_outdated
       - mesh_admission_missing
+      - internet_access_unavailable
       - project_network_pool_exhausted
       - project_host_slices_exhausted
       - project_host_addresses_exhausted
@@ -10788,14 +10792,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -13864,7 +13872,8 @@ paths:
         acknowledged cursor when reconnecting on the same channel. A disconnected in-flight
         mutation may have completed. Retry it with its original channel and mutation number.
         Only text requests refresh the five-minute idle deadline. The daemon accepts at most
-        four sockets per lease and 32 in total. Remote targets are refused before upgrading.
+        four sockets per lease, 16 per organisation and 32 in total. Remote targets are
+        refused before upgrading.
         Server-initiated ends send a problem frame and then Close. Code 4400 means correct the
         request or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop
         using the ended or revoked credential. Code 4412 means rediscover the channel before
@@ -13879,8 +13888,9 @@ paths:
         its tickets and waits for the guest to close the listener and its connections.
         Close on a data stream cancels it. Problem frames precede abnormal closes, including
         cancellation and channel loss. Tickets are single use and scoped to their live lease and channel.
-        Network shares the same socket admission and live lease checks. Network streams
-        have no Operation-Id, resume cursor, or replay.
+        Network has the same live lease checks and socket limits of its own: twelve sockets
+        per lease, 32 per organisation and 128 in total. Network streams have no
+        Operation-Id, resume cursor, or replay.
         For Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame
         within five seconds. Wait for open and grant 4194304 bytes to receive one current
         image. Buffer the binary chunks after frame and present the PNG only after frame_end
@@ -16839,6 +16849,76 @@ paths:
         minLength: 1
         pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
         type: string
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    post:
+      description: Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.
+      operationId: restartService
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The restart is recorded. The new copies start when the old ones have ended.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Replace every copy of a service
+      x-authorization:
+      - action: write_permanent
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::EditPermanent
   /organisations/{organisationId}/projects/{projectId}/system-images:
     get:
       description: Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.

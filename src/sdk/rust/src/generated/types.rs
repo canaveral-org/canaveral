@@ -7173,6 +7173,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
+    #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
+    pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
     pub replicas: u64,
     #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
@@ -7184,6 +7186,7 @@ impl Fits for PermanentServiceConfig {
         true
             && self.architecture.fits()
             && self.containers.fits()
+            && self.internet_access.fits()
             && self.replicas.fits()
             && self.stopped.fits()
     }
@@ -7384,6 +7387,7 @@ string_enum! {
         HostNotEnrolled => "host_not_enrolled",
         HostOutdated => "host_outdated",
         MeshAdmissionMissing => "mesh_admission_missing",
+        InternetAccessUnavailable => "internet_access_unavailable",
         ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
         ProjectHostSlicesExhausted => "project_host_slices_exhausted",
         ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
