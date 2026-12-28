@@ -189,6 +189,18 @@ impl Seen {
         guest.ssh("true").map(|_| guest)
     }
 
+    /// Why a wait took too long, for the log of the failed test.
+    fn explain(&self) {
+        let look =
+            "df -h .; ls -ln queue/* machines; pgrep -fa -- \"$PWD/machines\" | cut -c1-300; \
+             for link in queue/*/netns; do nsenter --net=$link ip -br address; done; \
+             find machines -type f -name '*.log' -exec tail -c 3000 {} +";
+        let _ = Tool::new("sh")
+            .args(["-c", look])
+            .current_dir(&self.0)
+            .status();
+    }
+
     fn machines(&self) -> usize {
         Tool::new("pgrep")
             .args(["-fc", "--"])
@@ -305,7 +317,10 @@ impl Case<'_> {
                 println!("{what}: {:.1} s", started.elapsed().as_secs_f64());
                 return answer;
             }
-            assert!(started.elapsed().as_secs() < seconds, "timed out: {what}");
+            if started.elapsed().as_secs() >= seconds {
+                Seen(self.local.to_owned()).explain();
+                panic!("timed out: {what}");
+            }
             tokio::time::sleep(self.member.next_pause(passed)).await;
         }
     }
@@ -383,7 +398,7 @@ impl Case<'_> {
         let mut first = executor_process(self.local, Some(self.socket));
         let seen = Seen(self.local.to_owned());
         let guest = self
-            .until("a new VM answers over SSH", 1200, || seen.guest())
+            .until("a new VM answers over SSH", 600, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
         // The other way round, by the name of the VM.
