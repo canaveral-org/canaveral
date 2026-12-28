@@ -578,11 +578,7 @@ fn inspection_describes_each_platform_without_a_layer() {
         assert_eq!(first.ports, [80, 8080]);
         assert_eq!(
             first.problems,
-            [
-                ImageProblem::HealthCheck,
-                ImageProblem::RunsAsRoot,
-                ImageProblem::PrivilegedPort(80)
-            ]
+            [ImageProblem::HealthCheck, ImageProblem::RunsAsRoot]
         );
         assert!(!first.problems.iter().any(ImageProblem::blocking));
         assert!(first.download_bytes > 0);

@@ -35,6 +35,7 @@ mod client_stream;
 mod member;
 pub(crate) mod mesh;
 pub(crate) mod metrics;
+pub(crate) mod models;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -78,6 +79,10 @@ const EXPORTER: &[u8] = b"EXPORTER-Canaveral-Node-Enrolment-v1";
 const REQUEST_LIMIT: usize = 16 * 1024;
 const REPLY_LIMIT: usize = 128 * 1024;
 const DEADLINE: Duration = Duration::from_secs(8);
+/// Fixtures wait for an event, however long a busy machine takes to produce it.
+/// This only ends a wait for one that never comes.
+#[cfg(test)]
+const SETTLE_LIMIT: Duration = Duration::from_secs(60);
 const REPORT_INTERVAL: Duration = Duration::from_secs(15);
 const MIN_HEARTBEAT: Duration = Duration::from_secs(5);
 const CLOCK_SKEW_SECONDS: u64 = 60;
@@ -287,6 +292,9 @@ enum Request {
     SystemV1 {
         system: Box<canaverald::node_system::System>,
     },
+    ModelsV1 {
+        request: models::Request,
+    },
 }
 
 impl Request {
@@ -304,7 +312,8 @@ impl Request {
             | Self::OutputPollV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
-            | Self::SystemV1 { .. } => Err(crypto_error()),
+            | Self::SystemV1 { .. }
+            | Self::ModelsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -386,6 +395,9 @@ enum Reply {
     },
     SystemOfferV1 {
         request: Option<canaverald::node_system::Request>,
+    },
+    ModelsV1 {
+        reply: models::Reply,
     },
 }
 
