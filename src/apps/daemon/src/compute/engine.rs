@@ -177,13 +177,15 @@ fn install_set(
     }
     let waiting = Mutex::new(set.packages.iter());
     std::thread::scope(|scope| {
-        let work = || loop {
-            let Some(package) = waiting.lock().unwrap().next() else {
-                return Ok(());
-            };
-            fetch(package)
-                .and_then(|bytes| unpack(&bytes, package, &stage))
-                .map_err(|error| io::Error::other(format!("{}: {error}", package.path)))?;
+        let work = || -> io::Result<()> {
+            loop {
+                let Some(package) = waiting.lock().unwrap().next() else {
+                    return Ok(());
+                };
+                fetch(package)
+                    .and_then(|bytes| unpack(&bytes, package, &stage))
+                    .map_err(|error| io::Error::other(format!("{}: {error}", package.path)))?;
+            }
         };
         let workers: Vec<_> = (0..DOWNLOADS).map(|_| scope.spawn(work)).collect();
         workers.into_iter().try_for_each(|worker| {
@@ -450,6 +452,10 @@ mod tests {
                 "firmware/variables.fd",
             ] {
                 assert!(places.contains(&needed), "{needed}");
+            }
+            for package in &set.packages {
+                assert!(package.path.starts_with("pool/main/") && package.path.ends_with(".deb"));
+                assert!(package.sha256.len() == 64 && package.bytes > 0);
             }
             let count = places.len();
             places.sort();

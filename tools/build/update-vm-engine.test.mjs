@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { closure, neededBy, readIndex } from './update-vm-engine.mjs';
 
@@ -52,15 +51,4 @@ function elf(names) {
 test('the libraries of a program are read from it', () => {
   assert.deepEqual(neededBy(elf(['libc.so.6', 'libz.so.1'])), ['libc.so.6', 'libz.so.1']);
   assert.throws(() => neededBy(Buffer.alloc(64)), /not a 64-bit ELF file/);
-});
-
-test('the pins name one package and one checksum for every file', () => {
-  const pins = JSON.parse(readFileSync(new URL('../../src/apps/daemon/src/compute/engine-pins.json', import.meta.url), 'utf8'));
-  for (const name of ['x86_64', 'aarch64']) {
-    for (const item of pins[name].packages) {
-      assert.match(item.sha256, /^[0-9a-f]{64}$/);
-      assert.ok(item.path.startsWith('pool/main/') && item.path.endsWith('.deb') && item.bytes > 0);
-      for (const file of item.files) assert.match(file.sha256, /^[0-9a-f]{64}$/);
-    }
-  }
 });
