@@ -8,6 +8,11 @@
 //! on AF_VSOCK. It serves no capability itself: it stays root only to reap
 //! orphans and to fence the guest once that agent ends.
 //!
+//! A sandbox boots the agent straight from its one root disk, a private copy
+//! of the image that the node throws away. There is no medium and nothing to
+//! format: PID 1 grows the root filesystem to the disk and uses a directory of
+//! it as the workspace. When the agent ends, the machine ends.
+//!
 //! Any refusal ends PID 1, which the kernel turns into a panic. There is no
 //! retry and no way to reuse a disk that holds data: a boot attempt is
 //! consumed, and the node launches a new one.

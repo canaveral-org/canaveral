@@ -2319,6 +2319,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let settled = match &request {
+            placement::Request::SettledPermits { nonce } => Some(*nonce),
+            _ => None,
+        };
         let endpoints = match &request {
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
@@ -2554,6 +2558,21 @@ async fn exchange_placement(
                     recipient,
                     fenced,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::SettledPermits {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if settled == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && reply.settles(recipient.actor()) =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:

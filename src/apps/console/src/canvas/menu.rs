@@ -44,6 +44,7 @@ pub(super) enum Choice {
     RemoveLine,
     KeepLine,
     Command(&'static str),
+    Find,
     ShowAll,
     SelectAll,
     Undo,
@@ -96,11 +97,19 @@ impl CanvasView {
                         Entry::new(&command.label, choice, command.answer.clone())
                     })
                     .collect(),
-                vec![
-                    Entry::new("Show all", Choice::ShowAll, Ok(())),
-                    Entry::new("Select all", Choice::SelectAll, Ok(())),
-                    Entry::new("Undo", Choice::Undo, self.canvas.may_undo()),
-                ],
+                [
+                    Some(Entry::new("Find a block…", Choice::Find, Ok(()))),
+                    Some(Entry::new("Show all", Choice::ShowAll, Ok(()))),
+                    Some(Entry::new("Select all", Choice::SelectAll, Ok(()))),
+                    // With nothing to undo there is no reason worth reading.
+                    self.canvas
+                        .may_undo()
+                        .is_ok()
+                        .then(|| Entry::new("Undo", Choice::Undo, Ok(()))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ],
         };
         sections.retain(|section| !section.is_empty());
@@ -254,7 +263,7 @@ impl CanvasView {
             place,
             move |view: &mut Self, index, window, cx| {
                 view.close_menu(window, cx);
-                view.act(subject, &choices[index], cx);
+                view.act(subject, &choices[index], window, cx);
             },
             Self::close_menu,
             window,
@@ -284,7 +293,13 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn act(&mut self, subject: Subject, choice: &Choice, cx: &mut Context<Self>) {
+    fn act(
+        &mut self,
+        subject: Subject,
+        choice: &Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         cx.notify();
         match (subject, choice) {
@@ -321,6 +336,7 @@ impl CanvasView {
                     Err(refusal) => self.refuse(refusal),
                 }
             }
+            (_, Choice::Find) => self.find(window, cx),
             (_, Choice::ShowAll) => self.fit(cx),
             (_, Choice::SelectAll) => self.select_all(cx),
             (_, Choice::Undo) => self.undo(cx),
