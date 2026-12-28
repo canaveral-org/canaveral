@@ -429,7 +429,21 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
     let started = tokio::time::Instant::now();
     // Roster attestations and refused reservations write no record.
     assert!(evidence.records().is_empty());
-    let old = signed(send(0, first).await);
+    // One try only: a repeat would hide an answer that came too late.
+    let old = signed(
+        exchange_request(
+            endpoints[0],
+            &roots[0],
+            Some((&hosts[0].0, &hosts[0].1)),
+            Request::PromiseV1 {
+                request: PromiseRequest::Reserve {
+                    promise: Box::new(request(first)),
+                },
+            },
+        )
+        .await
+        .unwrap(),
+    );
     let elapsed = started.elapsed();
     assert_promise_records(&evidence.records(), std::slice::from_ref(&old));
     assert!(
