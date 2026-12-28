@@ -279,9 +279,17 @@ pub const SECRETS_DIRECTORY: &str = "/run/secrets";
 pub const MODEL_DIRECTORY: &str = "/run/model";
 
 impl VolumeMount {
+    pub(crate) fn is_secrets(&self) -> bool {
+        self.read_only && self.destination == SECRETS_DIRECTORY
+    }
+
+    pub(crate) fn is_model(&self) -> bool {
+        self.read_only && self.destination == MODEL_DIRECTORY
+    }
+
     /// Whether this is what Canaveral itself gives a container to read.
     pub(crate) fn is_input(&self) -> bool {
-        self.read_only && [SECRETS_DIRECTORY, MODEL_DIRECTORY].contains(&self.destination.as_str())
+        self.is_secrets() || self.is_model()
     }
 }
 

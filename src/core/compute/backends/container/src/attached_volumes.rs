@@ -456,7 +456,7 @@ mod linux {
             for binding in bound {
                 let (source, current) =
                     source_identity(&binding.source, binding.mount.read_only, self.session)?;
-                if is_secrets(&binding.mount) {
+                if binding.mount.is_secrets() {
                     secrets_source(&source)?;
                 }
                 if current != binding.identity {
@@ -502,7 +502,7 @@ mod linux {
                 {
                     return Err(Error::PrivateDirectory);
                 }
-                if is_secrets(&binding.mount) {
+                if binding.mount.is_secrets() {
                     secrets_source(&leaf)?;
                 }
             }
