@@ -12,7 +12,6 @@
 //! that enrols again gets a new incarnation, which no older permit names.
 
 use super::{PlacementReconciler, Visit};
-use crate::{local, local_cli::Failure};
 use canaveral_domain::*;
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;
@@ -56,7 +55,7 @@ fn try_later(code: ErrorCode) -> bool {
     )
 }
 
-async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, Failure> {
+async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, ErrorCode> {
     let query = Query {
         actor: Actor::Internal,
         at: 0,
@@ -65,8 +64,8 @@ async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, Failure> {
     let reply = store
         .read(query)
         .await
-        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
-    Ok(reply.map_err(Failure::Api)?.value)
+        .map_err(|_| ErrorCode::Unavailable)?;
+    Ok(reply?.value)
 }
 
 impl PlacementReconciler {
@@ -79,15 +78,15 @@ impl PlacementReconciler {
         view: &PermanentExecution,
         object: Object,
         replica: u16,
-    ) -> Result<Visit, Failure> {
+        now: PlacementTime,
+    ) -> Result<Visit, ErrorCode> {
         let View::LostPermit(lost) = read(store, QueryKind::LostPermit { object, replica }).await?
         else {
-            return Err(local("unexpected lost permit"));
+            return Err(ErrorCode::Internal);
         };
         let Some(lost) = lost else {
             return Ok(Visit::Done);
         };
-        let now = self.placement_time()?;
         if !self.lost.lease_ended(lost.permit.node, now) {
             return Ok(Visit::Done);
         }
@@ -98,7 +97,7 @@ impl PlacementReconciler {
                 let View::CapacityLedger(ledger) =
                     read(store, QueryKind::CapacityLedger { node }).await?
                 else {
-                    return Err(local("unexpected capacity ledger"));
+                    return Err(ErrorCode::Internal);
                 };
                 // The fence is the stop proof that the release asks for.
                 let fence = Mutation::FencePermanentExecution {
@@ -152,7 +151,7 @@ impl PlacementReconciler {
 
 /// Commit one step as an ordinary write, or return `false` when a later pass
 /// has to look again. Every step can be repeated.
-async fn commit(store: &SqliteStore, actor: Actor, mutation: Mutation) -> Result<bool, Failure> {
+async fn commit(store: &SqliteStore, actor: Actor, mutation: Mutation) -> Result<bool, ErrorCode> {
     let id = uuid::Uuid::new_v4();
     let Outcome::V1(applied) = store
         .propose(Command::V2(CommandV2 {
@@ -166,10 +165,10 @@ async fn commit(store: &SqliteStore, actor: Actor, mutation: Mutation) -> Result
             mutation,
         }))
         .await
-        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+        .map_err(|_| ErrorCode::Unavailable)?;
     match applied {
         Applied::Rejected(code) if try_later(code) => Ok(false),
-        Applied::Rejected(code) => Err(Failure::Api(code)),
+        Applied::Rejected(code) => Err(code),
         _ => Ok(true),
     }
 }

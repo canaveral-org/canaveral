@@ -793,9 +793,11 @@ impl PlacementReconciler {
             let action = match plan_visit(&view, placement.as_ref(), replica) {
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
+                    let now = self.placement_time()?;
                     return self
-                        .settle_lost(store, signal, &view, object, replica)
-                        .await;
+                        .settle_lost(store, signal, &view, object, replica, now)
+                        .await
+                        .map_err(Failure::Api);
                 }
                 VisitAction::CleanupOffer {
                     permit,
