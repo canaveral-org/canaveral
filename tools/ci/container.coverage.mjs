@@ -58,6 +58,9 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor',
+      'host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews',
+      'host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
@@ -109,6 +112,13 @@ export function derive(add, rustMembers) {
     ['container-error', 'Error'],
   ]) {
     add(kind, rustMembers(contract, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
+  }
+  const keeper = 'src/core/compute/backends/container/src/keeper.rs';
+  for (const [kind, type] of [
+    ['container-keeper-call', 'Call'],
+    ['container-keeper-refusal', 'Refusal'],
+  ]) {
+    add(kind, rustMembers(keeper, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
   }
   const registry = 'src/core/compute/backends/container/src/registry.rs';
   const registryMethods = ['RegistryClient', 'RegistryReference', 'ResolvedImage', 'PulledImage']

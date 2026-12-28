@@ -53,6 +53,7 @@ pub(super) struct ResolvedServe {
     replication_bind: Option<SocketAddr>,
     renewal: u64,
     registry_imports: Option<PathBuf>,
+    model_downloads: node_enrolment::models::Downloads,
     listen: ListenConfig,
     /// The control-role listener checks. They only apply once the daemon
     /// knows it is not a separate host member, so startup reports them at
@@ -142,6 +143,12 @@ impl ResolvedServe {
             return Err(local("invalid node certificate renewal interval"));
         }
         let registry_imports = flags.registry_imports.or(file.registry_imports);
+        let model_downloads = node_enrolment::models::Downloads::new(
+            flags.model_download_hosts.or(file.model_download_hosts),
+            flags
+                .model_download_bytes_per_second
+                .or(file.model_download_bytes_per_second),
+        )?;
         let defaults = Limits::default();
         let listen = ListenConfig {
             bind: flags
@@ -271,6 +278,7 @@ impl ResolvedServe {
             replication_bind,
             renewal,
             registry_imports,
+            model_downloads,
             listen,
             enrolment,
             installation_name,
@@ -370,6 +378,7 @@ pub(super) struct Member {
     runtime: PathBuf,
     renewal: u64,
     mesh: node_enrolment::mesh::Config,
+    model_downloads: node_enrolment::models::Downloads,
     monitor: Monitor,
     signals: Signals,
 }
@@ -397,6 +406,7 @@ pub(super) struct Control {
     node_name: String,
     certificate_seconds: u64,
     images: crate::remote_placement::ImageResolver,
+    model_downloads: node_enrolment::models::Downloads,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -434,6 +444,7 @@ pub(super) async fn compose(
         replication_bind,
         renewal,
         registry_imports,
+        model_downloads,
         listen,
         enrolment,
         installation_name,
@@ -463,6 +474,7 @@ pub(super) async fn compose(
                 runtime,
                 renewal,
                 mesh,
+                model_downloads,
                 monitor,
                 signals,
             })));
@@ -633,6 +645,7 @@ pub(super) async fn compose(
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -688,6 +701,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         runtime,
         renewal,
         mesh,
+        model_downloads,
         monitor,
         signals,
     } = role;
@@ -696,6 +710,8 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
+        // Boxed, like the control role: its future is too deep to lay out inline.
+        () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -724,6 +740,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         node_name,
         certificate_seconds,
         images,
+        model_downloads,
         listener,
         change_signal,
         monitor,
@@ -1020,6 +1037,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
+                    store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
+                })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),

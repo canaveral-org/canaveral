@@ -54,6 +54,7 @@ during setup. Move it offline and keep it secret.
 | `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
+| `host-keeper` | End containers at their deadline when no executor does, or end them all, as root (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
@@ -94,6 +95,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
+| `model_download_bytes_per_second` | 50000000 |
 | `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
@@ -175,14 +178,16 @@ one's identity and addresses, so give it the same IP addresses and settings,
 and **never start the old machine again**.
 
 1. [Install](install/README.md) the same release or a later one, with the
-   lost node's configuration, and stop the service. Do not set it up.
+   lost node's configuration, and stop the service. With `--managed-mesh`, also
+   stop `canaveral-network`, which takes `canaveral-mesh` with it. Do not set
+   the node up.
 2. As the service account, run `canaverald restore FILE --system`. It prints a
    request.
 3. Where the recovery key is, run
    `canaveral backup unlock --key-file KEY REQUEST`. This works offline. Paste
    the code it prints into the restore.
-4. Start the service. Services start after about two minutes, when everything
-   the lost node allowed to run has stopped.
+4. Start what you stopped. Your services start after about two minutes, when
+   everything the lost node allowed to run has stopped.
 
 If the lost node's configuration set `acme_wrapping_key_file` or
 `service_secrets_key_file`, move the files that the restore names in
