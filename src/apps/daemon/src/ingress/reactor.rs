@@ -41,7 +41,7 @@ pub(super) async fn run(
 ) {
     let (policy, _) = watch::channel(None);
     let (accepted, mut accepts) = mpsc::channel(ACCEPT_QUEUE);
-    let (web, mut web_accepts) = http::Listeners::new(Arc::clone(&clock), http_bind);
+    let web = http::Listeners::new(Arc::clone(&clock), http_bind);
     let dial = https::Dial {
         connector: Arc::clone(&connector),
         policy: policy.subscribe(),
@@ -82,7 +82,6 @@ pub(super) async fn run(
                     Update::Suspend { result } => {
                         current.stop().await;
                         while let Ok((_, stream)) = accepts.try_recv() { drop(stream); }
-                        while let Ok((_, stream)) = web_accepts.try_recv() { drop(stream); }
                         let _ = result.send(());
                     }
                     Update::Apply { projection, horizon, ports, gates, result } => {
@@ -98,7 +97,7 @@ pub(super) async fn run(
             accepted = async {
                 tokio::select! {
                     Some((listener, stream)) = accepts.recv() => Accepted::Tcp(listener, stream),
-                    Some((address, stream)) = web_accepts.recv() => Accepted::Http(address, stream),
+                    (address, stream) = current.web.next() => Accepted::Http(address, stream),
                     event = current.https.next() => Accepted::Https(event),
                 }
             } => match accepted {
