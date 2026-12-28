@@ -508,6 +508,42 @@ fn an_entry_logged_before_secrets_existed_keeps_its_result() {
     version(&after);
 }
 
+/// Before schema 89 a secret had no environment variable, so an edit with one
+/// was refused as an unknown field. Its entry keeps that answer.
+#[test]
+fn an_edit_logged_before_secrets_had_variables_stays_refused() {
+    let mut f = with_key();
+    let (app, secret) = (service(f.project, 700), secret_object(f.project, id(701)));
+    version(&f.send(f.owner, None, create(secret, "database")));
+    let built = version(&f.send(f.owner, None, create_service(app, &[secret.id])));
+    let mut spec = serde_json::to_value(&permanent::row(&f.tx, app).ok().unwrap().spec).unwrap();
+    spec["workload"]["config"]["containers"][0]["secrets"][0]["environmentVariable"] =
+        "DATABASE_URL".into();
+    let entry = command(f.owner, 30_000, Some(built), edit(app, spec));
+    for rules in [
+        CommandRules::MembersBuild,
+        CommandRules::OwnersBuild,
+        CommandRules::ServiceEdit,
+        CommandRules::AdminsBuild,
+        CommandRules::ServiceInputs,
+        CommandRules::ServiceStop,
+        CommandRules::RouteRedirects,
+        CommandRules::ServiceClients,
+        CommandRules::ServiceSecrets,
+        CommandRules::SecretFiles,
+    ] {
+        let mut replayed = f.tx.clone();
+        let Outcome::V1(answer) =
+            apply_under(&mut replayed, Command::V2(entry.clone()), rules).unwrap();
+        assert_eq!(
+            answer,
+            Applied::Rejected(ErrorCode::InvalidRequest),
+            "{rules:?}"
+        );
+    }
+    version(&run(&mut f.tx, entry));
+}
+
 /// The canvas holds where a secret is, by its ID, and forgets it with the
 /// secret.
 #[test]
