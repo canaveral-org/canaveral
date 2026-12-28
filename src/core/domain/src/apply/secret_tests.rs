@@ -481,7 +481,7 @@ fn a_reference_stays_inside_its_project_and_holds_the_secret() {
     assert_eq!(f.send(f.owner, Some(2), delete), Applied::Empty);
 }
 
-/// Before schema 64 a service could name any ID. An entry logged then keeps
+/// Before schema 68 a service could name any ID. An entry logged then keeps
 /// the answer it got, and such a service can still be changed and removed.
 #[test]
 fn an_entry_logged_before_secrets_existed_keeps_its_result() {

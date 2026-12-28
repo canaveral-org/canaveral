@@ -368,11 +368,11 @@ fn plan(
             verifier,
         } => {
             name(new_name)?;
-            if actions.len() > 5
-                || actions
-                    .iter()
-                    .enumerate()
-                    .any(|(i, action)| actions[..i].contains(action))
+            // Without duplicates there are never more than all of them.
+            if actions
+                .iter()
+                .enumerate()
+                .any(|(i, action)| actions[..i].contains(action))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
@@ -789,6 +789,7 @@ fn delete(
                 effects.removed_members.push(owner);
                 plan.delete(owner, version)?;
             }
+            canvas::forget(reader, &mut plan, scope)?;
             effects.removed_project = Some(scope);
             change_org_count(
                 &mut plan,

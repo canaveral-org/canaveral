@@ -1576,10 +1576,18 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 64 checks the secrets a service names. An entry from before may
+    // Schema 68 checks the secrets a service names. An entry from before may
     // have been answered without that check.
     ServiceSecrets {
         service_secrets: RuleCommand,
+    },
+    // Schema 67 recognizes ports open to clients in raw service patches.
+    ServiceClients {
+        service_clients: RuleCommand,
+    },
+    // Schema 66 recognizes a redirect choice in raw route patches.
+    RouteRedirects {
+        route_redirects: RuleCommand,
     },
     // Schema 62 recognizes a stopped service in raw service patches.
     ServiceStop {
@@ -1644,6 +1652,16 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceClients { service_clients } => Self::Command {
+                command: Box::new(service_clients.command),
+                forwarded_by: service_clients.forwarded_by,
+                rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
+                command: Box::new(route_redirects.command),
+                forwarded_by: route_redirects.forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
                 forwarded_by: service_secrets.forwarded_by,
@@ -1727,6 +1745,26 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceClients,
+            } => Self::ServiceClients {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            } => Self::RouteRedirects {
+                route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

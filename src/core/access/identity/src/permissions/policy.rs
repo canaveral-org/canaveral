@@ -25,6 +25,7 @@ pub enum Principal {
         permanent_write: bool,
         secret_use: bool,
         secret_write: bool,
+        client_connect: bool,
     },
 }
 
@@ -38,6 +39,8 @@ pub enum Action {
     ReadPermanent,
     /// Captured container output, which can carry application data.
     ReadServiceOutput,
+    /// Reach a service port that is open to clients from outside the cluster.
+    ConnectClient,
     ReadVolume,
     WriteVolume,
     ReadDatabase,
@@ -278,7 +281,7 @@ pub fn authorise_under(
                 project: Some(ProjectRole::Admin | ProjectRole::Member),
                 ..
             },
-            UseProject | UseEphemeral,
+            UseProject | UseEphemeral | ConnectClient,
         ) => true,
         (
             Session {
@@ -347,6 +350,14 @@ pub fn authorise_under(
             },
             UseSecret,
         ) => true,
+        (
+            ProjectKey {
+                in_project: true,
+                client_connect: true,
+                ..
+            },
+            ConnectClient,
+        ) => true,
         _ => false,
     };
 
@@ -378,6 +389,7 @@ impl KeyAction {
                 Action::WritePermanent | Action::WriteVolume
             ) | (Self::SecretUse, Action::UseSecret)
                 | (Self::SecretWrite, Action::ReadSecret | Action::WriteSecret)
+                | (Self::ClientConnect, Action::ConnectClient)
         )
     }
 }
@@ -423,6 +435,7 @@ mod tests {
             Action::ReadPermanent,
             Action::ReadEphemeral,
             Action::UseEphemeral,
+            Action::ConnectClient,
         ];
         let build_actions = [
             Action::WritePermanent,
@@ -482,7 +495,10 @@ mod tests {
                 let expected = if built {
                     Ok(())
                 } else if role == Some(ProjectRole::Viewer)
-                    && matches!(action, Action::UseProject | Action::UseEphemeral)
+                    && matches!(
+                        action,
+                        Action::UseProject | Action::UseEphemeral | Action::ConnectClient
+                    )
                 {
                     Err(ErrorCode::Forbidden)
                 } else {
@@ -504,6 +520,7 @@ mod tests {
             permanent_write: true,
             secret_use: false,
             secret_write: false,
+            client_connect: true,
         };
         let user = Principal::ProjectKey {
             in_project: true,
@@ -512,6 +529,7 @@ mod tests {
             permanent_write: false,
             secret_use: true,
             secret_write: false,
+            client_connect: false,
         };
         let writer = Principal::ProjectKey {
             in_project: true,
@@ -520,6 +538,7 @@ mod tests {
             permanent_write: false,
             secret_use: false,
             secret_write: true,
+            client_connect: false,
         };
         let outsider = Principal::ProjectKey {
             in_project: false,
@@ -528,6 +547,7 @@ mod tests {
             permanent_write: true,
             secret_use: true,
             secret_write: true,
+            client_connect: true,
         };
         let allowed = |principal, action| authorise(principal, action, Visibility::Hidden).is_ok();
         for (action, by_user, by_writer) in [
@@ -538,6 +558,7 @@ mod tests {
             (Action::WatchProject, false, false),
             (Action::WritePermanent, false, false),
             (Action::ReadServiceOutput, false, false),
+            (Action::ConnectClient, false, false),
         ] {
             assert_eq!(allowed(user, action), by_user, "{action:?}");
             assert_eq!(allowed(writer, action), by_writer, "{action:?}");

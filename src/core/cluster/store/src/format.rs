@@ -1,7 +1,22 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 64 gates project secrets. An earlier reader knows neither their
+//! Schema 68 gates project secrets. An earlier reader knows neither their
 //! records nor the check of the secrets a service names.
+//!
+//! Schema 67 gates service ports that are open to clients and the project key
+//! action `client:connect`. An earlier reader would lose the field on a typed
+//! create, reject it on a raw edit and fail to read the action.
+//!
+//! Schema 66 gates hostname backend access, certificate dates against the
+//! leader's time of day, and a route's HTTP redirect choice. An earlier reader
+//! would drop a hostname's reserved address, refuse a certificate that the
+//! leader accepted and reject the choice on a raw edit.
+//!
+//! Schema 65 gates the places of blocks on a project canvas. An earlier reader
+//! does not know the command or the record.
+//!
+//! Schema 64 gates the records of AI models. An earlier reader knows neither
+//! the rows nor the commands.
 //!
 //! Schema 63 gates operator invitations, the removal of an operator and the
 //! password change. An earlier reader knows neither the commands nor their rows.
@@ -24,17 +39,47 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 64;
+pub(crate) const SCHEMA_VERSION: u32 = 68;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP56";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_secrets {
-    pub(crate) const SCHEMA_VERSION: u32 = 63;
+    pub(crate) const SCHEMA_VERSION: u32 = 67;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_client_ports {
+    pub(crate) const SCHEMA_VERSION: u32 = 66;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP54";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/42";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/42-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_hostname_backends {
+    pub(crate) const SCHEMA_VERSION: u32 = 65;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP53";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/41";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/41-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_canvas_places {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_models {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";

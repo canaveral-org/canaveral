@@ -87,6 +87,7 @@ pub enum RecordKey {
     HostnameCertificateMaterial(Object, Version),
     HostnameAcmeAccount(AcmeEnvironment),
     HostnameWrappingKey,
+    CertificateClock,
     HostnameOwner(String),
     HostnameEpoch(String),
     HostnameEpochMaintenance,
@@ -127,6 +128,7 @@ pub enum RecordKey {
     AssignmentNode(Uuid),
     EphemeralAssignment(Uuid),
     LeaseCredential(Object),
+    ProjectCanvas(ProjectScope),
     EphemeralPolicy(EphemeralScope),
     EphemeralCeiling(Uuid),
     PermanentUsage(EphemeralScope),
@@ -239,6 +241,9 @@ pub enum ReceiptBudget {
     Scheduler(NodeActor),
     Observation(NodeActor),
     Terminal(NodeActor),
+    /// Moves on a project's canvas, which come far more often than any other
+    /// change of an account or a key and must not use up its room for those.
+    Canvas(ReceiptPrincipal),
 }
 
 /// Terminal commands record a one-time fact: a stop, a fence, a removal, or
@@ -279,7 +284,10 @@ fn receipt_budget(
     mutation: &Mutation,
 ) -> StorageResult<ReceiptBudget> {
     let ReceiptPrincipal::Node(node) = principal else {
-        return Ok(ReceiptBudget::Ordinary(principal));
+        return Ok(match mutation {
+            Mutation::PlaceCanvasBlocks { .. } => ReceiptBudget::Canvas(principal),
+            _ => ReceiptBudget::Ordinary(principal),
+        });
     };
     Ok(match mutation {
         _ if terminal(reader, mutation)? => ReceiptBudget::Terminal(node),
@@ -385,6 +393,7 @@ pub enum Record {
     HostnameCertificateMaterial(Box<HostnameCertificateMaterial>),
     HostnameAcmeAccount(Box<HostnameAcmeAccount>),
     HostnameWrappingKey(HostnameWrappingKeyStatus),
+    CertificateClock(i64),
     HostnameOrderTimes(Vec<Timestamp>),
     IngressLimits(IngressLimits),
     IngressBudget(network::IngressBudget),
@@ -414,6 +423,7 @@ pub enum Record {
     AssignmentNode(Uuid),
     EphemeralObject(Object),
     LeaseCredential(LeaseCredential),
+    ProjectCanvas(ProjectCanvas),
     EphemeralPolicy(EphemeralPolicy),
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
@@ -683,6 +693,7 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::GetModel),
             Self::Operators => route(OperationId::GetOperator),
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
@@ -718,6 +729,7 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::ListModels),
             Self::Operators => route(OperationId::ListOperators),
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
@@ -859,6 +871,10 @@ pub enum CommandRules {
     ServiceInputs,
     /// Also recognizes a stopped service in an edit.
     ServiceStop,
+    /// Also recognizes a route's HTTP redirect choice in an edit.
+    RouteRedirects,
+    /// Also recognizes ports open to clients in an edit.
+    ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
 }
@@ -873,6 +889,8 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceSecrets => true,
         }
     }
@@ -880,7 +898,11 @@ impl CommandRules {
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop | Self::ServiceSecrets => true,
+            Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => true,
         }
     }
 
@@ -891,7 +913,35 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::ServiceSecrets => true,
+            Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => true,
+        }
+    }
+
+    fn service_client_ports(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceClients | Self::ServiceSecrets => true,
+        }
+    }
+
+    fn route_redirects(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
+            Self::RouteRedirects | Self::ServiceClients | Self::ServiceSecrets => true,
         }
     }
 
@@ -902,7 +952,9 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs
-            | Self::ServiceStop => false,
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients => false,
             Self::ServiceSecrets => true,
         }
     }
@@ -911,9 +963,12 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::ServiceSecrets => {
-                ProjectRules::AdminsBuild
-            }
+            Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1004,6 +1059,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
         && !matches!(
             command.mutation,
             Mutation::ReportInventory { .. }
+                | Mutation::ReportModel { .. }
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
@@ -1419,6 +1475,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             limit,
         } => View::Page(list(reader, identity, collection, after, limit, at)?),
         kind @ (QueryKind::GrantCandidates { .. }
+        | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
         | QueryKind::CheckSetup
@@ -1452,6 +1509,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             View::ContainerFenceFloor(crate::cluster_records::protected::container_fence_floor(
                 reader, node, executions,
             )?)
+        }
+        QueryKind::SettledPermits { node } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            permanent::settled_permits(reader, node)?
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1678,6 +1739,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
@@ -2005,6 +2069,7 @@ fn list(
         Collection::JoinTokens
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal

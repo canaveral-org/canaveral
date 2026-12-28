@@ -2121,6 +2121,7 @@ fn identity_answers_account_write_only_and_operator_queries() {
         permanent_write: true,
         secret_use: true,
         secret_write: true,
+        client_connect: false,
     };
     assert!(key(false).write_only());
     assert!(!key(true).write_only());

@@ -33,6 +33,8 @@ pub struct ProjectScope {
 pub enum Collection {
     Nodes,
     JoinTokens,
+    /// The AI models an operator added to the installation.
+    Models,
     Permanent {
         project: ProjectScope,
         resource_kind: PermanentKind,
@@ -126,6 +128,7 @@ impl Collection {
             | Self::Organisations
             | Self::Operators
             | Self::JoinTokens
+            | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
             | Self::EphemeralTerminal
@@ -273,6 +276,12 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
+    ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
@@ -338,6 +347,8 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
+    ModelInUse => ("model_in_use", 409, "A node still uses this model"),
+    ModelRemoving => ("model_removing", 409, "This model is being removed"),
     ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
     ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),

@@ -223,6 +223,7 @@ impl ConsensusGate for ControlRenewalGate {
                 body.mutation,
                 Mutation::RemotePlacement { .. }
                     | Mutation::CheckHostnameWrappingKey { .. }
+                    | Mutation::SetCertificateClock { .. }
                     | Mutation::UpdateHostnameAcmeAccount { .. }
                     | Mutation::BeginHostnameOrder { .. }
                     | Mutation::RefreshHostnameProof { .. }

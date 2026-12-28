@@ -219,6 +219,16 @@ impl MemberState {
         Ok(state)
     }
 
+    /// The node enrolled in `directory`, as the files of `account` say it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
+        let state = Self::read_from(directory, account)?;
+        let (subject, _) = state
+            .ok_or_else(|| local("node is not enrolled"))?
+            .local_identity()?;
+        Ok(subject)
+    }
+
     pub(crate) fn vm_placement(directory: &Path) -> Result<serde_json::Value, Failure> {
         let state = Self::read(directory)?.ok_or_else(|| local("node is not enrolled"))?;
         let (subject, _) = state.local_identity()?;
@@ -1717,7 +1727,7 @@ fn handshake_error(error: &std::io::Error) -> Option<Failure> {
     })
 }
 
-type Connection = tokio_rustls::client::TlsStream<TcpStream>;
+pub(super) type Connection = tokio_rustls::client::TlsStream<TcpStream>;
 
 pub(super) async fn connect(
     endpoints: &[SocketAddr],
@@ -1798,6 +1808,7 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::OutputOfferV1 { .. }
+            | Reply::ClientOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
@@ -2084,6 +2095,42 @@ pub(super) async fn poll_output(
     Ok(())
 }
 
+/// Asks control for one client connection to a copy on this host. The
+/// returned connection waits for the host's answer to the offer.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) async fn poll_client(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &KeyPair,
+) -> Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    placement_server(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
+    let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
+        return Err(crypto_error());
+    };
+    match offer {
+        None => Ok(None),
+        Some(offer) if offer.work.node() == subject.actor() && offer.port != 0 => {
+            Ok(Some((offer, stream)))
+        }
+        Some(_) => Err(crypto_error()),
+    }
+}
+
 // Only a regular placement poll can establish a direct mesh proof. A volume
 // request can use that short-lived grant but cannot issue or refresh one.
 #[cfg(any(test, target_os = "linux"))]
@@ -2307,6 +2354,10 @@ async fn exchange_placement(
             placement::Request::FenceFloor { nonce, executions } => {
                 Some((*nonce, executions.clone()))
             }
+            _ => None,
+        };
+        let settled = match &request {
+            placement::Request::SettledPermits { nonce } => Some(*nonce),
             _ => None,
         };
         let endpoints = match &request {
@@ -2552,6 +2603,21 @@ async fn exchange_placement(
                     recipient,
                     fenced,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::SettledPermits {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if settled == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && reply.settles(recipient.actor()) =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:

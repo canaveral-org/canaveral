@@ -50,6 +50,7 @@ during setup. Move it offline and keep it secret.
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
 | `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
+| `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
@@ -168,7 +169,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 59 to 60 is one). Old and new voters cannot
+  change (database schema 63 to 64 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)
