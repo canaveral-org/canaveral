@@ -4104,6 +4104,9 @@ mod tests {
         Registry,
         LocalVolume,
         VolumeWriter,
+        /// The host takes no new volumes while it finishes these.
+        ClosedVolumeWriter,
+        ClosedVolumeRemoval,
     }
 
     #[tokio::test]
@@ -4116,10 +4119,23 @@ mod tests {
         remote_placement_fixture(PlacementCase::VolumeWriter).await;
     }
 
+    #[tokio::test]
+    async fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeWriter).await;
+    }
+
+    #[tokio::test]
+    async fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
+    }
+
     async fn remote_placement_fixture(case: PlacementCase) {
         let volume_test = matches!(
             case,
-            PlacementCase::LocalVolume | PlacementCase::VolumeWriter
+            PlacementCase::LocalVolume
+                | PlacementCase::VolumeWriter
+                | PlacementCase::ClosedVolumeWriter
+                | PlacementCase::ClosedVolumeRemoval
         );
         let registry_test = matches!(case, PlacementCase::Registry);
         use crate::node_enrolment::member::{contact_placement, MemberState};
@@ -4424,7 +4440,7 @@ mod tests {
                 member::volume_exchange(state, key, tenant, action).await
             };
             // Pin to the second of two eligible hosts, regardless of ranking.
-            volume_fixture::run(
+            let (disks, pin) = volume_fixture::run(
                 &store,
                 operator,
                 controller,
@@ -4433,7 +4449,20 @@ mod tests {
                 &rpc,
             )
             .await;
-            if matches!(case, PlacementCase::VolumeWriter) {
+            if matches!(case, PlacementCase::ClosedVolumeRemoval) {
+                volume_fixture::removal(
+                    &store,
+                    operator,
+                    controller,
+                    second.subject.actor(),
+                    (object, pin),
+                    disks.path(),
+                    &rpc,
+                )
+                .await;
+            }
+            let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
+            if closed || matches!(case, PlacementCase::VolumeWriter) {
                 let ready = async || {
                     let (key, state) = &peers[1];
                     let placement::Reply::Dispatch { dispatch, .. } =
@@ -4450,7 +4479,7 @@ mod tests {
                     operator,
                     controller,
                     second.subject.actor(),
-                    object,
+                    (object, closed),
                     rpc,
                     ready,
                 )
