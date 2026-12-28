@@ -13613,6 +13613,50 @@ coverage:
           - canaveral_image_cache::tests::checkpoint_limit_is_inclusive_and_staging_nonce_is_bound_to_its_name
 
   - capabilities:
+      - feature:download-resume
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_dropped_connection_continues_where_it_stopped
+          - canaveral_image_cache::download::tests::a_new_process_continues_from_the_last_flushed_bytes
+          - canaveral_image_cache::download::tests::damaged_earlier_bytes_cost_one_fresh_start
+          - canaveral_image_cache::download::tests::a_server_without_ranges_starts_over
+          - canaveral_image_cache::download::tests::cancelling_keeps_the_bytes_and_discard_removes_them
+  - capabilities:
+      - feature:download-checksum
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_changed_file_is_refused_and_not_kept
+          - canaveral_image_cache::download::tests::checksums_read_back_as_they_print
+  - capabilities:
+      - feature:download-limits
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::sizes_and_room_are_checked_before_the_disk_fills
+          - canaveral_image_cache::download::tests::a_server_that_keeps_failing_is_given_up
+          - canaveral_image_cache::download::tests::a_wrong_range_is_never_appended
+          - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
+
+  - capabilities:
+      - feature:download-hosts
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_redirect_to_an_unlisted_host_is_refused_and_named
+          - canaveral_image_cache::download::tests::local_addresses_are_refused_before_any_connection
+          - canaveral_image_cache::download::policy::tests::only_public_addresses_count_as_public
+          - canaveral_image_cache::download::policy::tests::a_listed_name_does_not_allow_names_that_look_like_it
+  - capabilities:
+      - feature:download-rate
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_download_keeps_to_the_rate
+          - canaveral_image_cache::download::policy::tests::downloads_share_one_rate
+
+  - capabilities:
       - feature:publisher-image-catalog
     checks:
       - job: core/storage-image
