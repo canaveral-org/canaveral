@@ -48,6 +48,17 @@ coverage:
           - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - cli:completion
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::completion::tests::only_plain_names_are_suggested_and_the_rest_by_id
+          - canaveral-bin::cli::completion::tests::words_are_read_as_the_command_reads_them
+          - canaveral-bin::cli::completion::tests::the_word_at_the_cursor_is_the_one_that_the_shell_replaces
+          - canaveral-bin::cli::completion::tests::names_come_from_the_place_and_kind_that_were_typed
+          - profiles::a_shell_completes_commands_and_the_names_of_the_cluster
+          - profiles::each_shell_gets_a_script_for_both_names
+  - capabilities:
       - feature:cli-wait
       - cli:service create
       - cli:service list
@@ -1849,6 +1860,19 @@ coverage:
       - job: core/mcp
         tests:
           - http::capability_routes::rfb::mcp::mcp_tool_success_and_target_output
+  - capabilities:
+      - mcp-tool:files_upload
+      - mcp-tool:files_download
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_copies_whole_files_to_and_from_the_target
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::mcp::files::tests::a_file_arrives_complete_or_not_at_all
+          - canaveral-bin::cli::mcp::files::tests::only_a_regular_file_is_sent
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
   - capabilities:
       - cli:mcp
       - feature:mcp-stdio-framing
@@ -7753,6 +7777,7 @@ coverage:
           - stack_plan::the_order_of_the_input_does_not_change_the_plan
           - stack_plan::a_resource_that_a_file_cannot_hold_is_replaced_and_says_so
           - stack_plan::an_exported_app_is_adopted_without_changes
+          - stack_plan::a_volume_with_another_name_does_not_start_its_service_empty_unasked
           - stack_plan::an_export_says_what_applying_it_does_to_what_it_leaves_out
           - stack_plan::an_export_takes_its_own_of_two_with_the_same_name
   - capabilities:
@@ -7780,6 +7805,7 @@ coverage:
           - stack::a_service_that_cannot_change_runs_as_before_again
           - stack::an_error_says_when_the_service_may_be_stopped
           - stack::whether_a_route_is_published_is_read_for_each_route
+          - stack::a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name
           - stack::a_refused_deletion_leaves_the_resource_with_its_stack
           - stack::a_plan_with_blockers_or_for_another_stack_changes_nothing
   - capabilities:
@@ -7799,11 +7825,13 @@ coverage:
           - canaveral-bin::cli::stack::tests::the_question_names_what_is_removed_and_what_stops
           - canaveral-bin::cli::stack::tests::what_a_removal_left_comes_with_the_way_to_finish_it
           - canaveral-bin::cli::stack::tests::an_export_has_what_is_free_or_its_own_and_names_the_rest
+          - canaveral-bin::cli::stack::tests::the_example_in_the_guide_is_a_whole_app
           - canaveral-bin::cli::stack::tests::a_new_route_comes_with_the_command_that_publishes_it
           - canaveral-bin::cli::stack::tests::a_file_with_mistakes_lists_each_with_its_place
           - http::stack_cases::a_stack_does_not_touch_what_it_does_not_manage
           - http::stack_cases::a_change_behind_a_published_route_is_refused_before_anything_changes
           - http::stack_cases::an_app_made_by_hand_is_exported_and_taken_over_unchanged
+          - http::stack_cases::saved_data_grows_with_the_file_and_stays_until_it_is_named
           - http::stack_cases::a_stack_file_is_applied_changed_and_cleaned_up
   - capabilities:
       - feature:sdk-transport
@@ -13291,13 +13319,15 @@ coverage:
       - api:listVolumes
       - api:getVolume
       - api:createVolume
-      - api:growVolume
+      - api:editVolume
+      - api:manageVolume
       - api:deleteVolume
     checks:
       - job: core/foundation
         tests:
           - http::tenant_matrix
           - http::volume_http_replay_watch_and_missing_foreign_match
+          - http::volume_http_names_and_managers
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint
@@ -13307,6 +13337,9 @@ coverage:
       - cli:volume show
       - cli:volume create
       - cli:volume grow
+      - cli:volume rename
+      - cli:volume adopt
+      - cli:volume release
       - cli:volume delete
       - cli:volume watch
     checks:
@@ -13316,7 +13349,6 @@ coverage:
           - http::service_cli_keeps_the_local_volume_reference_across_edits
   - capabilities:
       - command:CreateVolume
-      - command:GrowVolume
       - command:DeleteVolume
       - state:VolumeState.desired
       - state:VolumeState.deleting
@@ -13504,6 +13536,49 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::final_attachment_refusals_require_proof_before_releasing_the_writer
           - canaveral_domain::apply::cluster_tests::storage_tests::undelivered_attach_recovers_with_stop_and_owned_detached_evidence
   - capabilities:
+      - command:EditVolume
+      - command:ManageVolume
+      - error:volume_name_taken
+      - state:VolumeCondition.ManagementDrift
+      - feature:volume-names
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_http_names_and_managers
+          - http::volume_cli_uses_project_versions_and_watch
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_name_is_unique_until_its_volume_is_gone
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_managed_volume_records_drift_and_is_not_deleted
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - command:GrowVolume
+      - feature:volume-upgrade-from-before-names
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_from_before_names_gets_one_from_its_id
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::the_grow_entry_of_an_earlier_version_still_refuses_a_volume_in_use
+          - canaveral_store::tests::old_readers::volumes_from_before_names_replay_the_same_and_get_a_name
+  - capabilities:
+      - command:ReportVolumeUsage
+      - state:VolumeCondition.NearlyFull
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - feature:volume-grow-in-use
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_grows_under_the_service_that_uses_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_stopped_service_lets_go_before_its_volume_grows
+  - capabilities:
       - feature:volume-grow-and-copy-limits
     checks:
       - job: core/foundation-store
@@ -13636,6 +13711,14 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
+  - capabilities:
+      - volume-operation:grow_attached
+      - feature:local-volume-grow-in-use
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_grow_in_use_survives_a_crash_and_keeps_the_writers_lock
+          - canaveral_volume::local::tests::only_the_writer_grows_a_volume_in_use
   - capabilities:
       - volume-state:Deleted
       - volume-refusal:Interrupted
@@ -18461,6 +18544,14 @@ coverage:
       - job: core/linux-https-wire
         tests:
           - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # An app from a stack file on three machines, while two of them lose power
+  # one after the other and come back.
+  - capabilities:
+      - feature:ingress-https-host-loss
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_public_app_keeps_answering_when_a_host_loses_power
   - capabilities:
       - feature:ingress-hostname-status-in-words
     checks:
