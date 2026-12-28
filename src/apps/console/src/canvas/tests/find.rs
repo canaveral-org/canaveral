@@ -1,0 +1,240 @@
+//! Finding a block, and the map of what is out of sight.
+
+use gpui_kit::{point, px, test::TestWindowExt as _, App, Modifiers, TestAppContext, Window};
+
+use super::{
+    super::{geometry::Rect, scene::Item, view::CanvasEvent},
+    view::{click, drag, keys, right_click, stage, Stage},
+    *,
+};
+
+const FAR: BlockId = BlockId(9);
+const SHELF: GroupId = GroupId(1);
+
+impl Stage {
+    /// Puts another counter far to the lower right, out of sight.
+    fn far(&self, window: &mut Window, cx: &mut App) {
+        self.view.update(cx, |view, cx| {
+            let position = BlockPosition { x: 4000., y: 2400. };
+            view.update(cx, |canvas| {
+                canvas.observe_block_at(FAR, counter::KIND, position)
+            })
+            .unwrap();
+        });
+        window.render_frame(cx);
+    }
+
+    fn map(&self, cx: &App) -> Option<Rect> {
+        self.view.read(cx).map().map(|map| map.place)
+    }
+
+    /// A place in the viewport, in the window.
+    fn at(&self, x: f32, y: f32, cx: &App) -> gpui_kit::Point<gpui_kit::Pixels> {
+        self.view.read(cx).bounds.origin + point(px(x), px(y))
+    }
+
+    /// Where a block is on the map.
+    fn mapped(&self, id: BlockId, cx: &App) -> gpui_kit::Point<gpui_kit::Pixels> {
+        let view = self.view.read(cx);
+        let area = view.scene.node(id).unwrap().area;
+        let at = view.map().unwrap().project(area).center();
+        self.at(at.x, at.y, cx)
+    }
+
+    /// Where a block is in the viewport.
+    fn seen(&self, id: BlockId, cx: &App) -> Rect {
+        let view = self.view.read(cx);
+        let bounds = view.block_bounds(id).unwrap();
+        let start = bounds.origin - view.bounds.origin;
+        Rect {
+            x: start.x.into(),
+            y: start.y.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+        }
+    }
+
+    fn found(&self, cx: &App) -> Vec<String> {
+        self.view.read(cx).found()
+    }
+
+    fn searching(&self, cx: &App) -> bool {
+        self.view.read(cx).search.is_some()
+    }
+
+    fn heard(&self, cx: &App) -> String {
+        self.view.read(cx).spoken.to_string()
+    }
+}
+
+fn write(text: &str, window: &mut Window, cx: &mut App) {
+    window.input(text, cx);
+    window.render_frame(cx);
+}
+
+#[gpui_kit::test]
+fn the_map_shows_what_is_out_of_sight_and_goes_there(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        assert_eq!(stage.map(cx), None, "everything is in sight");
+        stage.far(window, cx);
+        let place = stage.map(cx).unwrap();
+        keys(&["secondary-a"], window, cx);
+        let selected = stage.selection(cx);
+
+        let at = stage.mapped(FAR, cx);
+        click(at, Modifiers::none(), window, cx);
+        let viewport = stage.view.read(cx).viewport();
+        let middle = stage.seen(FAR, cx).center();
+        assert!((middle.x - viewport.x / 2.).abs() < 1., "{middle:?}");
+        assert!((middle.y - viewport.y / 2.).abs() < 1., "{middle:?}");
+        assert_eq!(stage.selection(cx), selected, "a look changes nothing");
+        assert_eq!(stage.map(cx), Some(place));
+
+        // It keeps hold of the part that shows, and the scale stays.
+        let before = stage.view.read(cx).camera.origin;
+        let from = stage.mapped(FAR, cx) + point(px(-4.), px(-2.));
+        drag(from, from + point(px(-30.), px(-10.)), window, cx);
+        let after = stage.view.read(cx).camera.origin;
+        let ratio = (after.x - before.x) / (after.y - before.y);
+        assert!(after.x < before.x && (ratio - 3.).abs() < 0.05, "{ratio}");
+
+        // What is below the map is not there for the pointer.
+        let nodes = stage.view.read(cx).scene.nodes.len();
+        let at = stage.at(place.center().x, place.center().y, cx);
+        right_click(at, window, cx);
+        assert!(stage.view.read(cx).menu.is_none());
+        assert_eq!(stage.view.read(cx).scene.nodes.len(), nodes);
+
+        keys(&["f"], window, cx);
+        assert_eq!(stage.map(cx), None);
+    });
+}
+
+#[gpui_kit::test]
+fn a_block_that_is_shown_is_not_below_the_map(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        // The least it can move leaves the block in the lower right corner.
+        stage.view.update(cx, |view, cx| view.select(Some(FAR), cx));
+        window.render_frame(cx);
+        let (map, seen) = (stage.map(cx).unwrap(), stage.seen(FAR, cx));
+        assert!(!seen.meets(&map), "{seen:?} is below {map:?}");
+        assert!(seen.x >= 0. && seen.y >= 0.);
+    });
+}
+
+#[gpui_kit::test]
+fn a_block_is_found_with_the_keys(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        keys(&["secondary-f"], window, cx);
+        assert!(stage.searching(cx));
+        // These letters are keys of the canvas, but not in the field.
+        write("clf", window, cx);
+        assert_eq!(stage.heard(cx), "No block matches.");
+        assert!(stage.view.read(cx).matches(READOUT.into()), "none fades");
+        keys(&["enter", "down"], window, cx);
+        assert!(stage.searching(cx), "there is nothing to choose");
+        keys(&["backspace", "backspace", "backspace"], window, cx);
+        assert_eq!(stage.found(cx), [""; 0]);
+
+        write("COUNT", window, cx);
+        let all = ["Counter 1", "Counter 3", "Counter 9"];
+        assert_eq!(stage.found(cx), all);
+        assert_eq!(stage.heard(cx), "3 blocks found. Counter 1, Counting");
+        assert!(!stage.view.read(cx).matches(READOUT.into()));
+        // The end of the name comes after its start, and every word counts.
+        write(" 9", window, cx);
+        assert_eq!(stage.found(cx), ["Counter 9"]);
+        keys(&["backspace", "backspace"], window, cx);
+        keys(&["down", "down", "down", "up"], window, cx);
+        assert_eq!(stage.heard(cx), "Counter 9, Counting");
+        keys(&["enter"], window, cx);
+        assert!(!stage.searching(cx));
+        assert_eq!(stage.selection(cx), [FAR]);
+        let seen = stage.seen(FAR, cx);
+        let viewport = stage.view.read(cx).viewport();
+        assert!(seen.x >= 0. && seen.right() <= viewport.x);
+
+        // The keys work on the canvas again.
+        keys(&["/"], window, cx);
+        assert!(stage.searching(cx));
+        keys(&["escape"], window, cx);
+        assert!(!stage.searching(cx));
+        assert_eq!(stage.selection(cx), [FAR], "closing is not deselecting");
+        keys(&["escape"], window, cx);
+        assert!(stage.selection(cx).is_empty());
+    });
+    let selected = |event: &CanvasEvent| *event == CanvasEvent::Selected;
+    assert!(events.iter().all(selected), "{events:?}");
+}
+
+#[gpui_kit::test]
+fn a_block_is_found_in_a_collapsed_group(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                canvas.create_group(SHELF, "Shelf").unwrap();
+                for block in [COUNTER, OTHER_COUNTER] {
+                    canvas.set_block_group(block, Some(SHELF)).unwrap();
+                }
+                canvas.set_group_collapsed(SHELF, true).unwrap();
+            });
+            view.zoom_to(0.2, cx);
+        });
+        window.render_frame(cx);
+        keys(&["secondary-f"], window, cx);
+        // By the name of its kind, which its own name does not have to have.
+        write("counter 3", window, cx);
+        assert_eq!(stage.found(cx), ["Counter 3"]);
+        let words = "1 block found. Counter 3, Counting, in Shelf";
+        assert_eq!(stage.heard(cx), words);
+        assert!(stage.view.read(cx).matches(Item::Group(SHELF)));
+        assert!(!stage.view.read(cx).matches(READOUT.into()));
+        keys(&["enter"], window, cx);
+        assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
+        assert_eq!(stage.view.read(cx).camera.zoom, 1., "it can be read");
+
+        // The group itself has a name as well.
+        stage.view.update(cx, |view, cx| view.fold(SHELF, true, cx));
+        window.render_frame(cx);
+        keys(&["/"], window, cx);
+        write("shelf", window, cx);
+        keys(&["enter"], window, cx);
+        assert!(stage.view.read(cx).selection.contains(&Item::Group(SHELF)));
+    });
+    let group = SHELF;
+    let collapsed = false;
+    assert!(events.contains(&CanvasEvent::Folded { group, collapsed }));
+}
+
+#[gpui_kit::test]
+fn the_search_follows_the_blocks_and_the_pointer(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        let empty = stage.on(COUNTER, 300., 150., cx);
+        right_click(empty, window, cx);
+        keys(&["down", "enter"], window, cx);
+        assert!(stage.searching(cx), "it is in the menu of an empty spot");
+        write("counter", window, cx);
+        keys(&["down", "down"], window, cx);
+        // One that goes leaves the mark where it was.
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| canvas.forget_block(COUNTER))
+                .unwrap();
+        });
+        window.render_frame(cx);
+        assert_eq!(stage.found(cx), ["Counter 3", "Counter 9"]);
+        assert_eq!(stage.heard(cx), "");
+        keys(&["enter"], window, cx);
+        assert_eq!(stage.selection(cx), [FAR]);
+
+        // A press beside it closes it, and does what it does.
+        stage.view.update(cx, |view, cx| view.find(window, cx));
+        window.render_frame(cx);
+        assert!(stage.searching(cx));
+        click(stage.on(FAR, 300., 60., cx), Modifiers::none(), window, cx);
+        assert!(!stage.searching(cx));
+        assert!(stage.selection(cx).is_empty());
+    });
+}

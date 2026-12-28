@@ -11,6 +11,7 @@ use gpui_kit::{
 
 use super::{
     geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
+    map::Map,
     scene::{row_height, Item, Node, Scene, Tip, FOOT, HEAD, LABEL, PAD, WIDTH},
     view::{CanvasView, Gesture},
     BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
@@ -18,7 +19,7 @@ use super::{
 use crate::model::palette::{Appearance, Palette, Rgb};
 
 /// Below this zoom a block shows only its name and state, larger.
-const OVERVIEW: f32 = 0.55;
+pub(super) const OVERVIEW: f32 = 0.55;
 /// Below this zoom a state has a shape of its own, because its word is small.
 const SHAPES: f32 = 0.75;
 /// Below this zoom a name would be too small to read.
@@ -291,10 +292,11 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     let (upper, lower): (Vec<_>, Vec<_>) = visible.into_iter().partition(on_top);
     for index in lower.into_iter().chain(upper) {
         let node = &scene.nodes[index];
-        let takes_part = connecting.is_none_or(|connect| {
-            connect.from.node == index
-                || (0..node.dots.len()).any(|dot| connect.fits(Tip { node: index, dot }))
-        });
+        let takes_part = view.matches(node.id)
+            && connecting.is_none_or(|connect| {
+                connect.from.node == index
+                    || (0..node.dots.len()).any(|dot| connect.fits(Tip { node: index, dot }))
+            });
         pen.colors = if takes_part { &colors } else { &faded };
         let area = node.area.moved(moved(node.id));
         pen.layer(|pen| pen.node(view, node, area));
@@ -338,6 +340,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     }
     if let Some(tip) = view.named_port() {
         pen.layer(|pen| pen.port_name(scene, tip));
+    }
+    if let Some(map) = view.map() {
+        pen.layer(|pen| pen.map(view, &map));
     }
 }
 
@@ -1082,6 +1087,57 @@ impl Pen<'_> {
     fn guide(&mut self, guide: Guide) {
         let (from, to) = (self.camera.to_view(guide.0), self.camera.to_view(guide.1));
         self.straight(from, to, 0.5, self.colors.accent);
+    }
+
+    /// Everything on the canvas in one corner, with the part that shows.
+    fn map(&mut self, view: &CanvasView, map: &Map) {
+        let colors = self.colors;
+        let panel = |pen: &mut Self, area: Rect, radius, inside: Hsla, border, edge: Hsla| {
+            let bounds = pen.area(area);
+            let style = BorderStyle::Solid;
+            pen.window
+                .paint_quad(quad(bounds, px(radius), inside, px(border), edge, style));
+        };
+        panel(self, map.place, 10., colors.card, 1., colors.edge);
+        for node in &view.scene.nodes {
+            let area = map.project(node.area.moved(view.moved(node.id)));
+            // One that is far away still is a dot.
+            let area = Rect {
+                width: area.width.max(2.),
+                height: area.height.max(2.),
+                ..area
+            };
+            let state = node.visual.state.as_ref().map(|state| state.tone);
+            let color = match state {
+                Some(tone @ (Tone::Warning | Tone::Danger)) => colors.tone(tone),
+                _ => colors.line,
+            };
+            if view.selection.contains(&node.id) {
+                self.fill(area.grown(1.5), 2.5, colors.ink);
+            }
+            let color = color.opacity(if view.matches(node.id) { 1. } else { 0.3 });
+            self.fill(area, 1.5, color);
+        }
+        let shown = map.project(self.camera.shown(view.viewport()));
+        let place = map.place.grown(-2.);
+        let within = |x: f32, y: f32| {
+            point(
+                x.clamp(place.x, place.right()),
+                y.clamp(place.y, place.bottom()),
+            )
+        };
+        let shown = Rect::between(
+            within(shown.x, shown.y),
+            within(shown.right(), shown.bottom()),
+        );
+        panel(
+            self,
+            shown,
+            4.,
+            colors.ink.opacity(0.06),
+            1.5,
+            colors.strong,
+        );
     }
 
     fn band(&mut self, area: Rect) {

@@ -1,0 +1,91 @@
+//! The map in a corner: everything on the canvas, and which part of it shows.
+//! It is there only while something is out of sight.
+
+use gpui_kit::point;
+
+use super::geometry::{Camera, Place, Rect};
+
+const WIDTH: f32 = 180.;
+const HEIGHT: f32 = 120.;
+/// The space around it, and the space between its edge and the blocks.
+const EDGE: f32 = 16.;
+const INSET: f32 = 8.;
+/// It would hide too much of a canvas that is smaller than this.
+const LEAST: (f32, f32) = (560., 360.);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Map {
+    /// Where it is in the viewport.
+    pub place: Rect,
+    /// The part of the canvas that it is about.
+    area: Rect,
+    scale: f32,
+}
+
+impl Map {
+    /// None while `all` of the canvas is in the part that is `shown`.
+    pub fn new(all: Rect, shown: Rect, viewport: Place) -> Option<Self> {
+        let in_sight = all.x >= shown.x
+            && all.y >= shown.y
+            && all.right() <= shown.right()
+            && all.bottom() <= shown.bottom();
+        if in_sight || viewport.x < LEAST.0 || viewport.y < LEAST.1 {
+            return None;
+        }
+        let place = Rect {
+            x: viewport.x - WIDTH - EDGE,
+            y: viewport.y - HEIGHT - EDGE,
+            width: WIDTH,
+            height: HEIGHT,
+        };
+        let area = all.joined(&shown);
+        let scale = ((WIDTH - INSET * 2.) / area.width).min((HEIGHT - INSET * 2.) / area.height);
+        Some(Self { place, area, scale })
+    }
+
+    /// An area of the canvas, on the map.
+    pub fn project(&self, area: Rect) -> Rect {
+        let (middle, center) = (self.place.center(), self.area.center());
+        Rect {
+            x: middle.x + (area.x - center.x) * self.scale,
+            y: middle.y + (area.y - center.y) * self.scale,
+            width: area.width * self.scale,
+            height: area.height * self.scale,
+        }
+    }
+
+    /// The place on the canvas at a place on the map, or at the nearest one.
+    pub fn to_canvas(&self, at: Place) -> Place {
+        let within = self.place.grown(-INSET);
+        let (middle, center) = (self.place.center(), self.area.center());
+        point(
+            center.x + (at.x.clamp(within.x, within.right()) - middle.x) / self.scale,
+            center.y + (at.y.clamp(within.y, within.bottom()) - middle.y) / self.scale,
+        )
+    }
+
+    /// Moves what shows so that the map does not cover this area, if there is
+    /// room for that.
+    pub fn uncover(&self, area: Rect, camera: Camera) -> Camera {
+        let start = camera.to_view(point(area.x, area.y));
+        let seen = Rect {
+            x: start.x,
+            y: start.y,
+            width: area.width * camera.zoom,
+            height: area.height * camera.zoom,
+        };
+        let kept = self.place.grown(EDGE);
+        if !seen.meets(&kept) {
+            return camera;
+        }
+        let up = seen.bottom() - kept.y;
+        let left = seen.right() - kept.x;
+        let by = match (seen.y >= up, seen.x >= left) {
+            (true, true) if left < up => point(-left, 0.),
+            (true, _) => point(0., -up),
+            (false, true) => point(-left, 0.),
+            (false, false) => return camera,
+        };
+        camera.panned(by)
+    }
+}

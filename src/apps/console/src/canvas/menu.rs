@@ -44,6 +44,7 @@ pub(super) enum Choice {
     RemoveLine,
     KeepLine,
     Command(&'static str),
+    Find,
     ShowAll,
     SelectAll,
     Undo,
@@ -97,6 +98,7 @@ impl CanvasView {
                     })
                     .collect(),
                 vec![
+                    Entry::new("Find a block…", Choice::Find, Ok(())),
                     Entry::new("Show all", Choice::ShowAll, Ok(())),
                     Entry::new("Select all", Choice::SelectAll, Ok(())),
                     Entry::new("Undo", Choice::Undo, self.canvas.may_undo()),
@@ -254,7 +256,7 @@ impl CanvasView {
             place,
             move |view: &mut Self, index, window, cx| {
                 view.close_menu(window, cx);
-                view.act(subject, &choices[index], cx);
+                view.act(subject, &choices[index], window, cx);
             },
             Self::close_menu,
             window,
@@ -284,7 +286,13 @@ impl CanvasView {
         }
     }
 
-    pub(super) fn act(&mut self, subject: Subject, choice: &Choice, cx: &mut Context<Self>) {
+    fn act(
+        &mut self,
+        subject: Subject,
+        choice: &Choice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         cx.notify();
         match (subject, choice) {
@@ -321,6 +329,7 @@ impl CanvasView {
                     Err(refusal) => self.refuse(refusal),
                 }
             }
+            (_, Choice::Find) => self.find(window, cx),
             (_, Choice::ShowAll) => self.fit(cx),
             (_, Choice::SelectAll) => self.select_all(cx),
             (_, Choice::Undo) => self.undo(cx),

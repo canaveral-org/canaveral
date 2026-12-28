@@ -15,6 +15,7 @@ pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;
+pub mod search;
 pub mod theme;
 pub mod tile;
 

@@ -1,0 +1,100 @@
+//! A field to look for something, for a view that lists what it finds below.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    component::{
+        input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp},
+        ActiveTheme as _,
+    },
+    div, svg, Action, App, AppContext as _, Context, Entity, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Subscription, Window,
+};
+
+/// A key that is for the list and not for the text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SearchKey {
+    Next,
+    Previous,
+    Choose,
+    Close,
+}
+
+/// The text a person looks for. The view that made it draws it.
+pub struct SearchField {
+    label: &'static str,
+    state: Entity<InputState>,
+    _changed: Subscription,
+}
+
+impl SearchField {
+    /// `on_change` is called after the text changed.
+    pub fn new<V: 'static>(
+        label: &'static str,
+        placeholder: &'static str,
+        on_change: impl Fn(&mut V, &mut Context<V>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Self {
+        let state = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let changed = cx.subscribe(&state, move |view, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                on_change(view, cx);
+            }
+        });
+        Self {
+            label,
+            state,
+            _changed: changed,
+        }
+    }
+
+    pub fn value(&self, cx: &App) -> String {
+        self.state.read(cx).value().to_string()
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |state, cx| state.focus(window, cx));
+    }
+
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.state.focus_handle(cx).contains_focused(window, cx)
+    }
+
+    pub fn render<V: 'static>(
+        &self,
+        on_key: impl Fn(&mut V, SearchKey, &mut Window, &mut Context<V>) + 'static,
+        cx: &Context<V>,
+    ) -> impl IntoElement {
+        let on_key = Rc::new(on_key);
+        let icon = svg()
+            .path("icons/search.svg")
+            .size_4()
+            .flex_none()
+            .text_color(cx.theme().muted_foreground);
+        // The field would take these keys itself, so they are caught before it.
+        div()
+            .capture_action(key::<MoveDown, V>(SearchKey::Next, &on_key, cx))
+            .capture_action(key::<MoveUp, V>(SearchKey::Previous, &on_key, cx))
+            .capture_action(key::<Enter, V>(SearchKey::Choose, &on_key, cx))
+            .capture_action(key::<Escape, V>(SearchKey::Close, &on_key, cx))
+            .child(
+                Input::new(&self.state)
+                    .id("search")
+                    .aria_label(self.label)
+                    .prefix(icon),
+            )
+    }
+}
+
+fn key<A: Action, V: 'static>(
+    key: SearchKey,
+    on_key: &Rc<impl Fn(&mut V, SearchKey, &mut Window, &mut Context<V>) + 'static>,
+    cx: &Context<V>,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    let on_key = on_key.clone();
+    cx.listener(move |view, _: &A, window, cx| {
+        cx.stop_propagation();
+        on_key(view, key, window, cx);
+    })
+}

@@ -32,6 +32,10 @@ pub enum Moment {
     Menu,
     /// One group is collapsed and another is not.
     Groups,
+    /// Part of the canvas shows, and the map has the rest.
+    Map,
+    /// The person looks for a block.
+    Find,
 }
 
 impl Moment {
@@ -45,6 +49,8 @@ impl Moment {
             "refused" => Self::Refused,
             "menu" => Self::Menu,
             "groups" => Self::Groups,
+            "map" => Self::Map,
+            "find" => Self::Find,
             _ => return None,
         })
     }
@@ -119,6 +125,15 @@ pub fn render(
                 });
                 view.fit(cx);
             }),
+            Moment::Map => view.update(cx, |view, cx| {
+                view.zoom_to(1.4, cx);
+                view.select(Some(BlockId(2)), cx);
+            }),
+            Moment::Find => {
+                view.update(cx, |view, cx| view.find(window, cx));
+                window.render_frame(cx);
+                window.input("me", cx);
+            }
             Moment::Menu => {
                 view.update(cx, |view, cx| {
                     view.update(cx, |canvas| {

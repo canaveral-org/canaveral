@@ -16750,6 +16750,11 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::find::the_map_shows_what_is_out_of_sight_and_goes_there
+          - canaveral_console::canvas::tests::find::a_block_that_is_shown_is_not_below_the_map
+          - canaveral_console::canvas::tests::find::a_block_is_found_with_the_keys
+          - canaveral_console::canvas::tests::find::a_block_is_found_in_a_collapsed_group
+          - canaveral_console::canvas::tests::find::the_search_follows_the_blocks_and_the_pointer
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden

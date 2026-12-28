@@ -246,6 +246,7 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
             [
                 "Add",
                 "Paste: There is no room.",
+                "Find a block…",
                 "Show all",
                 "Select all",
                 "Undo: Nothing was changed.",

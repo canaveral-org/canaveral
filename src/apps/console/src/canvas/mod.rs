@@ -53,10 +53,12 @@
 mod geometry;
 mod graph;
 mod input;
+mod map;
 mod menu;
 mod paint;
 mod provider;
 mod scene;
+mod search;
 mod view;
 
 pub use crate::model::palette::Rgb;

@@ -179,6 +179,15 @@ impl Camera {
         }
     }
 
+    /// Shows this place in the middle.
+    pub fn centered(self, at: Place, viewport: Place) -> Self {
+        let (x, y) = (viewport.x / self.zoom, viewport.y / self.zoom);
+        Self {
+            origin: point(at.x - x / 2., at.y - y / 2.),
+            ..self
+        }
+    }
+
     /// Moves no further than needed to show `area`.
     pub fn revealing(self, area: Rect, viewport: Place) -> Self {
         let area = area.grown(32.);

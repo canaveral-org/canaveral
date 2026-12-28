@@ -8,17 +8,19 @@ use std::{
 
 use gpui_kit::{
     canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
-    BoxShadow, Context, CursorStyle, EventEmitter, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     WindowAppearance,
 };
 
 use super::{
     geometry::{snap, Camera, End, Guide, Place, Rect, Route},
+    map::Map,
     menu::Subject,
     paint,
     scene::{count, Item, Node, Scene, Tip},
+    search::Search,
     Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
     GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
@@ -90,6 +92,7 @@ pub struct CanvasView {
     pub(super) focus: FocusHandle,
     pub(super) spoken: SharedString,
     pub(super) menu: Option<(Subject, Menu)>,
+    pub(super) search: Option<Search>,
     /// What the menu of an empty spot has for the application.
     pub(super) commands: Vec<Command>,
     placed: bool,
@@ -104,6 +107,12 @@ pub(super) enum Gesture {
     Pan {
         last: Place,
         moved: bool,
+    },
+    /// Looking around on the map, which stays as it was meanwhile.
+    Map {
+        map: Map,
+        /// From the pointer to the middle of what shows, on the canvas.
+        grip: Place,
     },
     /// The button is down on a block and has not moved yet.
     Press {
@@ -215,6 +224,7 @@ impl CanvasView {
             focus: cx.focus_handle().tab_stop(true),
             spoken: SharedString::default(),
             menu: None,
+            search: None,
             commands: Vec::new(),
             placed: false,
             glide: None,
@@ -258,6 +268,9 @@ impl CanvasView {
         let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
         let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
+        if let Some(search) = &mut self.search {
+            search.stale = true;
+        }
         let shown = |id: Item| self.scene.node(id).is_some();
         if !before.into_iter().all(shown) {
             // The last words may be about a block that is hidden now.
@@ -400,8 +413,43 @@ impl CanvasView {
     }
 
     pub(super) fn reveal(&mut self, area: Rect, cx: &mut Context<Self>) {
-        let from = self.glide.map_or(self.camera, |(_, to, _)| to);
-        self.glide_to(from.revealing(area, self.viewport()), cx);
+        let camera = self.aimed().revealing(area, self.viewport());
+        let map = self.map_from(camera);
+        self.glide_to(map.map_or(camera, |map| map.uncover(area, camera)), cx);
+    }
+
+    /// The camera at the end of the glide, if there is one.
+    pub(super) fn aimed(&self) -> Camera {
+        self.glide.map_or(self.camera, |(_, to, _)| to)
+    }
+
+    /// The map in its corner, while there is something to see on it.
+    pub(super) fn map(&self) -> Option<Map> {
+        match self.gesture {
+            Gesture::Map { map, .. } => Some(map),
+            // A line can end on what would be below it.
+            Gesture::Connect(_) => None,
+            _ => self.map_from(self.camera),
+        }
+    }
+
+    fn map_from(&self, camera: Camera) -> Option<Map> {
+        let viewport = self.viewport();
+        Map::new(self.scene.area()?, camera.shown(viewport), viewport)
+    }
+
+    /// The map, if it is at this place in the viewport.
+    pub(super) fn map_at(&self, at: Place) -> Option<Map> {
+        self.map().filter(|map| map.place.contains(at))
+    }
+
+    /// Shows the part of the canvas that the pointer is at on the map.
+    pub(super) fn look_from_map(&mut self, at: Place, cx: &mut Context<Self>) {
+        if let Gesture::Map { map, grip } = &self.gesture {
+            let place = map.to_canvas(at);
+            let middle = point(place.x + grip.x, place.y + grip.y);
+            self.look(self.camera.centered(middle, self.viewport()), cx);
+        }
     }
 
     /// Something beside the canvas may have opened for the selected block and
@@ -416,8 +464,7 @@ impl CanvasView {
         let Some(area) = selected.map(|node| node.area) else {
             return;
         };
-        let camera = self.glide.map_or(self.camera, |(_, to, _)| to);
-        if area.meets(&camera.shown(before)) {
+        if area.meets(&self.aimed().shown(before)) {
             self.reveal(area, cx);
             if self.glide.is_some() {
                 window.request_animation_frame();
@@ -867,48 +914,58 @@ pub(super) fn words(refusal: &Refusal) -> String {
     }
 }
 
+/// Something that lies over the canvas.
+pub(super) fn surface(palette: &Palette, appearance: Appearance) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(palette.edge.0))
+        .bg(rgb(palette.raised.0))
+        .when(appearance == Appearance::Light, |surface| {
+            surface.shadow(vec![BoxShadow {
+                color: gpui_kit::black().opacity(0.1),
+                offset: point(px(0.), px(3.)),
+                blur_radius: px(10.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
+        })
+        .text_size(px(12.))
+        .line_height(px(17.))
+        .text_color(rgb(palette.ink.0))
+}
+
 impl Render for CanvasView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.animate(window, cx);
         if !self.menu_applies() {
             self.close_menu(window, cx);
         }
+        self.look_up(cx);
+        let left = |search: &Search| !search.field.has_focus(window, cx);
+        if self.search.as_ref().is_some_and(left) {
+            self.search = None;
+        }
         self.focused = self.focus.is_focused(window) || self.menu.is_some();
         let appearance = self.appearance(window);
         let palette = Palette::of(appearance);
         let view = cx.entity();
         let cursor = match &self.gesture {
-            Gesture::Pan { moved: true, .. } => CursorStyle::ClosedHand,
+            Gesture::Pan { moved: true, .. } | Gesture::Map { .. } => CursorStyle::ClosedHand,
             Gesture::Connect(_) => CursorStyle::Crosshair,
             Gesture::Refused { .. } => CursorStyle::OperationNotAllowed,
             _ if self.port_refusal.is_some() => CursorStyle::OperationNotAllowed,
             _ if self.hovered_port.is_some() => CursorStyle::Crosshair,
             _ => CursorStyle::Arrow,
         };
-        let surface = |refusal: &Refusal| {
-            div()
+        let reason = |refusal: &Refusal| {
+            surface(palette, appearance)
                 .absolute()
-                .flex()
-                .flex_col()
                 .gap_0p5()
                 .px_2p5()
                 .py_1p5()
-                .rounded_md()
-                .border_1()
-                .border_color(rgb(palette.edge.0))
-                .bg(rgb(palette.raised.0))
-                .when(appearance == Appearance::Light, |surface| {
-                    surface.shadow(vec![BoxShadow {
-                        color: gpui_kit::black().opacity(0.1),
-                        offset: point(px(0.), px(3.)),
-                        blur_radius: px(10.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                })
-                .text_size(px(12.))
-                .line_height(px(17.))
-                .text_color(rgb(palette.ink.0))
                 .child(SharedString::from(refusal.reason.clone()))
                 .children(refusal.requirement.clone().map(|requirement| {
                     div()
@@ -919,7 +976,7 @@ impl Render for CanvasView {
         let viewport = self.viewport();
         let hint = self.hint().map(|(refusal, at)| {
             // Beside the pointer, on the side that has room.
-            let hint = surface(refusal).max_w(px(260.));
+            let hint = reason(refusal).max_w(px(260.));
             let hint = if at.x > viewport.x - 280. {
                 hint.right(px(viewport.x - at.x + 14.))
             } else {
@@ -938,7 +995,7 @@ impl Render for CanvasView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(surface(refusal).relative().max_w(px(420.)))
+                .child(reason(refusal).relative().max_w(px(420.)))
         });
 
         div()
@@ -984,6 +1041,7 @@ impl Render for CanvasView {
             )
             .children(hint)
             .children(notice)
+            .children(self.render_search(appearance, cx))
             .children(self.menu.as_ref().map(|(_, menu)| menu.render()))
             .child(kit::announcement(
                 "canvas-announcement",
