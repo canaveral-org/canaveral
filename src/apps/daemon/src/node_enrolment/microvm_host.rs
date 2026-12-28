@@ -17,7 +17,7 @@ use canaverald::compute::microvm::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
+    fs::File,
     path::PathBuf,
 };
 use tokio::time::Instant;
