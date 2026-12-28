@@ -1316,11 +1316,12 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 Some(id) => (id, "Password: ".to_owned()),
                 None => {
                     let last = signing
-                    .as_ref()
-                    .map_or(Ok(None), |it| it.last_account(client.origin()))?
-                    .ok_or(local(
-                        "this profile has not signed in here before. Give the account ID that `canaveral setup` printed",
-                    ))?;
+                        .as_ref()
+                        .map_or(Ok(None), |it| it.last_account(client.origin()))?
+                        .ok_or(local(
+                            "this profile has not signed in here before. Give the account ID that \
+                         `canaveral setup` printed",
+                        ))?;
                     (last, format!("Password of account {last}: "))
                 }
             };
