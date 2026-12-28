@@ -9,8 +9,8 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -146,6 +146,28 @@ impl NodesScreen {
         self.open = node;
     }
 
+    /// Draws nothing. Back, Forward and a link leave the focus with all of the
+    /// content, where Escape does not reach the panel. So the panel takes it.
+    fn take_focus(&self) -> impl IntoElement {
+        let panel = self.panel.clone();
+        canvas(
+            move |_, window, cx| {
+                // After this frame, which then has the panel in it.
+                window.defer(cx, move |window, cx| {
+                    let around = window
+                        .focused(cx)
+                        .is_some_and(|at| at != panel && at.contains(&panel, window));
+                    if around {
+                        window.focus(&panel, cx);
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// The panel beside the map, while a node is open.
     fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
@@ -178,8 +200,10 @@ impl NodesScreen {
                         escape(window, cx);
                     }
                 })
+                .relative()
                 .flex_none()
                 .h_full()
+                .child(self.take_focus())
                 .child(kit::side_panel(
                     "machine",
                     name,
