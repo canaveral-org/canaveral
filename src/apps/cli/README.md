@@ -64,7 +64,8 @@ an SSH port forward.
 
 ```sh
 canaveral use acme shop
-canaveral permanent service list
+canaveral service create --image nginx:1.29 --port 80 --wait
+canaveral service list
 ```
 
 `use` remembers an organisation and a project for your profile, so later
@@ -152,6 +153,7 @@ viewers may already have lost the rights it lists.
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
+| 10 | `--wait` ended before the change was finished, or could not see it. The change itself stays |
 
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the
@@ -161,9 +163,9 @@ ends the wait for the removal.
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. If you gave a name, or left the
 organisation or project to `canaveral use`, give the ID from the message: a
-repeat without IDs is refused, because it can lead elsewhere by then. Setup,
-login and logout cannot be repeated this way. Read the current state instead,
-for example with `whoami`.
+repeat without IDs is refused, because it can lead elsewhere by then. Add
+`--version` when the message names one. Setup, login and logout cannot be
+repeated this way. Read the current state instead, for example with `whoami`.
 `stack apply` takes no operation ID. Run the same command again to continue.
 It asks before it removes or stops something. Without a terminal, look at
 `stack plan` first and add `--yes`.

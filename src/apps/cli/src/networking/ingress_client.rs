@@ -1,5 +1,5 @@
 pub(super) use super::context::Scope;
-use super::{context::Place, permanent, reference::Reference, Api, Failure};
+use super::{context::Place, permanent, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -133,34 +133,14 @@ pub(super) enum Hostname {
     },
 }
 
+/// `service` has every command of `permanent service`, and shows its logs in
+/// a way of its own.
 #[derive(Subcommand)]
 pub(super) enum Service {
-    Show {
-        /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
-        id: Reference,
-    },
+    #[command(flatten)]
+    Common(permanent::Command),
     /// Print the recent output lines of a service, oldest first.
     Logs(super::logs::Logs),
-}
-
-impl Service {
-    pub(super) async fn run(self, api: &Api, scope: Scope) -> Result<Value, Failure> {
-        match self {
-            Self::Show { id } => {
-                permanent::Command::Show { id }
-                    .run(
-                        api,
-                        scope.organisation,
-                        scope.project,
-                        permanent::Kind::Service,
-                    )
-                    .await
-            }
-            // The lines are printed as they come, not returned.
-            Self::Logs(_) => unreachable!(),
-        }
-    }
 }
 
 /// Whether a limit fits the 16 bits that the API keeps for it.
@@ -538,7 +518,10 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id: crate::cli::reference::Reference::Id(id) }, ..
+            command: Service::Common(permanent::Command::Show {
+                id: crate::cli::reference::Reference::Id(id),
+            }),
+            ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);
