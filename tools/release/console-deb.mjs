@@ -106,6 +106,12 @@ export function assemble({ directory, binary, build, resources, time, arch = arc
   });
 }
 
+/** Runs the program and refuses one that is not this build. */
+export function checkProgram(executable, build) {
+  const printed = run(executable, ['--version'], { env: {}, timeout: 30_000 });
+  if (printed !== versionLine(build)) throw new Error(`The package reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`);
+}
+
 /** Refuses a package that is not a complete Console that runs here. Returns its version, build and commit. */
 export function checkDeb(path, { privatePaths = [homedir(), ROOT] } = {}) {
   const field = name => run('dpkg-deb', ['--field', path, name]).trimEnd();
@@ -139,8 +145,7 @@ export function checkDeb(path, { privatePaths = [homedir(), ROOT] } = {}) {
     for (const text of privatePaths) if (bytes.includes(text)) throw new Error(`${EXECUTABLE} contains a path of the build machine.`);
     const wanted = dependencies(executable).join(', ');
     if (field('Depends') !== wanted) throw new Error(`The package depends on ${field('Depends')}, not ${wanted}.`);
-    const printed = run(executable, ['--version'], { env: {}, timeout: 30_000 });
-    if (printed !== versionLine(build)) throw new Error(`The package reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`);
+    checkProgram(executable, build);
     return build;
   });
 }

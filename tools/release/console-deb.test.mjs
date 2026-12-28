@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { versionLine } from './console-app.mjs';
-import { architecture, assemble, checkDeb } from './console-deb.mjs';
+import { architecture, assemble, checkDeb, checkProgram } from './console-deb.mjs';
 
 const debian = spawnSync('dpkg-shlibdeps', ['--version']).status !== 0 && 'building a Debian package needs dpkg-dev';
 const BUILD = { version: '1.2.3', build: 9, commit: 'a'.repeat(40) };
@@ -50,7 +50,7 @@ test('a newer build replaces an older one and leaves the sign-ins alone', { skip
   // Build 10 is newer than build 9, although it sorts before it as text.
   for (const build of [9, 10]) dpkg('--install', make(temporary(t), { ...BUILD, build }));
   assert.match(dpkg('--status', 'canaveral-console'), /^Version: 1\.2\.3-10$/m);
-  assert.match(execFileSync(join(root, 'usr/bin/canaveral-console'), ['--version'], { encoding: 'utf8' }), /build 10/);
+  checkProgram(join(root, 'usr/bin/canaveral-console'), { ...BUILD, build: 10 });
   dpkg('--remove', 'canaveral-console');
   assert.equal(readFileSync(store, 'utf8'), 'sign-ins');
 });
