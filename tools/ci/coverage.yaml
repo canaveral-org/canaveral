@@ -9674,13 +9674,13 @@ coverage:
           - canaveral-bin::cli::mcp::app::tests::what_is_not_an_app_is_refused
       - job: core/mobile-native
         tests:
-          - canaveral_mobile::control::tests::touches_land_where_the_picture_shows_them
-          - canaveral_mobile::control::tests::a_gesture_is_one_finger_with_its_own_times
-          - canaveral_mobile::control::tests::text_and_keys_are_those_of_a_us_keyboard
-          - canaveral_mobile::control::tests::elements_are_found_by_name_and_pressed_where_they_are
-          - canaveral_mobile::control::tests::an_app_is_uploaded_in_parts_and_installed
-          - canaveral_mobile::control::tests::only_an_installed_app_is_opened_and_closed
-          - canaveral_mobile::control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
+          - canaveral_mobile_control::tests::touches_land_where_the_picture_shows_them
+          - canaveral_mobile_control::tests::a_gesture_is_one_finger_with_its_own_times
+          - canaveral_mobile_control::tests::text_and_keys_are_those_of_a_us_keyboard
+          - canaveral_mobile_control::tests::elements_are_found_by_name_and_pressed_where_they_are
+          - canaveral_mobile_control::tests::an_app_is_uploaded_in_parts_and_installed
+          - canaveral_mobile_control::tests::only_an_installed_app_is_opened_and_closed
+          - canaveral_mobile_control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
   - capabilities:
       - feature:ios-simulator-line-from-its-mac
       - trait:TargetConnector.reaches

@@ -17,7 +17,7 @@ const consoleShards = 4;
 const crateGroups = {
   sdk: ['canaveral-sdk', 'canaveral-sdk-codegen', 'canaveral-stack', 'canaveral-api', 'canaveral-api-gen', 'canaveral-contract-probe'],
   machines: ['canaveral-vm', 'canaveral-boot-bundle', 'canaveral-agent', 'canaveral-agent-protocol', 'canaveral-capability',
-    'canaveral-mobile', 'canaveral-mobile-native', 'canaveral-apple-native'],
+    'canaveral-mobile', 'canaveral-mobile-control', 'canaveral-mobile-native', 'canaveral-apple-native'],
   hosts: ['canaveral-container', 'canaveral-network', 'canaveral-mesh', 'canaveral-volume', 'canaveral-image-cache', 'canaveral-install'],
 };
 // The suites of local-suites.yaml that need root, network namespaces, KVM or a

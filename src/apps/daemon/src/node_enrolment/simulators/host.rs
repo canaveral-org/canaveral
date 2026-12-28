@@ -6,8 +6,9 @@ use super::*;
 use canaveral_domain::EphemeralRequest;
 use canaveral_mobile::{
     Arch, Assignment, Code, CommandRunner, Desired, Ended, Grant, IosConfig, IosDevice, IosDriver,
-    IosImage, MobileError, NativeHost, Phase, ProcessRunner, SimulatorControl,
+    IosImage, MobileError, NativeHost, Phase, ProcessRunner,
 };
+use canaveral_mobile_control::SimulatorControl;
 use canaverald::compute::ios::{assignment_context, remove_ended};
 use std::{io::Read, path::PathBuf};
 
@@ -195,7 +196,8 @@ impl Host {
 
     /// What the borrower of a ready simulator does with it.
     pub(super) fn control(&self, lease: Uuid) -> Result<SimulatorControl, MobileError> {
-        self.driver.control(&self.held(lease)?)
+        let target = self.driver.target(&self.held(lease)?)?;
+        Ok(SimulatorControl::new(target))
     }
 
     /// Whether a lease still has its simulator.

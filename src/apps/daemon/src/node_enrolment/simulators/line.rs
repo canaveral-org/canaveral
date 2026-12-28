@@ -3,7 +3,7 @@
 
 use super::*;
 use canaveral_capability::{Advertisement, Reply as Outcome, Request as Call};
-use canaveral_mobile::SimulatorControl;
+use canaveral_mobile_control::SimulatorControl;
 use canaverald::capability_lines::{contract_error, Answer, Ask, Carrier, DISPLAY_FRAME_BYTES};
 use std::{
     path::PathBuf,

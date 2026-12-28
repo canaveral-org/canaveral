@@ -1,14 +1,18 @@
 //! What the borrower of an iOS simulator does with it: apps, pictures, touches, keys and
 //! the elements on its screen. Everything goes through the lease's own companion, which
 //! its supervisor ends with the lease. The caller checks the lease before every use.
+//!
+//! The driver of `canaveral-mobile` knows nothing of a borrower's requests. This crate
+//! belongs to Access, like the agent inside a virtual machine that answers the same ones.
+#![cfg(unix)]
 
 use crate::companion::{wire as w, Companion, Fault};
-use crate::ios::SimulatorTarget;
 use canaveral_capability::{
     AccessibilityAct, AccessibilityNode, AccessibilityQuery, AccessibilityTree, Advertisement,
     AppId, AppInstall, AppList, Empty, Error, GesturePoint, Gestures, Keys, Limits, Operation,
     Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, Verifier, VERSION,
 };
+use canaveral_mobile::SimulatorTarget;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,6 +22,8 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
+
+mod companion;
 
 /// The largest app a borrower can bring, as one file.
 const APP_BYTES: u64 = 2 << 30;
@@ -101,7 +107,9 @@ impl From<Fault> for Error {
 }
 
 impl SimulatorControl {
-    pub(crate) fn new(target: SimulatorTarget) -> Self {
+    /// The simulator that `IosDriver::target` names. Ask `IosDriver::lent` before every
+    /// use.
+    pub fn new(target: SimulatorTarget) -> Self {
         Self {
             // In the lease's own directory, which goes with the lease.
             uploads: target.companion.with_file_name("uploads"),

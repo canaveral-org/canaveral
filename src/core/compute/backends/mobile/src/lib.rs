@@ -10,15 +10,12 @@
 //! records in storage, the kernel-held supervisor lock and the tools' own answers, so a
 //! restarted host continues exactly where the previous one stopped.
 //!
-//! All calls block, except those of `SimulatorControl`. Nothing here reads the process
-//! environment: paths, the tools' base environment and the host itself are injected by the
-//! caller.
+//! All calls block. Nothing here reads the process environment: paths, the tools' base
+//! environment and the host itself are injected by the caller.
 #![cfg(unix)]
 
 mod android;
 mod assignment;
-mod companion;
-mod control;
 mod error;
 mod host;
 mod ios;
@@ -35,7 +32,6 @@ pub use assignment::{
     AndroidDevice, Arch, Assignment, Desired, Device, Ended, IosDevice, IsolationClass, Offer,
     Phase, Report, Resources,
 };
-pub use control::{Picture, SimulatorControl};
 pub use error::{Class, Code, MobileError, Result};
 pub use host::{
     Canary, ClockSample, Command, CommandOutput, CommandRunner, Host, LaunchFailure, Platform,

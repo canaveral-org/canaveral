@@ -641,7 +641,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         .carry(
             NODE,
             id,
-            canaveral_mobile::SimulatorControl::advertisement(),
+            canaveral_mobile_control::SimulatorControl::advertisement(),
         )
         .unwrap();
     // Small, so that a file does not pass in one piece.

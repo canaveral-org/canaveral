@@ -6,7 +6,6 @@
 //! operator's explicit opt-in per image, and why it is for trusted code only.
 use crate::android::{no_grant, removed, text_output, PENDING, WORKING};
 use crate::assignment::{offered, Desired, Device, Ended, Offer, Phase, Report};
-use crate::control::SimulatorControl;
 use crate::error::refuse;
 use crate::host::{
     ClockSample, Command, CommandRunner, Host, Platform, SupervisorState, SupervisorStatus,
@@ -1147,12 +1146,6 @@ impl IosDriver {
             device_set: Self::set(&storage.path),
             companion: Self::companion(&storage.path),
         })
-    }
-
-    /// What the lease's borrower does with a ready simulator, in the terms of
-    /// [`Self::target`]. Ask [`Self::lent`] before every use.
-    pub fn control(&self, machine: &Machine) -> Result<SimulatorControl> {
-        self.target(machine).map(SimulatorControl::new)
     }
 
     /// Whether the lease still has its simulator. Unlike [`Self::target`] this does not
