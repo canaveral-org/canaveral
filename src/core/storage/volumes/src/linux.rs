@@ -42,3 +42,21 @@ pub fn loop_device(disk: BorrowedFd<'_>) -> io::Result<File> {
     }
     Err(io::Error::from_raw_os_error(libc::EBUSY))
 }
+
+/// The device and inode of the file behind a loop device.
+pub fn loop_backing(device: BorrowedFd<'_>) -> io::Result<(u64, u64)> {
+    // SAFETY: The kernel ABI struct contains only integers and byte arrays.
+    let mut info: loopdev::loop_info64 = unsafe { std::mem::zeroed() };
+    // SAFETY: LOOP_GET_STATUS64 writes one loop_info64 for this FD.
+    if unsafe {
+        libc::ioctl(
+            device.as_raw_fd(),
+            loopdev::LOOP_GET_STATUS64 as _,
+            &mut info,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((info.lo_device, info.lo_inode))
+}

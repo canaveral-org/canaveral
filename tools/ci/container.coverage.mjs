@@ -47,11 +47,22 @@ export const rustRuns = [
     explicitIgnored: [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
       'node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure',
       'node_enrolment::executor::worker::ingress::tests::obsolete_ingress_cleanup_rotates_past_a_held_row',
       'node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope',
+    ],
+  },
+  {
+    job: 'core/host-executor-native',
+    command: 'bash tools/ci/host-executor-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --lib --locked',
+    targets: ['canaverald'],
+    platformJob: true,
+    explicitIgnored: [
+      'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
     ],
   },
 ];
