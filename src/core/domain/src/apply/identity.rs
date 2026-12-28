@@ -139,7 +139,7 @@ pub(super) fn identify(
     actor: Actor,
     at: Timestamp,
 ) -> StorageResult<Identity> {
-    identify_under(reader, actor, at, ProjectRules::OwnersBuild)
+    identify_under(reader, actor, at, ProjectRules::CURRENT)
 }
 
 /// [`identify`] for a command logged under `rules`.
