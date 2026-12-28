@@ -82,6 +82,8 @@ mod operators;
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
 mod recovery_key_routes;
+#[path = "http/refused_changes.rs"]
+mod refused_changes;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -1715,6 +1717,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("sessionId", Uuid::new_v4()),
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
+        ("leaseId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),

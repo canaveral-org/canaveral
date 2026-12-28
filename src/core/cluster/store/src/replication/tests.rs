@@ -3893,7 +3893,7 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
 
 #[tokio::test(start_paused = true)]
 async fn learner_refuses_what_needs_a_voter_before_forwarding() {
-    use canaveral_domain::{Actor, Applied, ErrorCode, NodeActor};
+    use canaveral_domain::{Actor, Applied, Command, ErrorCode, NodeActor, Query, QueryKind};
     let seed = 36;
     let group = Group::start_members(seed, 3, 2, GateMode::Test).await;
     group.converge(0).await;
@@ -3903,6 +3903,17 @@ async fn learner_refuses_what_needs_a_voter_before_forwarding() {
     // Every replica holds the verifiers, so a learner never forwards a
     // client credential or control authority; it names the remedy.
     for (label, command) in [("session", edit(1)), ("sign-in", sign_in_command(44))] {
+        // The API looks a command up before it proposes it.
+        let Command::V2(lookup) = command.clone();
+        let query = Query {
+            actor: lookup.actor,
+            at: lookup.at,
+            kind: QueryKind::Replay(Box::new(lookup)),
+        };
+        assert!(
+            matches!(learner.read(query).await, Ok(Err(ErrorCode::VoterRequired))),
+            "seed {seed}: {label} looked up on a learner"
+        );
         assert_eq!(
             learner.propose(command).await,
             Ok(Applied::Rejected(ErrorCode::VoterRequired).into()),
