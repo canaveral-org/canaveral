@@ -48,6 +48,10 @@ const STARTING_REQUESTS: usize = 4;
 /// come back stops counting as one that still starts.
 #[cfg(target_os = "linux")]
 const GIVEN_UP: Duration = Duration::from_secs(30);
+/// Up to this many containers writers get more turns than disks. On a fuller
+/// host the other senders leave no room for the reports that follow.
+#[cfg(target_os = "linux")]
+const WRITERS_FIRST: usize = 4;
 
 /// When the volume worker may send a request before its turn.
 #[cfg(target_os = "linux")]
@@ -133,9 +137,10 @@ impl Haste {
 
     /// Whether this ordinary call is for disks and not for writers. They take
     /// turns, but three out of four are for writers while a volume is about
-    /// to change hands.
+    /// to change hands on a host with few containers.
     pub fn disk_turn(&mut self, now: Instant) -> bool {
-        let disk = self.writer_turns >= if self.active(now) { 3 } else { 1 };
+        let first = self.active(now) && self.running + self.waiting <= WRITERS_FIRST;
+        let disk = self.writer_turns >= if first { 3 } else { 1 };
         self.writer_turns = if disk { 0 } else { self.writer_turns + 1 };
         disk
     }
@@ -443,8 +448,11 @@ mod tests {
             turns(&mut haste, now + HURRY * 10),
             [w, d, w, d, w, d, w, d]
         );
-        haste.containers(6, 1, now);
+        haste.containers(3, 1, now);
         assert_eq!(turns(&mut haste, now), [w, w, w, d, w, w, w, d]);
+        // A fuller host stays with the ordinary turns.
+        haste.containers(6, 1, now);
+        assert_eq!(turns(&mut haste, now), [w, d, w, d, w, d, w, d]);
     }
 
     /// The other senders of the host come first.
