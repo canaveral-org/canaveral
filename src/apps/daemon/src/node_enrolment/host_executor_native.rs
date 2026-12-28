@@ -498,6 +498,12 @@ async fn enrolled_container_sees_its_managed_volume_grow() {
     run(Case::VolumeGrowth).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
+    run(Case::VolumeAfterStop).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -506,17 +512,51 @@ enum Case {
     /// Grows once under the running service, and once while its executor is
     /// dead.
     VolumeGrowth,
+    /// Stops while its volume is paused, then starts again.
+    VolumeAfterStop,
 }
 
 impl Case {
     /// The file in the volume after which the running executor is killed.
     fn kill_after(self) -> Option<&'static str> {
         match self {
-            Self::Renewal | Self::VolumeAfterExit => None,
+            Self::Renewal | Self::VolumeAfterExit | Self::VolumeAfterStop => None,
             Self::VolumeAfterRestart => Some("marker"),
             Self::VolumeGrowth => Some("grown"),
         }
     }
+}
+
+/// Stops or starts a service, as an edit of that one setting.
+async fn set_stopped(store: &impl Store, operator: Actor, object: Object, stopped: bool) {
+    let read = Query {
+        actor: operator,
+        at: now(),
+        kind: QueryKind::Get(Subject::Object(object)),
+    };
+    let View::Resource(Resource::Permanent(row)) = store.read(read).await.unwrap().unwrap().value
+    else {
+        panic!("the service is gone")
+    };
+    let command = CommandV2 {
+        actor: operator,
+        at: now(),
+        operation: Some(Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(format!("stopped {stopped}").as_bytes()),
+        }),
+        if_match: Some(row.version),
+        mutation: Mutation::EditPermanent {
+            object,
+            patch: serde_json::json!({"workload":{"config":{"stopped":stopped}}}),
+            manager: PermanentManager::Direct,
+        },
+    };
+    let result = store.propose(Command::V2(command)).await.unwrap();
+    assert!(
+        matches!(result, Outcome::V1(Applied::Resource(_))),
+        "{result:?}"
+    );
 }
 
 /// The one volume the fixture's executor has mounted.
@@ -834,6 +874,7 @@ async fn run(case: Case) {
                                 vec![match case {
                                     Case::VolumeAfterRestart => "persist-hold",
                                     Case::VolumeGrowth => "persist-grow",
+                                    Case::VolumeAfterStop => "persist-term",
                                     _ => "persist",
                                 }
                                 .into()]
@@ -977,8 +1018,20 @@ async fn run(case: Case) {
         } else {
             (Some(start()), None)
         };
-        // The restart kills the first run, so no exit of its own is reported.
-        let exits: &[u32] = if kill_after.is_some() { &[0] } else { &[42, 0] };
+        // A restart kills the first run, and a stopped service asks it to end,
+        // so no exit of its own is reported.
+        let exits: &[u32] = if case == Case::VolumeAfterExit {
+            &[42, 0]
+        } else {
+            &[0]
+        };
+        // The stop, then the start, of the one case that has them.
+        let mut asks = vec![false, true];
+        if case != Case::VolumeAfterStop {
+            asks.clear();
+        }
+        let let_go = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (mut paused, mut was_paused) = (None, false);
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1219,6 +1272,41 @@ async fn run(case: Case) {
                     .step(&fixture.store, true, Some(&imports), None)
                     .await
                     .unwrap();
+                let due = match asks.as_slice() {
+                    [_, _] => {
+                        mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                    }
+                    [_] => mounted_volume(&root).is_none(),
+                    _ => false,
+                };
+                if due {
+                    let stopped = asks.pop().unwrap();
+                    println!("asking for a service with stopped = {stopped}");
+                    if stopped {
+                        // As if a snapshot of the volume began just now.
+                        let volume_id = volume_engine_id(pin);
+                        let query = Query {
+                            actor: Actor::Node(subject.actor()),
+                            at: 0,
+                            kind: QueryKind::VolumeEngineFloor { volume_id },
+                        };
+                        let found = fixture.store.read(query).await.unwrap().unwrap().value;
+                        let View::VolumeEngineFloor(Some(floor)) = found else {
+                            panic!("no floor of a mounted volume")
+                        };
+                        let (_, finish) = worker.as_ref().unwrap();
+                        let writers = finish.0.writers.get().expect("the executor's writers");
+                        paused = Some(writers.pause_for_fixture(&floor, &let_go).unwrap());
+                    }
+                    set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
+                }
+                if paused.is_some() && let_go.load(Ordering::Acquire) {
+                    // Not only once its time to end by itself is over.
+                    assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    println!("the service may write while it ends");
+                    paused = None;
+                    was_paused = true;
+                }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
                     .store
@@ -1334,6 +1422,7 @@ async fn run(case: Case) {
             println!("the snapshot filled a new volume with the service's data");
         }
         assert!(refused_in_use);
+        assert_eq!(was_paused, case == Case::VolumeAfterStop);
         let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
             drop(finish);
             let result: Result<(), _> = tokio::time::timeout(Duration::from_secs(15), worker)

@@ -62,11 +62,17 @@ impl ContainerDriver {
         }
     }
 
-    pub(super) fn fence(&self) {
+    /// Stops taking exits as natural ones, before the task is asked to end.
+    /// It can write its last, so no snapshot holds back its volume from here.
+    pub(super) fn ending(&self) {
         if let Some(writers) = &self.writers {
             writers.let_go(self.work);
         }
         self.forced.store(true, Ordering::Release);
+    }
+
+    pub(super) fn fence(&self) {
+        self.ending();
         self.armed_until.store(0, Ordering::Release);
         if let Ok(guard) = self.watchdog.lock() {
             if let Some(guard) = guard.as_ref() {

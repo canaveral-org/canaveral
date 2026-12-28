@@ -82,6 +82,19 @@ impl ServiceWriters {
         Some(pause)
     }
 
+    /// Holds back the writes to a volume, as a snapshot does, until the result
+    /// is dropped.
+    #[cfg(feature = "native-host-fixture")]
+    pub fn pause_for_fixture(
+        &self,
+        floor: &VolumeEngineFloor,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<impl Sized> {
+        let pause = self.pause(floor, stop)?;
+        pause.freeze().ok()?;
+        Some(pause)
+    }
+
     /// Call this before anything that waits for the service to end.
     pub fn let_go(&self, work: PermanentWork) {
         let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);

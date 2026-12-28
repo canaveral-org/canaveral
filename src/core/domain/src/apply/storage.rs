@@ -253,7 +253,8 @@ pub(super) fn volume_scan(
         {
             return Err(StoreError::Corrupt.into());
         }
-        (!copy.stale && copy.node == node).then_some(object)
+        let live = !copy.stale && copy.node == node;
+        (live && !snapshots::out_of_reach(reader, object, copy)?).then_some(object)
     };
     Ok(View::VolumeScan {
         object,
