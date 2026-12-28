@@ -19,6 +19,9 @@ export function derive(add, rustMembers) {
   }
   add('volume-limit', rustMembers(local, 'pub struct Limits\\b', /^    pub (\w+):/gm));
   add('volume-floor', rustMembers(local, 'impl Floors\\b', /^    pub (?:const )?fn (\w+)\b/gm));
-  add('volume-operation', rustMembers(local, 'impl LocalVolumes\\b', /^    pub fn (\w+)\b/gm));
+  for (const file of [local, 'src/core/storage/volumes/src/transfer.rs']) {
+    add('volume-operation', rustMembers(file, 'impl LocalVolumes\\b', /^    pub fn (\w+)\b/gm));
+  }
+  add('volume-pass', rustMembers('src/core/storage/volumes/src/transfer.rs', 'pub enum Pass\\b', /^    ([A-Z]\w*)[ {(,]/gm));
   add('volume-attachment', rustMembers(local, 'impl Attachment\\b', /^    pub fn (\w+)\b/gm));
 }
