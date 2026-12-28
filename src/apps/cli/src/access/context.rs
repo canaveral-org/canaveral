@@ -299,6 +299,25 @@ pub async fn organisation(api: &Api, named: Option<&Reference>) -> Result<Uuid, 
     Ok(id)
 }
 
+/// A project as a person knows it, with an ID for a name that cannot be read.
+pub async fn describe(api: &Api, organisation: Uuid, project: Uuid) -> String {
+    let (of, name) = tokio::join!(
+        api.send(api.client.get_organisation(organisation)),
+        api.send(api.client.get_project(organisation, project)),
+    );
+    let label = |read: Result<Value, Failure>, id: Uuid| {
+        let name = read
+            .ok()
+            .and_then(|item| Some(render::safe(item["name"].as_str()?)));
+        name.unwrap_or_else(|| id.to_string())
+    };
+    format!(
+        "project {} of organisation {}",
+        label(name, project),
+        label(of, organisation)
+    )
+}
+
 /// The ID of a project. An ID is not looked up, so it costs no request.
 pub async fn project_id(
     api: &Api,
@@ -581,6 +600,22 @@ mod tests {
         let request = fake.requests().pop().unwrap();
         assert_eq!(request.operation_id, api.operation_id);
         assert!(request.path.contains(&shop));
+    }
+
+    #[tokio::test]
+    async fn a_project_is_described_by_name_or_else_by_id() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        fake.reply(
+            "getOrganisation",
+            FakeResponse::new(200, json!({"id": id(1), "name": "Acme"})),
+        );
+        fake.reply("getProject", FakeResponse::problem(403, "access_denied"));
+        assert_eq!(
+            describe(&api, id(1), id(11)).await,
+            format!("project {} of organisation Acme", id(11))
+        );
     }
 
     #[test]
