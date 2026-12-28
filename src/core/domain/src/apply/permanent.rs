@@ -2710,6 +2710,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Before schema 66, so was a route's HTTP redirect choice.
+            if !rules.route_redirects()
+                && matches!(
+                    &spec.workload,
+                    PermanentConfig::Route(RouteSpec {
+                        listener: RouteListener::Https {
+                            redirect_http: Some(_),
+                            ..
+                        },
+                        ..
+                    })
+                )
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             if rules.service_secrets() {
                 secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;

@@ -789,6 +789,7 @@ fn delete(
                 effects.removed_members.push(owner);
                 plan.delete(owner, version)?;
             }
+            canvas::forget(reader, &mut plan, scope)?;
             effects.removed_project = Some(scope);
             change_org_count(
                 &mut plan,

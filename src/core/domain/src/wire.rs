@@ -27,6 +27,7 @@ impl Resource {
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
             Self::Database(value) => serde_json::to_value(value),
+            Self::Model(value) => serde_json::to_value(value),
             Self::Secret(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
@@ -175,6 +176,11 @@ impl WatchMessage {
     pub fn change(record: ChangeRecord, sealed_cursor: String) -> serde_json::Result<Option<Self>> {
         let subject = match record.subject {
             Subject::Account(_) => return Ok(None),
+            // Models have no watch: their copies report progress all the time.
+            Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            }) => return Ok(None),
             Subject::Installation => match &record.change {
                 Change::Upsert {
                     resource: Resource::Installation(value),
@@ -233,6 +239,7 @@ impl From<Object> for WireSubject {
             },
             Collection::Ephemeral { .. } => "ephemeral",
             Collection::ProjectRoleChanges { .. }
+            | Collection::Models
             | Collection::Operators
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }

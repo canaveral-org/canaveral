@@ -174,7 +174,7 @@ pub(in crate::apply) fn authorize<'r>(
                 && matches!(
                     target,
                     Target::Object(Object {
-                        collection: Collection::Nodes,
+                        collection: Collection::Nodes | Collection::Models,
                         ..
                     })
                 );
@@ -237,6 +237,7 @@ pub(in crate::apply) fn authorize<'r>(
                                 Collection::Nodes
                                 | Collection::Operators
                                 | Collection::JoinTokens
+                                | Collection::Models
                                 | Collection::EphemeralWaiting
                                 | Collection::EphemeralHoldDeadline
                                 | Collection::EphemeralTerminal

@@ -46,7 +46,8 @@ pub(super) fn status(
     use HostnameCertificateState::*;
     let order = order(reader, claim)?;
     let expires_at = certificate(reader, claim)?.map(|certificate| certificate.lifetime.expires_at);
-    let valid = expires_at.is_some_and(|expiry| at < expiry);
+    let today = dates::at(reader, at)?;
+    let valid = expires_at.is_some_and(|expiry| today < expiry);
     let mut failure_reason = order.as_ref().and_then(|order| order.failure);
     if order.as_ref().is_some_and(|order| {
         order.state == HostnameOrderState::Creating
@@ -88,8 +89,63 @@ pub(super) fn status(
         expires_at,
         last_attempt_at: order.map(|order| order.started_at),
         failure_reason,
+        next_attempt_at: None,
         wrapping_key_issue,
     })
+}
+
+/// Name the wait that a read can compute: the next allowed attempt, or the
+/// installation's own daily limit.
+pub(super) fn explain(
+    reader: &impl Reader,
+    claim: &HostnameClaim,
+    at: Timestamp,
+    status: &mut HostnameCertificateStatus,
+) -> Decision<()> {
+    // The order counts on the service clock. A person reads a time of day.
+    status.last_attempt_at = status
+        .last_attempt_at
+        .map(|started| dates::at(reader, started))
+        .transpose()?;
+    if matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+        && dates::ahead(reader)?.is_some()
+        && dates::at(reader, at)? < EARLIEST_CERTIFICATE_DATE
+    {
+        // The leader starts nothing until it knows the date.
+        status.failure_reason = Some(HostnameOrderFailure::ControlClockWrong);
+        return Ok(());
+    }
+    if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+        || claim.order_attempt.is_some()
+    {
+        return Ok(());
+    }
+    let retry_at = order(reader, claim)?.and_then(|order| order.retry_at);
+    if let Some(retry) = retry_at.filter(|retry| at < *retry) {
+        status.next_attempt_at = Some(dates::at(reader, retry)?);
+        return Ok(());
+    }
+    if !is_due(reader, claim, at)? || status.failure_reason.is_some() {
+        return Ok(());
+    }
+    let limits = limits(reader)?;
+    let project = ingress::route_project(claim.route)?;
+    let mut next = None;
+    for (scope, limit) in [
+        (Some(project), limits.project_orders_per_day),
+        (None, limits.installation_orders_per_day),
+    ] {
+        let mut times = order_times(reader, scope, at)?;
+        times.sort_unstable();
+        if let Some(over) = times.len().checked_sub(usize::from(limit)) {
+            next = next.max(Some(times[over].saturating_add(ORDER_WINDOW)));
+        }
+    }
+    if let Some(next) = next {
+        status.failure_reason = Some(HostnameOrderFailure::OrderLimitReached);
+        status.next_attempt_at = Some(dates::at(reader, next)?);
+    }
+    Ok(())
 }
 
 pub(super) fn is_due(
@@ -106,7 +162,7 @@ pub(super) fn is_due(
     let Some(certificate) = certificate(reader, claim)? else {
         return Ok(true);
     };
-    Ok(at >= certificate.lifetime.renew_at().ok_or(StoreError::Corrupt)?)
+    Ok(dates::at(reader, at)? >= certificate.lifetime.renew_at().ok_or(StoreError::Corrupt)?)
 }
 
 pub(super) fn creation_retry_due(order: &HostnameOrder, at: Timestamp) -> bool {
@@ -288,9 +344,10 @@ pub(super) fn update(
                 chain_pem,
             },
         ) if claim.state != HostnameState::Withdrawing => {
+            let today = dates::at(reader, at)?;
             if lifetime.renew_at().is_none()
-                || lifetime.not_before > at
-                || lifetime.expires_at <= at
+                || lifetime.not_before > today
+                || lifetime.expires_at <= today
                 || chain_pem.is_empty()
                 || chain_pem.len() > MAX_HOSTNAME_CHAIN_BYTES
             {
@@ -316,8 +373,12 @@ pub(super) fn update(
                     key,
                 })),
             );
+            order.failure = None;
             order.state = CertificateStored;
             claim.order_attempt = None;
+        }
+        (Finalised, WaitForClock) => {
+            order.failure = Some(HostnameOrderFailure::ControlClockWrong);
         }
         (_, Fail { reason }) if can_fail(claim, &order, at, *reason) => {
             resolve_failure(claim, &mut order, at, *reason);
@@ -349,10 +410,13 @@ fn can_fail(
     use HostnameOrderFailure::*;
     use HostnameOrderState::*;
     match (order.state, reason) {
-        (Creating, OrderRejected)
-        | (ChallengePublished | ChallengeAnswered, ValidationRejected)
-        | (Finalising, FinalisationRejected)
-        | (Finalised, CertificateRejected) => true,
+        (Creating, OrderRejected | AuthorityLimited)
+        | (
+            ChallengePublished | ChallengeAnswered,
+            ValidationRejected | AddressNotFound | PortUnreachable | WrongAnswer,
+        )
+        | (Finalising, FinalisationRejected | AuthorityLimited)
+        | (Finalised, CertificateRejected | ControlClockWrong) => true,
         (ChallengePublished, ChallengeTimedOut) => challenge_expired(order, at),
         (ProofFresh | ChallengeAnswered | Finalising, ProofRecheckFailed) => claim
             .verification
@@ -700,6 +764,8 @@ mod tests {
                 ready: false,
                 withdrawn: false,
                 grant_deadline: None,
+                attachment: None,
+                attachment_issue: None,
             })
             .into();
         let locator = "https://example.com/orders/1".to_owned();
@@ -905,6 +971,7 @@ mod tests {
                         identity_revision: node.cluster.identity.revision,
                         observations: IngressObservations::default(),
                         challenge_ack: None,
+                        serves_https: false,
                     },
                 },
                 &crate::apply::endpoint_projection::ComposedEndpoints { reader: &*tx },
