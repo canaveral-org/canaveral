@@ -14,15 +14,19 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+curve25519-dalek = { version = "5.1.0", default-features = false }
 ed25519-dalek = "3"
 getrandom = "0.4"
 sha2 = "0.10"
 canaveral-sdk = { path = "../../sdk/rust", features = ["local-port", "stack", "stored-credentials"] }
 clap = { version = "4", features = ["derive", "env"] }
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 rpassword = "7"
 serde.workspace = true
 serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 unicode-width = "0.2"
 uuid = { workspace = true, features = ["v4"] }
@@ -36,5 +40,4 @@ axum = { version = "0.8", features = ["ws"] }
 # recovery signatures) against the host's.
 canaveral-domain = { path = "../../core/domain" }
 canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "testing"] }
-tempfile = "3"
 tokio = { version = "1", features = ["io-util", "net", "process", "test-util"] }

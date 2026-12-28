@@ -171,6 +171,7 @@ fn placement(tx: &MemoryTransaction, object: Object, replica: u16) -> View {
 
 fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> NodeActor {
     let node = reserve_replica(tx, object, replica);
+    let generation = permanent::row(tx, object).ok().unwrap().generation;
     assert!(matches!(
         remote(
             tx,
@@ -178,7 +179,7 @@ fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> No
             RemotePlacement::Offer {
                 object,
                 replica,
-                generation: 1,
+                generation,
                 node,
             }
         ),
@@ -405,6 +406,8 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     }
 }
 
+#[path = "remote_service_tests/restored_control.rs"]
+mod restored_control;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 

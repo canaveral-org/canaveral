@@ -575,6 +575,7 @@ pub(crate) struct Listener {
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     pub(crate) systems: Arc<canaverald::node_system::Hub>,
     pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
+    pub(crate) lines: Arc<canaverald::capability_lines::CarriedTargets>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -608,6 +609,7 @@ impl Listener {
             metrics: Arc::default(),
             systems: Arc::default(),
             microvms: Arc::default(),
+            lines: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -927,6 +929,7 @@ pub(crate) async fn listen(
                 let metrics = Arc::clone(&listener.metrics);
                 let systems = Arc::clone(&listener.systems);
                 let microvms = Arc::clone(&listener.microvms);
+                let lines = Arc::clone(&listener.lines);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -937,7 +940,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1430,6 +1433,7 @@ struct Services<'a> {
     metrics: &'a canaverald::metrics::Hub,
     systems: &'a canaverald::node_system::Hub,
     microvms: &'a super::microvm_agents::MicroVms,
+    lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
     wrapping_key_file: &'a Path,
 }
 
@@ -1721,6 +1725,32 @@ async fn connection(
         )
         .await;
     }
+    if let Request::SimulatorLineV1 { lease, offer } = request {
+        let node = match peer {
+            Some(chain) => {
+                lending_node(services, captured, &chain, &services.limits.microvms).await
+            }
+            None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        };
+        let carrier = node.and_then(|node| {
+            let carried = services.lines.carry(node, lease, offer);
+            carried.map_err(Failure::Api)
+        });
+        let carrier = match carrier {
+            Ok(carrier) => carrier,
+            Err(error) => {
+                let code = match error {
+                    Failure::Api(code) => code,
+                    _ => ErrorCode::Unavailable,
+                };
+                return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+            }
+        };
+        write_frame(&mut stream, &Reply::SimulatorLineV1, REPLY_LIMIT).await?;
+        // It outlives the time that one request may take.
+        tokio::spawn(super::simulators::line::serve(stream, carrier));
+        return Ok(());
+    }
     if matches!(
         request,
         Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
@@ -1948,7 +1978,7 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its poll for leases.
+/// Answer a node's poll for its leases.
 async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
