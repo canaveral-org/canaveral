@@ -2,10 +2,11 @@
 //! transport can be added here without touching an operation.
 
 mod http;
+mod machine;
 
 #[cfg(feature = "testing")]
 use crate::testing::{FakeApi, FakeSocket};
-use crate::{ApiOrigin, ConfigError, Error, InvalidResponseError};
+use crate::{ApiOrigin, ConfigError, Error, InvalidResponseError, MachineKeys};
 use std::{
     task::{Context, Poll},
     time::Duration,
@@ -64,9 +65,10 @@ impl Transport {
     pub fn http(
         origin: &ApiOrigin,
         ca_certificate: Option<&[u8]>,
+        machine: Option<&MachineKeys>,
         timeout: Duration,
     ) -> Result<Self, ConfigError> {
-        http::Http::new(origin, ca_certificate, timeout).map(Self::Http)
+        http::Http::new(origin, ca_certificate, machine, timeout).map(Self::Http)
     }
 
     pub async fn send(

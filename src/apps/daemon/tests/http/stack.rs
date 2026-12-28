@@ -195,7 +195,8 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
     let first = format!(
         "stack: first\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
          web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB, ports: {{ http: 8080 }}, \
-         environment: {{ GREETING: \"a: 'b' # c\" }} }}\n\
+         volumes: {{ uploads: /data }}, environment: {{ GREETING: \"a: 'b' # c\" }} }}\n\
+         volumes:\n  uploads: {{ size: 4KiB }}\n\
          routes:\n  site: {{ tcp: 8443, to: web/http, audience: public }}\n"
     );
     let (code, report) = stack.run("apply", &first, &[]).await;
@@ -205,10 +206,10 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
     let (code, other) = stack.call(&["export", "second"]).await;
     assert_eq!((code, &other["file"]), (0, &json!("stack: second\n")));
     let notes = other["notes"].as_array().unwrap();
-    assert_eq!(notes.len(), 3, "{other:#}");
-    assert!(notes[2].as_str().unwrap().contains("at least one service"));
+    assert_eq!(notes.len(), 4, "{other:#}");
+    assert!(notes[3].as_str().unwrap().contains("at least one service"));
 
-    for kind in ["services", "routes"] {
+    for kind in ["volumes", "services", "routes"] {
         let row = stack.list(kind).await.remove(0);
         let path = format!(
             "{}/{kind}/{}/management",
@@ -230,13 +231,21 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
     let (code, second) = stack.call(&["export", "second"]).await;
     assert_eq!((code, &second["notes"]), (0, &json!([])));
     let file = second["file"].as_str().unwrap();
-    let before = [stack.list("services").await, stack.list("routes").await];
-    let adopt = ["--adopt", "service/web", "--adopt", "route/site"];
-    let (code, report) = stack.run("apply", file, &adopt).await;
+    let all = || async {
+        [
+            stack.list("volumes").await,
+            stack.list("services").await,
+            stack.list("routes").await,
+        ]
+    };
+    let before = all().await;
+    let adopt = ["volume/uploads", "service/web", "route/site"].map(|item| ["--adopt", item]);
+    let (code, report) = stack.run("apply", file, adopt.as_flattened()).await;
     assert_eq!((code, &report["complete"]), (0, &json!(true)), "{report:#}");
     let (code, plan) = stack.run("plan", file, &[]).await;
     assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
-    let after = [stack.list("services").await, stack.list("routes").await];
+    let after = all().await;
+    assert_eq!(after.iter().flatten().count(), 3);
     for (before, after) in before.iter().flatten().zip(after.iter().flatten()) {
         assert_eq!(
             (&before["id"], &before["spec"]),
@@ -247,6 +256,75 @@ async fn an_app_made_by_hand_is_exported_and_taken_over_unchanged() {
             json!({"kind": "stack", "id": plan["stackId"]})
         );
     }
+}
+
+/// A file that no longer has a volume does not delete what somebody saved.
+#[tokio::test]
+async fn saved_data_grows_with_the_file_and_stays_until_it_is_named() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let web = |mount: &str| {
+        format!(
+            "stack: notes\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
+             web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB{mount} }}\n"
+        )
+    };
+    let with = |size: &str| {
+        let service = web(", volumes: { uploads: /data }");
+        format!("{service}volumes:\n  uploads: {{ size: {size} }}\n")
+    };
+    for (size, bytes) in [("4KiB", 4096), ("8KiB", 8192)] {
+        let (code, report) = stack.run("apply", &with(size), &[]).await;
+        assert_eq!(code, 0, "{report:#}");
+        let (code, plan) = stack.run("plan", &with(size), &[]).await;
+        assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+        let volumes = stack.list("volumes").await;
+        assert_eq!(volumes.len(), 1);
+        assert_eq!(volumes[0]["spec"]["sizeBytes"], bytes);
+        assert_eq!(volumes[0]["drift"], Value::Null);
+        assert_eq!(volumes[0]["managedBy"]["id"], plan["stackId"]);
+    }
+    let (code, plan) = stack.run("apply", &with("4KiB"), &[]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
+
+    // Somebody gives it another name. The file would make a new one.
+    let rename = |name: &'static str| {
+        let (server, f) = (&server, &f);
+        let stack = &stack;
+        async move {
+            let row = stack.list("volumes").await.remove(0);
+            let id = row["id"].as_str().unwrap();
+            let path = format!("{}/volumes/{id}", f.project_path());
+            let (owner, body) = (f.auth("project_admin"), Some(json!({"name": name})));
+            let version = row["version"].as_u64();
+            let answer = server.send(Method::PATCH, &path, owner, body, version);
+            answer.await.assert_status(200);
+        }
+    };
+    rename("archive").await;
+    let (code, plan) = stack.run("apply", &with("8KiB"), &["--yes"]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
+    assert_eq!(plan["blockers"][0]["reason"], "renamed");
+    assert_eq!(stack.list("volumes").await.len(), 1);
+    rename("uploads").await;
+    let (code, report) = stack.run("apply", &with("8KiB"), &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(stack.list("volumes").await.len(), 1);
+
+    let (code, plan) = stack.run("apply", &web(""), &[]).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("ready")));
+    let (code, report) = stack.run("apply", &web(""), &["--yes"]).await;
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["plan"]["keptVolumes"], json!(["uploads"]));
+    assert_eq!(stack.list("volumes").await[0]["state"], "desired");
+
+    let named = ["--delete-volume", "uploads", "--yes"];
+    let (code, report) = stack.run("apply", &web(""), &named).await;
+    assert_eq!(code, 0, "{report:#}");
+    assert_eq!(report["done"][0]["action"], "remove");
+    let left = stack.list("volumes").await;
+    assert!(left.iter().all(|volume| volume["state"] == "deleting"));
 }
 
 /// From an empty project to a changed app and back, with a change by hand
