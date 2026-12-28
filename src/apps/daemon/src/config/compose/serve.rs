@@ -15,8 +15,9 @@ use crate::{
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
+    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use futures_util::{future::Shared, FutureExt};
 use std::{
@@ -868,6 +869,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
+        let lines = Arc::clone(&enrolment.lines);
         let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
@@ -963,11 +965,15 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // MicroVMs on workers are the only targets that control
-                    // reaches. Calls for any other target are refused.
+                    // MicroVMs and simulators on workers are the only targets
+                    // that control reaches. Calls for any other target are
+                    // refused.
                     capabilities: CapabilityPorts::Local {
                         node: bootstrap.node.actor(),
-                        connector: agents,
+                        connector: Arc::new(CarriedConnector {
+                            targets: lines,
+                            others: agents,
+                        }),
                     },
                 };
                 serve_ports(listener, ports, signals.wait())

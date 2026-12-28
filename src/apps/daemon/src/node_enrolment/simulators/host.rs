@@ -8,6 +8,7 @@ use canaveral_mobile::{
     Arch, Assignment, Code, CommandRunner, Desired, Ended, Grant, IosConfig, IosDevice, IosDriver,
     IosImage, MobileError, NativeHost, Phase, ProcessRunner,
 };
+use canaveral_mobile_control::SimulatorControl;
 use canaverald::compute::ios::{assignment_context, remove_ended};
 use std::{io::Read, path::PathBuf};
 
@@ -194,6 +195,24 @@ impl Host {
                 name.strip_suffix(".json")?.parse().ok()
             })
             .collect()
+    }
+
+    /// What the borrower of a ready simulator does with it.
+    pub(super) fn control(&self, lease: Uuid) -> Result<SimulatorControl, MobileError> {
+        let target = self.driver.target(&self.held(lease)?)?;
+        Ok(SimulatorControl::new(target))
+    }
+
+    /// Whether a lease still has its simulator.
+    pub(super) fn lent(&self, lease: Uuid) -> Result<(), MobileError> {
+        self.driver.lent(&self.held(lease)?)
+    }
+
+    fn held(&self, lease: Uuid) -> Result<Simulator, MobileError> {
+        let missing = || MobileError::new(Code::LeaseEnded, "There is no such simulator.");
+        self.read(lease)
+            .map_err(|error| MobileError::new(Code::Storage, format!("record: {error}")))?
+            .ok_or_else(missing)
     }
 
     /// Brings one lease closer to what control says about it.

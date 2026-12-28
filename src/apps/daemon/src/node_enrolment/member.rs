@@ -1223,7 +1223,7 @@ async fn contact_backup(
         Some((key, certificate)),
     )
     .await?;
-    placement_server(
+    placement_voter(
         &stream,
         state.installation_id,
         &state.authorities,
@@ -2123,6 +2123,7 @@ pub(super) async fn exchange(
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
             | Reply::SimulatorsV1 { .. }
+            | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
             | Reply::BackupV1 { .. }
             | Reply::OutputOfferV2 { .. }
