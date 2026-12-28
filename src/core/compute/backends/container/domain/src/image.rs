@@ -23,10 +23,14 @@ pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
 /// A host with this feature gives a container the secrets it names, as files.
 pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
+/// A host with this feature also sets the environment variables that secrets
+/// are named for.
+pub const SERVICE_SECRET_ENVIRONMENT_FEATURE: &str = "service_secret_environment";
 /// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 3] = [
+pub const SERVICE_FEATURES: [&str; 4] = [
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE,
     SERVICE_SECRETS_FEATURE,
 ];
 
@@ -298,6 +302,22 @@ pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
             <= MAX_ENVIRONMENT_BYTES
 }
 
+/// The variables a container takes from secrets. Each one has a value from one
+/// place, so none is also in its plain settings.
+pub(crate) fn secret_variables_valid(container: &ServiceContainer) -> bool {
+    let mut names: BTreeSet<_> = container
+        .environment
+        .iter()
+        .flatten()
+        .map(|variable| &variable.name)
+        .collect();
+    container
+        .secrets
+        .iter()
+        .filter_map(|secret| secret.environment_variable.as_ref())
+        .all(|name| environment_name_valid(name) && names.insert(name))
+}
+
 impl ServiceSpec {
     /// Whether this service uses what schema 61 added. Log entries from before
     /// it are replayed against exactly this, so it never grows.
@@ -321,6 +341,11 @@ impl ServiceSpec {
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
                     (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
+                    container
+                        .secrets
+                        .iter()
+                        .any(|secret| secret.environment_variable.is_some())
+                        .then_some(SERVICE_SECRET_ENVIRONMENT_FEATURE),
                 ]
             })
             .flatten()

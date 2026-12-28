@@ -1721,7 +1721,7 @@ impl Host {
         let (secrets, secret_mounts) = self
             .secrets_directory(service, scope, driver.execution, private)?
             .unzip();
-        let (spec, images) = self.io.block_on(self.pull(
+        let (mut spec, images) = self.io.block_on(self.pull(
             intent,
             service,
             scope,
@@ -1738,7 +1738,7 @@ impl Host {
         // As late as possible, so a slow image download does not start the
         // containers with a value that was replaced meanwhile.
         if let Some(directory) = &secrets {
-            self.fill_secrets(directory, work, service)?;
+            self.fill_secrets(directory, work, service, &mut spec)?;
             launch.reached("secrets_ready");
         }
         let op = |offset| driver.operation(offset).operation;

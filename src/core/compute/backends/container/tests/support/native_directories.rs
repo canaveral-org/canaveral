@@ -97,6 +97,7 @@ pub fn run(
             working_directory: None,
             command: process.command().unwrap(),
             environment: process.environment,
+            secret_variables: BTreeMap::new(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,
@@ -287,6 +288,7 @@ pub fn recover(
             working_directory: None,
             command: vec!["/hello".into()],
             environment: Default::default(),
+            secret_variables: BTreeMap::new(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,

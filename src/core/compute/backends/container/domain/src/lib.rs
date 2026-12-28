@@ -23,6 +23,7 @@ pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
     RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_SECRETS_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
@@ -153,6 +154,25 @@ pub struct ServiceVolumeRef {
     pub destination: Option<String>,
 }
 
+/// A secret that a container reads as a file, and as an environment variable
+/// if it names one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSecretRef {
+    pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+}
+
+impl From<SecretRef> for ServiceSecretRef {
+    fn from(secret: SecretRef) -> Self {
+        Self {
+            id: secret.id,
+            environment_variable: None,
+        }
+    }
+}
+
 /// A dedicated top-level guest directory, outside the system directories.
 pub fn service_volume_destination_valid(destination: &str) -> bool {
     let Some(name) = destination.strip_prefix('/') else {
@@ -197,7 +217,7 @@ pub struct ServiceContainer {
     pub health_check: Option<HealthCheck>,
     pub restart_policy: RestartPolicy,
     pub volumes: Vec<ServiceVolumeRef>,
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     /// Replaces the image's `Entrypoint`. Absent keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
@@ -502,7 +522,7 @@ impl ServiceSpec {
                 })
                 && attachment_ids(
                     container.volumes.iter().map(|volume| volume.id),
-                    &container.secrets,
+                    container.secrets.iter().map(|secret| secret.id),
                 )
                 && container.volumes.iter().all(|volume| {
                     volume_ids.insert(volume.id)
@@ -515,6 +535,7 @@ impl ServiceSpec {
                     .environment
                     .as_deref()
                     .is_none_or(image::environment_valid)
+                && image::secret_variables_valid(container)
                 && container.health_check.as_ref().is_none_or(|check| {
                     (1..=3600).contains(&check.interval_seconds)
                         && (1..=check.interval_seconds).contains(&check.timeout_seconds)

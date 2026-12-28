@@ -89,7 +89,10 @@ fn create_service(object: Object, secrets: &[Uuid]) -> Mutation {
     let PermanentConfig::Service(config) = &mut spec.workload else {
         unreachable!()
     };
-    config.containers[0].secrets = secrets.iter().map(|id| SecretRef { id: *id }).collect();
+    config.containers[0].secrets = secrets
+        .iter()
+        .map(|id| SecretRef { id: *id }.into())
+        .collect();
     Mutation::CreatePermanent {
         object,
         manager: PermanentManager::Direct,

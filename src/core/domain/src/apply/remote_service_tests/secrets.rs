@@ -48,7 +48,7 @@ impl Start {
         let PermanentConfig::Service(spec) = &mut desired.workload else {
             panic!("not a service");
         };
-        let refer = |object: Object| SecretRef { id: object.id };
+        let refer = |object: Object| SecretRef { id: object.id }.into();
         spec.containers[0].secrets = secrets.map(refer).into();
         spec.containers[1].secrets = vec![refer(secrets[1])];
         let edit = Mutation::EditPermanent {

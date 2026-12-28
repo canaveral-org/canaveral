@@ -53,6 +53,7 @@ impl Fixture<'_> {
                 command: vec!["/hello".into()],
                 working_directory: None,
                 environment: Default::default(),
+                secret_variables: BTreeMap::new(),
                 limits: Limits {
                     cpu_millis: 500,
                     memory_bytes: 32 << 20,
