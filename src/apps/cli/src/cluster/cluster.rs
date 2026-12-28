@@ -1305,9 +1305,10 @@ mod tests {
         answers(&fake);
         let before = fake.requests().len();
         report().run(&api).await.unwrap();
-        assert_eq!(fake.requests().len(), before + 4);
+        assert_eq!(fake.requests().len(), before + 5);
         let read: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert!(read["node"].is_null() && read["system"]["problem"].is_object());
+        assert_eq!(read["network"]["outcome"], "unsupported");
         std::fs::remove_file(&file).unwrap();
         fake.disconnect("getNodeSystem");
         assert!(report().run(&api).await.is_err());
