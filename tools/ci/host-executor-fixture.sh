@@ -33,21 +33,19 @@ for blob in $(jq -er '.config.digest, .layers[].digest' "$downloads/postgresql/m
 done
 sudo cp -r -- "$downloads/postgresql" "$fixture/postgresql"
 
+# Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
 test_bins=$(
-  cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
-    node -e '
-      const messages = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      for (const message of messages)
-        if (message.reason === "compiler-message" && message.message.rendered)
-          process.stderr.write(message.message.rendered);
-      for (const kind of ["bin", "lib"]) {
-        const target = messages.find(message => message.reason === "compiler-artifact" &&
-          message.target.name === "canaverald" && message.target.kind.includes(kind) &&
-          message.profile.test && message.executable);
-        if (!target) process.exit(1);
-        console.log(target.executable);
-      }
-    '
+  node -e '
+    const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (const kind of ["bin", "lib"]) {
+      const target = messages.find(message => message.reason === "compiler-artifact" &&
+        message.target.name === "canaverald" && message.target.kind.includes(kind) &&
+        message.profile.test && message.executable);
+      if (!target) process.exit(1);
+      console.log(target.executable);
+    }
+  ' "$downloads/messages.json"
 )
 { read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.

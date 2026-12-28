@@ -7325,6 +7325,7 @@ coverage:
           - ci-scoping::the parts of a divided suite run every test once
           - ci-scoping::test results name each failure and notice a program that stopped
           - ci-scoping::a failed test runs five more times and never counts as a clean pass
+          - ci-scoping::native suites run the steps of the developer list on a machine of their own
           - ci-scoping::the summary fails on missing results and says when tests were repeated
           - ci-scoping::the round can cost nothing and reaches no key or shared cache
           - coverage-checker::every workflow job runs on a free standard runner
