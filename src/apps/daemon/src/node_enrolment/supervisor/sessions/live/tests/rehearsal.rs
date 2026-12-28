@@ -368,6 +368,7 @@ impl Rehearsal {
 fn evidence_log<T>(run: impl FnOnce(&Path) -> T) -> T {
     let log = tempfile::NamedTempFile::new().unwrap();
     let writer = log.reopen().unwrap();
+    let _second = second_subscriber();
     tracing::subscriber::with_default(crate::supervisor_logger(writer), || run(log.path()))
 }
 
