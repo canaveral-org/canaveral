@@ -95,7 +95,10 @@ impl Volumes {
     }
 
     fn used(&self) -> u64 {
-        storage::project_volume_usage(&OwnerView::reader(&self.tx), self.project).unwrap()
+        let scope = EphemeralScope::Project {
+            project: self.project,
+        };
+        storage::project_volume_usage(&OwnerView::reader(&self.tx), scope).unwrap()
     }
 }
 
@@ -223,7 +226,7 @@ fn a_restored_volume_is_filled_before_anything_uses_it() {
     f.complete(
         restored,
         VolumeEvent::Refused {
-            reason: VolumeRefusal::Unavailable,
+            reason: VolumeRefusal::OwnershipMismatch,
         },
     );
     f.begin(restored, VolumeOperation::Observe);
