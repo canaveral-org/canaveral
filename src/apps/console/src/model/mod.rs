@@ -35,5 +35,7 @@ pub mod simulator_keys;
 pub mod specs;
 pub mod text;
 pub mod usage;
+#[path = "../storage/model/volume_use.rs"]
+pub mod volume_use;
 #[path = "../storage/model/volumes.rs"]
 pub mod volumes;

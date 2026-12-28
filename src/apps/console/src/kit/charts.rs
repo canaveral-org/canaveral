@@ -202,30 +202,58 @@ pub fn copies(
 /// How many there are of a kind, by its picture. What it is in says the same
 /// in words.
 pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
+    counted(Symbol::Kind(kind), count.to_string(), cx)
+}
+
+/// The same in `words`, for something that its picture alone does not tell.
+pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let quiet = hsla(palette(cx).quiet);
+    let color = match symbol {
+        Symbol::Kind(kind) => kind_color(kind, cx),
+        _ => quiet,
+    };
     div()
         .flex()
+        .flex_none()
         .items_center()
         .gap_1()
         .text_xs()
-        .text_color(hsla(palette(cx).quiet))
-        .child(
-            Symbol::Kind(kind)
-                .icon()
-                .size_3p5()
-                .text_color(kind_color(kind, cx)),
-        )
-        .child(count.to_string())
+        .text_color(quiet)
+        .child(symbol.icon().size_3p5().text_color(color))
+        .child(words.into())
+}
+
+/// What a line leads to: its name, which goes on below when there is no room, and
+/// what stays whole beside it, such as a port.
+pub struct End {
+    name: String,
+    detail: Option<String>,
+}
+
+impl From<String> for End {
+    fn from(name: String) -> Self {
+        Self { name, detail: None }
+    }
+}
+
+impl From<(String, String)> for End {
+    fn from((name, detail): (String, String)) -> Self {
+        Self {
+            name,
+            detail: Some(detail),
+        }
+    }
 }
 
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
 pub fn joined(
     kind: Kind,
-    name: Option<String>,
+    to: Option<impl Into<End>>,
     nothing: &'static str,
     cx: &App,
 ) -> impl IntoElement {
-    let is_joined = name.is_some();
+    let is_joined = to.is_some();
     let color = hsla(palette(cx).control_edge);
     let line = gpui_kit::canvas(
         |_, _, _| (),
@@ -255,17 +283,18 @@ pub fn joined(
         .items_center()
         .gap_2()
         .min_w_0()
-        .h_8()
+        .min_h_8()
+        .py_1()
         .px_3()
         .rounded(px(8.))
         .text_sm();
     div()
         .flex()
-        .items_center()
+        .items_start()
         .min_w_0()
         .child(line)
-        .child(match name {
-            Some(name) => end
+        .child(match to.map(Into::into) {
+            Some(End { name, detail }) => end
                 .bg(hsla(palette(cx).tile))
                 .child(
                     Symbol::Kind(kind)
@@ -274,13 +303,17 @@ pub fn joined(
                         .size_4()
                         .text_color(kind_color(kind, cx)),
                 )
-                .child(div().min_w_0().truncate().child(name)),
+                .child(div().min_w_0().child(name))
+                .children(detail.map(|detail| {
+                    let quiet = hsla(palette(cx).quiet);
+                    div().flex_none().text_color(quiet).child(detail)
+                })),
             None => end
                 .border_1()
                 .border_dashed()
                 .border_color(color)
                 .text_color(hsla(palette(cx).quiet))
-                .child(div().min_w_0().truncate().child(nothing)),
+                .child(div().min_w_0().child(nothing)),
         })
 }
 

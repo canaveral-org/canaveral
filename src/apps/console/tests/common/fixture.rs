@@ -868,13 +868,24 @@ impl Fixture {
     }
 
     /// The projects of Example Lab, and the routes of Example Website with
-    /// the services they send to, once each.
+    /// the services they send to and what they publish, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
+        self.answer_published();
+    }
+
+    /// What the cards of the routes of Example Website ask for, once each.
+    pub fn answer_published(&self) {
+        self.api
+            .reply("getHostname", FakeResponse::new(200, hostname()));
+        self.api.reply(
+            "getIngressPublication",
+            FakeResponse::new(200, publication()),
+        );
     }
 
     /// The key of the lease, which its borrower gets once.
@@ -1205,6 +1216,15 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api with one healthy copy on Node One, and these volumes.
+pub fn single_service(volumes: Value) -> Value {
+    let copies = vec![copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![placed(0, NODE_ONE)]);
+    let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
 }
 
 /// example-api after someone stopped it, with a copy on a node that does not

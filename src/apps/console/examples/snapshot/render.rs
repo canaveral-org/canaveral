@@ -80,6 +80,8 @@ pub enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
+    /// Its one copy does well, and it has a volume.
+    Single,
     Starting,
     Broken,
     /// No node can take its copies.
@@ -95,6 +97,14 @@ impl FakeService {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
             Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            Self::Single => {
+                let volume =
+                    serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
+                [
+                    fixture::single_service(volume.clone()),
+                    fixture::single_service(volume),
+                ]
+            }
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
@@ -110,8 +120,9 @@ impl FakeService {
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
-            // One that is stopped has no copies, so the API names none.
-            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+            // One that is stopped has no copies, so the API names none. Of the
+            // single one nothing is measured.
+            Self::Single | Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
