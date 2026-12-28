@@ -134,9 +134,9 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
     }
     // A database that is not connected has nothing to disconnect.
     assert!(!tree.contains("Disconnect cache"), "{tree}");
-    // A database without a server has nothing to start or stop, and nothing
-    // claims that it runs or is healthy.
-    for button in ["Start orders", "Stop orders", "Stop cache"] {
+    // A database without a server has nothing to stop, only PostgreSQL can get
+    // one, and nothing claims that it runs or is healthy.
+    for button in ["Stop orders", "Start cache", "Stop cache"] {
         assert!(!tree.contains(button), "offers {button}: {tree}");
     }
     for claim in ["Running", "Healthy", "Ready", "password"] {
