@@ -13964,6 +13964,12 @@ coverage:
           - canaveral_network::tests::address_reuse_requires_proven_detach
           - canaveral_network::tests::journal_cuts_keep_intent_and_order_effects
   - capabilities:
+      - feature:project-network-interface-address-follows-ip
+    checks:
+      - job: core/project-network-native
+        tests:
+          - project_network_native::single_node_project_packets
+  - capabilities:
       - feature:project-network-project-scoped-recovery-and-fence
     checks:
       - job: core/project-network
