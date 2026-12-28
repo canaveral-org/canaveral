@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{
     px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, Bounds, Point, Role, TestAppContext,
+    AnyWindowHandle, AppContext as _, Bounds, Point, TestAppContext,
 };
 use serde_json::Value;
 
@@ -214,8 +214,9 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
         // What scrolls is cut off at the edge of its area, not of the window.
         let area = elements
             .iter()
-            .filter(|it| it.role() == Some(Role::ScrollView))
-            .find(|it| focused.path().starts_with(it.path()))
+            .filter(|it| it.path().last() == Some(&"scroll-area".into()))
+            .filter(|it| focused.path().starts_with(it.path()))
+            .max_by_key(|it| it.path().len())
             .map_or_else(
                 || Bounds::new(Point::default(), window.viewport_size()),
                 |it| it.bounds(),
@@ -462,10 +463,12 @@ fn same_name(tree: &Tree) -> Vec<String> {
     let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
     for node in tree.usable() {
         if node.is_control() && !node.name.is_empty() {
-            // The name of the group they are in tells them apart as well.
-            let group = match GROUPED.contains(&node.role.as_str()) {
-                true => node.parent.as_deref().unwrap_or_default(),
-                false => tree.group_of(node),
+            // The group they are in tells options apart, and its name tells
+            // fields apart. A button is also in a list without its group.
+            let group = match node.role.as_str() {
+                role if GROUPED.contains(&role) => node.parent.as_deref().unwrap_or_default(),
+                role if role.ends_with("Input") => tree.group_of(node),
+                _ => "",
             };
             *seen.entry((&node.role, &node.name, group)).or_default() += 1;
         }

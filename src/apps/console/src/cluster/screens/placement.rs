@@ -14,7 +14,7 @@ use crate::{
     model::{
         errors::Wording,
         forms::{self, PlacementForm},
-        text::{self, cluster, nodes as words},
+        text::{cluster, nodes as words},
     },
 };
 
@@ -194,12 +194,7 @@ impl Render for PlacementScreen {
             ))
             .children(self.fields().iter().map(|field| field.render(cx)))
             .when_some(self.problem.clone(), |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-announcement", wording.what))
+                this.child(kit::problem("problem", &wording, cx))
             })
             .child(kit::action(
                 "explain",

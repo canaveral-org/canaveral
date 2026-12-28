@@ -373,6 +373,7 @@ impl ChangeDialog {
         match state {
             Some(MutationState::Done(_)) => {
                 kit::close_dialog(window, cx);
+                kit::announce(&text::dialogs::done(self.title), cx);
                 if let Some(on_done) = self.on_done.take() {
                     on_done(window, cx);
                 }
@@ -533,12 +534,7 @@ impl Render for ChangeDialog {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
             .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-announcement", wording.what))
+                this.child(kit::problem("problem", &wording, cx))
             })
             .child(kit::row("actions", vec![primary, cancel]))
     }

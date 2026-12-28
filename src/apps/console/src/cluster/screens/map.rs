@@ -618,6 +618,7 @@ impl MapView {
                         .flex()
                         .flex_col()
                         .gap_2()
+                        .child(kit::announcement("map-problem", text.clone()))
                         .child(line(text))
                         .child(kit::button(
                             "retry-work",

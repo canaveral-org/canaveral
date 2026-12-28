@@ -7886,6 +7886,10 @@ coverage:
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
+          - announcements::a_failed_read_is_said_with_what_to_do
+          - announcements::a_change_is_said_each_time_it_is_made
+          - announcements::a_lost_connection_is_said
+          - boundaries::only_the_kit_module_words_a_problem_on_a_screen
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
       - feature:console-theme

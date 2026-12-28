@@ -23,3 +23,8 @@ pub fn expiry(expires_at: Option<u64>) -> Vec<String> {
         None => Vec::new(),
     }
 }
+
+/// Said when a change is made and its dialog is gone, from the dialog's title.
+pub fn done(title: &str) -> String {
+    format!("Done: {title}.")
+}

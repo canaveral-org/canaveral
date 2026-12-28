@@ -433,6 +433,7 @@ impl ProjectCanvas {
             .gap_4()
             .px_6()
             .pb_4()
+            .child(kit::announcement("old-said", what.clone()))
             .child(kit::note("old", vec![words::old(since), what], cx))
             .child(kit::button(
                 "read-again",

@@ -15,6 +15,7 @@ pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;
+mod said;
 pub mod theme;
 pub mod tile;
 
@@ -28,7 +29,6 @@ use gpui_kit::{
         clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
-        live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
@@ -50,6 +50,7 @@ pub use cards::{card, card_head, cards, empty, side_panel, technical};
 pub use charts::{chip, copies, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use said::{announce, announced, announcement, problem, Announced};
 
 pub use colors::colors;
 
@@ -93,7 +94,16 @@ pub fn icon_button(
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
+    div()
+        .id("scroll-area")
+        // The tests compare the place of the focus with this.
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(area)
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -618,14 +628,6 @@ pub fn rows(
         .children(rows)
 }
 
-/// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-    LiveRegion::new(id, text)
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-}
-
 /// What a screen shows for data it reads, in every state but
 /// [`LiveState::Loaded`], which `loaded` draws. A screen shows its own
 /// signed-out form, with [`signed_out`], before it gets here.
@@ -657,11 +659,7 @@ pub fn live<T>(
             .flex()
             .flex_col()
             .gap_3()
-            .child(paragraphs(
-                "failed",
-                vec![wording.what.to_string(), wording.then.to_string()],
-                cx,
-            ))
+            .child(problem("failed", wording, cx))
             .child(button("reload", TRY_AGAIN, reload))
             .into_any_element(),
         LiveState::Loaded(value) => loaded(value),

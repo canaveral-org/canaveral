@@ -441,12 +441,7 @@ impl Render for ConnectionScreen {
                 ))
             })
             .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-said", wording.what.to_string()))
+                this.child(kit::problem("problem", &wording, cx))
             })
             .when(signed_in, |this| {
                 this.child(kit::action(

@@ -589,17 +589,8 @@ impl Render for NewServiceScreen {
             self.editing() && !looking,
             cx.listener(|this, _, window, cx| this.look_up(window, cx)),
         );
-        let problem = |id: &'static str, wording: &Wording| {
-            div()
-                .id(id)
-                .child(kit::paragraphs(
-                    "text",
-                    text::wording_paragraphs(wording),
-                    cx,
-                ))
-                .child(kit::announcement("announcement", wording.what.clone()))
-                .into_any_element()
-        };
+        let problem =
+            |id: &'static str, wording: &Wording| kit::problem(id, wording, cx).into_any_element();
         let (image, settings) = match &self.image {
             Image::Unknown => (None, None),
             Image::Looking(_) => (
