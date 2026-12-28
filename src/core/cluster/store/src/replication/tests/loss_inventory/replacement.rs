@@ -1451,16 +1451,41 @@ async fn vms_of_a_lost_machine_move_by_level() {
     // The second machine has no room until the end.
     let second = super::super::mesh_fencing::enrol_host(store, 91, 1, "level-second").await;
     room(next(), second, 0).await;
+    // Only a machine that reported a moment ago takes over a VM.
+    for machine in [survivor, second] {
+        let nodes = store.read_control_snapshot().await.unwrap().unwrap().nodes;
+        let node = nodes.into_iter().find(|node| node.id == machine.node_id);
+        let mut inventory = node.unwrap().inventory;
+        inventory.platform = canaveral_domain::HostPlatform::Linux;
+        let reported = store
+            .propose(command(
+                Actor::Node(machine),
+                next(),
+                None,
+                Mutation::ObserveHost {
+                    node: machine,
+                    received_at: 100,
+                    previous_revision: 0,
+                    inventory,
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(
+            matches!(reported, Outcome::V1(Applied::Resource(_) | Applied::Empty)),
+            "{reported:?}"
+        );
+    }
     let observation = tokio::sync::Mutex::new(ReplacementObservation::default());
     let advance = async || {
         store
-            .advance_stateless_replacement(target, &mut *observation.lock().await)
+            .advance_stateless_replacement_at(target, &mut *observation.lock().await, 100)
             .await
             .unwrap()
     };
     let prepare = async || {
         store
-            .prepare_stateless_replacement_at(target, &mut *observation.lock().await, 0)
+            .prepare_stateless_replacement_at(target, &mut *observation.lock().await, 100)
             .await
             .unwrap()
     };
