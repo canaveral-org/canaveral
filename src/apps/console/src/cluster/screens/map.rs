@@ -945,15 +945,21 @@ pub(super) fn failed<T: Send + 'static>(
         .into_any_element()
 }
 
-impl Render for MapView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Two of them take many requests, so they rest while another screen is
-        // open.
+impl MapView {
+    /// Says that what the map knows is on screen now. Two of its reads take
+    /// many requests, so they rest while another screen is open.
+    pub(super) fn seen(&mut self, cx: &mut Context<Self>) {
         self.metrics.update(cx, |live, cx| live.seen(cx));
         self.work.update(cx, |live, cx| live.seen(cx));
         if let Some(usage) = &self.usage {
             usage.live.update(cx, |live, cx| live.seen(cx));
         }
+    }
+}
+
+impl Render for MapView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.seen(cx);
         let measure = self.measure(cx);
         let Some(map) = self.map(cx) else {
             let nodes = self.nodes.clone();
