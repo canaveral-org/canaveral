@@ -1051,11 +1051,12 @@ impl<'a, H: Host> Installer<'a, H> {
 
     fn stop_services(&self, manifest: &Manifest) -> Result<()> {
         self.stop_workers(&manifest.deployment)?;
-        self.stop_companion(&manifest.deployment, KEEPER_UNIT)?;
         if manifest.deployment.runtime.is_some() && self.host.entry(self.layout.binary)?.is_some() {
             // Containers outlive their runtime's service.
             command(self.host, self.layout.binary, &["host-runtime", "release"])?;
         }
+        // The release can refuse, and then the keeper must not end containers.
+        self.stop_companion(&manifest.deployment, KEEPER_UNIT)?;
         // Stopping the network removes it, for which it needs the node's state.
         self.stop_companion(&manifest.deployment, NETWORK_UNIT)?;
         service::stop(self.host, self.layout)?;
