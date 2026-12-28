@@ -98,6 +98,11 @@ impl Fixture {
     /// The API knows Ada Example, a member of two organisations.
     pub fn answer_me(&self) {
         self.api.reply("getMe", FakeResponse::new(200, me()));
+        self.answer_organisations();
+    }
+
+    /// The organisations, once.
+    pub fn answer_organisations(&self) {
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
     }
@@ -1216,7 +1221,7 @@ pub fn machines(count: usize) -> Value {
 }
 
 /// A service of Example Website whose healthy copies are on `nodes`.
-fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
     let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
     let copies = 0..nodes.len() as u64;
     running_service(
@@ -1441,6 +1446,10 @@ impl Fixture {
                 (
                     "explainEphemeral",
                     json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+                (
+                    "explainPlacement",
+                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));

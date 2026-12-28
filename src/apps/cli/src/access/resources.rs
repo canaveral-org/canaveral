@@ -276,7 +276,7 @@ pub(super) enum Member {
 pub(super) fn role_note(member: &Value) -> Option<String> {
     let name = member["displayName"].as_str().unwrap_or("This person");
     let (role, allows) = match member["role"].as_str()? {
-        "admin" => ("an admin", "They can build in it, read its logs, and manage its people and keys, including who may publish addresses."),
+        "admin" => ("an admin", "They can build in it, read its logs, and manage its people, secrets and keys, including who may publish addresses."),
         "member" => ("a member", "They can use its apps, borrow environments and see what runs in it. They cannot build in it, read its logs, or manage its people and keys. Project keys keep working until someone deletes them."),
         _ => return None,
     };
@@ -496,6 +496,15 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        #[arg(long, help = "Reach service ports that are open to clients")]
+        client_connect: bool,
+        /// Let the key create and change services that name secrets. Whoever
+        /// can change a service's image can read its secrets.
+        #[arg(long)]
+        secret_use: bool,
+        /// Let the key create, replace and delete secrets.
+        #[arg(long)]
+        secret_write: bool,
     },
     List(Page),
     Show {
@@ -521,12 +530,18 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                client_connect,
+                secret_use,
+                secret_write,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    client_connect.then_some(KeyAction::ClientConnect),
+                    secret_use.then_some(KeyAction::SecretUse),
+                    secret_write.then_some(KeyAction::SecretWrite),
                 ]
                 .into_iter()
                 .flatten()

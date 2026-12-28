@@ -83,6 +83,64 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
     }
 }
 
+/// What the caller may reach on `port` of the service `object` from outside
+/// the cluster. The caller needs the right to connect in the service's
+/// project, and the port must say that it is open to clients.
+pub(super) fn client_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    port: &str,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(
+        reader,
+        identity,
+        Action::ConnectClient,
+        Target::Object(object),
+    )?;
+    let principal = match identity {
+        Identity::Person { account, .. } => ClientPrincipal::Account(account),
+        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
+        _ => return Err(ErrorCode::NotFound.into()),
+    };
+    let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    let PermanentConfig::Service(spec) = &service.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if service.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let port = spec
+        .containers
+        .iter()
+        .flat_map(|container| &container.ports)
+        .find(|declared| declared.name == port && declared.open_to_clients())
+        .ok_or(ErrorCode::ClientPortClosed)?
+        .port;
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_set(reader, object, &service, clock)?
+        .into_iter()
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        port,
+        copies,
+    })
+}
+
 /// The project whose endpoints the execution `consumer` may read, with the
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is
@@ -168,8 +226,9 @@ pub(super) fn project_candidates(
 }
 
 /// Only publish names that are unique among the project's declared services.
-/// A service without ready replicas still blocks an ambiguous label. Bound
-/// the read by the endpoint budget and omit aliases if uniqueness cannot be
+/// A service without ready replicas still blocks an ambiguous label, but one
+/// that is being deleted has given its name up: its host may stay away, and
+/// its replacement must not wait for that. Bound the read by the endpoint budget and omit aliases if uniqueness cannot be
 /// determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
@@ -199,7 +258,7 @@ pub(crate) fn project_endpoint_aliases(
         {
             return Err(StoreError::Corrupt);
         }
-        if valid_alias(&value.spec.name) {
+        if value.state == PermanentState::Desired && valid_alias(&value.spec.name) {
             names
                 .entry(value.spec.name)
                 .and_modify(|id| *id = None)
@@ -386,6 +445,29 @@ mod tests {
         };
         let expected = BTreeMap::from([
             ("svc-friendly".into(), Uuid::from_u128(18)),
+            ("web".into(), Uuid::from_u128(11)),
+        ]);
+        assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
+
+        // A service being deleted holds no name, ready or not.
+        let delete = |tx: &mut MemoryTransaction, id| {
+            let collection = Collection::PermanentLive {
+                project,
+                resource_kind: PermanentKind::Service,
+            };
+            let key = RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(id))));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&key).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.state = PermanentState::Deleting;
+            tx.put(key, Record::Resource(Resource::Permanent(value)))
+                .unwrap();
+        };
+        delete(&mut tx, 13);
+        delete(&mut tx, 18);
+        let expected = BTreeMap::from([
+            ("duplicate".into(), Uuid::from_u128(12)),
             ("web".into(), Uuid::from_u128(11)),
         ]);
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);

@@ -3,9 +3,11 @@ use super::*;
 impl Partition<'_> {
     pub(super) async fn wait_for_replicas(&self) {
         let leader = &self.stores[self.old];
-        let barrier = leader.leader_barrier().await.unwrap();
+        let barrier = tokio::time::timeout(SETTLE_LIMIT, fixture_barrier(leader))
+            .await
+            .expect("the leader has no majority between cuts");
         assert_eq!(barrier.leader, self.authority.leader);
-        tokio::time::timeout(DEADLINE, async {
+        tokio::time::timeout(SETTLE_LIMIT, async {
             let mut tick = tokio::time::interval(Duration::from_millis(20));
             for store in self.stores {
                 while store.health().await.unwrap().last_applied.unwrap() < barrier.through.index {
@@ -15,10 +17,7 @@ impl Partition<'_> {
         })
         .await
         .expect("all four voters must catch up between cuts");
-        assert_eq!(
-            leader.leader_command_authority().await.unwrap(),
-            self.authority
-        );
+        assert_eq!(settled_authority(leader).await, self.authority);
     }
 
     pub(super) async fn renew_after_election(
@@ -35,7 +34,7 @@ impl Partition<'_> {
         );
         let calls = &self.lane.signing_calls;
 
-        let verified = tokio::time::timeout(DEADLINE, async {
+        let verified = tokio::time::timeout(SETTLE_LIMIT, async {
             drop(self.connect().await);
             // The mailbox uses the simulated driver clock. Preserve its send
             // stamp and wait until the member's boot clock can age the request.

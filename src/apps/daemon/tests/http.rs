@@ -84,6 +84,10 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/secrets.rs"]
+mod secret_cases;
+#[path = "http/stack.rs"]
+mod stack_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -371,6 +375,8 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            clients: None,
+            secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
@@ -450,7 +456,8 @@ impl Server {
             base: format!("http://{address}"),
             client: Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(10))
+                // Only ends a request that is never answered.
+                .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap(),
             shutdown: Some(shutdown),
@@ -527,6 +534,18 @@ impl Server {
         if let Some(origin) = origin {
             request = request.header("Origin", origin);
         }
+        self.checked(request, Method::GET, path).await
+    }
+
+    /// Asks for a connection to a service port that the API will refuse.
+    async fn connect_request(&self, path: &str, auth: &Auth) -> Reply {
+        let request = self
+            .request(Method::GET, path, auth)
+            .header("Connection", "upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
         self.checked(request, Method::GET, path).await
     }
 
@@ -1641,6 +1660,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
@@ -1681,6 +1701,10 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
     let owner = session_actor(f.auth("project_admin"));
     let project_token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     f.auth.insert("permanent_key", Auth::key(&project_token));
+    let mut spec = permanent_spec(kind);
+    if let PermanentConfig::Service(service) = &mut spec.workload {
+        service.containers[0].ports[0].clients = Some(true);
+    }
     proposal(
         &f.s,
         owner,
@@ -1692,7 +1716,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
                 },
                 id: id(995),
             },
-            spec: Box::new(permanent_spec(kind)),
+            spec: Box::new(spec),
             manager: PermanentManager::Direct,
         },
         None,
@@ -1704,7 +1728,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
-        "permanent_key" => 997,
+        "permanent_key" | "secret_key" => 997,
         "multi_org_member" => 998,
         _ => 995,
     })
@@ -1790,6 +1814,19 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "bindDatabase" => {
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"serviceId":id(995)}))
+        }
+        "createSecret" => {
+            let resource = volume_actor_id(actor);
+            ids.insert("resourceId", resource);
+            Some(secret_cases::body(&format!("secret-{resource}")))
+        }
+        "replaceSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"valueBase64": "YW5vdGhlcg=="}))
+        }
+        "deleteSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
         }
         "createVolume" => {
             ids.insert("resourceId", volume_actor_id(actor));
@@ -1944,7 +1981,13 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             segment
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
-                .map_or_else(|| segment.to_owned(), |id| ids[id].to_string())
+                .map_or_else(
+                    || segment.to_owned(),
+                    |id| match id {
+                        "portName" => "http".into(),
+                        _ => ids[id].to_string(),
+                    },
+                )
         })
         .collect::<Vec<_>>()
         .join("/");
@@ -2470,6 +2513,11 @@ async fn tenant_matrix() {
                 .await;
             }
         }
+        if name == "connectService" {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 996, vec![KeyAction::ClientConnect]).await;
+            f.auth.insert("client_key", Auth::key(&token));
+        }
         let databases = template.contains("/databases");
         if databases {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2491,6 +2539,10 @@ async fn tenant_matrix() {
                     .await;
                 }
             }
+        }
+        let secrets = template.contains("/secrets");
+        if secrets {
+            secret_cases::seed_matrix(&mut f, name == "createSecret").await;
         }
         let volumes = template.contains("/volumes");
         if volumes {
@@ -2667,6 +2719,21 @@ async fn tenant_matrix() {
                     }
                     continue;
                 }
+                if name == "connectService" {
+                    let reply = server.connect_request(&case.path, f.auth(actor)).await;
+                    if is_allowed(actor) {
+                        // The port is open and no copy runs.
+                        reply.code(ErrorCode::ClientNoHealthyCopy);
+                    } else {
+                        assert!(
+                            matches!(reply.status, 401 | 403 | 404),
+                            "{actor}: {}",
+                            reply.status
+                        );
+                        assert_ne!(reply.json()["code"], "client_port_closed", "{actor}");
+                    }
+                    continue;
+                }
                 if name == "verifyHostname" {
                     case.version = Some(1);
                     if is_allowed(actor) {
@@ -2696,7 +2763,9 @@ async fn tenant_matrix() {
                             f.auth("project_admin")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_admin"),
+                        _ if kind.is_some() || volumes || databases || secrets => {
+                            f.auth("project_admin")
+                        }
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {
@@ -5839,21 +5908,6 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 );
                 version = changed["version"].as_u64().unwrap();
             }
-            for access in ["on", "off"] {
-                let args = call(&["internet-access", object, access]);
-                let changed = cli(
-                    &server,
-                    &session,
-                    &args.iter().map(String::as_str).collect::<Vec<_>>(),
-                )
-                .await;
-                // A read omits the setting while it is off.
-                assert_eq!(
-                    changed["spec"]["workload"]["config"].get("internetAccess"),
-                    (access == "on").then_some(&json!(true))
-                );
-                version = changed["version"].as_u64().unwrap();
-            }
             version
         } else {
             4
@@ -5880,6 +5934,44 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
             )
             .await;
         hidden.identical_missing(&absent);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0;
+    let token = token.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token, "origin": server.base}).to_string(),
+    );
+    let filename = directory.path().join("spec.json");
+    let spec = permanent_spec(PermanentKind::Service);
+    std::fs::write(&filename, json!(spec).to_string()).unwrap();
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let object = Uuid::new_v4().to_string();
+    let file = filename.to_str().unwrap();
+    for (tail, access) in [
+        (vec!["create", &object, "--spec", file], None),
+        (
+            vec!["internet-access", &object, "on", "--version=1"],
+            Some(true),
+        ),
+        // A read omits the setting while it is off.
+        (vec!["internet-access", &object, "off", "--version=2"], None),
+    ] {
+        let scope = ["--organisation", &org, "--project", &project, "service"];
+        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let service = cli(&server, &session, &args).await;
+        assert_eq!(
+            service["spec"]["workload"]["config"].get("internetAccess"),
+            access.map(Value::from).as_ref()
+        );
     }
     server.stop().await;
 }

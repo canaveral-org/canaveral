@@ -4,8 +4,8 @@ use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
     absolute_guest_path, environment_name_valid, environment_value_valid, process_arguments_valid,
-    process_items_valid, service_volume_destination_valid, start_arguments_valid,
-    EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
+    process_items_valid, service_volume_destination_valid, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, RegistryBlob,
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
     ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
@@ -17,7 +17,9 @@ pub use canaveral_domain_container::{
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;
-pub use visit::{plan_visit, slot_withdrawing, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, VisitAction, VisitPlacement,
+};
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
     match &spec.workload {
