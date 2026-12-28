@@ -241,10 +241,10 @@ impl Evidence {
                 .min(progress.0.saturating_add(WINDOW_NS)),
         );
         // A clock that has not moved since the cut proves nothing about the rows
-        // either, so this host keeps answering for its own replicas alone.
-        let unmoved = version == (revision, clock);
-        self.cut_off = returning && unmoved;
-        self.until = if unmoved {
+        // either, whatever else was committed since. This host then keeps
+        // answering for its own replicas alone.
+        self.cut_off = returning && page.clock == clock;
+        self.until = if version == (revision, clock) {
             self.until.map(|previous| previous.min(until))
         } else {
             self.sampled = Some(sent);
@@ -1016,15 +1016,16 @@ mod tests {
             (Some((vec![3], vec![remote])), Ok(()))
         );
 
-        // The clock may not have moved at all since the cut.
+        // The clock may not have moved at all since the cut, also when another
+        // change was committed before it did.
         let mut still = returned();
-        for sent in [10_800, 11_500, 12_200] {
-            still.set(shared(11, 2, true), time(sent), time(sent + 1));
+        let pages = [(11, 2), (11, 3), (11, 3), (12, 4), (12, 4)];
+        for (sent, (clock, revision)) in (10_800..).step_by(700).zip(pages) {
+            still.set(shared(clock, revision, true), time(sent), time(sent + 1));
             assert_eq!(ask(&still, sent + 100), own_only);
         }
-        still.set(shared(12, 3, true), time(12_900), time(12_901));
-        still.set(shared(13, 4, true), time(13_600), time(13_601));
-        assert_eq!(ask(&still, 13_700), (Some((vec![3], vec![remote])), Ok(())));
+        still.set(shared(13, 5, true), time(14_300), time(14_301));
+        assert_eq!(ask(&still, 14_400), (Some((vec![3], vec![remote])), Ok(())));
 
         // Without a cut before it, the same reply withdraws the name.
         let mut answering = Evidence::default();
