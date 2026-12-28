@@ -183,6 +183,8 @@ pub enum RecordKey {
     OrganisationRevision(Uuid),
     Session(Verifier),
     SessionId(Uuid, Uuid),
+    /// The sign-ins of an account that a password change left valid.
+    SessionCutoff(Uuid),
     BootstrapSetup,
     ProjectKey(Verifier),
     Setup(Verifier),
@@ -341,6 +343,20 @@ pub struct SetupRecord {
     pub redeemed: bool,
 }
 
+/// Written by a password change. A session from an earlier generation has
+/// ended, except the one that changed the password.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCutoff {
+    pub generation: u64,
+    pub kept: Verifier,
+    pub change: crate::store::PasswordChange,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
@@ -447,7 +463,11 @@ pub enum Record {
     Session {
         session: Session,
         revoked: bool,
+        /// The account's password changes before this sign-in.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        generation: u64,
     },
+    SessionCutoff(SessionCutoff),
     Setup(SetupRecord),
     PendingSetup(Verifier),
     Receipt {
@@ -648,6 +668,8 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::GetModel),
+            Self::Operators => route(OperationId::GetOperator),
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
@@ -681,6 +703,8 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::ListModels),
+            Self::Operators => route(OperationId::ListOperators),
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
@@ -819,22 +843,35 @@ pub enum CommandRules {
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
+    /// Also recognizes a stopped service in an edit.
+    ServiceStop,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceInputs;
+    pub const CURRENT: Self = Self::ServiceStop;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs => true,
+            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs => true,
+            Self::ServiceInputs | Self::ServiceStop => true,
+        }
+    }
+
+    fn service_stop(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::ServiceStop => true,
         }
     }
 
@@ -842,7 +879,9 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs => ProjectRules::AdminsBuild,
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => {
+                ProjectRules::AdminsBuild
+            }
         }
     }
 }
@@ -933,6 +972,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
         && !matches!(
             command.mutation,
             Mutation::ReportInventory { .. }
+                | Mutation::ReportModel { .. }
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
@@ -958,8 +998,12 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
     }
     let receipt_key = match (access.method, identity, operation) {
         (Some(method), Identity::Person { account, .. }, Some(operation)) => Some(ReceiptKey {
-            principal: if let (Mutation::SignOut, Actor::Session(verifier)) =
-                (&command.mutation, command.actor)
+            // What other sessions of the account did today never keeps this one
+            // from ending itself or them.
+            principal: if let (
+                Mutation::SignOut | Mutation::ChangePassword { .. },
+                Actor::Session(verifier),
+            ) = (&command.mutation, command.actor)
             {
                 ReceiptPrincipal::Session(verifier)
             } else {
@@ -1223,7 +1267,8 @@ fn relative_time(
         }
         | Mutation::CreateOrganisationMember { setup: grant, .. }
         | Mutation::IssueSetup { setup: grant, .. }
-        | Mutation::IssueFirstOwnerSetup { setup: grant, .. } => {
+        | Mutation::IssueFirstOwnerSetup { setup: grant, .. }
+        | Mutation::InviteOperator { setup: grant, .. } => {
             grant.expires_at = at_plus(at, *seconds, MAX_SETUP_LIFETIME)?;
             grant.expires_at
         }
@@ -1310,7 +1355,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 object.collection.read_action()
             };
             check(reader, identity, action, Target::Object(object))?;
-            let mut value = required(reader, object)?;
+            let mut value = match object.collection {
+                Collection::Operators => identity::operator::read(reader, identity, object.id)?,
+                _ => required(reader, object)?,
+            };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
@@ -1391,6 +1439,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
+            reader, identity, None, query.at,
+        )?)),
+        QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
+            compose::work_queue::read(reader, identity, Some(project), query.at)?,
+        )),
+        QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
+            container::placement::architectures(reader, identity, project)?,
+        ),
         QueryKind::ServicePlacement {
             object,
             replica,
@@ -1514,10 +1571,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     return Err(StoreError::Corrupt.into());
                 };
                 let value = permanent::row(reader, object)?;
+                let retiring = permanent::retiring_replica(reader, object, &value)?;
                 items.push(PermanentReconcileItem {
                     object,
-                    replicas: value.spec.replica_count(),
-                    retiring: permanent::retiring_replica(reader, object, &value)?,
+                    // Replicas of a stopped service retire together.
+                    replicas: match retiring {
+                        Some(last) if value.spec.stopped() => last,
+                        _ => value.visited_slots(),
+                    },
+                    retiring,
                 });
                 next_after = Some(index.id);
             }
@@ -1876,6 +1938,17 @@ fn list(
         collection.list_action(),
         collection.target(),
     )?;
+    if collection == Collection::Operators {
+        if let Some(first) = identity::operator::from_setup(reader, identity)? {
+            let mut first = Resource::Operator(first);
+            project_member_name(reader, &mut first).map_err(projection_failure)?;
+            return Ok(Page {
+                items: Vec::from_iter(after.is_none().then_some(first)),
+                next_after: None,
+                watch: None,
+            });
+        }
+    }
     if let Some(project) = collection.project() {
         required(reader, project_object(project))?;
     } else if let Some(org) = collection.organisation() {
@@ -1885,7 +1958,9 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal

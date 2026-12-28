@@ -46,6 +46,8 @@ pub(in crate::apply) fn prepare(
             if records::contains(reader, key)? || records::contains(reader, index)? {
                 return Err(ErrorCode::AlreadyExists.into());
             }
+            let generation = records::get(reader, SessionCutoffKey::new(*account_id))?
+                .map_or(0, |cutoff| cutoff.generation);
             let session = Session {
                 id: *session_id,
                 account_id: *account_id,
@@ -59,6 +61,7 @@ pub(in crate::apply) fn prepare(
                 SessionRow {
                     session,
                     revoked: false,
+                    generation,
                 },
             );
             records::stage(&mut plan, index, ());
@@ -69,7 +72,7 @@ pub(in crate::apply) fn prepare(
                 return Err(StoreError::Corrupt.into());
             };
             let key = SessionKey::new(verifier);
-            let Some(SessionRow { session, .. }) = records::get(reader, key)? else {
+            let Some(row) = records::get(reader, key)? else {
                 return Err(StoreError::Corrupt.into());
             };
             let mut plan = Plan::new(Applied::Empty);
@@ -77,14 +80,74 @@ pub(in crate::apply) fn prepare(
                 &mut plan,
                 key,
                 SessionRow {
-                    session,
                     revoked: true,
+                    ..row
                 },
             );
             Ok(plan)
         }
+        Mutation::ChangePassword {
+            checked_version,
+            password,
+        } => {
+            let Actor::Session(kept) = command.actor else {
+                return Err(StoreError::Corrupt.into());
+            };
+            let account_id = person(identity)?;
+            let subject = Subject::Account(account_id);
+            let Some(Resource::Account(account)) = resource(reader, subject)? else {
+                return Err(StoreError::Corrupt.into());
+            };
+            // The current password was checked against this version.
+            if account.version != *checked_version {
+                return Err(ErrorCode::InvalidCredentials.into());
+            }
+            let Some(row) = records::get(reader, SessionKey::new(kept))? else {
+                return Err(StoreError::Corrupt.into());
+            };
+            let cutoff = SessionCutoffKey::new(account_id);
+            let generation = records::get(reader, cutoff)?
+                .map_or(0, |cutoff| cutoff.generation)
+                .checked_add(1)
+                .ok_or(StoreError::Corrupt)?;
+            // A sign-in that was checked against the old password names the
+            // earlier version and is refused.
+            let account = bumped(Resource::Account(account))?;
+            let mut plan = Plan::new(Applied::Empty);
+            plan.upsert(subject, account.clone());
+            records::stage(&mut plan, PasswordKey::new(account_id), password.clone());
+            records::stage(
+                &mut plan,
+                cutoff,
+                SessionCutoff {
+                    generation,
+                    kept,
+                    change: crate::store::PasswordChange {
+                        changed_at: command.at,
+                        session_id: row.session.id,
+                    },
+                },
+            );
+            // No watch delivers an account. The change wakes the open watches
+            // of the sessions that just ended, so that they close.
+            plan.events
+                .push((subject, Change::Upsert { resource: account }));
+            Ok(plan)
+        }
         _ => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Whether a session from `generation` is still valid after the account's
+/// last password change.
+pub(super) fn survives(
+    reader: &impl Reader,
+    account: Uuid,
+    verifier: Verifier,
+    generation: u64,
+) -> StorageResult<bool> {
+    Ok(records::get(reader, SessionCutoffKey::new(account))?
+        .is_none_or(|cutoff| generation >= cutoff.generation || cutoff.kept == verifier))
 }
 
 pub(super) fn person(identity: Identity) -> Decision<Uuid> {

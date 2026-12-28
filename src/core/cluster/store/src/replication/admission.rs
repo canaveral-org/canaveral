@@ -125,6 +125,7 @@ mod tests {
             | "issue_ingress_projection"
             | "confirm_ingress_withdrawal"
             | "observe_host"
+            | "report_model"
             | "rotate_node_identity"
             | "confirm_control_set" => Some(Relay::OwnNode),
             "begin_volume_operation"
@@ -139,6 +140,8 @@ mod tests {
             | "refresh_service_readiness"
             | "report_permanent" => Some(Relay::OwnNode),
             "advance_clock" | "remote_placement" => None,
+            // The voter that forwards it checked the current password.
+            "change_password" => Some(Relay::Voter),
             // The fixture wraps an internal sign-in.
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
@@ -160,7 +163,10 @@ mod tests {
             | "confirm_permanent_removal"
             | "sign_in"
             | "unassign" => Some(Relay::Voter),
-            "create_database"
+            "add_model"
+            | "set_model_nodes"
+            | "remove_model"
+            | "create_database"
             | "bind_database"
             | "create_volume"
             | "grow_volume"
@@ -199,6 +205,7 @@ mod tests {
             | "edit_project"
             | "edit_project_member"
             | "enrol_node"
+            | "invite_operator"
             | "issue_first_owner_setup"
             | "issue_lease_key"
             | "issue_setup"
@@ -208,6 +215,7 @@ mod tests {
             | "register_recovery_key"
             | "release_ephemeral"
             | "remove_node"
+            | "remove_operator"
             | "renew_ephemeral"
             | "revoke_join_token"
             | "rotate_recovery_key"
@@ -445,6 +453,7 @@ mod tests {
             | Mutation::IssueIngressProjection { node, .. }
             | Mutation::ConfirmIngressWithdrawal { node, .. }
             | Mutation::ObserveHost { node, .. }
+            | Mutation::ReportModel { node, .. }
             | Mutation::ConfirmControlSet { node, .. }
             | Mutation::ActivateNode { node, .. }
             | Mutation::PublishControlCa { node, .. }
@@ -494,7 +503,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 109, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 116, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
@@ -512,9 +521,10 @@ mod tests {
                 "{kind}: rule"
             );
             // The same row under a client credential: an operator session may
-            // rotate a node identity, which the domain checks.
-            let credential_row =
-                matches!(rule, Some(Relay::Credential)) || kind == "rotate_node_identity";
+            // rotate a node identity, which the domain checks. A password
+            // change always acts as a session.
+            let credential_row = matches!(rule, Some(Relay::Credential))
+                || matches!(kind.as_str(), "rotate_node_identity" | "change_password");
             // Each sender forwards the row as its own command and under a
             // session credential. Only a voter of every voter set holds
             // anything beyond its own node.
@@ -565,10 +575,14 @@ mod tests {
             let other_incarnation = from(command, previous);
             assert_eq!(
                 permitted(&other_incarnation, current, &voters),
-                // Relayable initialise and sign-in do not name an incarnation.
+                // Relayable initialise, sign-in and password change do not name an
+                // incarnation.
                 matches!(rule, Some(Relay::Credential))
                     || (kind == "initialise" && !control_only)
-                    || matches!(kind.as_str(), "sign_in" | "relative_time"),
+                    || matches!(
+                        kind.as_str(),
+                        "change_password" | "sign_in" | "relative_time"
+                    ),
                 "{kind} for another incarnation of its own node"
             );
             // Nor for another member's node, whether it is a voter or a
@@ -579,7 +593,10 @@ mod tests {
                     permitted(&from(command, other), sender, &voters),
                     sender == voter
                         && (matches!(rule, Some(Relay::Credential))
-                            || matches!(kind.as_str(), "sign_in" | "relative_time")),
+                            || matches!(
+                                kind.as_str(),
+                                "change_password" | "sign_in" | "relative_time"
+                            )),
                     "{kind} naming another member, from {label}"
                 );
             }
@@ -676,6 +693,7 @@ mod tests {
                     | "issue_ingress_projection"
                     | "confirm_ingress_withdrawal"
                     | "observe_host"
+                    | "report_model"
                     | "confirm_control_set"
             );
             assert_eq!(

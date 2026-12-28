@@ -64,6 +64,11 @@ pub fn relay_authority(
         return relay_authority(&inner, sender, installation_id);
     }
     match command.actor {
+        // The domain cannot check the current password. Only a control voter,
+        // which checked it itself, may pass the change on.
+        Actor::Session(_) if matches!(command.mutation, Mutation::ChangePassword { .. }) => {
+            Some(RelayAuthority::Voter)
+        }
         Actor::Anonymous
         | Actor::Session(_)
         | Actor::ProjectKey(_)
@@ -82,8 +87,8 @@ pub fn relay_authority(
 }
 
 /// Whether a control voter may relay `command` for the authenticated host
-/// `actor`: the host's own inventory report, its checkpoint confirmation or
-/// host observation, or its mesh identity rotation from the enrolment
+/// `actor`: the host's own inventory or model report, its checkpoint
+/// confirmation or host observation, or its mesh identity rotation from the enrolment
 /// connection. The store binds the sender to a committed voter before it
 /// consults this rule.
 pub fn control_relay_allows(actor: NodeActor, command: &CommandV2) -> bool {
@@ -96,9 +101,9 @@ pub fn control_relay_allows(actor: NodeActor, command: &CommandV2) -> bool {
             incarnation,
             ..
         } => *node_id == actor.node_id && *incarnation == actor.incarnation,
-        Mutation::ObserveHost { node, .. } | Mutation::ConfirmControlSet { node, .. } => {
-            *node == actor
-        }
+        Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
+        | Mutation::ConfirmControlSet { node, .. } => *node == actor,
         Mutation::RotateNodeIdentity { node, identity } => {
             *node == actor && command.if_match.is_some() && identity.mesh_endpoint().is_some()
         }
@@ -116,6 +121,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::IssueIngressProjection { node, .. }
         | Mutation::ConfirmIngressWithdrawal { node, .. }
         | Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
         | Mutation::ConfirmControlSet { node, .. } => {
             (*node == actor).then_some(RelayAuthority::OwnNode)
         }
@@ -192,6 +198,7 @@ fn reports_itself(actor: NodeActor, command: &CommandV2) -> bool {
         Mutation::IssueIngressProjection { node, .. }
         | Mutation::ConfirmIngressWithdrawal { node, .. }
         | Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
         | Mutation::ConfirmControlSet { node, .. } => node == actor,
         _ => false,
     }
@@ -244,6 +251,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::DeclareProtectedHostLost { .. }
         | Mutation::RetireProtectedExecution { .. }
         | Mutation::ReportInventory { .. }
+        | Mutation::ReportModel { .. }
         | Mutation::ActivateNode { .. }
         | Mutation::PublishControlCa { .. }
         | Mutation::ReplaceNodeEnrolmentKey { .. }
@@ -251,6 +259,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetPlacementHold { .. }
         | Mutation::Unassign { .. }
         | Mutation::SignIn { .. }
+        | Mutation::ChangePassword { .. }
         // Clock ticks and remote placement require leader authority.
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
@@ -283,6 +292,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         Mutation::EnrolNode { .. }
         | Mutation::ConfigureNode { .. }
         | Mutation::SetNodeDefaults { .. }
+        | Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
         | Mutation::CreateJoinToken { .. }
         | Mutation::RevokeJoinToken { .. }
         | Mutation::RemoveNode { .. }
@@ -298,6 +310,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::EditOrganisationMember { .. }
         | Mutation::IssueSetup { .. }
         | Mutation::IssueFirstOwnerSetup { .. }
+        | Mutation::InviteOperator { .. }
+        | Mutation::RemoveOperator { .. }
         | Mutation::CreateProject { .. }
         | Mutation::EditProject { .. }
         | Mutation::CreateProjectMember { .. }
@@ -453,6 +467,13 @@ mod tests {
         let allows = |body, mutation| control_relay_allows(actor, &command(body, mutation));
         assert!(allows(Actor::Node(actor), report(actor)));
         assert!(allows(Actor::Node(actor), confirm(actor)));
+        let model = |node| Mutation::ReportModel {
+            node,
+            id: Uuid::from_u128(5),
+            report: crate::ModelReport::Gone,
+        };
+        assert!(allows(Actor::Node(actor), model(actor)));
+        assert!(!allows(Actor::Node(actor), model(node(4, 2))));
         assert!(!allows(Actor::Node(actor), report(node(3, 1))));
         assert!(!allows(Actor::Node(actor), confirm(node(4, 2))));
         assert!(!allows(Actor::Internal, report(actor)));

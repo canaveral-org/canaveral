@@ -175,7 +175,9 @@ fn moving_blocks_leaves_room_for_every_other_change() {
             places: vec![database(770, 680, 0)],
         },
     );
-    later.at = issuer_deadline(AT, maintenance::SCHEDULER_RECEIPT_WINDOW).unwrap();
+    // After the window of the last move that was let in.
+    let now = maintenance::clock(&f.tx).unwrap().at;
+    later.at = issuer_deadline(now, maintenance::SCHEDULER_RECEIPT_WINDOW).unwrap();
     assert_eq!(run(&mut f.tx, later), Applied::Empty);
     assert_eq!(f.places(f.owner), Ok(vec![database(770, 680, 0)]));
 }

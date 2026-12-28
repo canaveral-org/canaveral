@@ -73,12 +73,10 @@ impl Fixture {
     pub fn save_profile(&self, name: &str, origin: &str) -> ApiOrigin {
         let origin = ApiOrigin::new(origin.parse().unwrap()).unwrap();
         self.profiles
-            .save(&Profile {
-                name: ProfileName::new(name).unwrap(),
-                origin: origin.clone(),
-                account: None,
-                ca_certificate: None,
-            })
+            .save(&Profile::new(
+                ProfileName::new(name).unwrap(),
+                origin.clone(),
+            ))
             .unwrap();
         origin
     }
@@ -872,6 +870,32 @@ impl Fixture {
 /// take.
 pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
 
+/// nginx:1.29 with these versions, as `lookupImage` answers.
+pub fn found_image(platforms: Value) -> Value {
+    json!({
+        "image": { "registry": "docker.io", "repository": "library/nginx", "tag": "1.29",
+                   "digest": format!("sha256:{}", "0123456789abcdef".repeat(4)) },
+        "platforms": platforms,
+    })
+}
+
+/// nginx:1.29 for two kinds of machine, which has what usually goes wrong.
+pub fn nginx() -> Value {
+    let version = |architecture: &str, bytes: u64| {
+        json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
+                "command": ["/docker-entrypoint.sh"], "args": ["nginx", "-g", "daemon off;"],
+                "ports": [80],
+                "problems": [
+                    { "code": "runs_as_root", "blocking": false, "detail": "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts." },
+                    { "code": "privileged_port", "blocking": false, "detail": "This image listens on port 80. Canaveral only lets it listen on ports from 1024." },
+                ] })
+    };
+    found_image(json!([
+        version("x86_64", 72_351_632),
+        version("aarch64", 69_206_016)
+    ]))
+}
+
 /// What a node reports of one copy of a service of generation 3.
 pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
     json!({ "replica": replica, "state": state, "exits": exits, "restarts": restarts,
@@ -1008,6 +1032,29 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api after someone stopped it, with a copy on a node that does not
+/// answer.
+pub fn stopping_service() -> Value {
+    let mut service = healthy_service();
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    service.as_object_mut().unwrap().remove("replicaSteps");
+    service["observed"] = json!([copy_report(0, "ready", 0, 0)]);
+    service["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+        "since": 1_765_756_800,
+        "message": "1 copy still has to stop. Waiting for contact with its node to confirm it." }]);
+    service
+}
+
+/// example-api after its last copy stopped.
+pub fn stopped_service() -> Value {
+    let mut service = stopping_service();
+    service["observed"] = json!([]);
+    service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+        "since": 1_765_756_800,
+        "message": "Stopped on request. Its settings and volumes are kept." }]);
+    service
 }
 
 /// example-api just after it was created.
@@ -1266,5 +1313,48 @@ impl Fixture {
             volumes.push(going);
         }
         reply("listVolumes", page(volumes));
+    }
+}
+
+impl Fixture {
+    /// Every read of every screen, `times` over, for Ada Example as an
+    /// operator who owns Example Lab. A test that goes through all the
+    /// screens needs no more than this.
+    pub fn answer_every_read(&self, times: usize) {
+        for _ in 0..times {
+            self.answer_operator();
+            self.answer_machines();
+            self.answer_joining(Value::Null);
+            self.answer_node();
+            self.answer_owner_reads();
+            // The map of the cluster reads each service of each project.
+            for _ in 0..8 {
+                self.api
+                    .reply("getService", FakeResponse::new(200, api_service_output()));
+            }
+            self.answer_project();
+            self.answer_vms();
+            self.answer_queue(true);
+            self.answer_routes();
+            for (operation, body) in [
+                ("getOrganisation", organisation()),
+                ("getSetupAudit", setup_audit()["items"][0].clone()),
+                ("getProjectKey", project_keys()["items"][0].clone()),
+                ("listDatabases", databases()),
+                ("listServices", service_resources()),
+                ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getVm", builder()),
+                ("getRoute", web()),
+                ("getHostname", hostname()),
+                ("getIngressPublication", publication()),
+                ("getEphemeral", waiting_request()),
+                (
+                    "explainEphemeral",
+                    json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+            ] {
+                self.api.reply(operation, FakeResponse::new(200, body));
+            }
+        }
     }
 }

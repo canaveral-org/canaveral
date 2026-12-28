@@ -12,16 +12,17 @@ Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as cluster or virtual-machines, or
                          pieces for every shared piece on one sheet, or
-                         placement, organisation, canvas, project, service, vm,
-                         request or route for one of the fake API's, or node:ID,
-                         project:ID/ID, canvas:ID/ID and so on for a real one
+                         placement, organisation, canvas, project, service,
+                         new-service, vm, request or route for one of the fake
+                         API's, or node:ID, project:ID/ID, canvas:ID/ID and so
+                         on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
   --session <name>       signed-out, signed-in, connecting, expired or
                          unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
-  --service <name>       How the service does: mixed, healthy, starting, broken
-                         or waiting [mixed]
+  --service <name>       How the service does: mixed, healthy, starting,
+                         broken, waiting, stopping or stopped [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
@@ -101,6 +102,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "starting" => FakeService::Starting,
                     "broken" => FakeService::Broken,
                     "waiting" => FakeService::Waiting,
+                    "stopping" => FakeService::Stopping,
+                    "stopped" => FakeService::Stopped,
                     _ => return Err(unknown().into()),
                 };
                 if argument == "--panel" {

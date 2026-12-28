@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { buildNumber, consoleVersion, infoPlist } from './console-app.mjs';
+import { buildNumber, checkOnBranch, consoleVersion, infoPlist } from './console-app.mjs';
 
 const BUILD = { version: '1.2.3', build: 45, commit: 'a'.repeat(40) };
 const temporary = t => {
@@ -32,6 +32,8 @@ test('the build number counts the commits of main', t => {
   git('switch', '--quiet', 'main');
   git('merge', '--quiet', '--no-ff', '-m', 'three', 'branch');
   assert.equal(buildNumber('HEAD', root), 3);
+  assert.doesNotThrow(() => checkOnBranch(git('rev-parse', 'main'), 'main', root));
+  assert.throws(() => checkOnBranch(git('rev-parse', 'branch'), 'main', root), /build number is not its own/);
 
   const shallow = join(root, 'shallow');
   git('clone', '--quiet', '--depth', '1', `file://${root}`, shallow);

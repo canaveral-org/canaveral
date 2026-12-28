@@ -1403,9 +1403,12 @@ fn migrate(
             // Format 60 gates the project admin rule and role history.
             // Format 61 gates service images by digest, environment variables
             // and node features.
-            // Format 64 gates the places of blocks on a project canvas.
+            // Format 62 gates stopped services.
+            // Format 63 gates operator accounts and the password change.
+            // Format 64 gates the records of AI models.
+            // Format 65 gates the places of blocks on a project canvas.
             // None of them changes the SQLite tables.
-            56..=64 => {
+            56..=65 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

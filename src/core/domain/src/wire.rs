@@ -27,6 +27,7 @@ impl Resource {
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
             Self::Database(value) => serde_json::to_value(value),
+            Self::Model(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
                 let object = body.as_object_mut().expect("ephemeral request object");
@@ -68,6 +69,11 @@ impl Resource {
             })),
             Self::ProjectKey(value) => serde_json::to_value(value),
             Self::SetupAudit(value) => serde_json::to_value(value),
+            Self::Operator(value) => {
+                let mut body = serde_json::to_value(value)?;
+                body["displayName"] = serde_json::to_value(&value.display_name)?;
+                Ok(body)
+            }
             Self::Account(value) => serde_json::to_value(value),
         }
     }
@@ -169,6 +175,11 @@ impl WatchMessage {
     pub fn change(record: ChangeRecord, sealed_cursor: String) -> serde_json::Result<Option<Self>> {
         let subject = match record.subject {
             Subject::Account(_) => return Ok(None),
+            // Models have no watch: their copies report progress all the time.
+            Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            }) => return Ok(None),
             Subject::Installation => match &record.change {
                 Change::Upsert {
                     resource: Resource::Installation(value),
@@ -181,7 +192,7 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::ProjectRoleChanges { .. },
+                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
@@ -226,6 +237,8 @@ impl From<Object> for WireSubject {
             },
             Collection::Ephemeral { .. } => "ephemeral",
             Collection::ProjectRoleChanges { .. }
+            | Collection::Models
+            | Collection::Operators
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
