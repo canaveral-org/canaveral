@@ -190,12 +190,14 @@ impl Machine {
                     operation_id,
                     status,
                     refusal,
+                    named,
                     ..
                 } => Failure::Uncertain {
                     operation_id,
                     boot_id: Some(boot_id),
                     status,
                     refusal,
+                    named,
                 },
                 failure => failure,
             })?;
@@ -210,6 +212,7 @@ impl Machine {
                 boot_id: Some(boot_id),
                 status: None,
                 refusal: None,
+                named: None,
             }),
         }
     }

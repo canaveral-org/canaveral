@@ -8,11 +8,9 @@ Slow == 1
 Fast == 2
 WakeError == 2
 Min(a,b) == IF a <= b THEN a ELSE b
-Divisor == Fast*Grain
+Limit == Fast*Grain*(Horizon+1)
 Charge(n) ==
-    Min(Cap, CASE Mutation = "undiscounted" -> n \div Grain
-                [] Mutation = "round-up" -> (n+Divisor-1) \div Divisor
-                [] OTHER -> n \div Divisor)
+    Min(Cap, IF Mutation = "round-up" THEN (n+Grain-1) \div Grain ELSE n \div Grain)
 
 Init ==
     s = [real |-> 0, clock |-> 0, leader |-> 1, term |-> 1, ready |-> TRUE,
@@ -22,7 +20,11 @@ Init ==
          issuedAt |-> -1, issuedClock |-> 0]
 
 (* A real tick is 1/Grain seconds. Each clock adds Slow..Fast counts
-   per tick. The driver converts counts to whole seconds. *)
+   per tick, and Grain counts make the second that the driver charges. It
+   does not discount them: the clock also keeps dates, and a discount would
+   put those further behind every day. A driver with a fast clock therefore
+   runs ahead of real time, see AheadOfRealTime. Every consumer that waits
+   for a moment on the committed clock makes up for it with its own wait. *)
 Issue ==
     /\ TrackIssue /\ s.issuedAt = -1
     /\ s' = [s EXCEPT !.issuedAt = s.real, !.issuedClock = s.clock]
@@ -31,14 +33,14 @@ Issue ==
    baselines. Only the current driver's local elapsed amount is kept. *)
 TickAt(rate) ==
     /\ s.real < Horizon*Grain
-    /\ s' = [s EXCEPT !.real = @+1, !.age = Min(Divisor*(Horizon+1), @+rate)]
+    /\ s' = [s EXCEPT !.real = @+1, !.age = Min(Limit, @+rate)]
 Tick == \E rate \in Slow..Fast: TickAt(rate)
 
 (* The time source counts suspend. On an uncertain discontinuity the
    driver discards the interval instead of charging the jump. *)
 Wake ==
     s' = [s EXCEPT !.age = IF Mutation = "charge-wake" THEN
-                              Min(Divisor*(Horizon+1),@+WakeError) ELSE 0]
+                              Min(Limit,@+WakeError) ELSE 0]
 
 Elect(v) ==
     /\ v # s.leader /\ s.term < MaxTerm
@@ -62,7 +64,8 @@ ApplyBarrier ==
 Sample ==
     /\ s.ready /\ s.phase = "idle" /\ Charge(s.age) > 0
     /\ s' = [s EXCEPT !.expected = s.clock, !.delta = Charge(s.age),
-         !.sampled = s.age, !.age = 0, !.origin = s.term, !.commitTerm = 0,
+         !.sampled = s.age, !.age = IF Mutation = "round-up" THEN 0 ELSE @ % Grain,
+         !.origin = s.term, !.commitTerm = 0,
          !.phase = "intent", !.matches = {}]
 
 (* Each match stands for a distinct durable match of the exact slot.
@@ -126,15 +129,17 @@ CapFiveNext ==
     CommitIntent \/ Confirm \/ CommitConfirmation \/ Apply \/ Reply(FALSE)
 CapFiveSpec == Init /\ [][CapFiveNext]_vars
 
-NeverAhead == Grain*s.clock <= s.real
+(* No more seconds than the fastest permitted clock has counted. *)
+NeverAhead == Grain*s.clock <= Fast*s.real
+AheadOfRealTime == Grain*s.clock <= s.real
 Slack == IF Mutation = "one-cap-margin" THEN Cap ELSE 2*Cap
 PerInterval ==
-    s.issuedAt = -1 \/ Grain*(s.clock-s.issuedClock) <= s.real-s.issuedAt+Grain*Slack
+    s.issuedAt = -1 \/ Grain*(s.clock-s.issuedClock) <= Fast*(s.real-s.issuedAt)+Grain*Slack
 NoTightMargin ==
-    ~(s.issuedAt # -1 /\ Grain*(s.clock-s.issuedClock) = s.real-s.issuedAt+Grain*2*Cap)
+    ~(s.issuedAt # -1 /\ Grain*(s.clock-s.issuedClock) = Fast*(s.real-s.issuedAt)+Grain*2*Cap)
 Monotonic == [][s.clock' >= s.clock]_vars
 AtMostOnce == s.applications = Cardinality(s.applied)
 NoInheritedThenFresh == ~(s.inheritedAt > 0 /\ s.clock > s.inheritedAt)
 NoLostThenFresh == ~(s.lostAt > 0 /\ s.clock > s.lostAt)
-NoCap == ~(s.delta = Cap /\ s.sampled \div Divisor > Cap /\ s.clock = Cap)
+NoCap == ~(s.delta = Cap /\ s.sampled \div Grain > Cap /\ s.clock = Cap)
 =============================================================================
