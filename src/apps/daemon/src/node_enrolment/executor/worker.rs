@@ -687,9 +687,9 @@ impl Worker {
         if let Some(mount) = &settings.volume_mount {
             mount.resume_left();
         }
+        let cgroups = settings.cgroups();
         let contain = |left: &[_]| {
-            settings
-                .cgroups()
+            cgroups
                 .contain_on_restart(&takeover::groups(left))
                 .map_err(|_| local("host_executor_restart_containment_unconfirmed"))
         };
