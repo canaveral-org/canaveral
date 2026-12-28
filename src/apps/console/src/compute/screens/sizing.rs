@@ -4,7 +4,7 @@
 
 use canaveral_sdk::types::ServiceSpec;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, rgb, AnyElement, App, Context, FontWeight, Hsla,
+    div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Context, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled, Window,
 };
@@ -122,7 +122,7 @@ pub(super) fn choice<V: 'static>(
         .flex()
         .flex_col()
         .flex_1()
-        .flex_basis(px(one.width))
+        .flex_basis(kit::points(one.width))
         .gap_2()
         .p_3()
         .rounded(px(8.))
@@ -132,9 +132,23 @@ pub(super) fn choice<V: 'static>(
         .when(!one.on, |card| card.opacity(0.6))
         .child(
             div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(one.name),
+                .child(div().min_w_0().child(one.name))
+                // The keyboard draws the same line around the card it is on.
+                .when(one.chosen == Some(true), |name| {
+                    name.child(
+                        svg()
+                            .path("icons/check.svg")
+                            .flex_none()
+                            .size(kit::points(14.))
+                            .text_color(kit::colors(cx).ink),
+                    )
+                }),
         )
         .children(one.facts);
     match one.chosen {

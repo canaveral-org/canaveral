@@ -8,7 +8,7 @@ use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -16,13 +16,16 @@ use std::{
 
 mod clients;
 mod driver;
+mod images;
 mod ingress;
+mod internet;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::{Daemon, Served};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -75,7 +78,8 @@ impl LaunchClock {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
-    organisation: Uuid,
+    // Absent where the host asks control which organisation it serves.
+    organisation: Option<Uuid>,
     // Absent on workers without a separately provisioned private root.
     volume_root: Option<PathBuf>,
     volume_mount: Option<volumes::Mount>,
@@ -147,8 +151,10 @@ impl Settings {
     }
 
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        let organisation =
-            containers::Id::try_from(self.organisation).map_err(engine_unavailable)?;
+        let organisation = self
+            .organisation
+            .ok_or_else(|| local("host_executor_organisation_unknown"))?;
+        let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
@@ -178,9 +184,10 @@ impl Settings {
 
 impl ClearNamespace {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let _owner = own_queue(&self.queue)?;
+        settings.organisation = organisation::known(&self.queue, settings.organisation)?;
         let mut runtime = settings.container_runtime()?;
         let previous = self.previous_journal;
         match runtime
@@ -265,14 +272,22 @@ struct FenceFloor {
     fenced: BTreeSet<network::AssignmentId>,
 }
 
+/// Together longer than the five seconds in which control counts requests,
+/// and shorter than the eight in which a start needs its authority.
+const RATE_LIMIT_RETRIES: u32 = 11;
+const RATE_LIMIT_PAUSE: Duration = Duration::from_millis(500);
+
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    config: PathBuf,
     identity: member::host_trust::Identity,
     daemon: Option<Daemon>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    /// Executions cleaned up since the volume worker last looked.
+    containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
@@ -599,6 +614,9 @@ impl Worker {
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
+        if let Some(routed) = &host.settings.routed_network {
+            routed.keep_bridges_unfiltered()?;
+        }
         host.run_loop(|| false)
     }
 
@@ -652,7 +670,7 @@ impl Worker {
 
     /// `daemon` is set when the daemon has an account of its own.
     fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
         // A service that waits to write to a paused volume cannot be killed.
@@ -673,6 +691,7 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
+        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
@@ -719,14 +738,21 @@ impl Worker {
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
+        let routed = settings.routed_network.is_some();
         let network_config = network::LinuxConfig {
             ip: settings.ip.network()?,
             nsenter: settings.nsenter.network()?,
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
-            uplink: None,
+            // Named in the rules of a project only once a workload of it asks
+            // for the internet, and none can ask yet.
+            uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: Vec::new(),
+            upstream: network::PUBLIC_RESOLVERS
+                .into_iter()
+                .filter(|_| routed)
+                .map(|resolver| SocketAddrV4::new(resolver, 53))
+                .collect(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -763,6 +789,7 @@ impl Worker {
         })?;
         let host = Host {
             state_dir: self.state_dir,
+            config: self.config,
             identity,
             daemon,
             queue,
@@ -771,6 +798,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            containers_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
@@ -797,6 +825,39 @@ impl Worker {
     }
 }
 
+/// The organisation this host serves. Waits until control names one, because
+/// an operator usually dedicates a node only after it has joined.
+fn serving(
+    queue: &std::path::Path,
+    configured: Option<Uuid>,
+    identity: &Identity,
+) -> Result<Uuid, Failure> {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(engine_unavailable)?;
+    let mut said = None;
+    loop {
+        if let Some(organisation) = organisation::known(queue, configured)? {
+            return Ok(organisation);
+        }
+        let member = identity.member()?;
+        let (_, key) = member.local_identity()?;
+        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+            Ok(Some(_)) => continue,
+            Ok(None) => "host_executor_node_not_dedicated",
+            Err(_) => "host_executor_organisation_unanswered",
+        };
+        if said.replace(condition) != Some(condition) {
+            tracing::warn!(
+                condition,
+                "containers wait until control dedicates this node to an organisation"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+}
+
 type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
 
 #[derive(Default)]
@@ -808,9 +869,69 @@ struct Reaper {
     recovery: Option<std::thread::JoinHandle<()>>,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
+    images: images::Sweep,
     namespace: NamespaceRetirement,
     settled: settled::Schedule,
     settling: Option<Settling>,
+}
+
+/// The most control addresses that a member's trust bundle holds.
+const CONTROL_ADDRESSES: usize = 16;
+
+/// Serve output reads of one control address until the task is stopped.
+async fn poll_output(
+    output: Arc<super::output::HostOutput>,
+    identity: member::host_trust::Identity,
+    subject: SubjectId,
+    endpoint: usize,
+    polled: Arc<std::sync::Mutex<std::collections::BTreeSet<Uuid>>>,
+) {
+    const RETRY: Duration = Duration::from_secs(2);
+    let mut sweep = super::output::Sweep::default();
+    let mut version = super::output::Version::default();
+    let mut retry = RETRY;
+    loop {
+        let now = tokio::time::Instant::now();
+        let session = version.session(now);
+        let retained = sweep.retained(now, || output.retained_slots());
+        let result = tokio::time::timeout(DEADLINE, async {
+            member::poll_output(
+                &identity.member()?,
+                subject,
+                member::OutputPoll {
+                    endpoint,
+                    session,
+                    polled: &polled,
+                },
+                retained,
+                |read| output.read(read),
+                |expired| output.expire(expired),
+            )
+            .await
+        })
+        .await;
+        let delay = match result {
+            Ok(Ok(member::OutputPolled::Served)) => {
+                version.served();
+                retry = RETRY;
+                Duration::from_millis(250)
+            }
+            Ok(Ok(member::OutputPolled::Unused)) => Duration::from_secs(10),
+            Ok(Ok(member::OutputPolled::Closed)) => {
+                version.closed(now);
+                // Control has not read the list that went with the request.
+                sweep = Default::default();
+                Duration::from_millis(250)
+            }
+            _ => {
+                version = Default::default();
+                let delay = retry;
+                retry = (retry * 2).min(Duration::from_secs(10));
+                delay
+            }
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 /// A background task that ends with the loop that started it.
@@ -823,7 +944,20 @@ impl Drop for Background {
 }
 
 impl Host {
+    fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        runtime.namespace_claim().map_err(engine_unavailable)
+    }
+
+    fn report_foreign_namespace(&self, previous: Uuid) {
+        report_foreign_namespace(&self.queue.root, &self.config, previous);
+    }
+
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
+        // Every start would be refused, so say it before the first one.
+        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = self.namespace_claim() {
+            self.report_foreign_namespace(previous);
+        }
         let mut ingress = ingress::Supervisor::default();
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
@@ -834,9 +968,22 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let output = Arc::clone(&self.output);
-        let identity = self.identity.clone();
-        let subject = self.queue.subject;
+        let mut internet = internet::keep(self)?;
+        let polled = Arc::default();
+        // Stopped when the loop returns, on every path.
+        let mut polls = tokio::task::JoinSet::new();
+        for endpoint in 0..CONTROL_ADDRESSES {
+            polls.spawn_on(
+                poll_output(
+                    Arc::clone(&self.output),
+                    self.identity.clone(),
+                    self.queue.subject,
+                    endpoint,
+                    Arc::clone(&polled),
+                ),
+                self.io.handle(),
+            );
+        }
         let _clients = Background(self.io.spawn(clients::serve(
             self.identity.clone(),
             self.queue.subject,
@@ -845,34 +992,10 @@ impl Host {
         )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
-            subject,
+            self.queue.subject,
             self.usage.clone(),
             Arc::clone(&self.output),
         )));
-        let _poll = Background(self.io.spawn(async move {
-            let mut sweep = super::output::Sweep::default();
-            loop {
-                let retained =
-                    sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(DEADLINE, async {
-                    member::poll_output(
-                        &identity.member()?,
-                        subject,
-                        retained,
-                        |read| output.read(read),
-                        |expired| output.expire(expired),
-                    )
-                    .await
-                })
-                .await;
-                let delay = if matches!(result, Ok(Ok(()))) {
-                    Duration::from_millis(250)
-                } else {
-                    Duration::from_secs(2)
-                };
-                tokio::time::sleep(delay).await;
-            }
-        }));
         let mut jobs = BTreeMap::new();
         let mut next_scan = std::time::Instant::now();
         let mut reaper = Reaper::default();
@@ -889,6 +1012,7 @@ impl Host {
             }
             reaper.network_sweep.poll(self, stopping)?;
             reaper.volumes.poll(self, stopping)?;
+            reaper.images.poll(self, stopping)?;
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
@@ -896,9 +1020,10 @@ impl Host {
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
+                && reaper.images.idle()
             {
-                // A host that stops idle, such as one drained before its
-                // removal, does not wait out the settle period.
+                // A host that stops idle and without images does not wait
+                // out the settle period.
                 if self
                     .queue
                     .queued_intents()
@@ -911,6 +1036,9 @@ impl Host {
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
+            }
+            if let Some(internet) = &mut internet {
+                internet.check();
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -980,8 +1108,7 @@ impl Host {
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
-        // once the host has stayed idle long enough that no replacement is
-        // on its way.
+        // once its last image is gone.
         if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
@@ -1393,7 +1520,7 @@ impl Host {
             // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
-        if project.organisation_id != self.settings.organisation {
+        if Some(project.organisation_id) != self.settings.organisation {
             return Err(local("host_executor_organisation_mismatch"));
         }
         let scope = registry::RegistryProject {
@@ -1466,7 +1593,7 @@ impl Host {
             let (control, roster, epoch) = sole_control_voter(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
-            self.refresh_floor(vec![intent.generation])?;
+            after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
             if self
                 .networks()?
                 .floors
@@ -1574,31 +1701,31 @@ impl Host {
                 retry: false,
             };
             let (probe, _unused) = mesh::probe_channel();
-            let reply = self
-                .io
-                .block_on(member::contact_placement(
+            let reply = after_rate_limit(|| {
+                self.io.block_on(member::contact_placement(
                     &member,
                     &key,
                     placement::Request::Authorize {
                         claim: Box::new(challenge),
                     },
-                    probe,
+                    probe.clone(),
                 ))
-                .inspect_err(|error| {
-                    let field = match error {
-                        Failure::Api(ErrorCode::InvalidRequest) => "admission",
-                        Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
-                        _ => "",
-                    };
-                    tracing::warn!(
-                        condition = "host_executor_execution_held",
-                        request = "authorize",
-                        path = "placement_v1/authorize",
-                        field,
-                        %error,
-                        "container execution held at first-placement authority"
-                    );
-                })?;
+            })
+            .inspect_err(|error| {
+                let field = match error {
+                    Failure::Api(ErrorCode::InvalidRequest) => "admission",
+                    Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
+                    _ => "",
+                };
+                tracing::warn!(
+                    condition = "host_executor_execution_held",
+                    request = "authorize",
+                    path = "placement_v1/authorize",
+                    field,
+                    %error,
+                    "container execution held at first-placement authority"
+                );
+            })?;
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
@@ -1688,19 +1815,7 @@ impl Host {
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
         // replica of an organisation on this host still unpacks inside create.
-        let preparer = self
-            .runtime
-            .lock()
-            .map_err(engine_unavailable)?
-            .image_preparer(driver.execution);
-        if let Some(Err(error)) = preparer.map(|preparer| preparer.prepare(&images)) {
-            tracing::debug!(
-                condition = "host_executor_image_unpack_in_create",
-                permit = intent.dispatch.work.permit.id,
-                ?error,
-                "images unpack inside create instead"
-            );
-        }
+        self.prepare_images(intent.dispatch.work, driver.execution, &images)?;
         launch.reached("images_ready");
         let work = intent.dispatch.work;
         let op = |offset| driver.operation(offset).operation;
@@ -1769,13 +1884,9 @@ impl Host {
             )
             .map_err(engine_unavailable)?;
         if result != containers::Outcome::Applied(containers::Effect::Create) {
-            return Err(local(prepare_refusal(&result, || {
-                self.runtime
-                    .lock()
-                    .map_err(engine_unavailable)?
-                    .namespace_claim(driver.execution)
-                    .map_err(engine_unavailable)
-            })));
+            let foreign = |previous| self.report_foreign_namespace(previous);
+            let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
+            return Err(local(refusal));
         }
         launch.reached("created");
         let deadline = binding
@@ -1837,7 +1948,7 @@ impl Host {
         if let Some(binding) = network_binding {
             self.activate_routed(work, binding)?;
         }
-        self.refresh_floor(vec![intent.generation])?;
+        after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
         if self
             .networks()?
             .floors
@@ -2589,6 +2700,7 @@ impl Host {
         }
         cut.done = true;
         save(cut_file, cut, true)?;
+        self.containers_ended.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn recover_attachment(
@@ -2782,6 +2894,20 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 }
 
+/// Asks again when control already took this host's requests for the period.
+/// Control refuses those before it looks at them, and a start that gave up
+/// on one would have to begin again with a new permit. The period is five
+/// seconds, so one of these falls in the next.
+fn after_rate_limit<T>(mut ask: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+    for _ in 0..RATE_LIMIT_RETRIES {
+        match ask() {
+            Err(Failure::Api(ErrorCode::RateLimited)) => std::thread::sleep(RATE_LIMIT_PAUSE),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 fn refusal_condition(error: &Failure) -> &'static str {
     match error {
         Failure::Local(condition) => condition,
@@ -2808,4 +2934,44 @@ fn timing() -> Result<ss::Timing, Failure> {
         timer_quantum_ns: 25_000_000,
     })
     .map_err(engine_unavailable)
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    /// A start whose request comes too much in this period goes on in the
+    /// next one. Every other refusal still ends it at once, and so does a
+    /// limit that stays.
+    #[test]
+    fn a_start_waits_for_the_next_period_instead_of_giving_up() {
+        let limited = || Err::<i32, _>(Failure::Api(ErrorCode::RateLimited));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            if asked < 3 {
+                limited()
+            } else {
+                Ok(asked)
+            }
+        });
+        assert!(matches!(answer, Ok(3)));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            Err::<(), _>(Failure::Api(ErrorCode::PermanentReportAuthority))
+        });
+        assert!(matches!(
+            answer,
+            Err(Failure::Api(ErrorCode::PermanentReportAuthority))
+        ));
+        assert_eq!(asked, 1);
+        let mut asked = 0;
+        assert!(after_rate_limit(|| {
+            asked += 1;
+            limited()
+        })
+        .is_err());
+        assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
 }

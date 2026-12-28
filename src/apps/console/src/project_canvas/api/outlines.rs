@@ -3,14 +3,14 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use canaveral_sdk::{
-    types::{Id, RouteResource, ServiceResource, VolumeResource},
+    types::{CanvasPlace, Id, RouteResource, ServiceResource, VmResource, VolumeResource},
     CanaveralClient, Error,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 
 use super::{
     expired,
-    live::Live,
+    live::{read_places, Live},
     map::{all, visible},
 };
 
@@ -19,8 +19,20 @@ use super::{
 #[derive(Clone, Debug, Default)]
 pub struct ProjectLists {
     pub services: Vec<ServiceResource>,
+    pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    /// Where people put them on the canvas of the project.
+    pub places: Vec<CanvasPlace>,
+}
+
+impl ProjectLists {
+    fn is_empty(&self) -> bool {
+        self.services.is_empty()
+            && self.vms.is_empty()
+            && self.volumes.is_empty()
+            && self.routes.is_empty()
+    }
 }
 
 /// What came of a look into one project.
@@ -33,9 +45,9 @@ pub enum Look {
     Failed,
 }
 
-/// What is in each of `projects`. A project takes three requests however much
-/// is in it, and the projects are read one after the other, because this is
-/// repeated while their cards are on screen.
+/// What is in each of `projects`. A project takes five requests however much
+/// is in it, and four when it is empty. The projects are read one after the
+/// other, because this is repeated while their cards are on screen.
 pub fn project_lists(
     organisation: Id,
     projects: Vec<Id>,
@@ -74,8 +86,8 @@ fn is_of_all(error: &Error) -> bool {
         || matches!(error, Error::Transport(_) | Error::Closed { .. })
 }
 
-/// First the routes, then the services, then the volumes, so whatever one of
-/// them names was there to be read after it.
+/// First the routes, then the services and virtual machines, then the volumes,
+/// so whatever one of them names was there to be read after it.
 async fn lists(
     client: &CanaveralClient,
     organisation: Id,
@@ -94,14 +106,27 @@ async fn lists(
     )
     .await?;
     let api = client.clone();
+    let vms = all(
+        move |page| api.list_vms(organisation, project, page),
+        |value| serde_json::from_value(value).ok(),
+    )
+    .await?;
+    let api = client.clone();
     let volumes = all(
         move |page| api.list_volumes(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
-    Ok(ProjectLists {
+    let mut lists = ProjectLists {
         services,
+        vms,
         volumes,
         routes,
-    })
+        places: Vec::new(),
+    };
+    if !lists.is_empty() {
+        let places = read_places(client, organisation, project).await?;
+        lists.places = places.unwrap_or_default();
+    }
+    Ok(lists)
 }

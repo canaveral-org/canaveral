@@ -1,6 +1,6 @@
 //! An organisation's images in containerd, for [`crate::registry::local`].
 use super::{required, snapshot_key, wire as w, Shared, ROOT, SNAPSHOTTER};
-use crate::registry::local::{top_layer, Layer, Registered, Store};
+use crate::registry::local::{Layer, Registered, Store};
 use crate::registry::Archive;
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet};
@@ -110,9 +110,9 @@ impl Store for Images<'_> {
         let owned = images.images.into_iter().filter(|image| self.owns(image));
         Ok(owned
             .map(|image| Registered {
-                top: top_layer(&image.labels),
                 used: used.contains(&image.name),
                 name: image.name,
+                labels: image.labels,
             })
             .collect())
     }
@@ -207,13 +207,9 @@ impl Store for Images<'_> {
                 .rpc::<w::ImageReply>(self.org, w::IMAGES, "Update", update)
                 .await?,
         )?;
-        required(
-            required(reply.image)?
-                .labels
-                .remove(key)
-                .filter(|now| now == value),
-        )
-        .map(drop)
+        // The engine takes a label with an empty value away.
+        let now = required(reply.image)?.labels.remove(key);
+        required((now.unwrap_or_default() == value).then_some(()))
     }
 
     async fn label_layer(&self, layer: &str, files: &str) -> Result<(), Error> {

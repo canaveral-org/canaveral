@@ -26,6 +26,8 @@ mod native;
 #[path = "native/oci.rs"]
 mod oci;
 mod output;
+#[cfg(any(target_os = "linux", test))]
+mod pinned;
 pub mod registry;
 #[cfg(any(target_os = "linux", test))]
 mod runtime;
@@ -47,9 +49,13 @@ pub use native::{
     CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
     VerifiedTool,
 };
-pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
+pub use output::{
+    read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,
+};
 #[cfg(any(target_os = "linux", test))]
-pub use runtime::{ImagePreparer, Runtime};
+pub use pinned::{install_pinned_runtime, PinnedRuntime};
+#[cfg(any(target_os = "linux", test))]
+pub use runtime::{ImagePreparer, Runtime, UnusedImages};
 pub use spec::*;
 pub use stop_proof::{StopChallenge, SupervisorStopProof};
 pub use usage::{interface_totals, NetworkTotals};
@@ -146,6 +152,8 @@ pub enum ClearRefusal {
     /// This journal still accounts for a replica that is not destroyed, or
     /// for an operation that is still pending.
     ReplicasRemain,
+    /// This many images are still kept for services that may start again.
+    ImagesKept(usize),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -177,6 +185,8 @@ pub enum Error {
     EngineUnavailable,
     EngineRejected,
     ImageUnpackBudget,
+    /// The image does not fit until this many bytes are free.
+    ImageRoom(u64),
     NoEffect,
     ReceiptCapacity,
     AuthorityFloor,

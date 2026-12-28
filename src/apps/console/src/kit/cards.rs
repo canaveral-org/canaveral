@@ -10,9 +10,10 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    px, relative, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
 };
 
 use super::{
@@ -24,6 +25,16 @@ use crate::model::text;
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
     grid(id, name, cards, 260., 400.)
+}
+
+/// The same in a narrow place, for cards that need no more than `narrowest`.
+pub fn small_cards(
+    id: &'static str,
+    name: &'static str,
+    narrowest: f32,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, narrowest, 400.)
 }
 
 /// The same for cards with a picture, which gets the room that there is.
@@ -56,9 +67,9 @@ fn grid(
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(least))
+            .flex_basis(super::points(least))
             .min_w_0()
-            .max_w(px(most))
+            .max_w(super::points(most))
     };
     let cards = cards
         .into_iter()
@@ -86,33 +97,45 @@ pub fn card(
     name: impl Into<SharedString>,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> Card {
     Card {
         id: id.into(),
         name: name.into(),
         on_open,
         children,
+        ground: None,
     }
 }
 
 #[derive(IntoElement)]
-struct Card {
+pub struct Card {
     id: ElementId,
     name: SharedString,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
+    ground: Option<Hsla>,
+}
+
+impl Card {
+    /// On a panel, which is itself above the work, a card has the ground of the
+    /// work behind it to stand out.
+    pub fn on_panel(self, cx: &App) -> Self {
+        let ground = (!cx.theme().is_dark()).then(|| hsla(palette(cx).canvas));
+        Self { ground, ..self }
+    }
 }
 
 impl RenderOnce for Card {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // The same surface as a machine on the map of the cluster.
-        let surface = super::card::card(cx)
+        let surface = super::card::surface(cx)
             .flex()
             .flex_col()
             .gap_4()
             .w_full()
             .min_w_0()
             .p_4()
+            .when_some(self.ground, |card, ground| card.bg(ground))
             .children(self.children);
         let Some(on_open) = self.on_open else {
             return surface
@@ -240,6 +263,12 @@ pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
         .child(title.into())
 }
 
+/// The most that a panel takes of the width beside the work it belongs to. It
+/// grows with the text until then.
+pub fn most_beside() -> DefiniteLength {
+    relative(0.6)
+}
+
 /// Details of one thing, at the right of the work it belongs to. Its close
 /// button and Escape both call `on_close`.
 pub fn side_panel(
@@ -249,40 +278,77 @@ pub fn side_panel(
     children: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    let name = name.into();
-    let on_close = Rc::new(on_close);
-    let escape = on_close.clone();
+    let (name, on_close) = (name.into(), Rc::new(on_close));
     let content = div()
         .flex()
         .flex_col()
         .gap_6()
         .p_4()
+        .child(panel_head(name.clone(), on_close.clone()))
+        .children(children);
+    let content = super::scrolling("panel-content", content);
+    panel(id, name, on_close, cx).child(content)
+}
+
+/// The same, for content that fills the panel and scrolls by itself, such as a
+/// form that keeps its buttons in sight. In a `low` window it does not, and all
+/// of it scrolls together.
+pub fn side_panel_of(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    content: impl IntoElement,
+    low: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let (name, on_close) = (name.into(), Rc::new(on_close));
+    let head = panel_head(name.clone(), on_close.clone());
+    let head = div().flex_none().px_4().pt_4().child(head);
+    let panel = panel(id, name, on_close, cx);
+    if low {
+        let whole = div().child(head).child(content);
+        return panel.child(super::scrolling("panel-content", whole));
+    }
+    panel
+        .child(head)
+        .child(div().flex_1().min_h_0().child(content))
+}
+
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The name of a panel and the button that closes it.
+fn panel_head(name: SharedString, on_close: Close) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .id("panel-title")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(name.clone())
-                        .min_w_0()
-                        .truncate()
-                        .font_semibold()
-                        .child(name.clone()),
-                )
-                .child(
-                    Button::new("close-panel")
-                        .ghost()
-                        .icon(IconName::Close)
-                        .tooltip(text::CLOSE)
-                        .on_click(move |_, window, cx| on_close(window, cx)),
-                ),
+                .id("panel-title")
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(name.clone())
+                .min_w_0()
+                .truncate()
+                .font_semibold()
+                .child(name),
         )
-        .children(children);
+        .child(
+            Button::new("close-panel")
+                .ghost()
+                .icon(IconName::Close)
+                .tooltip(text::CLOSE)
+                .on_click(move |_, window, cx| on_close(window, cx)),
+        )
+}
+
+fn panel(
+    id: &'static str,
+    name: SharedString,
+    on_close: Close,
+    cx: &App,
+) -> impl IntoElement + ParentElement {
     div()
         .id(id)
         .test_support()
@@ -291,16 +357,15 @@ pub fn side_panel(
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
-                escape(window, cx);
+                on_close(window, cx);
             }
         })
         .flex()
-        .flex_none()
+        .min_w_0()
         .flex_col()
-        .w(px(360.))
+        .w(super::points(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
-        .child(super::scrolling("panel-content", content))
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is
@@ -398,8 +463,8 @@ pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .w(px(232.))
-        .h(px(88.))
+        .w(super::points(232.))
+        .h(super::points(88.))
         .child(
             gpui_kit::canvas(
                 |_, _, _| (),
@@ -412,12 +477,13 @@ pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
 }
 
 fn paint_outline(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let middle = bounds.center();
+    let (middle, rem) = (bounds.center(), window.rem_size());
     let half = |width: f32, height: f32, x: f32, y: f32| {
-        let center = middle + point(px(x), px(y));
+        let by = |n: f32| super::points(n).to_pixels(rem);
+        let center = middle + point(by(x), by(y));
         Bounds {
-            origin: center - point(px(width), px(height)),
-            size: gpui_kit::size(px(width * 2.), px(height * 2.)),
+            origin: center - point(by(width), by(height)),
+            size: gpui_kit::size(by(width * 2.), by(height * 2.)),
         }
     };
     let center = half(40., 32., 0., 0.);
