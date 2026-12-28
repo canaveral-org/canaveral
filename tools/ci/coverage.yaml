@@ -7742,14 +7742,16 @@ coverage:
     checks:
       - job: core/console
         tests:
-          - window::a_click_goes_to_a_screen
+          - window::a_click_goes_to_every_screen
           - window::back_and_forward_retrace_the_screens
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
           - canaveral_console::model::history::tests::back_and_forward_retrace_the_visits
           - canaveral_console::model::history::tests::a_new_visit_drops_what_was_ahead
           - canaveral_console::model::history::tests::visiting_the_current_screen_changes_nothing
           - canaveral_console::model::route::tests::the_navigation_lists_no_screen_twice
+          - canaveral_console::model::route::tests::a_place_is_never_named_twice_on_its_own_screens
           - canaveral_console::model::route::tests::every_screen_has_its_own_name
+          - canaveral_console::model::route::tests::a_place_opens_only_at_a_screen_that_the_person_is_offered
           - canaveral_console::model::route::tests::a_person_starts_with_what_they_have
           - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
           - start::a_signed_in_person_starts_at_their_projects
@@ -7761,9 +7763,15 @@ coverage:
     checks:
       - job: core/console
         tests:
-          - window::the_navigation_works_from_the_keyboard
+          - window::the_side_bar_works_from_the_keyboard
+          - window::the_tabs_work_from_the_keyboard
+          - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
+          - window::keys_still_work_when_what_had_the_focus_is_gone
+          - start::keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus
+          - start::keys_still_work_when_a_sign_in_hides_the_place_with_the_focus
+          - start::an_operator_is_offered_the_cluster
           - window::a_screen_reader_gets_every_screen
           - window::the_profile_and_setup_forms_work_from_the_keyboard
           - window::a_screen_reader_gets_every_control_of_the_connection_screen
@@ -7778,6 +7786,15 @@ coverage:
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
           - canaveral_console::model::palette::tests::neutrals_are_warm_and_never_pure_black_or_white
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+  - capabilities:
+      - feature:console-shared-pieces
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::kit::charts::tests::a_line_has_a_gap_where_nothing_was_measured
+          - canaveral_console::kit::look::tests::every_symbol_has_a_picture
+          - canaveral_console::model::look::tests::a_share_that_is_not_known_is_not_drawn_as_a_number
+          - canaveral_console::model::look::tests::a_percentage_never_rounds_to_full_or_empty
   - capabilities:
       - feature:console-account-session
     checks:
@@ -16640,6 +16657,21 @@ coverage:
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
+
+  - capabilities:
+      - feature:console-project-blocks
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
+          - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
+          - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
+          - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
+          - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
+          - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one
+          - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
+          - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
 
   - capabilities:
       - query:RemoteVolumeWork
