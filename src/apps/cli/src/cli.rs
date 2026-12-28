@@ -408,10 +408,14 @@ pub enum Failure {
     },
     /// The plan was printed and cannot be applied.
     StackBlocked,
+    /// A plan removes or stops something, and nobody could be asked.
+    StackNeedsYes,
     /// A stack was applied up to this resource.
     StackStopped {
         item: String,
         reason: String,
+        /// What the next run needs to finish a removal that was begun.
+        remove: Option<String>,
         cause: Option<Box<Failure>>,
     },
 }
@@ -422,7 +426,7 @@ impl Failure {
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Local(_) | Self::Image(_) | Self::StackFile { .. } => 2,
-            Self::StackBlocked | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
             Self::StackStopped {
                 cause: Some(cause), ..
             } => cause.exit_code(),
@@ -476,10 +480,17 @@ impl Failure {
                     .collect::<Vec<_>>(),
             }),
             Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
-            Self::StackStopped { item, cause, .. } => json!({
+            Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
+            Self::StackStopped {
+                item,
+                remove,
+                cause,
+                ..
+            } => json!({
                 "code": "stack_stopped",
                 "title": self.to_string(),
                 "resource": item,
+                "nextRunNeeds": remove,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
@@ -523,10 +534,26 @@ impl fmt::Display for Failure {
                 Ok(())
             }
             Self::StackBlocked => out.write_str("Nothing was changed."),
-            Self::StackStopped { item, reason, .. } => write!(
-                out,
-                "Stopped at {item}: {reason}. What was done before it stays. Run the same command again to continue."
+            Self::StackNeedsYes => out.write_str(
+                "Nothing was changed. This removes something, or stops it for a while. Look at the \
+                 plan, and add --yes to do it.",
             ),
+            Self::StackStopped {
+                item,
+                reason,
+                remove,
+                ..
+            } => {
+                write!(
+                    out,
+                    "Stopped at {item}: {reason}. What was done before it stays. Run the same \
+                     command again"
+                )?;
+                if let Some(flag) = remove {
+                    write!(out, " with {flag}")?;
+                }
+                out.write_str(" to continue.")
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {

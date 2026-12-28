@@ -48,7 +48,8 @@ pub struct Resource<T> {
     pub drift: Option<Manager>,
     /// It is on its way out and cannot be changed anymore.
     pub deleting: bool,
-    /// A route that holds a public port or hostname. It refuses changes.
+    /// A route that holds a public port or hostname. It refuses changes. The
+    /// API says this only for one route at a time.
     pub published: bool,
     /// What it is set to, or why a file cannot say that.
     pub spec: Result<T, String>,

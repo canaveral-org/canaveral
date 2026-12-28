@@ -71,6 +71,15 @@ impl Fixture {
     }
 
     async fn project(&self, services: Vec<Value>, routes: Vec<Value>) -> StackProject {
+        for _ in &routes {
+            let free = FakeResponse::new(200, json!({"state": "inert"}));
+            self.api.reply("getIngressPublication", free);
+        }
+        self.project_with(services, routes).await
+    }
+
+    /// For a test that says itself whether the routes are published.
+    async fn project_with(&self, services: Vec<Value>, routes: Vec<Value>) -> StackProject {
         let contract = json!({"components": {"schemas": {"RegistryImageRef": {}}}});
         self.api
             .reply("getOpenApi", FakeResponse::new(200, contract));
@@ -268,6 +277,139 @@ async fn a_removal_releases_waits_and_deletes() {
     assert!(sent[1..]
         .iter()
         .all(|request| request.expected_version == Some(4)));
+}
+
+/// The next run cannot know why nobody manages it, so the error says that it
+/// has to be named.
+#[tokio::test(start_paused = true)]
+async fn a_removal_that_was_begun_is_finished_when_it_is_named() {
+    let fixture = Fixture::new();
+    let on = with_leftover(&fixture).await;
+    let released = FakeResponse::new(200, json!({"version": 4}));
+    fixture.api.reply("manageService", released);
+    fixture.api.disconnect("deleteService");
+    fixture
+        .api
+        .reply("deleteService", FakeResponse::problem(503, "unavailable"));
+    let plan = on.plan(&shop(), &Choices::default());
+    let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
+    assert!(error.released, "{error:?}");
+
+    let (service, route) = created().await;
+    let mut old = service.clone();
+    old["spec"]["name"] = json!("old");
+    old["manager"] = json!({"kind": "direct"});
+    let services = vec![
+        resource(id(Kind::Service, "web", 0), 3, &service),
+        resource(id(Kind::Service, "old", 0), 4, &old),
+    ];
+    let routes = vec![resource(id(Kind::Route, "site", 0), 3, &route)];
+    let fixture = Fixture::new();
+    let on = fixture.project(services, routes).await;
+    assert!(on.plan(&shop(), &Choices::default()).matches());
+    let choices = Choices {
+        remove: ["service/old".parse().unwrap()].into(),
+        ..Choices::default()
+    };
+    let plan = on.plan(&shop(), &choices);
+    // It was nobody's before, so a refusal leaves it that way.
+    let refused = FakeResponse::problem(409, "database_bound");
+    fixture.api.reply("deleteService", refused);
+    on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
+    let deleting = FakeResponse::new(200, json!({"version": 5}));
+    fixture.api.reply("deleteService", deleting);
+    on.apply(&shop(), &plan, |_| ()).await.unwrap();
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|sent| sent.expected_version == Some(4)));
+}
+
+/// The stack runs with half the memory that the file has.
+async fn small(fixture: &Fixture) -> (StackProject, Value, Value) {
+    let (mut service, route) = created().await;
+    let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+    container["resources"]["memoryBytes"] = json!(128 << 20);
+    let service = resource(id(Kind::Service, "web", 0), 3, &service);
+    let route = resource(id(Kind::Route, "site", 0), 3, &route);
+    let on = fixture.project(vec![service.clone()], vec![route.clone()]);
+    (on.await, service, route)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_stops_changes_and_starts_when_its_size_changes() {
+    let fixture = Fixture::new();
+    let (on, mut service, route) = small(&fixture).await;
+    let answer = |version: u64| FakeResponse::new(200, json!({"version": version}));
+    fixture.api.reply("editService", answer(4));
+    // Its replicas are still stopping, and say so.
+    let busy = FakeResponse::problem(409, "permanent_busy");
+    fixture.api.reply("editService", busy);
+    let conflict = FakeResponse::problem(412, "version_conflict");
+    fixture.api.reply("editService", conflict);
+    service["version"] = json!(6);
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    fixture.lists(vec![service], vec![route]);
+    fixture.api.reply("editService", answer(7));
+    let (done, result) = apply(&on, &shop()).await;
+    result.unwrap();
+    assert_eq!(done.len(), 1);
+    let sent = fixture.sent();
+    let stop = &sent[0].body;
+    assert_eq!(stop["manager"], owner());
+    assert_eq!(stop["spec"]["workload"]["config"], json!({"stopped": true}));
+    let versions: Vec<_> = sent.iter().map(|sent| sent.expected_version).collect();
+    assert_eq!(versions, [Some(3), Some(4), Some(4), Some(6)]);
+    let config = &sent[3].body["spec"]["workload"]["config"];
+    assert_eq!(config["stopped"], Value::Null);
+    let resources = &config["containers"][0]["resources"];
+    assert_eq!(resources["memoryBytes"], 256 << 20);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_that_cannot_change_runs_as_before_again() {
+    let fixture = Fixture::new();
+    let (on, ..) = small(&fixture).await;
+    let answer = |version: u64| FakeResponse::new(200, json!({"version": version}));
+    fixture.api.reply("editService", answer(4));
+    let refused = FakeResponse::problem(409, "quota_exceeded");
+    fixture.api.reply("editService", refused);
+    fixture.api.reply("editService", answer(5));
+    let (_, result) = apply(&on, &shop()).await;
+    assert!(matches!(result, Err(ApplyFailure::Api(_))), "{result:?}");
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[2].body["spec"],
+        json!({"workload": {"config": {"stopped": null}}})
+    );
+}
+
+#[tokio::test]
+async fn whether_a_route_is_published_is_read_for_each_route() {
+    let (service, route) = created().await;
+    let service = resource(id(Kind::Service, "web", 0), 3, &service);
+    let mut tcp = resource(id(Kind::Route, "site", 0), 3, &route);
+    tcp["spec"]["workload"]["config"]["audience"] = json!("public");
+    let mut https = tcp.clone();
+    https["spec"]["workload"]["config"]["listener"] =
+        json!({"kind": "https", "hostname": "shop.example.com"});
+    let state = |state: &str| FakeResponse::new(200, json!({"state": state}));
+    let missing = || FakeResponse::problem(404, "not_found");
+    for (route, operation, answer, published) in [
+        (&tcp, "getIngressPublication", state("pending"), true),
+        (&tcp, "getIngressPublication", state("inert"), false),
+        (&https, "getHostname", state("verified"), true),
+        (&https, "getHostname", state("released"), false),
+        (&https, "getHostname", missing(), false),
+    ] {
+        let fixture = Fixture::new();
+        fixture.api.reply(operation, answer);
+        let on = fixture
+            .project_with(vec![service.clone()], vec![route.clone()])
+            .await;
+        assert_eq!(on.live.routes[0].published, published, "{operation}");
+        assert_eq!(on.plan(&shop(), &Choices::default()).ready(), !published);
+    }
 }
 
 #[tokio::test]

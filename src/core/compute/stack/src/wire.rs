@@ -116,6 +116,8 @@ pub fn change_body(stack: &Stack, owner: Uuid, item: &Item, ids: &Ids) -> Option
                 Listener::Https(_) => "port",
             };
             config["listener"][absent] = Value::Null;
+            // Absent is what a file means: visitors are sent on to HTTPS.
+            config["listener"]["redirectHttp"] = Value::Null;
             config["backend"]["requestId"] = Value::Null;
         }
     }
@@ -247,10 +249,43 @@ fn word<T>(text: &str, read: impl Fn(&str) -> Option<T>) -> Result<T, String> {
 
 const UNKNOWN: &str = "a setting that this version of Canaveral's client does not know";
 
+/// What a reference by ID is called in a file.
+struct Names<'a>(Vec<(Uuid, &'a str, Manager, bool)>);
+
+impl<'a> Names<'a> {
+    fn of<T>(rows: &'a [Resource<T>]) -> Self {
+        let rows = rows.iter();
+        Self(
+            rows.map(|row| (row.id, &*row.name, row.manager, row.deleting))
+                .collect(),
+        )
+    }
+
+    /// A name in a file means what the same stack has. Something else with
+    /// that name is not it, so `by`, who refers to it, has to be that stack or
+    /// the name has to mean one thing only.
+    fn get(&self, id: Uuid, by: Manager, what: &str) -> Result<&'a str, String> {
+        let row = self.0.iter().find(|row| row.0 == id);
+        let &(_, name, manager, deleting) =
+            row.ok_or_else(|| format!("{what} that is not in this project"))?;
+        let own = matches!(by, Manager::Stack(_)) && manager == by && !deleting;
+        let same = self.0.iter().filter(|row| row.1 == name).count();
+        if own || same == 1 {
+            Ok(name)
+        } else {
+            Err(format!(
+                "{what} with the name {name:?}, which something else here has too"
+            ))
+        }
+    }
+}
+
 impl Live {
     /// Everything in a project, from the items of the API's lists. `None` when
     /// an item is not a resource of its kind. A resource with settings that a
-    /// file cannot hold is kept with the reason.
+    /// file cannot hold is kept with the reason. The lists do not say whether a
+    /// route is published: set [`Resource::published`] from its publication and
+    /// its hostname.
     pub fn from_api(volumes: &[Value], services: &[Value], routes: &[Value]) -> Option<Self> {
         let volumes = volumes
             .iter()
@@ -266,23 +301,23 @@ impl Live {
                 Some(row.resource(name, Ok(Volume { size })))
             })
             .collect::<Option<Vec<_>>>()?;
-        let names: BTreeMap<_, _> = volumes.iter().map(|row| (row.id, &*row.name)).collect();
+        let names = Names::of(&volumes);
         let services = services
             .iter()
             .map(|item| {
                 let row: Row = serde_json::from_value(item.clone()).ok()?;
                 let spec = row.workload("service")?;
-                let read = read_service(spec.config, &names);
+                let read = read_service(spec.config, &names, row.manager());
                 Some(row.resource(spec.name, read))
             })
             .collect::<Option<Vec<_>>>()?;
-        let names: BTreeMap<_, _> = services.iter().map(|row| (row.id, &*row.name)).collect();
+        let names = Names::of(&services);
         let routes = routes
             .iter()
             .map(|item| {
                 let row: Row = serde_json::from_value(item.clone()).ok()?;
                 let spec = row.workload("route")?;
-                let read = read_route(spec.config, &names);
+                let read = read_route(spec.config, &names, row.manager());
                 Some(row.resource(spec.name, read))
             })
             .collect::<Option<Vec<_>>>()?;
@@ -304,8 +339,6 @@ struct Row {
     managed_by: Option<Owner>,
     drift: Option<Owner>,
     spec: Value,
-    #[serde(default)]
-    ingress_routes: Vec<Publication>,
 }
 
 #[derive(Deserialize)]
@@ -314,9 +347,14 @@ struct Owner {
     id: Option<Uuid>,
 }
 
-#[derive(Deserialize)]
-struct Publication {
-    state: String,
+impl Owner {
+    fn manager(&self) -> Manager {
+        match (self.kind.as_str(), self.id) {
+            ("direct", _) => Manager::Direct,
+            ("stack", Some(id)) => Manager::Stack(id),
+            _ => Manager::Other,
+        }
+    }
 }
 
 struct Workload {
@@ -334,20 +372,21 @@ impl Row {
         })
     }
 
+    fn manager(&self) -> Manager {
+        self.managed_by
+            .as_ref()
+            .map_or(Manager::Direct, Owner::manager)
+    }
+
     fn resource<T>(self, name: String, spec: Result<T, String>) -> Resource<T> {
-        let manager = |owner: Owner| match (owner.kind.as_str(), owner.id) {
-            ("direct", _) => Manager::Direct,
-            ("stack", Some(id)) => Manager::Stack(id),
-            _ => Manager::Other,
-        };
         Resource {
             id: self.id,
             name,
             version: self.version,
-            manager: self.managed_by.map_or(Manager::Direct, manager),
-            drift: self.drift.map(manager),
+            manager: self.manager(),
+            drift: self.drift.as_ref().map(Owner::manager),
             deleting: self.state == "deleting",
-            published: self.ingress_routes.iter().any(|row| row.state != "inert"),
+            published: false,
             spec,
         }
     }
@@ -460,8 +499,14 @@ struct RouteConfig {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Listening {
-    Tcp { port: u16 },
-    Https { hostname: String },
+    Tcp {
+        port: u16,
+    },
+    Https {
+        hostname: String,
+        #[serde(rename = "redirectHttp")]
+        redirect_http: Option<bool>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -477,12 +522,17 @@ enum Backend {
     },
 }
 
-fn read_service(config: Value, volumes: &BTreeMap<Uuid, &str>) -> Result<Service, String> {
+fn read_service(config: Value, volumes: &Names<'_>, by: Manager) -> Result<Service, String> {
     let config: ServiceConfig = serde_json::from_value(config).map_err(|_| UNKNOWN)?;
     let containers = config
         .containers
         .into_iter()
-        .map(|container| Ok((container.name.clone(), read_container(container, volumes)?)))
+        .map(|container| {
+            Ok((
+                container.name.clone(),
+                read_container(container, volumes, by)?,
+            ))
+        })
         .collect::<Result<_, String>>()?;
     Ok(Service {
         architecture: word(&config.architecture, Architecture::from_word)?,
@@ -495,7 +545,8 @@ fn read_service(config: Value, volumes: &BTreeMap<Uuid, &str>) -> Result<Service
 
 fn read_container(
     container: ContainerConfig,
-    names: &BTreeMap<Uuid, &str>,
+    names: &Names<'_>,
+    by: Manager,
 ) -> Result<Container, String> {
     let image = match container.image {
         ImageConfig::Registry {
@@ -517,11 +568,9 @@ fn read_container(
     }
     let mut volumes = BTreeMap::new();
     for mount in container.volumes {
-        let name = names
-            .get(&mount.id)
-            .ok_or("a volume that is not in this project")?;
+        let name = names.get(mount.id, by, "a volume")?;
         let directory = mount.destination.ok_or("a volume without a directory")?;
-        if volumes.insert((*name).to_owned(), directory).is_some() {
+        if volumes.insert(name.to_owned(), directory).is_some() {
             return Err("one volume in two directories".into());
         }
     }
@@ -562,20 +611,22 @@ fn read_container(
     })
 }
 
-fn read_route(config: Value, services: &BTreeMap<Uuid, &str>) -> Result<Route, String> {
+fn read_route(config: Value, services: &Names<'_>, by: Manager) -> Result<Route, String> {
     let config: RouteConfig = serde_json::from_value(config).map_err(|_| UNKNOWN)?;
     let Backend::Service { service_id, port } = config.backend else {
         return Err("a temporary environment behind it".into());
     };
-    let service = services
-        .get(&service_id)
-        .ok_or("a service behind it that is not in this project")?;
+    let service = services.get(service_id, by, "a service behind it")?;
     Ok(Route {
         listener: match config.listener {
             Listening::Tcp { port } => Listener::Tcp(port),
-            Listening::Https { hostname } => Listener::Https(hostname),
+            Listening::Https {
+                redirect_http: Some(false),
+                ..
+            } => return Err("no redirect from HTTP to HTTPS, which a file cannot say yet".into()),
+            Listening::Https { hostname, .. } => Listener::Https(hostname),
         },
-        service: (*service).to_owned(),
+        service: service.to_owned(),
         port,
         audience: word(&config.audience, Audience::from_word)?,
     })

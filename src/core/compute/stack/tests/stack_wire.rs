@@ -6,6 +6,7 @@ use canaveral_stack::{
     Reason, Support,
 };
 use serde_json::{json, Value};
+use std::slice::from_ref;
 use uuid::Uuid;
 
 const PROJECT: Uuid = Uuid::from_u128(1);
@@ -144,6 +145,12 @@ fn what_a_file_cannot_hold_is_kept_with_the_reason() {
             }),
             "temporary environment",
         ),
+        (
+            reason(&|_, route| {
+                route["spec"]["workload"]["config"]["listener"]["redirectHttp"] = json!(false);
+            }),
+            "no redirect",
+        ),
     ];
     for (found, expected) in cases {
         assert!(found.contains(expected), "{expected}: {found}");
@@ -165,19 +172,41 @@ fn a_resource_says_who_has_it_and_whether_it_can_change() {
     route["state"] = json!("deleting");
     route["managedBy"] = json!({"kind": "gitops", "id": VOLUME});
     route["drift"] = json!({"kind": "direct"});
-    route["ingressRoutes"] = json!([{"state": "pending"}]);
     let services = [service];
     let live = Live::from_api(&[volume], &services, &[route]).unwrap();
     // Before volumes had names, all of them were a person's.
     assert_eq!(live.volumes[0].name, "volume-00000000000a");
     assert_eq!(live.volumes[0].manager, Manager::Direct);
     let route = &live.routes[0];
-    assert!(route.deleting && route.published);
+    assert!(route.deleting);
     assert_eq!(
         (route.manager, route.drift),
         (Manager::Other, Some(Manager::Direct))
     );
     assert_eq!(Live::from_api(&[], &[], &services), None);
+}
+
+/// Names are not unique, so a reference can look right and be wrong.
+#[test]
+fn a_reference_to_something_else_with_the_same_name_is_not_taken_for_it() {
+    let (volume, service, mut route) = stored();
+    let mut other = service.clone();
+    other["id"] = json!(Uuid::from_u128(99));
+    other["managedBy"] = json!({"kind": "direct"});
+    let backend = "/spec/workload/config/backend/serviceId";
+    let read = |route: &Value| {
+        let services = [service.clone(), other.clone()];
+        let live = Live::from_api(from_ref(&volume), &services, from_ref(route)).unwrap();
+        live.routes[0].spec.clone()
+    };
+    assert_eq!(read(&route).unwrap(), shop().stack.routes["site"]);
+    *route.pointer_mut(backend).unwrap() = other["id"].clone();
+    let why = read(&route).unwrap_err();
+    assert!(why.contains("which something else here has too"), "{why}");
+    // A person's route says nothing about which one was meant.
+    *route.pointer_mut(backend).unwrap() = json!(SERVICE);
+    route["managedBy"] = json!({"kind": "direct"});
+    assert!(read(&route).is_err());
 }
 
 /// A JSON merge patch (RFC 7396), as the API applies it.
@@ -204,8 +233,15 @@ fn a_change_takes_away_what_the_new_kind_does_not_have() {
     let https = change(&stack);
     assert_eq!(
         https.pointer(config).unwrap()["listener"],
-        json!({"kind": "https", "hostname": "shop.example.com", "port": null})
+        json!({
+            "kind": "https", "hostname": "shop.example.com", "port": null, "redirectHttp": null,
+        })
     );
+    // A route that does not redirect does after this.
+    let mut merged = body("route/site")["spec"].clone();
+    merged["workload"]["config"]["listener"]["redirectHttp"] = json!(false);
+    merge(&mut merged, &https["spec"]);
+    assert_eq!(merged, body("route/site")["spec"]);
     let mut stack = shop().stack;
     stack.routes.get_mut("site").unwrap().listener = canaveral_stack::Listener::Tcp(8443);
     let tcp = change(&stack);

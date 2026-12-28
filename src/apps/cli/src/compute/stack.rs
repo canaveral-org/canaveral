@@ -1,14 +1,14 @@
 use super::{Api, Failure, Output};
 use canaveral_sdk::stack::{
     read, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done, File, Item, Kind,
-    Listener, Plan, State,
+    Listener, Plan, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 use std::{
     fmt::{self, Write as _},
-    io::Read,
+    io::{IsTerminal, Read, Write as _},
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
@@ -22,7 +22,15 @@ pub(super) enum Command {
     /// Show what it takes to make the project match a stack file.
     Plan(Options),
     /// Make the project match a stack file.
-    Apply(Options),
+    ///
+    /// It asks before it removes something that runs, or stops it for a change.
+    Apply {
+        #[command(flatten)]
+        options: Options,
+        /// Do not ask. Needed for such a plan without a terminal.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Args)]
@@ -35,6 +43,9 @@ pub(super) struct Options {
     /// Undo what was changed by hand.
     #[arg(long, value_name = "KIND/NAME")]
     overwrite: Vec<Item>,
+    /// Delete what an earlier run left without a manager when it stopped.
+    #[arg(long, value_name = "KIND/NAME")]
+    remove: Vec<Item>,
     /// Delete a volume that the file no longer has, with its data.
     #[arg(long, value_name = "NAME")]
     delete_volume: Vec<String>,
@@ -54,9 +65,9 @@ impl Command {
                 "a stack makes many changes, so it cannot use --operation-id. Run it again instead",
             ));
         }
-        let (options, apply) = match self {
-            Self::Plan(options) => (options, false),
-            Self::Apply(options) => (options, true),
+        let (options, apply, yes) = match self {
+            Self::Plan(options) => (options, false, false),
+            Self::Apply { options, yes } => (options, true, yes),
         };
         let shown = options.file.display().to_string();
         let file = read(&open(&options.file)?).map_err(|problems| Failure::StackFile {
@@ -69,6 +80,7 @@ impl Command {
             overwrite: options.overwrite.into_iter().collect(),
             take_over: options.adopt.into_iter().collect(),
             delete_volumes: options.delete_volume.into_iter().collect(),
+            remove: options.remove.into_iter().collect(),
         };
         let client = api.client.with_credentials(api.session()?);
         let on = client.stack_project(organisation, project).await?;
@@ -92,6 +104,19 @@ impl Command {
         if !apply {
             return Ok(json.then(|| plan.json()));
         }
+        if plan.interrupts() && !yes {
+            // Standard input may have been the file.
+            let ask = !json && options.file != Path::new("-") && std::io::stdin().is_terminal();
+            if json {
+                println!("{}", plan.json());
+            }
+            if !ask {
+                return Err(Failure::StackNeedsYes);
+            }
+            if !agreed(&question(&plan)) {
+                return Err(Failure::StackBlocked);
+            }
+        }
         let mut done = Vec::new();
         if !json && plan.state == State::Ready {
             println!();
@@ -112,6 +137,30 @@ impl Command {
         result.map_err(Failure::from)?;
         Ok(None)
     }
+}
+
+/// What a person has to agree to before a plan is carried out.
+fn question(plan: &Plan) -> String {
+    let some = |what: &str, wanted: &dyn Fn(&Step) -> bool| {
+        let steps = plan.steps.iter().filter(|step| wanted(step));
+        let names: Vec<_> = steps
+            .map(|step| format!("{} {}", step.kind, safe(&step.name)))
+            .collect();
+        (!names.is_empty()).then(|| format!("{what} {}", names.join(", ")))
+    };
+    let removes = some("removes", &|step| step.action == Action::Remove);
+    let stops = some("stops for a while", &|step| step.stops);
+    let effects: Vec<_> = removes.into_iter().chain(stops).collect();
+    format!("This {}.", effects.join(" and "))
+}
+
+fn agreed(question: &str) -> bool {
+    let mut error = std::io::stderr();
+    let _ = write!(error, "\n{question} Go on? [y/N] ");
+    let _ = error.flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
 }
 
 fn open(path: &Path) -> Result<String, Failure> {
@@ -211,6 +260,13 @@ impl From<ApplyError> for Failure {
         Self::StackStopped {
             item: title(&error.item),
             reason,
+            remove: error.released.then(|| {
+                let Item { kind, name } = &error.item;
+                match kind {
+                    Kind::Volume => format!("--delete-volume {}", safe(name)),
+                    _ => format!("--remove {kind}/{}", safe(name)),
+                }
+            }),
             cause,
         }
     }
@@ -253,6 +309,12 @@ impl fmt::Display for Text<'_> {
                 Action::Remove => ('-', ""),
             };
             writeln!(out, "\n{sign} {} {}{note}", step.kind, safe(&step.name))?;
+            if step.stops {
+                writeln!(
+                    out,
+                    "    stops while it changes, because its size or architecture is different"
+                )?;
+            }
             if let Some(why) = &step.replaces {
                 writeln!(out, "    has {}. The file replaces all of it", safe(why))?;
             }
@@ -290,11 +352,21 @@ impl fmt::Display for Text<'_> {
         if !plan.released.is_empty() {
             writeln!(
                 out,
-                "\nLeft alone, because no stack manages them anymore. An earlier run can have \
-                 stopped before it deleted them:"
+                "\nStill here, although this stack made them and nothing manages them anymore. \
+                 Either an earlier run stopped before it deleted them, or somebody wanted to keep \
+                 them:"
             )?;
             for row in &plan.released {
-                writeln!(out, "    {} {} ({})", row.kind, safe(&row.name), row.id)?;
+                let (kind, name) = (row.kind, safe(&row.name));
+                let flag = match kind {
+                    Kind::Volume => format!("--delete-volume {name}"),
+                    _ => format!("--remove {kind}/{name}"),
+                };
+                writeln!(
+                    out,
+                    "    {kind} {name} ({}). To delete it, add {flag}",
+                    row.id
+                )?;
             }
         }
         if !plan.blockers.is_empty() {
@@ -340,7 +412,7 @@ fn safe(text: &str) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::{
-        stack::{plan, stack_id, Live, Manager, Support},
+        stack::{plan, resource_id, stack_id, Live, Manager, Support},
         testing::{FakeApi, FakeResponse},
     };
     use clap::Parser;
@@ -554,6 +626,75 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
         let failure = run(&fake, &["apply"]).await.unwrap_err().to_string();
         assert!(failure.contains("did not confirm the change"), "{failure}");
         assert!(!failure.contains("--operation-id"), "{failure}");
+    }
+
+    #[tokio::test]
+    async fn nothing_that_runs_is_removed_or_stopped_unasked() {
+        let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
+        let old = || service("old", owner.clone(), 1);
+        let fake = FakeApi::new();
+        for operation in ["createService", "createRoute"] {
+            fake.reply(operation, FakeResponse::new(201, json!({"version": 1})));
+        }
+        project(&fake, vec![old()]);
+        let failure = run(&fake, &["apply"]).await.unwrap_err();
+        assert_eq!(failure.json()["code"], "stack_needs_yes");
+        assert_eq!(failure.exit_code(), 5);
+        let changes = || {
+            let sent = fake.requests();
+            sent.iter()
+                .filter(|sent| sent.operation_id.is_some())
+                .count()
+        };
+        assert_eq!(changes(), 0);
+
+        project(&fake, vec![old()]);
+        for operation in ["manageService", "deleteService"] {
+            fake.reply(operation, FakeResponse::new(200, json!({"version": 4})));
+        }
+        run(&fake, &["apply", "--yes"]).await.unwrap();
+        assert_eq!(changes(), 4);
+    }
+
+    #[test]
+    fn the_question_names_what_is_removed_and_what_stops() {
+        let file = read(&shop()).unwrap();
+        let owner = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
+        let rows = [service("web", owner.clone(), 1), service("old", owner, 1)];
+        let live = Live::from_api(&[], &rows, &[]).unwrap();
+        let support = Support::of(&json!({}));
+        let plan = plan(&file, PROJECT, &live, support, &Choices::default());
+        assert_eq!(
+            question(&plan),
+            "This removes service old and stops for a while service web."
+        );
+        let text = shown(&live, &Choices::default());
+        assert!(
+            text.contains("    stops while it changes, because"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn what_a_removal_left_comes_with_the_way_to_finish_it() {
+        let mut row = service("old", json!({"kind": "direct"}), 1);
+        let id = resource_id(stack_id(PROJECT, "shop"), Kind::Service, "old", 0);
+        row["id"] = json!(id);
+        let live = Live::from_api(&[], &[row], &[]).unwrap();
+        let text = shown(&live, &Choices::default());
+        let line = format!("service old ({id}). To delete it, add --remove service/old\n");
+        assert!(text.contains(&line), "{text}");
+
+        let failure = Failure::from(ApplyError {
+            item: "service/old".parse().unwrap(),
+            cause: ApplyFailure::StillInUse,
+            released: true,
+        });
+        let text = failure.to_string();
+        assert!(
+            text.ends_with("the same command again with --remove service/old to continue."),
+            "{text}"
+        );
     }
 
     #[test]

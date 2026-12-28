@@ -44,6 +44,9 @@ pub struct Done {
 pub struct ApplyError {
     pub item: Item,
     pub cause: ApplyFailure,
+    /// The stack may have let go of the resource without deleting it. The next
+    /// run removes it only when it is in [`Choices::remove`].
+    pub released: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -93,13 +96,50 @@ impl CanaveralClient {
         project: Uuid,
     ) -> Result<StackProject, Error> {
         let contract = self.get_open_api().untyped().send().await?;
+        let mut live = self.stack_live(organisation, project).await?;
+        for route in &mut live.routes {
+            route.published = self
+                .is_published(organisation, project, route.id, &route.spec)
+                .await?;
+        }
         Ok(StackProject {
             client: self.clone(),
             organisation,
             project,
-            live: self.stack_live(organisation, project).await?,
+            live,
             support: Support::of(contract.json()),
         })
+    }
+
+    /// Whether a route holds a port or a hostname of a node. The lists of the
+    /// API leave this out, and such a route refuses changes.
+    async fn is_published(
+        &self,
+        organisation: Uuid,
+        project: Uuid,
+        id: Uuid,
+        spec: &Result<Route, String>,
+    ) -> Result<bool, Error> {
+        let listener = spec.as_ref().map(|route| &route.listener);
+        let port = self.get_ingress_publication(organisation, project, id);
+        let hostname = self.get_hostname(organisation, project, id);
+        let mut calls = Vec::new();
+        if !matches!(listener, Ok(Listener::Https(_))) {
+            calls.push((port.untyped(), "inert"));
+        }
+        if !matches!(listener, Ok(Listener::Tcp(_))) {
+            calls.push((hostname.untyped(), "released"));
+        }
+        for (call, free) in calls {
+            match call.send().await {
+                Ok(response) if response.json()["state"] == free => {}
+                Ok(_) => return Ok(true),
+                // It has none, or the route is gone since it was listed.
+                Err(Error::Api(error)) if error.problem.code == ErrorCode::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(false)
     }
 
     async fn stack_live(&self, organisation: Uuid, project: Uuid) -> Result<Live, Error> {
@@ -156,22 +196,30 @@ impl StackProject {
                     name: blocker.map_or(plan.stack.clone(), |blocker| blocker.name.clone()),
                 },
                 cause: ApplyFailure::Refused,
+                released: false,
             });
         }
         for step in &plan.steps {
+            let mut released = false;
             let result = match step.action {
                 Action::Create => run.create(step).await,
                 Action::Update => run.update(step).await,
-                Action::Remove => run.remove(step).await,
+                Action::Remove => run.remove(step, &mut released).await,
             };
             let change = result.map_err(|cause| ApplyError {
                 item: item(step),
                 cause,
+                released,
             })?;
             done(&change);
         }
         Ok(())
     }
+}
+
+/// Whether a change is known not to have been made.
+fn refused(cause: &ApplyFailure) -> bool {
+    !matches!(cause, ApplyFailure::Api(error) if !matches!(error, Error::Api(_)))
 }
 
 fn item(step: &Step) -> Item {
@@ -208,6 +256,8 @@ struct Held {
     version: u64,
     manager: Manager,
     drift: Option<Manager>,
+    /// This run stopped it, to change it.
+    stopped: bool,
 }
 
 impl Run<'_> {
@@ -282,19 +332,18 @@ impl Run<'_> {
         if !step.changes.is_empty() || step.replaces.is_some() {
             let body = change_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
                 .ok_or(ApplyFailure::Refused)?;
-            let response = self
-                .write(item.kind, &mut held, |run, held| {
-                    of_kind!(
-                        run,
-                        item.kind,
-                        grow_volume,
-                        edit_service,
-                        edit_route,
-                        (held.id, held.version, Body::raw(body.clone()))
-                    )
-                })
-                .await?;
-            resource = response.data;
+            if step.stops {
+                self.edit(item.kind, &mut held, &self.stopped(true)).await?;
+                held.stopped = true;
+            }
+            // While the replicas stop, the API says that the service is busy.
+            let edited = self.edit(item.kind, &mut held, &body).await;
+            if step.stops && matches!(&edited, Err(cause) if refused(cause)) {
+                // It runs as before again. The refusal is what the person has
+                // to know about.
+                let _ = self.edit(item.kind, &mut held, &self.stopped(false)).await;
+            }
+            resource = edited?.data;
         }
         Ok(Done {
             action: Action::Update,
@@ -304,14 +353,50 @@ impl Run<'_> {
         })
     }
 
+    async fn edit(
+        &self,
+        kind: Kind,
+        held: &mut Held,
+        body: &Value,
+    ) -> Result<ApiResponse, ApplyFailure> {
+        self.write(kind, held, |run, held| {
+            of_kind!(
+                run,
+                kind,
+                grow_volume,
+                edit_service,
+                edit_route,
+                (held.id, held.version, Body::raw(body.clone()))
+            )
+        })
+        .await
+    }
+
+    /// The body that stops a service, or starts it as it was.
+    fn stopped(&self, stop: bool) -> Value {
+        let stopped = if stop { json!(true) } else { Value::Null };
+        json!({
+            "spec": {"workload": {"config": {"stopped": stopped}}},
+            "manager": {"kind": "stack", "id": self.plan.stack_id},
+        })
+    }
+
     /// The API deletes only what no stack manages, so a removal is two steps.
     /// When the second is refused, the first is undone: the next run then
-    /// still knows the resource as one of this stack.
-    async fn remove(&mut self, step: &Step) -> Result<Done, ApplyFailure> {
+    /// still knows the resource as one of this stack. `released` says whether
+    /// it can be left without a manager.
+    async fn remove(&mut self, step: &Step, released: &mut bool) -> Result<Done, ApplyFailure> {
         let item = item(step);
         let mut held = self.held(step)?;
-        self.hand_over(item.kind, &mut held, Manager::Direct)
-            .await?;
+        let ours = held.manager != Manager::Direct || held.drift.is_some();
+        *released = true;
+        if ours {
+            let handed = self.hand_over(item.kind, &mut held, Manager::Direct).await;
+            if let Err(cause) = handed {
+                *released = !refused(&cause);
+                return Err(cause);
+            }
+        }
         let deleted = self
             .write(item.kind, &mut held, |run, held| {
                 of_kind!(
@@ -325,14 +410,11 @@ impl Run<'_> {
             })
             .await;
         if let Err(cause) = deleted {
-            let refused = matches!(
-                &cause,
-                ApplyFailure::StillInUse | ApplyFailure::Api(Error::Api(_))
-            );
-            if refused {
+            if ours && refused(&cause) {
                 let owner = Manager::Stack(self.plan.stack_id);
                 // The refusal is what the person has to know about.
-                let _ = self.hand_over(item.kind, &mut held, owner).await;
+                let back = self.hand_over(item.kind, &mut held, owner).await;
+                *released = back.is_err();
             }
             return Err(cause);
         }
@@ -353,6 +435,7 @@ impl Run<'_> {
                 version: row.version,
                 manager: row.manager,
                 drift: row.drift,
+                stopped: false,
             })
         }
         let live = &self.on.live;
@@ -467,7 +550,17 @@ impl Run<'_> {
             live,
             ..
         } = self.on;
-        let now = client.stack_live(*organisation, *project).await?;
+        let mut now = client.stack_live(*organisation, *project).await?;
+        if held.stopped {
+            // That it is stopped is this run's own change.
+            let services = now.services.iter_mut().filter(|row| row.id == held.id);
+            for spec in services.filter_map(|row| row.spec.as_mut().ok()) {
+                if !spec.stopped {
+                    return Err(ApplyFailure::Changed);
+                }
+                spec.stopped = false;
+            }
+        }
         held.version = match kind {
             Kind::Volume => unchanged(&live.volumes, &now.volumes, held),
             Kind::Service => unchanged(&live.services, &now.services, held),

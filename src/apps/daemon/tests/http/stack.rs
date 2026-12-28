@@ -121,6 +121,65 @@ async fn a_stack_does_not_touch_what_it_does_not_manage() {
     );
 }
 
+/// The lists of the API do not say that a route is published. Without that,
+/// the service would lose the port before the route is refused.
+#[tokio::test]
+async fn a_change_behind_a_published_route_is_refused_before_anything_changes() {
+    let f = Fixture::build_with_ingress(true).await;
+    ingress_cases::seed_hostnames(&f, false).await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let owner = f.auth("project_admin");
+    let file = |port: &str| {
+        format!(
+            "stack: shop\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      \
+             web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB, \
+             ports: {{ {port}: 8080 }} }}\nroutes:\n  \
+             name: {{ https: shop.example.com, to: web/{port}, audience: public }}\n  \
+             port: {{ tcp: 9050, to: web/{port}, audience: public }}\n"
+        )
+    };
+    let (code, report) = stack.run("apply", &file("http"), &[]).await;
+    assert_eq!(code, 0, "{report:#}");
+    let (_, plan) = stack.run("plan", &file("web"), &[]).await;
+    assert_eq!(plan["state"], "ready", "{plan:#}");
+
+    let routes = stack.list("routes").await;
+    let path = |name: &str, what: &str| {
+        let route = routes.iter().find(|row| row["spec"]["name"] == name);
+        let id = route.unwrap()["id"].as_str().unwrap();
+        format!("{}/routes/{id}/{what}", f.project_path())
+    };
+    let claim = json!({"routeGeneration": 1, "nodes": [f.node]});
+    for (path, body) in [
+        (path("name", "hostname"), claim),
+        (
+            path("port", "publication"),
+            ingress_cases::publish_body(f.node),
+        ),
+    ] {
+        server
+            .send(Method::PUT, &path, owner, Some(body), None)
+            .await
+            .assert_status(200);
+    }
+    let before = stack.list("services").await;
+    let (code, plan) = stack.run("apply", &file("web"), &["--yes"]).await;
+    assert_eq!(code, 5, "{plan:#}");
+    let blockers = plan["blockers"].as_array().unwrap();
+    let names: Vec<_> = blockers
+        .iter()
+        .map(|row| {
+            (
+                row["reason"].as_str().unwrap(),
+                row["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(names, [("published", "name"), ("published", "port")]);
+    assert_eq!(before, stack.list("services").await);
+}
+
 /// From an empty project to a changed app and back, with a change by hand
 /// in between.
 #[tokio::test]
@@ -184,7 +243,16 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
     let (code, plan) = stack.run("apply", &second, &[]).await;
     assert_eq!(code, 5);
     assert_eq!(plan["blockers"][0]["reason"], "changed_by_hand");
-    let overwrite = ["--overwrite", "service/web"];
+    // It removes two things and stops one, and nobody can be asked here.
+    let mut overwrite = vec!["--overwrite", "service/web"];
+    let (code, plan) = stack.run("apply", &second, &overwrite).await;
+    assert_eq!((code, &plan["state"]), (5, &json!("ready")));
+    assert_eq!(plan["steps"][0]["stops"], true);
+    assert_eq!(
+        find(&stack.list("services").await, "web")["version"],
+        version.map_or(0, |v| v + 1)
+    );
+    overwrite.push("--yes");
     let (code, report) = stack.run("apply", &second, &overwrite).await;
     assert_eq!(code, 0, "{report:#}");
     let actions: Vec<_> = report["done"]
@@ -206,6 +274,7 @@ async fn a_stack_file_is_applied_changed_and_cleaned_up() {
     assert_eq!(web["drift"], Value::Null);
     let config = &web["spec"]["workload"]["config"];
     assert_eq!(config["replicas"], 1);
+    assert_eq!(config.get("stopped"), None);
     assert_eq!(
         config["containers"][0]["resources"]["memoryBytes"],
         128 << 20

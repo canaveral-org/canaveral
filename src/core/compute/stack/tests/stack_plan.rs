@@ -82,6 +82,10 @@ fn compare(file: &File, live: &Live) -> Plan {
     plan(file, PROJECT, live, ALL, &Choices::default())
 }
 
+fn plan_with(file: &File, live: &Live, choices: &Choices) -> Plan {
+    plan(file, PROJECT, live, ALL, choices)
+}
+
 fn steps(plan: &Plan) -> Vec<(Action, String)> {
     plan.steps
         .iter()
@@ -311,6 +315,7 @@ fn a_choice_that_names_nothing_blocks_the_plan() {
         overwrite: items(["service/wbe"]),
         take_over: items(["route/siet"]),
         delete_volumes: ["upload".to_owned()].into(),
+        ..Choices::default()
     };
     let blocked = plan(&file, PROJECT, &live, ALL, &wrong);
     assert_eq!(reasons(&blocked), [Reason::NothingToChoose; 3]);
@@ -331,7 +336,7 @@ fn a_choice_that_names_nothing_blocks_the_plan() {
     let again = Choices {
         overwrite: items(["service/web"]),
         take_over: items(["route/site"]),
-        delete_volumes: Default::default(),
+        ..Choices::default()
     };
     assert!(plan(&file, PROJECT, &live, ALL, &again).matches());
 
@@ -531,6 +536,59 @@ fn what_is_on_its_way_out_is_waited_for_and_named() {
         .map(|item| item.name.as_str())
         .collect();
     assert_eq!(names, ["gone"]);
+
+    // Somebody who knows that nobody wanted to keep it can name it.
+    let choices = |name: &str| Choices {
+        remove: items([name]),
+        ..Choices::default()
+    };
+    let named = |name: &str, live: &Live| plan_with(&file, live, &choices(name));
+    let finished = named("service/gone", &live);
+    assert!(finished.ready() && finished.released.is_empty());
+    assert_eq!(steps(&finished)[1], (Action::Remove, "service/gone".into()));
+    for (name, reason) in [
+        ("service/other", Reason::NothingToChoose),
+        ("service/typo", Reason::NothingToChoose),
+        ("volume/uploads", Reason::NothingToChoose),
+        ("service/worker", Reason::StillInFile),
+    ] {
+        assert_eq!(reasons(&named(name, &live)), [reason], "{name}");
+    }
+    // A second one with this name can be what somebody wants to keep.
+    let mut second = live.services[2].clone();
+    second.id = Uuid::from_u128(78);
+    live.services.push(second);
+    let plan = named("service/gone", &live);
+    assert_eq!(reasons(&plan), [Reason::Duplicate]);
+    assert_eq!(steps(&plan).len(), 1);
+}
+
+#[test]
+fn a_service_stops_only_for_another_size_or_architecture() {
+    let stops = |from: &str, to: &str, change: &dyn Fn(&mut Live)| {
+        let text = canaveral_stack::write(&shop().stack);
+        assert!(text.contains(from), "{text}");
+        let mut live = applied(&shop());
+        change(&mut live);
+        let plan = compare(&file(&text.replacen(from, to, 1)), &live);
+        let services = plan.steps.iter().filter(|step| step.kind == Kind::Service);
+        let stops: Vec<_> = services.map(|step| step.stops).collect();
+        assert_eq!(stops.len(), 1, "{plan:#?}");
+        assert_eq!(plan.interrupts(), stops[0]);
+        stops[0]
+    };
+    let same = &|_: &mut Live| ();
+    assert!(stops("memory: 256MiB", "memory: 512MiB", same));
+    assert!(stops("cpu: 0.25", "cpu: 0.5", same));
+    assert!(stops("architecture: aarch64", "architecture: x86_64", same));
+    assert!(!stops("LOG_LEVEL: info", "LOG_LEVEL: debug", same));
+    // Nothing runs, so nothing has to stop.
+    let stopped = &|live: &mut Live| {
+        live.services[0].spec.as_mut().unwrap().stopped = true;
+    };
+    assert!(!stops("memory: 256MiB", "memory: 512MiB", stopped));
+    let unknown = &|live: &mut Live| live.services[0].spec = Err("an image by its ID".into());
+    assert!(stops("stack: shop", "stack: shop", unknown));
 }
 
 #[test]

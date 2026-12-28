@@ -4,7 +4,7 @@
 use crate::{
     live::{resource_id, stack_id, ATTEMPTS},
     model::{Setting, Settings},
-    Bytes, File, Kind, Live, Manager, Resource, Route, Volume,
+    Bytes, Container, File, Kind, Live, Manager, Resource, Route, Service, Volume,
 };
 use serde::Serialize;
 use std::{
@@ -39,6 +39,8 @@ pub struct Choices {
     pub take_over: BTreeSet<Item>,
     /// Volumes whose data may be deleted, by name.
     pub delete_volumes: BTreeSet<String>,
+    /// Services and routes in [`Plan::released`] to delete.
+    pub remove: BTreeSet<Item>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -65,6 +67,9 @@ pub struct Step {
     /// Set when a file cannot hold what the resource has now, with the reason.
     /// The file then replaces all of it.
     pub replaces: Option<String>,
+    /// The service is stopped while it changes, because all of its replicas
+    /// have to be gone before it can have another size or architecture.
+    pub stops: bool,
     /// Where the resource is in the file.
     pub line: Option<usize>,
 }
@@ -166,7 +171,8 @@ pub enum State {
 
 /// Something that has an ID of this stack and that nothing manages. Either an
 /// earlier run released it and stopped before deleting it, or a person
-/// released it to keep it. Delete it only with proof of the first.
+/// released it to keep it. The API cannot tell which was last, so it is only
+/// deleted when somebody names it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Released {
     pub kind: Kind,
@@ -219,6 +225,7 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
     let stack = &file.stack;
     planner.compare(Kind::Volume, &stack.volumes, &live.volumes, shrinks);
     planner.compare(Kind::Service, &stack.services, &live.services, |_, _| None);
+    planner.stops(&live.services);
     planner.compare(Kind::Route, &stack.routes, &live.routes, |_, _| None);
     // Nothing is removed before what replaces it exists, and nothing while
     // something that is also going still uses it.
@@ -234,6 +241,19 @@ fn shrinks(wanted: &Volume, live: &Volume) -> Option<String> {
     (wanted < live).then(|| {
         format!("is {live} and cannot become smaller. Write size: {live}, or make a new volume")
     })
+}
+
+/// What the API places a replica by. While a service runs, its replicas keep
+/// their places, so these cannot change.
+fn shape(service: &Service) -> impl PartialEq {
+    let sum = |amount: fn(&Container) -> u64| service.containers.values().map(amount).sum::<u64>();
+    (
+        service.architecture,
+        sum(|container| container.cpu.0),
+        sum(|container| container.memory.0),
+        sum(|container| container.disk.0),
+        sum(|container| container.gpu_memory.0),
+    )
 }
 
 struct Planner<'a> {
@@ -334,6 +354,7 @@ impl Planner<'_> {
                             take_over: false,
                             changes,
                             replaces: None,
+                            stops: false,
                             line,
                         });
                         continue;
@@ -435,8 +456,23 @@ impl Planner<'_> {
             take_over,
             changes,
             replaces,
+            stops: false,
             line,
         });
+    }
+
+    fn stops(&mut self, live: &[Resource<Service>]) {
+        for step in &mut self.steps {
+            let row = live.iter().find(|row| Some(row.id) == step.id);
+            let (Some(row), Some(wanted)) = (row, self.file.stack.services.get(&step.name)) else {
+                continue;
+            };
+            step.stops = match &row.spec {
+                Ok(now) => !now.stopped && shape(now) != shape(wanted),
+                // Its size is not known, so this can be more than it needs.
+                Err(_) => true,
+            };
+        }
     }
 
     fn by_hand(&mut self, kind: Kind, name: &str, line: Option<usize>, effect: &str) {
@@ -474,7 +510,12 @@ impl Planner<'_> {
                 });
                 continue;
             }
-            if released {
+            let chosen = if data {
+                self.choices.delete_volumes.contains(name)
+            } else {
+                self.choices.remove.contains(&choice(kind, name))
+            };
+            if released && !chosen {
                 self.plan.released.push(Released {
                     kind,
                     name: name.into(),
@@ -483,12 +524,12 @@ impl Planner<'_> {
                 });
                 continue;
             }
-            if data && !self.choices.delete_volumes.contains(name) {
+            if data && !chosen {
                 self.plan.kept_volumes.push(name.into());
                 continue;
             }
             // A name is all that was agreed to, so it has to mean one volume.
-            if data && staying(live, name) > 1 {
+            if (data || released) && staying(live, name) > 1 {
                 continue;
             }
             if row.drift.is_some() && !data {
@@ -511,6 +552,7 @@ impl Planner<'_> {
                 take_over: false,
                 changes: Vec::new(),
                 replaces: None,
+                stops: false,
                 line: None,
             });
         }
@@ -534,6 +576,37 @@ impl Planner<'_> {
                 let why = "exists more than once in this project, and its name can mean either. \
                            Delete the right one by its ID";
                 self.block(Reason::Duplicate, kind, name, None, why);
+            }
+        }
+        for Item { kind, name } in &choices.remove {
+            let (known, same) = match kind {
+                Kind::Volume => (false, 0),
+                Kind::Service => {
+                    let known = self.has(*kind, &live.services, name);
+                    (known, staying(&live.services, name))
+                }
+                Kind::Route => {
+                    let known = self.has(*kind, &live.routes, name);
+                    (known, staying(&live.routes, name))
+                }
+            };
+            let in_file = stack.services.contains_key(name) && *kind == Kind::Service
+                || stack.routes.contains_key(name) && *kind == Kind::Route;
+            if *kind == Kind::Volume {
+                let why = "has data, so deleting it is a choice of its own";
+                self.block(Reason::NothingToChoose, *kind, name, None, why);
+            } else if in_file {
+                let line = Some(file.line(&section(*kind, name)));
+                let why = "is still in the file. Take it out before removing it";
+                self.block(Reason::StillInFile, *kind, name, line, why);
+            } else if !known {
+                let why = "was not made by this stack, so it cannot be removed. Check the name, \
+                           or leave it out when it is already gone";
+                self.block(Reason::NothingToChoose, *kind, name, None, why);
+            } else if same > 1 {
+                let why = "exists more than once in this project, and its name can mean either. \
+                           Delete the right one by its ID";
+                self.block(Reason::Duplicate, *kind, name, None, why);
             }
         }
         for item in &choices.overwrite {
@@ -663,6 +736,14 @@ impl Plan {
     /// Whether it may be applied.
     pub fn ready(&self) -> bool {
         self.state != State::Blocked
+    }
+
+    /// Whether something that runs is removed, or stops while it changes. Ask
+    /// before applying such a plan.
+    pub fn interrupts(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.stops || step.action == Action::Remove)
     }
 
     /// Whether the project already matches the file.
