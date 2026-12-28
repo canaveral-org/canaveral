@@ -17,7 +17,11 @@ pub enum Route {
     /// Where a request would be placed.
     Placement,
     Projects,
-    /// One project: its organisation and itself, below [`Route::Projects`].
+    /// Everything in one project, on a canvas or in a list: its organisation
+    /// and itself, below [`Route::Projects`].
+    ProjectCanvas(Id, Id),
+    /// The name, access and keys of one project: its organisation and itself,
+    /// below [`Route::Projects`].
     Project(Id, Id),
     /// The services of a project: the containers that run on the cluster.
     Services,
@@ -151,7 +155,8 @@ impl Route {
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
-            Route::Project(..) => "Project",
+            Route::ProjectCanvas(..) => "Project",
+            Route::Project(..) => "Project settings",
             Route::Services => "Services",
             Route::Service(..) => "Service",
             Route::VirtualMachines => "Virtual machines",
@@ -169,7 +174,7 @@ impl Route {
         match self {
             Route::Organisation(_) => Route::Organisations,
             Route::Node(_) => Route::Nodes,
-            Route::Project(..) => Route::Projects,
+            Route::ProjectCanvas(..) | Route::Project(..) => Route::Projects,
             Route::Service(..) => Route::Services,
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
@@ -278,13 +283,14 @@ mod tests {
         let mut titles: Vec<_> = Route::all().map(Route::title).collect();
         titles.push(Route::Organisation(LAB.parse().unwrap()).title());
         titles.push(Route::Node(LAB.parse().unwrap()).title());
+        titles.push(Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         titles.push(Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         for detail in details() {
             titles.push(detail.title());
         }
         titles.sort_unstable();
         titles.dedup();
-        assert_eq!(titles.len(), Route::all().count() + 7);
+        assert_eq!(titles.len(), Route::all().count() + 8);
     }
 
     #[test]
@@ -302,9 +308,14 @@ mod tests {
         let other = Route::Organisation("7e000000-0000-4000-8000-000000000002".parse().unwrap());
         assert_ne!(lab, other);
 
-        let project = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
-        assert_eq!(project.parent(), Route::Projects);
-        assert!(!Route::all().any(|route| route == project));
+        let (organisation, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        for project in [
+            Route::ProjectCanvas(organisation, project),
+            Route::Project(organisation, project),
+        ] {
+            assert_eq!(project.parent(), Route::Projects);
+            assert!(!Route::all().any(|route| route == project));
+        }
 
         let parents = [
             Route::Services,
