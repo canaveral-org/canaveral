@@ -2724,7 +2724,9 @@ async fn tenant_matrix() {
                     if is_allowed(actor) {
                         // The port is open and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
+                        answers.check(operation, policy, actor, 200);
                     } else {
+                        answers.check(operation, policy, actor, reply.status);
                         assert!(
                             matches!(reply.status, 401 | 403 | 404),
                             "{actor}: {}",
