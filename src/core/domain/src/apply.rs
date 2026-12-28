@@ -138,6 +138,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
@@ -369,6 +370,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.
@@ -1211,20 +1213,38 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 
 /// The committed outcome of `command`'s operation, if it has one. The daemon
 /// asks before refusing new work, so a retry of a committed operation still
-/// gets its outcome while the work itself would be refused.
-fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
+/// gets its outcome while the work itself would be refused. New work needs room
+/// for this many `receipts`.
+fn replay(reader: &impl Reader, command: &CommandV2, receipts: u16) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
         Settled::New { receipt_key, .. } => {
             if let Some(key) = receipt_key {
                 let budget = receipt_budget(reader, key.principal, &command.mutation)?;
-                if !maintenance::has_room(reader, budget, command.at)? {
+                if !maintenance::has_room(reader, budget, command.at, receipts)? {
                     return Err(ErrorCode::ReceiptQuotaExceeded.into());
                 }
             }
             None
         }
     })
+}
+
+/// Answers a lookup by `actor`, which must be the command's: a caller can replay
+/// only its own operations. Apply judges a command at the committed clock, and
+/// so does this lookup.
+fn replay_view(
+    reader: &impl Reader,
+    actor: Actor,
+    mut command: CommandV2,
+    at: Timestamp,
+    receipts: u16,
+) -> Decision<View> {
+    if command.actor != actor {
+        return Err(ErrorCode::Forbidden.into());
+    }
+    command.at = at;
+    Ok(View::Replay(replay(reader, &command, receipts)?))
 }
 
 fn apply_command(
@@ -1975,16 +1995,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::WatchCheckpoint(scope) => {
             View::WatchCheckpoint(check_watch(reader, identity, scope)?)
         }
-        QueryKind::Replay(command) => {
-            // The query's actor must be the command's: a caller can replay
-            // only its own operations. Apply judges a command at the
-            // committed clock, and so does this lookup.
-            if command.actor != query.actor {
-                return Err(ErrorCode::Forbidden.into());
-            }
-            let mut command = *command;
-            command.at = at;
-            View::Replay(replay(reader, &command)?)
+        QueryKind::Replay(command) => replay_view(reader, query.actor, *command, at, 1)?,
+        QueryKind::ReplayWithRoom { command, receipts } => {
+            replay_view(reader, query.actor, *command, at, receipts)?
         }
     };
     Ok(Versioned {

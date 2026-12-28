@@ -840,13 +840,24 @@ impl Fixture {
     }
 
     /// The projects of Example Lab, and the routes of Example Website with
-    /// the services they send to, once each.
+    /// the services they send to and what they publish, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
+        self.answer_published();
+    }
+
+    /// What the cards of the routes of Example Website ask for, once each.
+    pub fn answer_published(&self) {
+        self.api
+            .reply("getHostname", FakeResponse::new(200, hostname()));
+        self.api.reply(
+            "getIngressPublication",
+            FakeResponse::new(200, publication()),
+        );
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -1077,7 +1088,8 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
     json!({
         "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
         "observed": observed, "project": scope(),
-        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": if id == INDEX { "index" } else { "uploads" }, "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
     })
 }
 
@@ -1116,6 +1128,15 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api with one healthy copy on Node One, and these volumes.
+pub fn single_service(volumes: Value) -> Value {
+    let copies = vec![copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![placed(0, NODE_ONE)]);
+    let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
 }
 
 /// example-api after someone stopped it, with a copy on a node that does not
@@ -1300,7 +1321,8 @@ pub fn volume(id: usize, node: usize, gib: u64) -> Value {
         "state": "desired", "project": scope(), "conditions": [],
         "observed": { "attached": true, "sizeBytes": gib << 30,
                       "copyId": "7b000000-0000-4000-8000-000000000001" },
-        "spec": { "sizeBytes": gib << 30,
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": format!("volume-{id}"), "sizeBytes": gib << 30,
                   "placement": { "kind": "local", "nodeId": machine_id(node) } },
     })
 }

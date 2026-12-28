@@ -1,11 +1,11 @@
 //! A new service from the canvas: where the form opens, and where the block
 //! of the service goes.
 
-use std::thread;
+use std::{cell::Cell, rc::Rc, thread};
 
 use canaveral_console::screens::new_service::NewServiceScreen;
 use gpui_kit::{
-    point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    point, px, App, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent,
 };
 use serde_json::json;
@@ -72,6 +72,16 @@ fn keys_on_canvas(
         view.focus_handle(cx).is_focused(window)
     })
     .unwrap()
+}
+
+/// Moves the block of the form to a spot that it would not get by itself.
+fn move_down(cx: &mut TestAppContext, window: AnyWindowHandle, screen: &Entity<ProjectCanvas>) {
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    press(cx, window, &["alt-shift-down", "alt-shift-down"]);
 }
 
 /// How far apart two places are, along the axis where that is most.
@@ -224,12 +234,7 @@ async fn the_coming_block_can_be_moved_before_its_service_is_made(cx: &mut TestA
     let form = form(cx, &screen);
     name_image(cx, &fixture, window, &form);
     let start = positions(cx, &screen);
-    cx.update_window(window, |_, window, cx| {
-        let view = screen.read(cx).view().unwrap().clone();
-        window.focus(&view.focus_handle(cx), cx);
-    })
-    .unwrap();
-    press(cx, window, &["alt-shift-down", "alt-shift-down"]);
+    move_down(cx, window, &screen);
     let moved = positions(cx, &screen);
     assert_eq!(moved[..3], start[..3]);
     assert!(moved[3].y > start[3].y, "{moved:?} was {start:?}");
@@ -414,25 +419,76 @@ async fn a_service_that_was_refused_after_the_form_closed_leaves_no_block(cx: &m
     assert_eq!(positions(cx, &screen).len(), 4);
 }
 
-/// The answer is there, and the form was not drawn since.
-#[gpui_kit::test]
-async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
+/// Creates a service, and `leaves` once the answer is there and the form was
+/// not drawn since. Its block has to stay where it was.
+async fn leaves_just_after(
+    cx: &mut TestAppContext,
+    leaves: impl Fn(&mut App, AnyWindowHandle, &Entity<ProjectCanvas>) + 'static,
+) {
     let fixture = Fixture::signed_in();
     let mut shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     click(cx, window, "add-service");
     let form = form(cx, &screen);
     name_image(cx, &fixture, window, &form);
+    move_down(cx, window, &screen);
     let shown = positions(cx, &screen);
     let answer = fixture.api.reply_later("createService");
     tap(cx, window, "create");
+    // A window of a test is drawn right after an answer. Whoever listens to the
+    // form hears of it before that.
+    let left = Rc::new(Cell::new(false));
+    let _listening = cx.update(|cx| {
+        let (left, screen) = (left.clone(), screen.clone());
+        cx.observe(&form, move |_, cx| {
+            if !left.replace(true) {
+                leaves(cx, window, &screen);
+            }
+        })
+    });
     shop.create(&fixture, answer);
     settle(cx);
-    cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
-    settle(cx);
+    assert!(left.get(), "nobody left");
     let tree = spoken(cx, window);
+    settle(cx);
     assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
     assert_eq!(positions(cx, &screen), shown);
+}
+
+#[gpui_kit::test]
+async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
+    leaves_just_after(cx, |cx, _, screen| {
+        screen.update(cx, |screen, cx| screen.leave(cx));
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn a_service_made_in_the_moment_the_form_closes_gets_its_spot(cx: &mut TestAppContext) {
+    leaves_just_after(cx, |cx, window, _| {
+        // A key is only handled once the window is drawn, and a click is not.
+        cx.update_window(window, |_, window, cx| {
+            let position = window.find("close-panel").bounds().center();
+            let (button, click_count) = (MouseButton::Left, 1);
+            let down = MouseDownEvent {
+                button,
+                position,
+                click_count,
+                ..Default::default()
+            };
+            let up = MouseUpEvent {
+                button,
+                position,
+                click_count,
+                ..Default::default()
+            };
+            window.dispatch_event(down.to_platform_input(), cx);
+            window.dispatch_event(up.to_platform_input(), cx);
+        })
+        .unwrap();
+    })
+    .await;
 }
 
 #[gpui_kit::test]

@@ -60,7 +60,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
+    pub(super) fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
         let copy = self.copy();
         let pending = copy.dispatch.unwrap();
         self.on_host(
@@ -347,6 +347,27 @@ fn running_volume_explains_lost_contact_without_withdrawing_the_writer() {
 }
 
 #[test]
+fn a_host_that_became_a_control_node_explains_lost_contact() {
+    let mut f = service_with_volume();
+    f.attach();
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.roles.control = true;
+    put_node(&mut f.tx, host.clone());
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    // A control node that serves its own volumes explains them itself.
+    assert_volume_wait(&f, None);
+    host.inventory
+        .features
+        .insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut f.tx, host);
+    assert_volume_wait(
+        &f,
+        Some("Replica 0 is waiting for contact with the node that holds its volume."),
+    );
+}
+
+#[test]
 fn edited_service_explains_lost_contact_until_the_old_writer_can_retire() {
     for (running, keep_volume) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut f = service_with_volume();
@@ -607,6 +628,51 @@ fn id_only_service_skips_new_grants_but_can_release_an_existing_one() {
     assert!(matches!(f.volume_work(), Some(RemoteVolumeWork::Release {
         work: owner, copies,
     }) if owner == work && copies.len() == 1 && copies[0].object == f.volume));
+}
+
+#[test]
+fn a_volume_grows_only_once_the_whole_set_of_its_service_is_attached() {
+    let mut f = service_with_destinations(&[Some("/data"), Some("/cache")]);
+    let work = f.offer();
+    let grant = Mutation::GrantVolumeAttachments { work };
+    assert_eq!(f.on_host(11, grant), Applied::Empty);
+    let attach = VolumeOperation::Attach {
+        exposure: VolumeExposure::Path,
+    };
+    let Some(RemoteVolumeWork::Prepare { copies, .. }) = f.volume_work() else {
+        panic!("no preparation after grant");
+    };
+    let [first, second] = copies[..] else {
+        panic!("expected both volumes")
+    };
+    f.apply_volume_step(12, first, attach);
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.budgets.volume_bytes *= 2;
+    put_node(&mut f.tx, host);
+    let kind = QueryKind::VolumeCopy {
+        object: first.object,
+    };
+    let Ok(View::VolumeCopy { volume, .. }) = read_as(&f.tx, Actor::Node(SECOND), kind) else {
+        panic!("missing volume")
+    };
+    let grow = Mutation::EditVolume {
+        object: first.object,
+        name: None,
+        size_bytes: Some(2 * volume.spec.size_bytes),
+        manager: PermanentManager::Direct,
+    };
+    let grown = run(&mut f.tx, command(f.owner, 14, Some(volume.version), grow));
+    assert!(matches!(grown, Applied::Resource(_)), "{grown:?}");
+
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Prepare { copies, .. }) if copies.len() == 2
+    ));
+    f.apply_volume_step(15, second, attach);
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Grow { work: owner, .. }) if owner == work
+    ));
 }
 
 #[test]

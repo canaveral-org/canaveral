@@ -1994,12 +1994,15 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
         | Mutation::CreatePermanent { .. }
@@ -4311,18 +4314,18 @@ fn the_lookup_before_a_proposal_answers_a_full_quota_like_apply() {
     change.at = window - 1;
     let refused = ErrorCode::ReceiptQuotaExceeded;
     assert!(matches!(
-        replay(&tx, &change),
+        replay(&tx, &change, 1),
         Err(Failure::Rejected(code)) if code == refused
     ));
     assert_eq!(run(&mut tx, change.clone()), Applied::Rejected(refused));
     change.at = window;
-    assert!(matches!(replay(&tx, &change), Ok(None)));
+    assert!(matches!(replay(&tx, &change, 1), Ok(None)));
     assert!(matches!(
         run(&mut tx, change.clone()),
         Applied::Resource(Resource::Node(_))
     ));
     // Its own receipt fills the budget again, and still answers.
-    assert!(matches!(replay(&tx, &change), Ok(Some(_))));
+    assert!(matches!(replay(&tx, &change, 1), Ok(Some(_))));
 }
 
 #[test]
@@ -4447,6 +4450,50 @@ fn custom_internal_receipt_uses_its_budget_once() {
     fill_budget(&mut tx, budget, AT);
     assert!(put(&mut tx, ReceiptPrincipal::Internal, id(2)).is_err());
     maintenance::check_receipts(&tx).unwrap();
+}
+
+#[test]
+fn room_for_receipts_is_what_the_budget_then_admits() {
+    let budget = ReceiptBudget::Ordinary(ReceiptPrincipal::Internal);
+    let quota = maintenance::quota(budget).unwrap();
+    let key = |index: u16| ReceiptKey {
+        principal: ReceiptPrincipal::Internal,
+        method: "ROOM".into(),
+        path: "room".into(),
+        operation_id: Uuid::from_u128(u128::from(index) + 1),
+    };
+    // The first `old` of the `held` receipts have left the window.
+    let later = issuer_deadline(AT, RECEIPT_REPLAY_WINDOW).unwrap();
+    for (held, old) in [
+        (0, 0),
+        (quota - 5, 0),
+        (quota - 5, 3),
+        (quota, 0),
+        (quota, 1),
+        (quota, 5),
+        (quota, quota),
+    ] {
+        let mut tx = MemoryTransaction::default();
+        for index in 0..held {
+            let at = if index < old { AT } else { AT + 100 };
+            maintenance::record(&mut tx, key(index), budget, at).unwrap();
+        }
+        let room = |receipts| maintenance::has_room(&tx, budget, later, receipts).unwrap();
+        let room: Vec<_> = (0..=quota + 1).map(room).collect();
+        let mut admitted = 0;
+        while admitted <= quota && maintenance::admit(&mut tx, budget, later).unwrap() {
+            maintenance::record(&mut tx, key(held + admitted), budget, later).unwrap();
+            admitted += 1;
+        }
+        assert_eq!(admitted, quota - held + old, "{held} held, {old} old");
+        for (receipts, room) in room.into_iter().enumerate() {
+            assert_eq!(
+                room,
+                receipts <= usize::from(admitted),
+                "{held} held, {old} old, room for {receipts}"
+            );
+        }
+    }
 }
 
 /// Fills `budget` to its quota with real receipts recorded at `at`, so
