@@ -1,9 +1,9 @@
 //! Example provider. Register its descriptor and implementation together.
 
 use super::super::{
-    Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
-    Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Side, SubmissionId, Tone,
-    Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest,
+    Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Rgb, Side,
+    SubmissionId, Tone, Zoom,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -31,6 +31,10 @@ pub(super) fn register(registry: &mut Registry) -> Rc<CounterState> {
             BlockKind {
                 name: KIND,
                 icon: "icons/asterisk.svg",
+                color: BlockColor {
+                    light: Rgb(0x2b5fb0),
+                    dark: Rgb(0x7fb0f5),
+                },
                 ports: &[
                     Port {
                         name: OUTPUT,
@@ -71,6 +75,12 @@ impl Provider for Counter {
                 tone: Tone::Active,
                 text: "Counting now".into(),
             }),
+            copies: (0..block.0 % 4)
+                .map(|copy| match copy {
+                    2 => Tone::Busy,
+                    _ => Tone::Active,
+                })
+                .collect(),
             draft: false,
         }
     }

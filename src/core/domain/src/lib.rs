@@ -111,8 +111,8 @@ pub use container::{
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
     issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseStart, ErrorCode,
-    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectScope, Resource, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
+    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,

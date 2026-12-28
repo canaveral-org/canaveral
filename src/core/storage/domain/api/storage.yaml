@@ -39,7 +39,7 @@ paths:
       summary: List databases
       x-authorization:
         - action: read_database
-          actors: [project_owner, member, viewer]
+          actors: [project_admin, member]
           scope: project
       security:
         - sessionCookie: []
@@ -77,7 +77,7 @@ paths:
       summary: Read a database
       x-authorization:
         - action: read_database
-          actors: [project_owner, member, viewer]
+          actors: [project_admin, member]
           scope: project
       security:
         - sessionCookie: []
@@ -111,7 +111,7 @@ paths:
       description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -155,7 +155,7 @@ paths:
       description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -202,7 +202,7 @@ paths:
       description: Stops the server, then removes the data for good. Refused while a service is connected.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -251,7 +251,7 @@ paths:
       description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -301,7 +301,7 @@ paths:
       summary: List volumes
       x-authorization:
         - action: read_volume
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -340,7 +340,7 @@ paths:
       summary: Read volume
       x-authorization:
         - action: read_volume
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -374,7 +374,7 @@ paths:
       summary: Create volume
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -419,7 +419,7 @@ paths:
       description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -467,7 +467,7 @@ paths:
       summary: Mark for deletion volume
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -708,7 +708,7 @@ components:
       required: [state, nodeId, serviceId, starts, engineVersion]
       properties:
         state:
-          description: What the owner last asked for.
+          description: What was last asked for.
           enum: [running, stopped, deleting]
         nodeId: {$ref: '#/components/schemas/Id'}
         serviceId:

@@ -54,7 +54,7 @@ pub const SECTIONS: &[Section] = &[
         routes: &[Route::Connection, Route::Account],
     },
     Section {
-        title: "Cluster",
+        title: "Administration",
         routes: &[Route::Installation, Route::Organisations, Route::Nodes],
     },
     Section {
@@ -110,7 +110,7 @@ impl Route {
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
-            Route::Nodes => "Nodes",
+            Route::Nodes => "Cluster",
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",

@@ -298,6 +298,7 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
 }
 
 const RESTART_CHILD: &str = "CNV_HOST_EXECUTOR_RESTART_CHILD";
+const RESTART_SOCKET: &str = "CNV_HOST_EXECUTOR_RESTART_SOCKET";
 
 struct FixtureProcess(std::process::Child);
 
@@ -323,23 +324,26 @@ fn restart_child(root: &Path, local: &Path) {
         local.join("daemon"),
         local.join("queue"),
         local.join("host-worker.json"),
+        std::env::var_os(RESTART_SOCKET).map(Into::into),
         std::fs::read(root.join("registry-ca.pem")).unwrap(),
         control,
     )
     .unwrap();
 }
 
-/// Run the executor of `local` in a process of its own.
-fn executor_process(local: &Path) -> FixtureProcess {
+/// Run the executor of `local` in a process of its own, on `socket` or
+/// with the shared queue directory.
+fn executor_process(local: &Path, socket: Option<&Path>) -> FixtureProcess {
     let module = module_path!().split_once("::").unwrap().1;
     let case = format!("{module}::enrolled_container_stops_when_its_control_grants_end");
-    FixtureProcess(
-        std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &case, "--ignored", "--nocapture"])
-            .env(RESTART_CHILD, local)
-            .spawn()
-            .unwrap(),
-    )
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", &case, "--ignored", "--nocapture"])
+        .env(RESTART_CHILD, local);
+    if let Some(socket) = socket {
+        command.env(RESTART_SOCKET, socket);
+    }
+    FixtureProcess(command.spawn().unwrap())
 }
 
 fn assert_restart_contains_before_opening_containerd(
@@ -366,7 +370,7 @@ fn assert_restart_contains_before_opening_containerd(
             }
         }
     }
-    let mut exited_worker = executor_process(local);
+    let mut exited_worker = executor_process(local, None);
     let opened = local.join("restart-worker-opened");
     let until = std::time::Instant::now() + Duration::from_secs(8);
     while !opened.exists() {
@@ -404,6 +408,7 @@ fn assert_restart_contains_before_opening_containerd(
         daemon.to_owned(),
         queue.to_owned(),
         wrong_config,
+        None,
         ca,
         Arc::new(executor::FixtureControl::default()),
     );
@@ -1221,18 +1226,25 @@ async fn run(case: Case) {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, case);
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
-        let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
+        // This service goes through the executor's socket and pinned trust.
+        // The other case shares the queue directory.
+        let socket = local.path().join("executor.sock");
+        let executor = executor::socket_fixture(socket.clone());
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
+        let same_socket = socket.clone();
         let start = move || {
             tokio::task::spawn_blocking(move || {
-                executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
+                executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
             })
         };
         // The restart case first runs the executor as a process it can kill.
         let mut start = Some(start);
         let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
-            (None, Some(executor_process(local.path())))
+            (
+                None,
+                Some(executor_process(local.path(), Some(&same_socket))),
+            )
         } else {
             (start.take().map(|start| start()), None)
         };
@@ -1278,7 +1290,7 @@ async fn run(case: Case) {
                     worker = start.take().map(|start| start());
                 }
                 let passed = host_member
-                    .pass(&probe, Some(&queue), &mut exchange)
+                    .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
                 planner
@@ -1438,7 +1450,7 @@ async fn run(case: Case) {
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
-                &daemon,
+                &state,
                 subject,
                 vec![running_slot, old_reservation],
                 |read| {
@@ -1507,6 +1519,20 @@ async fn run(case: Case) {
     let rejected_path = unaccepted.join("queue");
     let refused_queue = executor::Queue::open(rejected_path.clone(), subject).unwrap();
     let _ = refused_queue.start(&dispatch).await;
+    // The same launch for a project this work does not belong to.
+    let mut other_project = (*dispatch).clone();
+    let Collection::Permanent {
+        project: claimed, ..
+    } = &mut other_project.work.object.collection
+    else {
+        unreachable!()
+    };
+    claimed.project_id = Uuid::new_v4();
+    // A hostile daemon also derives the matching assignment.
+    other_project.assignment_id =
+        permanent_assignment(other_project.work.object, other_project.work.replica);
+    other_project.work.permit.id += 1;
+    let _ = refused_queue.start(&other_project).await;
     let rejected_config = setup_worker(&root, &unaccepted, project);
     let rejected_control = Arc::new(executor::FixtureControl::default());
     let refused_worker = {
@@ -1514,14 +1540,17 @@ async fn run(case: Case) {
         let daemon = daemon.clone();
         let ca = ca.clone();
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, ca, control)
+            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, None, ca, control)
         })
     };
     let finish_rejected = FinishWorker(rejected_control);
     tokio::time::timeout(Duration::from_secs(12), async {
         while !matches!(
-            refused_queue.observe(&dispatch).await,
-            RemoteResult::Refused { .. }
+            (
+                refused_queue.observe(&dispatch).await,
+                refused_queue.observe(&other_project).await
+            ),
+            (RemoteResult::Refused { .. }, RemoteResult::Refused { .. })
         ) {
             assert!(
                 !refused_worker.is_finished(),
@@ -1560,7 +1589,7 @@ async fn run(case: Case) {
             ca.clone(),
         );
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, finished_worker)
+            executor::Worker::run_fixture(daemon, queue_path, config, None, ca, finished_worker)
         })
     };
     let client_terminal = std::cell::Cell::new(None);

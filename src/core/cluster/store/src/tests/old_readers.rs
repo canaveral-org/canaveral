@@ -192,7 +192,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
     copy_closed(&source, &replay);
 
     let object = database_object(project, Uuid::from_u128(860));
-    // The encoding of schema 57 through 59, written out.
+    // The encoding of schema 60, written out.
     let mut entry =
         serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
     entry["command"]["mutation"] = serde_json::json!({
@@ -200,7 +200,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
         "object": object,
         "spec": {"name": "watchlist", "engine": "postgresql"},
     });
-    let entry = serde_json::json!({"owners_build": {"command": entry}});
+    let entry = serde_json::json!({"admins_build": {"command": entry}});
     let store = SqliteStore::open(&source, marker).await.unwrap();
     let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
     assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);

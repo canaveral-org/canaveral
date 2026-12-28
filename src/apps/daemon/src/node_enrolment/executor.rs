@@ -6,6 +6,28 @@ use canaverald::control_renewal::{roster_from_verified_checkpoint, AuthorityEpoc
 use std::path::PathBuf;
 
 pub(super) const ACTIVE_EXECUTIONS: usize = 8;
+
+const QUEUE: &str = "CANAVERAL_HOST_EXECUTOR_QUEUE";
+const SOCKET: &str = "CANAVERAL_HOST_EXECUTOR_SOCKET";
+
+/// Whether this daemon hands containers to a host executor.
+pub(crate) fn is_configured() -> bool {
+    [QUEUE, SOCKET]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) use socket::configured;
+
+/// The daemon's side of the socket, for a fixture with one account.
+#[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
+pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
+    Box::new(socket::Client::new(
+        socket,
+        rustix::process::geteuid().as_raw(),
+    ))
+}
 #[cfg(any(target_os = "linux", test))]
 use std::{future::Future, pin::Pin};
 
@@ -726,11 +748,59 @@ pub(crate) struct Worker {
     queue: PathBuf,
     #[arg(long)]
     config: PathBuf,
+    /// Take work on this socket from a daemon with an account of its own,
+    /// instead of sharing the queue directory with it.
+    #[arg(long, requires = "daemon_account")]
+    socket: Option<PathBuf>,
+    /// The account of the daemon that may use the socket.
+    #[arg(long, requires = "socket")]
+    daemon_account: Option<String>,
 }
 
 #[cfg(not(target_os = "linux"))]
 impl Worker {
     pub(crate) async fn run(self) -> Result<(), Failure> {
+        let _ = (self.socket, self.daemon_account);
+        Err(local("host_executor_requires_linux"))
+    }
+}
+
+/// Accepts the control nodes this host is enrolled with, for an executor
+/// that serves its daemon on a socket. Run it once after the node joins,
+/// with the executor stopped. Later control changes are followed only when
+/// the accepted control nodes signed them.
+#[derive(clap::Args)]
+pub(crate) struct TrustControl {
+    #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
+    state_dir: PathBuf,
+    #[arg(long, env = "CANAVERAL_HOST_EXECUTOR_QUEUE")]
+    queue: PathBuf,
+    /// The account of the daemon that owns the state directory.
+    #[arg(long)]
+    daemon_account: String,
+    /// Accept a new enrolment of this host in place of the earlier one.
+    #[arg(long)]
+    replace: bool,
+}
+
+impl TrustControl {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
+        let account = socket::daemon_account(&self.daemon_account)?.uid.as_raw();
+        let _stopped = own_queue(&self.queue)?;
+        member::host_trust::Pin::accept(&self.state_dir, account)?
+            .store(&self.queue, &self.state_dir, account, self.replace)?
+            .summary()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
+        let _ = (
+            self.state_dir,
+            self.queue,
+            self.daemon_account,
+            self.replace,
+        );
         Err(local("host_executor_requires_linux"))
     }
 }
@@ -917,6 +987,9 @@ mod project_endpoints;
 pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod socket;
 #[cfg(any(target_os = "linux", test))]
 mod threads;
 

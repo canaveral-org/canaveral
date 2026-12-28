@@ -1,7 +1,7 @@
 //! The PostgreSQL server Canaveral runs for a database: one container from
 //! the official image, pinned by digest, on one volume.
 //!
-//! The API builds this recipe when an owner creates or starts a database and
+//! The API builds this recipe when somebody creates or starts a database and
 //! commits it whole. Voters of different versions therefore store the same
 //! service, whatever recipe their own binary has.
 

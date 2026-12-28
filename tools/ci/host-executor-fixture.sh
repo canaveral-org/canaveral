@@ -104,5 +104,8 @@ done
 sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
   storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor --ignored
 
+# The executor as root, with callers under other accounts.
+sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored
+
 # This one needs the guest's own systemd, on the system bus.
 sudo -n "$test_bin" --exact node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope --ignored
