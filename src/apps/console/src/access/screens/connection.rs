@@ -20,6 +20,7 @@ use crate::{
         text,
     },
     screens::start::{Page, StartView},
+    update::panel::UpdatePanel,
 };
 
 pub struct ConnectionScreen {
@@ -51,6 +52,7 @@ pub struct ConnectionScreen {
     /// Whether the sign-in form gets the focus once it is there: the person
     /// chose its cluster.
     to_sign_in: bool,
+    this_app: Entity<UpdatePanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -132,6 +134,7 @@ impl ConnectionScreen {
             removing: None,
             used,
             to_sign_in: false,
+            this_app: cx.new(UpdatePanel::new),
             _subscriptions: subscriptions,
         }
     }
@@ -718,8 +721,11 @@ impl Render for ConnectionScreen {
             let connecting = vec![text::CONNECTING.into()];
             return screen.child(kit::paragraphs("connection", connecting, cx));
         }
-        if first || matches!(page, Page::Create | Page::Link) {
-            return screen.child(self.start.clone());
+        let step = matches!(page, Page::Create | Page::Link);
+        if first || step {
+            return screen
+                .child(self.start.clone())
+                .when(!step, |this| this.child(self.this_app.clone()));
         }
         screen
             .when_some(new_account, |this, account_id| {
@@ -732,5 +738,6 @@ impl Render for ConnectionScreen {
             .when(signed_in, |this| this.child(self.signed_in(sending, cx)))
             .child(self.clusters(sending, cx))
             .when(uses_profiles, |this| this.child(self.by_hand(sending, cx)))
+            .child(self.this_app.clone())
     }
 }
