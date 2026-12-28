@@ -530,7 +530,9 @@ async fn run(case: Case) {
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let changes = ChangeSignal::default();
     let serve = |socket| {
+        let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let control_store = fixture.store.clone();
@@ -557,7 +559,7 @@ async fn run(case: Case) {
                     &control_state,
                     true,
                     600,
-                    None,
+                    Some(changes),
                     receiver,
                 )
                 .await;
@@ -941,7 +943,7 @@ async fn run(case: Case) {
                 Ok(reply)
             }
         };
-        tokio::time::timeout(Duration::from_secs(120), async {
+        let passes = async {
             loop {
                 assert!(
                     worker.as_ref().is_none_or(|worker| !worker.is_finished()),
@@ -998,10 +1000,6 @@ async fn run(case: Case) {
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
-                planner
-                    .step(&fixture.store, true, Some(&imports), None)
-                    .await
-                    .unwrap();
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
                     .store
@@ -1067,6 +1065,15 @@ async fn run(case: Case) {
                     }
                 }
                 tokio::time::sleep(host_member.next_pause(passed)).await;
+            }
+        };
+        // Control keeps its own pace, as it does in the daemon.
+        let control =
+            crate::remote_placement::run(&fixture.store, controller, true, imports, Some(&changes));
+        tokio::time::timeout(Duration::from_secs(120), async {
+            tokio::select! {
+                () = passes => {}
+                () = control => unreachable!("control stopped placing"),
             }
         })
         .await
