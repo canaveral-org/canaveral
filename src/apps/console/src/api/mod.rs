@@ -81,7 +81,9 @@ pub struct Settings {
     pub ca_certificate: Option<PathBuf>,
     /// `CANAVERAL_CORE_SESSION_FILE`: a lone session file, without a profile.
     pub session_file: Option<PathBuf>,
-    /// `CANAVERAL_CORE_PROFILE`: the profile to use, `default` if unset.
+    /// `CANAVERAL_CORE_PROFILE`: the profile to use. If neither this nor
+    /// another setting is there, it is the one that the Console used last, or
+    /// the only one, or `default`.
     pub profile: Option<OsString>,
     /// Where the profiles are kept. `None` is the folder that the command
     /// line tool shares; tests use a folder of their own.
@@ -98,6 +100,10 @@ pub type Clients = Arc<dyn Fn(ClientOptions) -> Result<CanaveralClient, ConfigEr
 pub struct Connection {
     source: Source,
     clients: Clients,
+    /// The person or the Console itself chose the profile, not a setting.
+    picked: bool,
+    /// Opening it records the profile as the one used last.
+    remember: bool,
 }
 
 impl fmt::Debug for Connection {
@@ -180,6 +186,8 @@ impl Connection {
         Self {
             source,
             clients: Arc::new(CanaveralClient::new),
+            picked: false,
+            remember: true,
         }
     }
 
@@ -203,6 +211,32 @@ impl Connection {
                 ..Settings::default()
             }),
             clients: self.clients.clone(),
+            picked: true,
+            remember: true,
+        }
+    }
+
+    /// Whether no setting says which cluster to use.
+    fn is_free(&self) -> bool {
+        match &self.source {
+            Source::Settings(settings) => {
+                settings.api.is_none()
+                    && settings.ca_certificate.is_none()
+                    && settings.session_file.is_none()
+                    && (self.picked || settings.profile.is_none())
+            }
+            Source::Given { .. } => false,
+        }
+    }
+
+    /// Stays with the profile that the first opening found, whatever another
+    /// program does meanwhile.
+    fn keep_to(&mut self, name: &ProfileName) {
+        if self.is_free() {
+            if let Source::Settings(settings) = &mut self.source {
+                settings.profile = Some(name.as_str().into());
+                self.picked = true;
+            }
         }
     }
 
@@ -220,6 +254,8 @@ impl Connection {
     /// Builds the client and finds the session. This reads files, so it runs
     /// off the UI thread.
     fn open(self) -> Opening {
+        let free = self.is_free();
+        let remember = free && self.remember;
         let clients = self.clients;
         let settings = match self.source {
             Source::Given {
@@ -272,9 +308,9 @@ impl Connection {
             };
         }
         let name = match profile {
-            None => ProfileName::default_profile(),
+            None => None,
             Some(name) => match name.to_str().map(ProfileName::new) {
-                Some(Ok(name)) => name,
+                Some(Ok(name)) => Some(name),
                 _ => return failed(store_wording(StoreError::InvalidProfileName)),
             },
         };
@@ -285,12 +321,19 @@ impl Connection {
                 Err(error) => return failed(store_wording(error)),
             },
         };
+        let name = name
+            .or_else(|| free.then(|| used_before(&profiles)).flatten())
+            .unwrap_or_else(ProfileName::default_profile);
         let profile = Some((profiles, name));
         // Read before the profile, so that a change after it is noticed.
         let generation = generation(profile.as_ref());
         let opened = (|| {
             let (profiles, name) = profile.as_ref().expect("a profile");
             let saved = profiles.get(name).map_err(store_wording)?;
+            if remember && saved.is_some() && profiles.last_used().as_ref() != Some(name) {
+                // Without it the next start asks again, which is no failure.
+                let _ = profiles.set_last_used(name);
+            }
             let (client, address, ca_certificate) =
                 open_client(&clients, api, ca_certificate, saved)?;
             Ok(Opened {
@@ -306,6 +349,17 @@ impl Connection {
             opened,
         }
     }
+}
+
+/// The profile to start with when no setting names one: the one used last, or
+/// the only one.
+fn used_before(profiles: &ProfileStore) -> Option<ProfileName> {
+    profiles
+        .last_used()
+        .or_else(|| match profiles.list().ok()?.as_slice() {
+            [only] => Some(only.name.clone()),
+            _ => None,
+        })
 }
 
 /// The client for the settings and the saved profile, if any, with the address
@@ -508,6 +562,7 @@ impl Session {
         self.refresh = live::Refresh::default();
         self.set(model::Session::Connecting, cx);
         let connection = self.connection.clone();
+        self.connection.remember = false;
         let opened = bridge::run_blocking(cx, move || {
             let opening = connection.open();
             let opened = opening.opened.as_ref().ok();
@@ -531,6 +586,7 @@ impl Session {
                     this.rows = rows;
                 }
                 if let Some((profiles, name)) = profile {
+                    this.connection.keep_to(&name);
                     this.profile = Some(name);
                     if this.poll.is_none() {
                         this.poll = Some(poll(profiles.clone(), cx));

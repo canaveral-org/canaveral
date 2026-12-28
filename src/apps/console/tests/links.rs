@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use canaveral_console::{
     api::{Connection, Session, Settings},
@@ -136,6 +136,7 @@ async fn a_link_that_moves_a_cluster_asks_first_and_signs_out(cx: &mut TestAppCo
         .connect(&first, &origin, None, false)
         .unwrap();
     fixture.sign_in_profile("home-lab", &origin);
+    fixture.answer_me();
     let (window, shell) = first_start(cx, &fixture).await;
 
     click(cx, window, "connect-cluster");
@@ -152,8 +153,8 @@ async fn a_link_that_moves_a_cluster_asks_first_and_signs_out(cx: &mut TestAppCo
     assert_eq!(saved.origin.to_string(), moved);
     assert!(!fixture.profiles.session(&name).path().exists());
     assert!(profiles(cx).iter().any(|row| row.current && !row.signed_in));
-    // The session went nowhere: only the first question was sent.
-    assert_eq!(operations(&fixture), ["getMe"]);
+    // The start asked who it is, and then the link whether the cluster is there.
+    assert_eq!(operations(&fixture), ["getMe", "getMe"]);
 }
 
 #[gpui_kit::test]
@@ -191,9 +192,8 @@ async fn an_operator_makes_a_link_for_someone_else(cx: &mut TestAppContext) {
         .connect(&made, &origin, None, false)
         .unwrap();
     fixture.sign_in_profile("home-lab", &origin);
-    let (window, _) = first_start(cx, &fixture).await;
     fixture.answer_me();
-    click(cx, window, ("use", 0usize));
+    let (window, _) = first_start(cx, &fixture).await;
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 
     let installation = json!({
@@ -237,6 +237,7 @@ async fn the_cluster_on_this_computer_stays_one_step_away(cx: &mut TestAppContex
 async fn a_saved_cluster_comes_before_the_ways_to_another(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     fixture.save_profile("lab", "https://canaveral.example");
+    fixture.save_profile("work", "https://192.0.2.7:8443");
     let (window, _) = first_start(cx, &fixture).await;
     let tree = spoken(cx, window);
     let place = |words: &str| {
@@ -263,6 +264,70 @@ async fn a_saved_cluster_comes_before_the_ways_to_another(cx: &mut TestAppContex
     click(cx, window, "this-computer");
     assert!(spoken(cx, window).contains(&title));
     assert!(fixture.api.requests().is_empty());
+}
+
+fn in_use(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| {
+        let session = Session::global(cx).read(cx);
+        let row = session.profiles().iter().find(|row| row.current);
+        row.map(|row| row.name.clone())
+    })
+}
+
+/// The Console starts where the person left it, on the only saved cluster if
+/// it never ran before, and otherwise asks.
+#[gpui_kit::test]
+async fn the_last_used_cluster_opens_at_the_next_start(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx).as_deref(), Some("lab"));
+
+    fixture.save_profile("work", "https://192.0.2.7:8443");
+    let (window, _) = first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx).as_deref(), Some("lab"));
+    let index = profiles(cx).iter().position(|row| row.name == "work");
+    click(cx, window, ("use", index.unwrap()));
+    first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx).as_deref(), Some("work"));
+
+    // It is gone, and two others are left: nobody chose between them.
+    fixture.save_profile("home", "https://192.0.2.8:8443");
+    let work = ProfileName::new("work").unwrap();
+    fixture.profiles.remove(&work).unwrap();
+    let (window, _) = first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx), None);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(text::start::THIS_COMPUTER), "{tree}");
+    assert!(!tree.contains(text::PASSWORD), "{tree}");
+    assert!(fixture.api.requests().is_empty());
+}
+
+/// Another program that removes the cluster in use, or another window that
+/// uses another one, never moves this window to a cluster nobody chose here.
+#[gpui_kit::test]
+async fn an_open_console_stays_with_its_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    let (window, _) = first_start(cx, &fixture).await;
+    fixture.save_profile("work", "https://192.0.2.7:8443");
+    let [lab, work] = ["lab", "work"].map(|name| ProfileName::new(name).unwrap());
+    fixture.profiles.set_last_used(&work).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(in_use(cx).as_deref(), Some("lab"));
+
+    fixture.profiles.remove(&lab).unwrap();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    assert_eq!(in_use(cx), None);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(text::PASSWORD), "{tree}");
+    click(cx, window, "this-computer");
+    let title = text::sign_in_to(model::THIS_COMPUTER);
+    assert!(spoken(cx, window).contains(&title));
+    let profile = cx.update(|cx| Session::global(cx).read(cx).profile().map(str::to_owned));
+    assert_eq!(profile.as_deref(), Some("default"));
 }
 
 /// A setting that gives the profile another address leads to another place,

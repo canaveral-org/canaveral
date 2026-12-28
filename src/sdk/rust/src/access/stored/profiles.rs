@@ -31,6 +31,8 @@ const CA_CERTIFICATE: &str = "ca.pem";
 const SESSION: &str = "session.json";
 // No profile name starts with a dot.
 const GENERATION: &str = ".generation";
+/// The name of the profile that a program with a window used last.
+const LAST_USED: &str = ".last-used";
 /// A CA certificate bundle is public, but it has a limit all the same.
 const MAX_CA_BYTES: u64 = 1024 * 1024;
 const MAX_CLUSTER_NAME_CHARS: usize = 64;
@@ -219,6 +221,23 @@ impl ProfileStore {
     pub(super) fn bump(&self) -> Result<(), StoreError> {
         let next = self.generation()?.wrapping_add(1);
         write_private(&self.root.join(GENERATION), next.to_string().as_bytes())
+            .map_err(|_| StoreError::UnwritableProfile)
+    }
+
+    /// The profile that a program with a window, such as the Console, used
+    /// last. `None` when there is none, or it is no longer saved. The command
+    /// line tool does not look at it: it keeps to `default`.
+    pub fn last_used(&self) -> Option<ProfileName> {
+        let text = read_private(&self.root.join(LAST_USED), Checked::Directory).ok()?;
+        let name = ProfileName::new(text.trim()).ok()?;
+        self.get(&name).ok().flatten().map(|profile| profile.name)
+    }
+
+    /// Record the profile in use for the next start. This is not a change to
+    /// the profiles, so [`Self::generation`] stays the same.
+    pub fn set_last_used(&self, name: &ProfileName) -> Result<(), StoreError> {
+        let _lock = self.lock(true)?;
+        write_private(&self.root.join(LAST_USED), name.as_str().as_bytes())
             .map_err(|_| StoreError::UnwritableProfile)
     }
 
@@ -863,6 +882,28 @@ mod tests {
         // wrote it. Each first save also wrote its record.
         assert_eq!(store.generation(), Ok(40));
         assert_eq!(store.list().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn the_last_used_profile_is_one_that_is_still_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        assert_eq!(store.last_used(), None);
+        let work = ProfileName::new("work").unwrap();
+        store
+            .save(&Profile::new(work.clone(), origin("http://127.0.0.1:9")))
+            .unwrap();
+        let generation = store.generation();
+        store.set_last_used(&work).unwrap();
+        assert_eq!(store.last_used(), Some(work.clone()));
+        // Another program that watches the profiles has nothing to do.
+        assert_eq!(store.generation(), generation);
+        assert_eq!(store.list().unwrap().len(), 1);
+
+        store.remove(&work).unwrap();
+        assert_eq!(store.last_used(), None);
+        fs::write(directory.path().join("profiles/.last-used"), "../work").unwrap();
+        assert_eq!(store.last_used(), None);
     }
 
     #[test]
