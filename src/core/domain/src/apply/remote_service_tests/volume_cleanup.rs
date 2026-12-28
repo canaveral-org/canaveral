@@ -86,6 +86,7 @@ impl ServiceWithVolume {
             &mut self.tx,
             CONTROL,
             RemotePlacement::ResolveImages {
+                failure: None,
                 object,
                 generation: 1,
                 images: Some(images()),
@@ -277,6 +278,7 @@ fn reserved_volume_explains_lost_contact_before_the_offer() {
         &mut f.tx,
         CONTROL,
         RemotePlacement::ResolveImages {
+            failure: None,
             object: f.service,
             generation: 1,
             images: Some(images()),
