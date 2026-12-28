@@ -4133,9 +4133,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes {}
+pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule {}
 
-impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4167,6 +4167,7 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_manage_volume(registrar, Arc::clone(&handler));
     register_preview_volume_snapshot(registrar, Arc::clone(&handler));
     register_remove_model(registrar, Arc::clone(&handler));
+    register_remove_volume_snapshot_schedule(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
     register_set_database_running(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));

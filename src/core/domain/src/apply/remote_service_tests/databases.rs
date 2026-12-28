@@ -771,6 +771,40 @@ fn a_key_that_may_not_use_a_database_gets_no_copy_of_its_data() {
     assert!(matches!(restored, Applied::Resource(_)), "{restored:?}");
 }
 
+#[test]
+fn a_scheduled_snapshot_of_a_database_says_what_it_holds() {
+    let mut f = Served::running();
+    f.allocate();
+    f.launch();
+    let host = f.host();
+    f.can_snapshot(host);
+    let object = f.volume();
+    let View::Resource(Resource::Volume(volume)) = read_resource(&f.tx, f.owner, object).unwrap()
+    else {
+        panic!("no volume");
+    };
+    let times = Some(VolumeSnapshotTimes {
+        every_hours: 24,
+        keep: 7,
+    });
+    let set = Mutation::SetVolumeSnapshotSchedule { object, times };
+    let set = f.send(Some(volume.version), set);
+    assert!(matches!(set, Applied::Resource(_)), "{set:?}");
+    let snapshot_id = id(1_920);
+    let start = Mutation::RunVolumeSnapshotSchedule {
+        object,
+        snapshot_id,
+    };
+    assert_eq!(f.by(Actor::Node(host), None, start), Applied::Empty);
+    let made = volume_snapshot_object(f.project, snapshot_id);
+    let View::Resource(Resource::VolumeSnapshot(made)) =
+        read_resource(&f.tx, f.owner, made).unwrap()
+    else {
+        panic!("no snapshot");
+    };
+    assert!(made.scheduled && made.volume.database);
+}
+
 /// The volume of a database refuses a direct delete, so whichever step is
 /// last has to finish the deletion.
 #[test]

@@ -12381,6 +12381,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_is_deleted_only_when_no_snapshot_of_it_is_being_made
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_key_that_may_not_use_a_database_gets_no_copy_of_its_data
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_scheduled_snapshot_of_a_database_says_what_it_holds
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deletion_ends_without_the_node_once_its_copy_is_given_up
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_running_database_says_that_its_node_is_out_of_reach
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_never_ran_is_deleted_without_a_host
