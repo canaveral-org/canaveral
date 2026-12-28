@@ -182,7 +182,6 @@ impl MapView {
 
     fn card(&self, machine: &Machine, layout: Layout, cx: &mut Context<Self>) -> impl IntoElement {
         let gone = machine.condition.is_gone();
-        let known = self.work.read(cx).state().loaded().is_some();
         let navigate = self.navigate.clone();
         let route = Route::Node(machine.id);
         let surface = if gone { outline(cx) } else { card(cx) };
@@ -190,7 +189,7 @@ impl MapView {
             .id(ElementId::Name(format!("open-{}", machine.id).into()))
             .test_support()
             .role(Role::Button)
-            .aria_label(SharedString::from(words::machine_name(machine, known)))
+            .aria_label(SharedString::from(words::machine_name(machine)))
             .focusable()
             .tab_index(0)
             .w(px(layout.card))
@@ -204,9 +203,7 @@ impl MapView {
                 if layout.dense {
                     this.p(px(10.)).gap(px(9.)).child(self.small(machine, cx))
                 } else {
-                    this.p(px(16.))
-                        .gap(px(14.))
-                        .child(self.roomy(machine, known, cx))
+                    this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
                 }
             })
     }
@@ -276,7 +273,7 @@ impl MapView {
             )
     }
 
-    fn roomy(&self, machine: &Machine, known: bool, cx: &Context<Self>) -> AnyElement {
+    fn roomy(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
         let gauge = |name, share: Option<map::Share>, color| {
             div()
@@ -348,7 +345,7 @@ impl MapView {
                 )
             })
             .when(!machine.only_control || !machine.tiles.is_empty(), |this| {
-                this.child(self.tiles(&machine.tiles, known, gone, cx))
+                this.child(self.tiles(machine, cx))
             })
             .when(
                 !machine.takes_apps && !machine.only_control && !gone,
@@ -364,13 +361,9 @@ impl MapView {
             .into_any_element()
     }
 
-    fn tiles(
-        &self,
-        tiles: &[Tile],
-        known: bool,
-        gone: bool,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
+    fn tiles(&self, machine: &Machine, cx: &Context<Self>) -> impl IntoElement {
+        let tiles = &machine.tiles;
+        let gone = machine.condition.is_gone();
         let quiet = kit::colors(cx).quiet;
         // One more in place of a number that would say "+1".
         let shown = if tiles.len() == TILES + 1 {
@@ -395,7 +388,7 @@ impl MapView {
                         .child(words::more(more)),
                 )
             })
-            .when(tiles.is_empty() && known, |this| {
+            .when(machine.empty, |this| {
                 this.child(
                     div()
                         .text_size(px(12.))

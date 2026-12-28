@@ -1,5 +1,7 @@
 //! What the map of the cluster says.
 
+use std::collections::BTreeMap;
+
 use super::{
     super::{
         format,
@@ -152,7 +154,7 @@ pub fn tile_name(item: &Tile) -> String {
 }
 
 /// All that a card shows, for a screen reader.
-pub fn machine_name(machine: &Machine, work_known: bool) -> String {
+pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
     parts.push(condition(machine.condition).unwrap_or_else(|| "Healthy".into()));
     if machine.only_control {
@@ -173,7 +175,7 @@ pub fn machine_name(machine: &Machine, work_known: bool) -> String {
     if !machine.tiles.is_empty() {
         let tiles: Vec<_> = machine.tiles.iter().map(tile_name).collect();
         parts.push(format!("Runs {}", tiles.join("; ")));
-    } else if work_known && !machine.only_control {
+    } else if machine.empty && !machine.only_control {
         parts.push(NOTHING_HERE.into());
     }
     parts.join(". ")
@@ -230,13 +232,25 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
         .iter()
         .flat_map(|machine| &machine.tiles)
         .chain(&map.elsewhere);
-    let unheard = machines(|condition| condition == Condition::Unheard);
-    let mut broken: Vec<_> = tiles
-        .filter(|tile| tile.tone >= Tone::Warning)
-        .map(|tile| tile.app)
-        .collect();
-    broken.sort_unstable();
-    broken.dedup();
+    // The worst of each app, and of each volume that no app uses.
+    let mut found = BTreeMap::new();
+    for tile in tiles {
+        let volume = tile.kind == Kind::Volume && tile.name.is_none();
+        let worst = found.entry((volume, tile.app)).or_insert(tile.tone);
+        *worst = tile.tone.max(*worst);
+    }
+    let things = |volume: bool, matches: fn(Tone) -> bool| {
+        let same = |((is, _), tone): &(&(bool, _), &Tone)| *is == volume && matches(**tone);
+        found.iter().filter(same).count()
+    };
+    let broken: fn(Tone) -> bool = |tone| tone >= Tone::Warning;
+    let changing: fn(Tone) -> bool = |tone| tone == Tone::Busy;
+    // A machine that is away explains why nobody knows how its apps are.
+    let unknown: fn(Tone) -> bool = if away > 0 {
+        |_| false
+    } else {
+        |tone| tone == Tone::Idle
+    };
     let mut waiting: Vec<_> = map.waiting.iter().map(|waiting| waiting.tile.app).collect();
     waiting.sort_unstable();
     waiting.dedup();
@@ -251,9 +265,15 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Warning,
         ),
         (
-            broken.len(),
+            things(false, broken),
             "app needs attention",
             "apps need attention",
+            Tone::Warning,
+        ),
+        (
+            things(true, broken),
+            "volume needs attention",
+            "volumes need attention",
             Tone::Warning,
         ),
         (
@@ -263,9 +283,45 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Warning,
         ),
         (
-            unheard,
+            machines(|condition| condition == Condition::Joining),
+            "machine is joining",
+            "machines are joining",
+            Tone::Busy,
+        ),
+        (
+            machines(|condition| condition == Condition::Draining),
+            "machine takes no new work",
+            "machines take no new work",
+            Tone::Busy,
+        ),
+        (
+            things(false, changing),
+            "app is changing",
+            "apps are changing",
+            Tone::Busy,
+        ),
+        (
+            things(true, changing),
+            "volume is changing",
+            "volumes are changing",
+            Tone::Busy,
+        ),
+        (
+            machines(|condition| condition == Condition::Unheard),
             "machine does not say how it is",
             "machines do not say how they are",
+            Tone::Idle,
+        ),
+        (
+            things(false, unknown),
+            "app has an unknown state",
+            "apps have an unknown state",
+            Tone::Idle,
+        ),
+        (
+            things(true, unknown),
+            "volume has an unknown state",
+            "volumes have an unknown state",
             Tone::Idle,
         ),
     ] {

@@ -7,7 +7,10 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
-use common::{click, dialog_open, machine_id, open, operations, settle, spoken, visit, Fixture};
+use common::{
+    click, dialog_open, machine_id, node_usage, nodes, open, operations, settle, spoken, visit,
+    Fixture,
+};
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
 
@@ -42,7 +45,8 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             "orders data, 10 GB, healthy",
             "render, 2 copies. No machine has enough room left.",
             // The API does not say where a virtual machine is.
-            "Example Builder, virtual machine, healthy",
+            // It may be on the one that is away.
+            "Example Builder, virtual machine, state not known",
             "1 machine is away · 1 app needs attention · 1 app waits for a machine",
         ],
     );
@@ -86,6 +90,7 @@ async fn projects_without_access_are_said_and_not_guessed_at(cx: &mut TestAppCon
         &["Every machine is healthy", &words::hidden(6).unwrap()],
     );
     assert!(!tree.contains("Everything is healthy"), "{tree}");
+    assert!(!tree.contains(words::NOTHING_HERE), "{tree}");
 }
 
 #[gpui_kit::test]
@@ -94,7 +99,18 @@ async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
 ) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
-    fixture.answer_machines();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, nodes()));
+    let mut usage = node_usage();
+    for amount in ["cpuMillicores", "memoryBytes"] {
+        usage["permanent"]["reserved"][amount] = json!(0);
+    }
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("getNodeUsage", FakeResponse::new(200, usage.clone()));
+    }
     fixture.answer_one_project();
     let (window, _) = {
         let failed = FakeResponse::problem(500, "internal");
