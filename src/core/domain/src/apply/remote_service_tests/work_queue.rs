@@ -294,6 +294,14 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
         Applied::Empty
     );
     assert_eq!(listed(&tx)[1].1, "Normal");
+    // Its own level would do nothing, so it can only be taken away.
+    for (op, level, expected) in [
+        (62, Some(LOW), Applied::Rejected(ErrorCode::InvalidRequest)),
+        (63, None, Applied::Empty),
+    ] {
+        let app = choose(project, LevelKind::App, first.id, level);
+        assert_eq!(run(&mut tx, command(owner, op, None, app)), expected);
+    }
 
     // What has room again is no longer noted once it has a machine.
     let mut host = fixture_node(&tx, HOST);

@@ -4755,6 +4755,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::vm_placement_tests::operator_drain::operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_reconciler
           - http::tenant_matrix
           - http::priority_levels_are_set_and_followed_over_http
       - job: core/foundation-store
@@ -4773,6 +4774,8 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::the_highest_level_goes_first_and_on_one_level_the_longest_waiting
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::work_on_a_level_does_not_wait_for_ever_behind_smaller_work_on_it
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::no_machine_is_kept_free_for_work_that_apps_leave_no_room_for
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::requests_with_a_number_keep_waiting_as_levels
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::an_admission_follows_the_order_it_was_logged_under
           - canaveral_domain_cluster::levels::tests::every_kind_starts_on_its_default_level

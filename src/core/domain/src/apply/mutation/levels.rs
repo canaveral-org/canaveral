@@ -137,8 +137,11 @@ pub(super) fn set_maximum(
     scope: ProjectScope,
     maximum: Option<LevelId>,
 ) -> Decision<Plan> {
-    if maximum.is_some_and(|id| !levels(reader).is_ok_and(|levels| levels.has(id))) {
-        return Err(ErrorCode::InvalidRequest.into());
+    required(reader, project_object(scope))?;
+    if let Some(id) = maximum {
+        if !levels(reader)?.has(id) {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
     }
     let mut value = project(reader, scope)?;
     value.maximum = maximum;
@@ -154,6 +157,14 @@ pub(super) fn choose(
 ) -> Decision<Plan> {
     if !exists(reader, scope, kind, id)? {
         return Err(ErrorCode::NotFound.into());
+    }
+    // A service that runs a database takes the level of the database, so a
+    // level of its own would do nothing.
+    if kind == LevelKind::App && level.is_some() {
+        let databases = ProjectLevels::read(reader, scope)?.databases;
+        if databases.iter().any(|(service, _)| *service == id) {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
     }
     let mut value = project(reader, scope)?;
     if let Some(level) = level {
