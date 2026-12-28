@@ -148,6 +148,13 @@ impl Places {
         }
     }
 
+    /// Gives up following the save that is on its way, as nobody will hear how
+    /// it went. What it takes along is not sent again.
+    pub fn leave(&mut self) {
+        let sent = std::mem::take(&mut self.sending);
+        self.moved.retain(|thing, at| sent.get(thing) != Some(at));
+    }
+
     /// Whether a move waits for the first answer of the project.
     pub fn waiting(&self) -> bool {
         matches!(self.kept, Kept::Unread) && !self.moved.is_empty()
@@ -234,6 +241,21 @@ mod tests {
         assert_eq!(places.all()[&service(1)], at(120., 0.));
         assert_eq!(places.send(), Some(vec![place(service(1), at(120., 0.))]));
         places.sent(true);
+        assert_eq!(places.send(), None);
+    }
+
+    #[test]
+    fn whoever_leaves_sends_only_what_is_not_on_its_way() {
+        let mut places = Places::default();
+        let mut shown = shown();
+        places.read(Some(&[]), &shown);
+        places.moved([service(1)], &shown);
+        assert_eq!(places.send().unwrap().len(), 2);
+        shown.insert(service(1), at(90., 0.));
+        places.moved([service(1)], &shown);
+        places.leave();
+        assert_eq!(places.send(), Some(vec![place(service(1), at(90., 0.))]));
+        places.leave();
         assert_eq!(places.send(), None);
     }
 

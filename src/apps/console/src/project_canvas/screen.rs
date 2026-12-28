@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use canaveral_sdk::types::{
@@ -15,7 +15,7 @@ use canaveral_sdk::types::{
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
 };
 
 use super::{
@@ -87,11 +87,17 @@ pub struct ProjectCanvas {
     /// layout decides.
     places: Places,
     saving: Option<MutationId>,
+    /// Runs until the moves stop for a moment. Nothing is saved before.
+    pause: Option<Task<()>>,
     /// Why the last save failed, and whether it may work by itself later.
     unsaved: Option<(Wording, bool)>,
     navigate: Navigate,
-    _observing: [Subscription; 6],
+    _observing: [Subscription; 7],
 }
+
+/// Moves that follow each other this closely are saved together, such as
+/// those of a key held down.
+const PAUSE: Duration = Duration::from_millis(500);
 
 fn now() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -113,6 +119,7 @@ impl ProjectCanvas {
                 cx.observe(&things, |this, _, cx| this.read(cx)),
                 cx.observe(&saved, |this, _, cx| this.read_places(cx)),
                 cx.observe(&Mutations::global(cx), |this, _, cx| this.settle(cx)),
+                cx.on_release(Self::leave),
             ],
             place: (organisation, id),
             session,
@@ -133,6 +140,7 @@ impl ProjectCanvas {
             asked: false,
             places: Places::default(),
             saving: None,
+            pause: None,
             unsaved: None,
             navigate,
         };
@@ -200,6 +208,7 @@ impl ProjectCanvas {
         self.asked = false;
         self.places = Places::default();
         self.saving = None;
+        self.pause = None;
         self.unsaved = None;
         self.close_canvas();
     }
@@ -305,9 +314,38 @@ impl ProjectCanvas {
         }
     }
 
-    /// Saves what was moved, unless a save is on its way. The next one then
-    /// takes along what moved meanwhile.
+    /// Saves once the moves have stopped for a moment.
+    fn save_soon(&mut self, cx: &mut Context<Self>) {
+        self.pause = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.pause = None;
+                this.save(cx);
+            });
+        }));
+    }
+
+    /// Saves what still waits when this screen goes away.
+    fn leave(&mut self, cx: &mut App) {
+        if self.unsaved.is_some() {
+            return;
+        }
+        let (organisation, project) = self.place;
+        self.places.leave();
+        while let Some(places) = self.places.send() {
+            if api::place_blocks(organisation, project, places, |_| {}, cx).is_err() {
+                return;
+            }
+            self.places.leave();
+        }
+    }
+
+    /// Saves what was moved, unless a save is on its way or more moves may
+    /// follow. The next one then takes along what moved meanwhile.
     fn save(&mut self, cx: &mut Context<Self>) {
+        if self.pause.is_some() {
+            return;
+        }
         let Some(places) = self.places.send() else {
             return;
         };
@@ -424,7 +462,7 @@ impl ProjectCanvas {
                 let moved: Vec<_> = moved.collect();
                 let shown = self.shown(cx);
                 self.places.moved(moved, &shown);
-                self.save(cx);
+                self.save_soon(cx);
                 cx.notify();
             }
             // Nothing on this canvas may be changed yet: its blocks refuse it.
@@ -536,6 +574,7 @@ impl ProjectCanvas {
         let again = failed.is_some().then(|| {
             let again = cx.listener(|this, _, _, cx| {
                 this.unsaved = None;
+                this.pause = None;
                 this.save(cx);
                 if this.places.waiting() {
                     this.saved.update(cx, |saved, cx| saved.reload(cx));

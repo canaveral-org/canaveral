@@ -21,7 +21,7 @@ use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
     TestAppContext,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn parsed(text: &str) -> Id {
     text.parse().unwrap()
@@ -111,6 +111,12 @@ fn move_web(
     .unwrap();
     choose(cx, window, screen, web());
     press(cx, window, &["alt-shift-up"]);
+}
+
+/// Lets the moment pass after which moves are saved.
+fn stop_moving(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx);
 }
 
 /// What each save asked for.
@@ -315,6 +321,7 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
     let refused = FakeResponse::problem(403, "forbidden");
     fixture.api.reply("placeCanvasBlocks", refused);
     move_web(cx, &fixture, window, &screen);
+    stop_moving(cx);
     let moved = positions(cx, &screen);
     assert_ne!(moved, before);
     let tree = spoken(cx, window);
@@ -342,6 +349,52 @@ async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    move_web(cx, &fixture, window, &screen);
+    press(cx, window, &["alt-shift-up", "alt-shift-up"]);
+    assert_eq!(saves(&fixture), Vec::<Value>::new());
+    let web = positions(cx, &screen)
+        .into_iter()
+        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]));
+    let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    stop_moving(cx);
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("three quick moves are one save");
+    };
+    let saved = saved["places"].as_array().unwrap().iter();
+    let mut saved: Vec<_> = saved
+        .map(|place| json!([place["x"], place["y"]]).to_string())
+        .collect();
+    saved.sort();
+    shown.sort();
+    assert_eq!(saved, shown, "the last place counts");
+}
+
+#[gpui_kit::test]
+async fn a_move_just_before_leaving_the_project_is_saved(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    move_web(cx, &fixture, window, &screen);
+    let gone = screen.downgrade();
+    drop(screen);
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // The canvas of another project takes its place.
+    Shop::new(3).answer(&fixture);
+    fixture.answer_projects();
+    api.reply("getProject", FakeResponse::new(200, project()));
+    api.reply("listProjectMembers", admin());
+    let other = parsed(&id(0x1b, 9));
+    visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
+    assert!(gone.upgrade().is_none(), "the canvas is still there");
+    assert_eq!(saves(&fixture).len(), 1);
+}
+
+#[gpui_kit::test]
 async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12);
@@ -351,6 +404,7 @@ async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContex
     fixture.api.disconnect("placeCanvasBlocks");
     fixture.api.disconnect("placeCanvasBlocks");
     move_web(cx, &fixture, window, &screen);
+    stop_moving(cx);
     click(cx, window, "close");
     let moved = positions(cx, &screen);
     assert_ne!(moved, before);
@@ -486,8 +540,7 @@ async fn the_panel_stops_reading_when_the_list_is_shown(cx: &mut TestAppContext)
 #[gpui_kit::test]
 async fn every_admin_sees_the_blocks_where_they_were_put(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let place =
-        |x: i64| serde_json::json!({ "kind": "service", "id": id(0x2c, 1), "x": x, "y": 70 });
+    let place = |x: i64| json!({ "kind": "service", "id": id(0x2c, 1), "x": x, "y": 70 });
     let shop = Shop {
         places: vec![place(-1200)],
         ..Shop::new(3)
@@ -498,7 +551,7 @@ async fn every_admin_sees_the_blocks_where_they_were_put(cx: &mut TestAppContext
     assert_eq!(positions(cx, &screen)[1], at(-1200.));
 
     // Someone else moves it while this canvas is open.
-    let answer = serde_json::json!({ "places": [place(500)] });
+    let answer = json!({ "places": [place(500)] });
     fixture
         .api
         .reply("getProjectCanvas", FakeResponse::new(200, answer));
