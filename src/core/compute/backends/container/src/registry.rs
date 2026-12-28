@@ -5,6 +5,8 @@ pub(crate) mod document;
 pub(crate) mod local;
 mod network;
 mod roots;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use roots::system as system_roots;
 mod summary;
 mod transport;
 #[cfg(any(target_os = "linux", test))]

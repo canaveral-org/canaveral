@@ -306,6 +306,88 @@ fn a_block_is_found_in_a_collapsed_group(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_click_chooses_what_was_found_but_never_a_hidden_block(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        keys(&["/"], window, cx);
+        write("counter", window, cx);
+        assert_eq!(stage.found(cx), ["Counter 1", "Counter 3"]);
+        // The second row of the list, below the field.
+        let middle = window.viewport_size().width / 2.;
+        click(
+            point(middle, px(16. + 6. + 38. + 4. + 48.)),
+            Modifiers::none(),
+            window,
+            cx,
+        );
+        assert!(!stage.searching(cx));
+        assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
+
+        let look = Some(Err(Refusal::new("Not for you.")));
+        let hidden = Some((Action::Look, look));
+        for shelf in [false, true] {
+            stage.readout.action_override.replace(None);
+            stage.view.update(cx, |view, cx| {
+                view.refresh(cx);
+                if shelf {
+                    view.update(cx, |canvas| {
+                        canvas.create_group(SHELF, "Shelf").unwrap();
+                        canvas.set_block_group(READOUT, Some(SHELF)).unwrap();
+                        canvas.set_group_collapsed(SHELF, true).unwrap();
+                    });
+                }
+            });
+            window.render_frame(cx);
+            keys(&["/"], window, cx);
+            write("readout", window, cx);
+            assert_eq!(stage.found(cx), ["Readout"]);
+            // It is hidden while the list is open.
+            stage.readout.action_override.replace(hidden.clone());
+            stage.refresh(cx);
+            window.render_frame(cx);
+            assert!(stage.found(cx).is_empty());
+            assert!(!stage.heard(cx).contains("Readout"));
+            keys(&["escape", "/"], window, cx);
+            write("readout", window, cx);
+            assert_eq!(stage.heard(cx), "No block matches.");
+            keys(&["escape"], window, cx);
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn a_line_drawn_with_the_keys_needs_no_room_for_the_map(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        let target = stage.view.read(cx).scene.node(READOUT).unwrap().area;
+        let look = |view: &mut CanvasView, cx: &mut gpui_kit::Context<CanvasView>| {
+            // The block is in the lower right corner, below the map.
+            let viewport = view.viewport();
+            let origin = point(
+                target.right() + 60. - viewport.x,
+                target.bottom() + 60. - viewport.y,
+            );
+            view.look(Camera { origin, zoom: 1. }, cx);
+        };
+        stage.view.update(cx, |view, cx| {
+            view.select(Some(COUNTER), cx);
+            look(view, cx);
+        });
+        window.render_frame(cx);
+        keys(&["c"], window, cx);
+        let before = stage.view.read(cx).camera;
+        keys(&["right"], window, cx);
+        assert!(stage.heard(cx).starts_with("Readout, "));
+        assert_eq!(stage.view.read(cx).camera, before);
+        keys(&["escape"], window, cx);
+        assert_eq!(stage.heard(cx), "No line is drawn.");
+        // Without a line there is a map, and it makes room.
+        stage.view.update(cx, |view, cx| view.reveal(READOUT, cx));
+        window.render_frame(cx);
+        assert_ne!(stage.view.read(cx).camera, before);
+    });
+}
+
+#[gpui_kit::test]
 fn the_search_follows_the_blocks_and_the_pointer(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         stage.far(window, cx);
