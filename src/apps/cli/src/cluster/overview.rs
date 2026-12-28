@@ -31,9 +31,12 @@ pub(super) async fn read(api: &Api) -> Result<Value, Failure> {
         async { allowed(nodes.await.map(|all| json!(all.items)).map_err(Into::into)) },
         context::organisations(api),
     )?;
+    // An operator sees every organisation, but only members see its projects.
+    let mut closed = 0;
     let mut projects = Vec::new();
     for organisation in organisations {
         let Some(found) = allowed(context::projects(api, organisation.id).await)? else {
+            closed += 1;
             continue;
         };
         projects.extend(
@@ -56,7 +59,7 @@ pub(super) async fn read(api: &Api) -> Result<Value, Failure> {
         .await?;
     Ok(json!({
         "installation": installation, "diagnostics": diagnostics,
-        "nodes": nodes, "projects": projects,
+        "nodes": nodes, "projects": projects, "closedOrganisations": closed,
     }))
 }
 
@@ -123,12 +126,22 @@ pub(super) fn show(status: &Value, style: Style) -> String {
         None => out += "Only an operator can see the nodes.\n",
     }
     out.push('\n');
-    out += &show_services(&status["projects"], style);
+    let closed = status["closedOrganisations"].as_u64().unwrap_or(0);
+    out += &show_services(&status["projects"], closed, style);
+    if closed > 0 {
+        let _ = writeln!(
+            out,
+            "Organisations whose projects this account can't read: {closed}."
+        );
+    }
     out
 }
 
-fn show_services(projects: &Value, style: Style) -> String {
+fn show_services(projects: &Value, closed: u64, style: Style) -> String {
     let projects = projects.as_array().map_or(&[][..], Vec::as_slice);
+    if projects.is_empty() && closed > 0 {
+        return "No projects that you can see.\n".into();
+    }
     if projects.is_empty() {
         return "No projects that you can see. Make one with: canaveral project create NAME\n"
             .into();
@@ -267,6 +280,33 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("1 of 1 services ready."), "{text}");
+        assert!(!text.contains("can't read"), "{text}");
+
+        // An operator who is no member there hears that something is missing,
+        // beside the services of another organisation and also without any.
+        let operator = |organisations: Value| {
+            fake.reply("getInstallation", FakeResponse::new(200, json!({})));
+            fake.reply(
+                "getInstallationDiagnostics",
+                FakeResponse::new(200, json!({})),
+            );
+            fake.reply("listNodes", page(json!([])));
+            fake.reply("listOrganisations", page(organisations));
+        };
+        let missing = "Organisations whose projects this account can't read: 1.";
+        operator(json!([{"id": id(1), "name": "Acme"}, {"id": id(3), "name": "Closed"}]));
+        fake.reply("listProjects", page(json!([{"id": id(2), "name": "Shop"}])));
+        fake.reply("listProjects", FakeResponse::problem(403, "forbidden"));
+        let settled = service("web", 1, json!([ready(0)]), json!([]));
+        fake.reply("listServices", page(json!([settled])));
+        let text = show(&read(&api).await.unwrap(), Style::default());
+        assert!(text.contains("1 of 1 services ready."), "{text}");
+        assert!(text.contains(missing), "{text}");
+        operator(json!([{"id": id(3), "name": "Closed"}]));
+        fake.reply("listProjects", FakeResponse::problem(403, "forbidden"));
+        let text = show(&read(&api).await.unwrap(), Style::default());
+        assert!(text.contains(missing), "{text}");
+        assert!(!text.contains("project create"), "{text}");
 
         // An answer that says nothing about access is still an error.
         fake.reply("getInstallation", FakeResponse::problem(500, "internal"));
