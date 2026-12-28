@@ -302,9 +302,8 @@ fn removing_a_line_is_a_draft_that_can_be_taken_back(cx: &mut TestAppContext) {
         let twice = "This connection already has a pending removal.";
         assert_eq!(stage.notice(cx).as_deref(), Some(twice));
         keys(&["l"], window, cx);
-        let spoken = stage.view.read(cx).spoken.clone();
         let words = "Line from Counter 1 to Readout, to be removed";
-        assert_eq!(spoken.as_ref(), words);
+        assert_eq!(stage.view.read(cx).read_out(), words);
         keys(&["secondary-z"], window, cx);
         assert_eq!(stage.removal(line, cx), None);
         assert!(stage.counter.removal.borrow().is_none());

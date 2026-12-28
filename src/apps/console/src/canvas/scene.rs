@@ -92,8 +92,9 @@ pub(super) struct Line {
 
 /// What is drawn around the blocks of a group that is not collapsed.
 pub(super) struct Frame {
+    pub id: GroupId,
     pub label: String,
-    nodes: Vec<usize>,
+    pub nodes: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -160,6 +161,7 @@ impl Scene {
                 .collect();
             if !collapsed && !nodes.is_empty() {
                 scene.frames.push(Frame {
+                    id,
                     label: label.into(),
                     nodes,
                 });

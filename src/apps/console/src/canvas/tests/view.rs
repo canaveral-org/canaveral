@@ -458,8 +458,9 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
             .update(cx, |view, cx| view.select(Some(COUNTER), cx));
         keys(&["right"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
-        let spoken = stage.view.read(cx).spoken.clone();
-        assert_eq!(spoken.as_ref(), "Readout, not connected");
+        let view = stage.view.read(cx);
+        assert_eq!(view.read_out(), "Readout. Not connected");
+        assert_eq!(view.spoken.as_ref(), "", "the item says it");
         keys(&["left", "down"], window, cx);
         assert_eq!(stage.selection(cx), [OTHER_COUNTER]);
 
@@ -543,12 +544,12 @@ fn a_block_that_is_hidden_while_selecting_stays_out_of_it(cx: &mut TestAppContex
         stage
             .view
             .update(cx, |view, cx| view.select(Some(READOUT), cx));
-        assert!(stage.view.read(cx).spoken.contains("Readout"));
+        assert!(stage.view.read(cx).read_out().contains("Readout"));
         let from = stage.on(COUNTER, 300., 150., cx);
         let to = from + point(px(20.), px(10.));
         press(from, Modifiers::shift(), window, cx);
         hide(look.clone(), cx);
-        assert!(stage.view.read(cx).spoken.is_empty());
+        assert_eq!(stage.view.read(cx).read_out(), "");
         glide(from, to, window, cx);
         release(to, window, cx);
         assert!(stage.selection(cx).is_empty());
@@ -591,7 +592,7 @@ fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext)
         keys(&["shift-right"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER, READOUT]);
         let spoken = stage.view.read(cx).spoken.clone();
-        assert_eq!(spoken.as_ref(), "Readout, not connected, 2 blocks selected");
+        assert_eq!(spoken.as_ref(), "2 blocks selected.");
         // The keys go on from the one that was taken out.
         keys(&["space"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER]);

@@ -7913,6 +7913,10 @@ coverage:
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
+          - accessibility::the_blocks_and_lines_of_a_canvas_can_be_read
+          - accessibility::the_search_of_a_canvas_works_with_only_a_keyboard
+          - accessibility::the_items_of_a_canvas_are_where_the_blocks_are
+          - accessibility::a_screen_reader_can_start_with_a_block_selected
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
@@ -17224,6 +17228,8 @@ coverage:
           - canaveral_console::canvas::tests::find::a_block_is_found_with_the_keys
           - canaveral_console::canvas::tests::find::a_block_is_found_in_a_collapsed_group
           - canaveral_console::canvas::tests::find::the_search_follows_the_blocks_and_the_pointer
+          - canaveral_console::canvas::tests::find::a_click_chooses_what_was_found_but_never_a_hidden_block
+          - canaveral_console::canvas::tests::find::a_line_drawn_with_the_keys_needs_no_room_for_the_map
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden

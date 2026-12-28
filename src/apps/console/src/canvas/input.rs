@@ -39,7 +39,7 @@ use super::{
     geometry::{Place, Rect, GRID},
     scene::{count, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    ConnectionState, Refusal,
+    Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -379,6 +379,7 @@ impl CanvasView {
             (_, Some(way)) if alt => {
                 let far = if shift { GRID * 5. } else { GRID };
                 self.move_selection(point(way.x * far, way.y * far), cx);
+                self.say_where();
             }
             (_, Some(way)) if !command => self.walk(way, shift, cx),
             ("space", _) if !connecting && !command => {
@@ -387,7 +388,9 @@ impl CanvasView {
                 }
             }
             ("escape", _) => {
-                if matches!(self.gesture, Gesture::Idle) && notice.is_none() {
+                if connecting {
+                    self.say("No line is drawn.");
+                } else if matches!(self.gesture, Gesture::Idle) && notice.is_none() {
                     self.select(None, cx);
                 }
                 self.gesture = Gesture::Idle;
@@ -584,30 +587,7 @@ impl CanvasView {
             .selected_line
             .and_then(|line| ids.iter().position(|&id| id == line));
         let id = ids[current.map_or(0, |index| (index + 1) % ids.len())];
-        self.selected_line = Some(id);
-        let line = self
-            .scene
-            .lines
-            .iter()
-            .find(|line| line.id == id)
-            .expect("chosen from the lines");
-        let name = |tip: Tip| self.scene.nodes[tip.node].visual.label.clone();
-        let state = match (&line.drawn, line.removal) {
-            (ConnectionState::Draft, None) => ", draft",
-            (ConnectionState::Draft, Some(_)) => ", to be removed",
-            (ConnectionState::Busy, None) => ", being changed",
-            (ConnectionState::Busy, Some(_)) => ", being removed",
-            _ => "",
-        };
-        let words = format!(
-            "Line from {} to {}{state}",
-            name(line.start),
-            name(line.end)
-        );
-        let area = Rect::between(self.scene.dot(line.start).at, self.scene.dot(line.end).at);
-        self.say(words);
-        self.reveal_area(area, cx);
-        cx.emit(CanvasEvent::Selected);
+        self.select_line(id, cx);
     }
 
     fn remove_selected_line(&mut self, cx: &mut Context<Self>) {
