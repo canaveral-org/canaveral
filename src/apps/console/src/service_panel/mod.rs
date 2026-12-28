@@ -66,6 +66,8 @@ pub struct ServicePanel {
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    /// The button that showed it. The focus returns there after a change.
+    change_button: Option<FocusHandle>,
     /// The technical details are shown.
     technical: bool,
     focus: FocusHandle,
@@ -105,6 +107,7 @@ impl ServicePanel {
             beside,
             navigate,
             changing: false,
+            change_button: None,
             technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
