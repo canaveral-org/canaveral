@@ -69,6 +69,9 @@ pub fn pasted(text: &str) -> String {
     };
     format!("{lines} lines pasted. The {kept} are kept.")
 }
+/// What it says once that text was edited in the field.
+pub const PASTE_LOST: &str =
+    "The line breaks or tabs are gone because the text was changed here. Paste it again to keep them.";
 
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";

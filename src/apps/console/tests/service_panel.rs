@@ -742,10 +742,23 @@ async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
         assert_eq!(sent.last().unwrap().body, json!({ "valueBase64": value }));
     }
 
-    // The line break after a password was only copied with it.
+    // An edit in the field would flatten it, which is said.
+    press(cx, window, &["secondary-a"]);
+    paste(cx, "first line\nsecond line\n");
+    typed(cx, window, "x");
+    let tree = spoken(cx, window);
+    expect(&tree, &[canaveral_console::model::text::PASTE_LOST]);
+    assert!(!tree.contains("second line"), "{tree}");
+
+    // Another text is not that one any more. The line break after a password
+    // was only copied with it.
     press(cx, window, &["secondary-a"]);
     paste(cx, "password\r\n");
-    assert!(!said(cx, window).contains("asted"));
+    let tree = said(cx, window);
+    assert!(
+        !tree.contains("asted") && !tree.contains("line breaks"),
+        "{tree}"
+    );
     let replaced = common::secret(common::DATABASE_PASSWORD, "database-password", 4);
     let replaced = FakeResponse::new(200, replaced);
     fixture.api.reply("replaceSecret", replaced);

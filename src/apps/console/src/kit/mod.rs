@@ -50,7 +50,7 @@ use canaveral_sdk::Secret;
 
 use crate::model::{
     live::LiveState,
-    text::{pasted, TRY_AGAIN},
+    text::{pasted, PASTE_LOST, TRY_AGAIN},
 };
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
@@ -301,6 +301,16 @@ struct Pasted {
     line: Secret,
 }
 
+/// Whether `now` still is `before` for the most part, and not another text that
+/// took its place. An edit leaves what is in front of it and behind it.
+fn is_edited(before: &str, now: &str) -> bool {
+    let front = before.bytes().zip(now.bytes());
+    let front = front.take_while(|(one, other)| one == other).count();
+    let behind = before.bytes().rev().zip(now.bytes().rev());
+    let behind = behind.take_while(|(one, other)| one == other).count();
+    front + behind > before.len() / 2
+}
+
 impl Field {
     pub fn new(
         id: &'static str,
@@ -331,6 +341,17 @@ impl Field {
         let pasted = self.pasted.read(cx).as_ref()?;
         let same = self.state.read(cx).value() == pasted.line.expose();
         same.then_some(&pasted.whole)
+    }
+
+    /// What is said of a pasted text: that it is kept as it was, or that an edit
+    /// in the field took its line breaks or tabs away.
+    fn note(&self, cx: &App) -> Option<String> {
+        if let Some(whole) = self.whole(cx) {
+            return Some(pasted(whole.expose()));
+        }
+        let pasted = self.pasted.read(cx).as_ref()?;
+        let state = self.state.read(cx);
+        is_edited(pasted.line.expose(), &state.value()).then(|| PASTE_LOST.into())
     }
 
     /// Pastes into a secret field. A line break at the end of a password was
@@ -397,7 +418,7 @@ impl Field {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
-        let kept = self.whole(cx).map(|whole| pasted(whole.expose()));
+        let note = self.note(cx);
         let mut input = Input::new(&self.state).id("input").aria_label(self.label);
         if self.secret {
             let field = self.clone();
@@ -420,8 +441,8 @@ impl Field {
                     .text_color(cx.theme().muted_foreground),
             )
             .child(input)
-            .children(kept.map(|kept| {
-                Label::new(kept)
+            .children(note.map(|note| {
+                Label::new(note)
                     .id("lines")
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
