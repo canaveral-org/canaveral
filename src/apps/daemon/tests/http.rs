@@ -86,6 +86,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/restart.rs"]
+mod restart;
 #[path = "http/secrets.rs"]
 mod secret_cases;
 #[path = "http/stack.rs"]
@@ -1687,6 +1689,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
@@ -6046,6 +6049,44 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
 }
 
 #[tokio::test]
+async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let auth = f.auth("project_admin");
+    let token = auth.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token, "origin": server.base}).to_string(),
+    );
+    let filename = directory.path().join("spec.json");
+    let spec = permanent_spec(PermanentKind::Service);
+    std::fs::write(&filename, json!(spec).to_string()).unwrap();
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let object = Uuid::new_v4().to_string();
+    let file = filename.to_str().unwrap();
+    for (tail, access) in [
+        (vec!["create", &object, "--spec", file], None),
+        (
+            vec!["internet-access", &object, "on", "--version=1"],
+            Some(true),
+        ),
+        // A read omits the setting while it is off.
+        (vec!["internet-access", &object, "off", "--version=2"], None),
+    ] {
+        let scope = ["--organisation", &org, "--project", &project, "service"];
+        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let service = cli(&server, &session, &args).await;
+        assert_eq!(
+            service["spec"]["workload"]["config"].get("internetAccess"),
+            access.map(Value::from).as_ref()
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn permanent_partial_writes_require_versions_and_redact_write_only_receipts() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -8331,8 +8372,8 @@ async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole, inventory: NodeIn
 
 /// `PUT /nodes/{nodeId}/placement` drains and undrains a VM host through the
 /// committed placement hold: the If-Match version and Operation-Id are
-/// required, a retry replays, the fence and other roles are refused, and the
-/// reply is the current node.
+/// required, a retry replays, the fence and a node with no host role are
+/// refused, and the reply is the current node.
 #[tokio::test]
 async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
     let f = Fixture::build().await;
@@ -8463,6 +8504,32 @@ async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
         json!({"fenced": false, "draining": false})
     );
     assert_eq!(undrained.json()["version"], json!(host.version + 2));
+    server.stop().await;
+}
+
+/// A host that runs services drains and undrains the same way.
+#[tokio::test]
+async fn node_placement_drains_a_container_host() {
+    let f = Fixture::build().await;
+    let inventory = volume_matrix_node(&f, f.node).await.inventory;
+    let host = seed_host(&f, id(927), HostRole::Container, inventory).await;
+    let server = f.serve().await;
+    for (offset, draining) in [(0, true), (1, false)] {
+        let changed = server
+            .send(
+                Method::PUT,
+                &format!("/nodes/{}/placement", host.id),
+                f.auth("operator"),
+                Some(json!({"draining": draining})),
+                Some(host.version + offset),
+            )
+            .await;
+        changed.assert_status(200);
+        assert_eq!(
+            changed.json()["cluster"]["placement"],
+            json!({"fenced": false, "draining": draining})
+        );
+    }
     server.stop().await;
 }
 
