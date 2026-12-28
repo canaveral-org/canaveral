@@ -167,6 +167,7 @@
                     "code": {
                       "enum": [
                         "volume_size_invalid",
+                        "image_name_invalid",
                         "invalid_request",
                         "invalid_path",
                         "ingress_invalid",
@@ -263,6 +264,7 @@
                     "code": {
                       "enum": [
                         "not_found",
+                        "image_not_found",
                         "capability_not_found",
                         "model_not_found"
                       ]
@@ -342,6 +344,8 @@
                   "properties": {
                     "code": {
                       "enum": [
+                        "image_access_denied",
+                        "image_unsupported",
                         "volume_shrink",
                         "volume_topology_unsupported",
                         "volume_quota",
@@ -760,6 +764,7 @@
                     "code": {
                       "enum": [
                         "unavailable",
+                        "image_registry_unavailable",
                         "ephemeral_clock_unavailable",
                         "service_clock_unavailable",
                         "capability_unavailable",
@@ -3006,6 +3011,27 @@
         ],
         "description": "Internal refusal when an issuing control node or CA fingerprint does not match the trust bundle."
       },
+      "EnvironmentVariable": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "type": "string"
+          },
+          "value": {
+            "description": "At most 4096 UTF-8 bytes without NUL.",
+            "maxLength": 4096,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
       "EphemeralCapacity": {
         "additionalProperties": false,
         "properties": {
@@ -3560,6 +3586,11 @@
           "unsupported_media_type",
           "upgrade_required",
           "precondition_required",
+          "image_name_invalid",
+          "image_not_found",
+          "image_access_denied",
+          "image_unsupported",
+          "image_registry_unavailable",
           "receipt_quota_exceeded",
           "rate_limited",
           "certificate_change_forbidden",
@@ -4259,6 +4290,118 @@
       "Id": {
         "format": "uuid",
         "type": "string"
+      },
+      "ImageLookup": {
+        "properties": {
+          "image": {
+            "$ref": "#/components/schemas/RegistryImageRef",
+            "description": "The image pinned by its digest. Use it unchanged as a container's image."
+          },
+          "platforms": {
+            "description": "The image's versions that Canaveral can run.",
+            "items": {
+              "$ref": "#/components/schemas/ImagePlatform"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "image",
+          "platforms"
+        ],
+        "type": "object"
+      },
+      "ImagePlatform": {
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "args": {
+            "description": "The arguments the image gives it, its Cmd.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "available": {
+            "description": "Whether a node of this architecture takes this project's services.",
+            "type": "boolean"
+          },
+          "command": {
+            "description": "What the image starts, its Entrypoint.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "downloadBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ports": {
+            "description": "The TCP ports the image names.",
+            "items": {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ImageProblem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "architecture",
+          "available",
+          "downloadBytes",
+          "command",
+          "args",
+          "ports",
+          "problems"
+        ],
+        "type": "object"
+      },
+      "ImageProblem": {
+        "description": "Something the image needs that a service does not give it.",
+        "properties": {
+          "blocking": {
+            "description": "Whether the container cannot start as it is.",
+            "type": "boolean"
+          },
+          "code": {
+            "enum": [
+              "runs_as_root",
+              "privileged_port",
+              "working_directory",
+              "image_volumes",
+              "health_check",
+              "start_command",
+              "environment",
+              "too_large"
+            ]
+          },
+          "detail": {
+            "description": "The problem, and what helps, as a sentence for people.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "blocking",
+          "detail"
+        ],
+        "type": "object"
       },
       "ImageRef": {
         "properties": {
@@ -5547,6 +5690,18 @@
             ],
             "type": "object"
           },
+          "features": {
+            "description": "Workload features the node's software carries out. A node that names none runs an earlier version. Expect names this version does not document.",
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z0-9_]+$",
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array",
+            "uniqueItems": true
+          },
           "gpuMemoryBytes": {
             "maximum": 9007199254740991,
             "minimum": 0,
@@ -6153,6 +6308,15 @@
             "minItems": 1,
             "type": "array"
           },
+          "environment": {
+            "description": "Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.",
+            "items": {
+              "$ref": "#/components/schemas/EnvironmentVariable"
+            },
+            "maxItems": 64,
+            "minItems": 0,
+            "type": "array"
+          },
           "healthCheck": {
             "anyOf": [
               {
@@ -6164,7 +6328,7 @@
             ]
           },
           "image": {
-            "$ref": "#/components/schemas/ImageRef"
+            "$ref": "#/components/schemas/ServiceImage"
           },
           "name": {
             "maxLength": 63,
@@ -6767,6 +6931,7 @@
           "host_fenced",
           "host_draining",
           "host_not_enrolled",
+          "host_outdated",
           "mesh_admission_missing",
           "project_network_pool_exhausted",
           "project_host_slices_exhausted",
@@ -7558,6 +7723,42 @@
         "pattern": "^[A-Za-z0-9_-]{43}$",
         "type": "string"
       },
+      "RegistryImageRef": {
+        "additionalProperties": false,
+        "description": "An image on a public registry, pinned by its digest.",
+        "properties": {
+          "digest": {
+            "description": "The digest of an image, or of an index that has one for the service's architecture.",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "registry": {
+            "description": "A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused.",
+            "maxLength": 253,
+            "minLength": 3,
+            "type": "string"
+          },
+          "repository": {
+            "description": "The full path, such as library/nginx.",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "tag": {
+            "description": "The tag this digest came from. Shown only. It is never looked up again.",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "registry",
+          "repository",
+          "digest"
+        ],
+        "type": "object"
+      },
       "RemotePlacementStep": {
         "description": "Derived from committed state when the service is read.",
         "oneOf": [
@@ -7802,6 +8003,17 @@
           "id"
         ],
         "type": "object"
+      },
+      "ServiceImage": {
+        "description": "The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/RegistryImageRef"
+          },
+          {
+            "$ref": "#/components/schemas/ImageRef"
+          }
+        ]
       },
       "ServiceMemberOutput": {
         "additionalProperties": false,
@@ -16251,6 +16463,109 @@
         ],
         "x-domain-binding": "Mutation::RenewEphemeral"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/image-lookup": {
+      "get": {
+        "description": "Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.",
+        "operationId": "lookupImage",
+        "parameters": [
+          {
+            "description": "The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.",
+            "in": "query",
+            "name": "image",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageLookup"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Look up a public image by name",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceArchitectures"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/ingress-delegation": {
       "get": {

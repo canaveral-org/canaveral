@@ -168,7 +168,8 @@ start_member_worker
 ip netns exec "$host_b" "$BASH" -c "$(declare -f as_member); account=$account; as_member '' \"\$@\"" _ \
   "$daemon" --output json serve --control false --state-dir "$member_dir" --runtime-dir "$member_dir/runtime" \
   --mesh-advertise auto >"$scratch/member.log" 2>&1 &
-pids+=("$!")
+member_pid=$!
+pids+=("$member_pid")
 
 status() {
   "$daemon" --output json status --local --state-dir "$1" --runtime-dir "$1/runtime"
@@ -287,13 +288,14 @@ late_packets() {
   kill -KILL "$worker_pid"
   wait "$worker_pid" 2>/dev/null || true
   "$@"
-  kill -STOP "$control_pid"
+  # Only this node loses its grant. The other one stays up and can answer.
+  kill -STOP "$member_pid"
   sleep 25 # longer than any grant
   before=$(data_packets)
   ip netns exec "$host_b" nft delete table inet cable
   sleep 12 # WireGuard tries a handshake every five seconds.
   late=$(($(data_packets) - before))
-  kill -CONT "$control_pid"
+  kill -CONT "$member_pid"
   start_member_worker
 }
 after_worker() {
