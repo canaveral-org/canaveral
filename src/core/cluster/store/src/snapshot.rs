@@ -703,7 +703,13 @@ pub(crate) fn migrate_snapshot_format(
     }
     if !matches!(
         &magic,
-        b"CNVSNP42" | b"CNVSNP43" | b"CNVSNP44" | b"CNVSNP45" | b"CNVSNP46" | b"CNVSNP47" | b"CNVSNP48"
+        b"CNVSNP42"
+            | b"CNVSNP43"
+            | b"CNVSNP44"
+            | b"CNVSNP45"
+            | b"CNVSNP46"
+            | b"CNVSNP47"
+            | b"CNVSNP48"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }

@@ -237,20 +237,21 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60] = [
-        "CNVSNP43",
-        "CNVSNP44",
-        crate::format::before_volume_destinations::SNAPSHOT_FORMAT,
-        crate::format::before_admins_build::SNAPSHOT_FORMAT,
-        crate::format::before_secrets::SNAPSHOT_FORMAT,
-    ]
-    .map(|magic| {
-        let mut body = prior[..prior.len() - 16].to_vec();
-        body[..8].copy_from_slice(magic.as_bytes());
-        let mut image = Vec::new();
-        sealed(&body).read_to_end(&mut image).unwrap();
-        image
-    });
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60] =
+        [
+            "CNVSNP43",
+            "CNVSNP44",
+            crate::format::before_volume_destinations::SNAPSHOT_FORMAT,
+            crate::format::before_admins_build::SNAPSHOT_FORMAT,
+            crate::format::before_secrets::SNAPSHOT_FORMAT,
+        ]
+        .map(|magic| {
+            let mut body = prior[..prior.len() - 16].to_vec();
+            body[..8].copy_from_slice(magic.as_bytes());
+            let mut image = Vec::new();
+            sealed(&body).read_to_end(&mut image).unwrap();
+            image
+        });
     for (schema, dropped, image) in [
         (
             52,
