@@ -1596,7 +1596,7 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             "project_admin"
         };
         let token = f.auth(submitter).0.as_deref().unwrap();
-        let token = token.strip_prefix("Bearer ").unwrap();
+        let (_, token) = token.split_once(' ').unwrap();
         let owner = if submitter.ends_with("_key") {
             Actor::ProjectKey(verifier(CredentialKind::ProjectKey, token))
         } else {
