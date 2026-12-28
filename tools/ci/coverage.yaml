@@ -8326,8 +8326,18 @@ coverage:
           - canaveral_console::model::route::tests::a_person_starts_where_they_left_off_if_they_may
           - canaveral_console::model::route::tests::the_last_place_is_found_again
           - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
-          - start::a_signed_in_person_starts_at_their_projects
-          - start::signing_in_leads_to_the_projects_once
+          - start::a_signed_in_person_starts_at_home
+          - start::signing_in_leads_home_once
+          - home::home_names_what_needs_a_look_and_leads_there
+          - home::the_machines_and_the_projects_open_from_home
+          - home::someone_without_machines_sees_only_what_they_run
+          - home::home_never_calls_healthy_what_it_could_not_read
+          - canaveral_console::home::model::tests::what_needs_a_look_says_what_it_is_and_opens
+          - canaveral_console::home::model::tests::the_headline_claims_no_more_than_is_known
+          - canaveral_console::home::model::tests::an_address_counts_as_much_as_a_service
+          - canaveral_console::home::model::tests::what_is_hidden_is_counted_under_the_headline
+          - canaveral_console::home::model::tests::the_rings_say_of_how_many_machines_they_are
+          - canaveral_console::home::model::tests::the_last_project_comes_first
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
