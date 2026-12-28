@@ -968,20 +968,9 @@ async fn contact(
         directory,
         key,
         renew_before,
-        member_inventory(directory, false),
+        canaverald::host_inventory(directory, false),
     )
     .await
-}
-
-async fn member_inventory(
-    directory: &Path,
-    executor_volumes: bool,
-) -> Result<NodeInventory, ErrorCode> {
-    let mut inventory = canaverald::inventory(directory, true).await?;
-    if executor_volumes {
-        inventory.features.insert(EXECUTOR_VOLUMES_FEATURE.into());
-    }
-    Ok(inventory)
 }
 
 async fn contact_with(
@@ -1298,7 +1287,7 @@ async fn report_inventory(
     let mut refused = false;
     loop {
         turns.next().await;
-        let inventory = member_inventory(directory, executor_volumes);
+        let inventory = canaverald::host_inventory(directory, executor_volumes);
         let result = contact_with(state, directory, key, renew_before, inventory).await;
         let success = result.is_ok();
         match result {
@@ -3569,7 +3558,9 @@ mod tests {
     async fn a_control_node_says_when_its_executor_serves_its_volumes() {
         let directory = tempfile::tempdir().unwrap();
         for executor in [true, false] {
-            let inventory = member_inventory(directory.path(), executor).await.unwrap();
+            let inventory = canaverald::host_inventory(directory.path(), executor)
+                .await
+                .unwrap();
             assert_eq!(
                 inventory.features.contains(EXECUTOR_VOLUMES_FEATURE),
                 executor
