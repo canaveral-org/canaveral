@@ -75,7 +75,9 @@ fn remove(tx: &mut MemoryTransaction, node: NodeActor) {
     assert_eq!(commit(tx, OPERATOR(), remove), Applied::Empty);
 }
 
-/// The node joins again as a new incarnation with its old name and key.
+/// The node joins again as a new incarnation, and speaks with its old key: the
+/// strongest claim it can make. The hosts of the fixture share that key, so it
+/// enrols with another one first.
 fn rejoin(tx: &mut MemoryTransaction, node: NodeActor) -> NodeActor {
     let before = fixture_node(tx, node);
     let token = verifier(96);
@@ -84,7 +86,10 @@ fn rejoin(tx: &mut MemoryTransaction, node: NodeActor) -> NodeActor {
         verifier: token,
         ttl_seconds: None,
         name: None,
-        roles: None,
+        roles: Some(NodeRoles {
+            control: false,
+            host: [HostRole::Container].into(),
+        }),
     };
     assert!(matches!(commit(tx, OPERATOR(), join), Applied::Resource(_)));
     let enrol = Mutation::EnrolNode {
@@ -93,7 +98,7 @@ fn rejoin(tx: &mut MemoryTransaction, node: NodeActor) -> NodeActor {
         name: "Returning host".into(),
         inventory: before.inventory.clone(),
         mesh_public_key: STANDARD.encode([77; 32]),
-        enrolment_public_key: Some(HOST_KEY.into()),
+        enrolment_public_key: Some("fixture-returned-spki".into()),
         endpoints: before.cluster.identity.endpoints.clone(),
     };
     let enrolled = commit(tx, Actor::Join(token), enrol);
@@ -107,6 +112,7 @@ fn rejoin(tx: &mut MemoryTransaction, node: NodeActor) -> NodeActor {
     active.cluster.roles = before.cluster.roles;
     active.cluster.budgets = before.cluster.budgets;
     active.cluster.tenancy = before.cluster.tenancy;
+    active.cluster.identity.enrolment_public_key = Some(HOST_KEY.into());
     put_node(tx, active);
     attest(tx, returned);
     returned
@@ -233,6 +239,9 @@ fn a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere() {
     let stopped = shown(&tx, owner, object);
     assert_eq!(only(&stopped).kind, PermanentConditionType::Stopped);
     assert_eq!(held(&tx, object), 0);
+    // The live host confirms that the old network there is gone, as before
+    // every start. The removed one never does.
+    confirm_network_cleanup(&mut tx, object, SECOND);
     start(&mut tx, owner, object, 51);
     drive(&mut tx, object);
     assert_eq!(work(&tx, object, 0).node(), SECOND);

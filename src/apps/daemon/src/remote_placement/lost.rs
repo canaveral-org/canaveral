@@ -308,6 +308,7 @@ mod tests {
                 failure: None,
             };
             cluster.remote(resolve).await.unwrap();
+            cluster.attest().await;
             for _ in 0..4 {
                 cluster.pass(10).await;
             }
@@ -338,6 +339,8 @@ mod tests {
                 .unwrap();
             inventory.platform = HostPlatform::Linux;
             inventory.architecture = "aarch64".into();
+            inventory.logical_cpus = 2;
+            inventory.memory_bytes = 1 << 30;
             for index in 1..=hosts {
                 let node = NodeActor {
                     node_id: Uuid::from_u128(0xa0 + u128::from(index)),
@@ -392,6 +395,13 @@ mod tests {
                 };
                 let version = self.node(node).await.version;
                 self.change(self.operator, Some(version), configure).await;
+                self.hosts.push(node);
+            }
+        }
+
+        /// Every host is reachable for the next five seconds.
+        async fn attest(&self) {
+            for &node in &self.hosts {
                 let View::Clock(clock) = self.read(Actor::Internal, QueryKind::Clock).await else {
                     panic!("no clock")
                 };
@@ -402,7 +412,6 @@ mod tests {
                     observed: at(10),
                 };
                 self.remote(attest).await.unwrap();
-                self.hosts.push(node);
             }
         }
 
