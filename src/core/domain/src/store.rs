@@ -185,6 +185,9 @@ pub enum QueryKind {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
@@ -227,6 +230,12 @@ pub enum QueryKind {
     },
     ProjectEndpoints {
         consumer: crate::PermanentWork,
+    },
+    /// What the caller may reach on one named port of a service from outside
+    /// the cluster.
+    ClientTarget {
+        object: Object,
+        port: String,
     },
     PermanentRunScan {
         after: Option<Uuid>,
@@ -323,6 +332,13 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    },
     LeaseAdmission {
         execution_generation: Uuid,
     },
@@ -335,6 +351,11 @@ pub enum QueryKind {
     /// everything and asks again later.
     SettledPermits {
         node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
     },
 }
 
@@ -387,6 +408,7 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -450,6 +472,7 @@ pub enum View {
     PermanentScanAfter(Option<Uuid>),
     ServiceEndpoints(crate::ServiceEndpointPage),
     ProjectEndpoints(crate::network::ProjectEndpointSnapshot),
+    ClientTarget(crate::ClientTarget),
     PermanentRunScan {
         work: Option<crate::PermanentWork>,
         next_after: Option<Uuid>,
@@ -499,6 +522,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

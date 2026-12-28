@@ -37,6 +37,7 @@ pub(in crate::api) async fn post<S: Store + 'static>(
     let state = Arc::clone(state);
     // A caller that hangs up must not leave the service stopped.
     let version = tokio::spawn(async move {
+        let _alone = state.restarts.lock().await;
         let restart = Restart {
             state: &state,
             actor,

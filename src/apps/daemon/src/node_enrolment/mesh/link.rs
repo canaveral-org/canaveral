@@ -58,13 +58,52 @@ impl Link {
     }
 }
 
-/// The mark on the link of the node that is enrolled in `state`, whose files
-/// belong to `account`.
+/// The mark on the link of the node whose files `account` keeps in `state`.
+/// The first control node never enrolled, so its store says who it is.
 #[cfg(target_os = "linux")]
 pub(crate) fn link_owner(state: &std::path::Path, account: u32) -> Result<String, Failure> {
-    let subject = crate::node_enrolment::MemberState::subject_of(state, account)?;
-    Ok(canaveral_mesh::linux::ownership_marker(
-        subject.installation_id,
-        subject.node_id,
-    ))
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Control {
+        installation_id: Uuid,
+        node_id: Uuid,
+    }
+    let (installation, node) = match crate::node_enrolment::MemberState::subject_of(state, account)?
+    {
+        Some(subject) => (subject.installation_id, subject.node_id),
+        None => crate::node_enrolment::load_from(&state.join("identity.json"), account)?
+            .map(|control: Control| (control.installation_id, control.node_id))
+            .ok_or(Failure::Local("this machine is not a node yet"))?,
+    };
+    Ok(canaveral_mesh::linux::ownership_marker(installation, node))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_control_node_owns_its_link_without_enrolling() {
+        let state = tempfile::tempdir().unwrap();
+        let account = nix::unistd::getuid().as_raw();
+        assert!(link_owner(state.path(), account).is_err());
+        let [installation, node] = [Uuid::new_v4(), Uuid::new_v4()];
+        for replicated in [false, true] {
+            let identity = serde_json::json!({
+                "installationId": installation, "nodeId": node, "epoch": 1, "replicated": replicated,
+            });
+            crate::private_file::write_durable(
+                &state.path().join("identity.json"),
+                identity.to_string().as_bytes(),
+                replicated,
+            )
+            .unwrap();
+            assert_eq!(
+                link_owner(state.path(), account).unwrap(),
+                canaveral_mesh::linux::ownership_marker(installation, node)
+            );
+        }
+        // Another account's file proves nothing.
+        assert!(link_owner(state.path(), account + 1).is_err());
+    }
 }

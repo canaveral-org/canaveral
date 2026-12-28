@@ -14,14 +14,16 @@ pub mod machine;
 pub mod mark;
 pub mod menu;
 pub mod meter;
+mod miniature;
 mod paint;
 pub mod ring;
+mod said;
 pub mod search;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -31,7 +33,6 @@ use gpui_kit::{
         clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
-        live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
@@ -50,12 +51,14 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
+    side_panel, spoken, technical, uneven_cards,
 };
-pub use charts::{chip, copies, joined, meter, ring, sparkline};
+pub use charts::{chip, copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use miniature::{miniature, Picture};
+pub use said::{announce, announced, announcement, problem, Announced};
 
 pub use colors::colors;
 
@@ -129,7 +132,16 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
+    div()
+        .id("scroll-area")
+        // The tests compare the place of the focus with this.
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(area)
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -423,6 +435,7 @@ pub fn pressable(
         surface,
         expanded: None,
         focus: None,
+        on_point: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -437,11 +450,21 @@ pub struct Pressable {
     surface: Div,
     expanded: Option<bool>,
     focus: Option<FocusHandle>,
+    on_point: Option<OnPoint>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
 
+/// Hears whether the pointer or the keyboard is on something.
+type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 impl Pressable {
+    /// Hears when the pointer or the keyboard comes to the button or leaves it.
+    pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(on_point));
+        self
+    }
+
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -467,9 +490,22 @@ impl RenderOnce for Pressable {
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
         let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
+        if let Some(on_point) = self.on_point.clone() {
+            // The window draws again whenever the focus moves.
+            let id = ElementId::NamedChild(Arc::new(self.id.clone()), "pointed".into());
+            let was = window.use_keyed_state(id, cx, |_, _| false);
+            let is = focus.is_focused(window);
+            if *was.read(cx) != is {
+                was.update(cx, |was, _| *was = is);
+                window.defer(cx, move |window, cx| on_point(is, window, cx));
+            }
+        }
         self.surface
             .id(self.id)
             .test_support()
+            .when_some(self.on_point, |this, on_point| {
+                this.on_hover(move |over, window, cx| on_point(*over, window, cx))
+            })
             .role(match self.chosen {
                 Some(_) => Role::RadioButton,
                 None => Role::Button,
@@ -537,6 +573,48 @@ pub fn pick(
     selected: Option<usize>,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    pick_with(
+        Button::new(id).ghost(),
+        id,
+        name,
+        options,
+        selected,
+        on_change,
+    )
+}
+
+/// A [`pick`] of a form, with its name above it like a [`Field`].
+pub fn pick_field(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let button = Button::new(id).outline();
+    div()
+        .id(SharedString::from(format!("{id}-field")))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Label::new(name)
+                .id("label")
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(pick_with(button, id, name, options, selected, on_change))
+}
+
+fn pick_with(
+    button: Button,
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let shown = selected
         .and_then(|selected| options.get(selected))
         .map_or(name.into(), |option| {
@@ -544,8 +622,7 @@ pub fn pick(
         });
     let options: Rc<Vec<_>> = Rc::new(options);
     let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
+    let menu = button
         .min_w_0()
         .accessibility_label(format!("{name}, {shown}"))
         // Not `label`, which does not cut off a name that has no room.
@@ -804,14 +881,6 @@ pub fn rows(
         .children(rows)
 }
 
-/// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-    LiveRegion::new(id, text)
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-}
-
 /// What a screen shows for data it reads, in every state but
 /// [`LiveState::Loaded`], which `loaded` draws. A screen shows its own
 /// signed-out form, with [`signed_out`], before it gets here.
@@ -843,11 +912,7 @@ pub fn live<T>(
             .flex()
             .flex_col()
             .gap_3()
-            .child(paragraphs(
-                "failed",
-                vec![wording.what.to_string(), wording.then.to_string()],
-                cx,
-            ))
+            .child(problem("failed", wording, cx))
             .child(button("reload", TRY_AGAIN, reload))
             .into_any_element(),
         LiveState::Loaded(value) => loaded(value),

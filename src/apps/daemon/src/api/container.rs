@@ -1,17 +1,19 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations, a restart, the service output and metrics reads
-//! and the image lookup. The service operations run on the
+//! The six service operations, a restart, the service output and metrics reads,
+//! the image lookup and `connect`, the WebSocket to a service port. The service operations run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
+mod connect;
 mod image;
 mod metrics;
 mod output;
 mod restart;
 
+pub(super) use connect::upgrade as connect;
 pub(super) use image::Lookups as ImageLookups;
 pub use image::{ImageInspection, ImageRegistry};
 pub(super) use restart::post as restart;
@@ -47,6 +49,7 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageService,
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
+    (OperationId::ConnectService, Endpoint::ServiceConnection),
     (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
     (OperationId::RestartService, Endpoint::ServiceRestart),
     (OperationId::LookupImage, Endpoint::ImageLookup),
@@ -54,7 +57,7 @@ pub(super) const BINDINGS: &[Binding] = &[
 
 /// Endpoints served outside `query` and `mutation`: a restart is two commands.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceRestart];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceConnection, Endpoint::ServiceRestart];
 
 /// Container's reads. `None` for an endpoint Container does not read.
 pub(super) async fn query<S: Store>(
