@@ -618,6 +618,7 @@
     ],
     "core/console-app": [
       "console",
+      "sdk",
       "console-app"
     ],
     "core/lease-proofs": [

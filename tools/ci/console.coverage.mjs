@@ -15,6 +15,7 @@ export const rustRuns = [{
   cwd: 'src/apps/console',
   targets: ['canaveral_console'],
   platformJob: true,
+  localCheck: true,
 }];
 // The app bundle, with the tools that only a Mac has. No hosted job runs it: the
 // Console app workflow builds and checks the real bundle.
