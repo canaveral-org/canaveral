@@ -17,6 +17,7 @@ enum Action {
     /// Write the host executor's settings for this machine.
     Configure,
     /// Refuse while the executor's records still have containers.
+    #[cfg(feature = "installer")]
     Vacant,
     /// Stop what is left of the containers and take the storage out of use.
     /// Images and volumes stay on disk.
@@ -113,6 +114,7 @@ mod linux {
                     self.configure().map_err(failed)?;
                     Ok(json!({"configuration": self.root.join("executor.json")}))
                 }
+                #[cfg(feature = "installer")]
                 Action::Vacant => {
                     crate::takeover::vacant()?;
                     Ok(json!({"vacant": true}))
