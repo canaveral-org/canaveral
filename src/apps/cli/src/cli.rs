@@ -28,6 +28,8 @@ mod ingress_client;
 mod installation;
 #[path = "mcp/mod.rs"]
 mod mcp;
+#[path = "storage/model.rs"]
+mod model;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
@@ -37,6 +39,8 @@ mod priority;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "access/upgrade_preview.rs"]
+mod upgrade_preview;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -175,6 +179,14 @@ enum Operation {
         command: ephemeral::Environment,
     },
     Status,
+    /// Preview project role changes from v0.10.0-rc.1 before upgrading.
+    ///
+    /// The comparison only holds for v0.10.0-rc.1. On a later build, members
+    /// and viewers may already have lost the rights it lists.
+    UpgradePreview {
+        #[arg(long)]
+        organisation: Option<Uuid>,
+    },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
     Org {
@@ -184,7 +196,7 @@ enum Operation {
     Member {
         #[arg(long)]
         organisation: Uuid,
-        #[arg(long)]
+        #[arg(long, global = true)]
         project: Option<Uuid>,
         #[command(subcommand)]
         command: resources::Member,
@@ -194,6 +206,11 @@ enum Operation {
         organisation: Uuid,
         #[command(subcommand)]
         command: resources::Project,
+    },
+    /// Look up AI models for this installation.
+    Model {
+        #[command(subcommand)]
+        command: model::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -328,6 +345,9 @@ impl fmt::Display for Refusal {
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A daemon from before the role was renamed does not know `admin`.
+    AdminRoleRefused(Refusal),
+    UpgradePreviewIncomplete(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -348,10 +368,12 @@ impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Local(_) => 2,
+            Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::AdminRoleRefused(refusal)
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
                 404 | 410 => 4,
@@ -365,7 +387,10 @@ impl Failure {
 
     pub fn json(&self) -> Value {
         match self {
-            Self::Api(refusal) | Self::LastProjectAdmin(refusal) => refusal.json(),
+            Self::Api(refusal)
+            | Self::LastProjectAdmin(refusal)
+            | Self::AdminRoleRefused(refusal) => refusal.json(),
+            Self::UpgradePreviewIncomplete(report) => report.clone(),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -392,10 +417,18 @@ impl fmt::Display for Failure {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Api(refusal) => refusal.fmt(out),
+            Self::UpgradePreviewIncomplete(report) => {
+                let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
+                out.write_str(&pretty)
+            }
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
+            ),
+            Self::AdminRoleRefused(refusal) => write!(
+                out,
+                "{refusal}. A daemon that is not upgraded yet does not know the admin role. Until you upgrade it, make this change with the CLI of its own release."
             ),
             Self::CurrentVersion { refusal, version } => {
                 write!(out, "{refusal}. Current ETag: \"{version}\"")
@@ -801,6 +834,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::UpgradePreview { organisation } => {
+            upgrade_preview::run(&api, organisation).await?
+        }
         Operation::Openapi => api.send(client.get_open_api()).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
@@ -818,6 +854,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             command,
         } => command.run(&api, organisation).await?,
+        Operation::Model { command } => command.run(&api).await?,
         Operation::Database {
             organisation,
             project,

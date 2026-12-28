@@ -149,6 +149,27 @@ pub fn check_snapshot_row(
         (RecordKey::InstallationEpoch, _) | (_, Record::InstallationEpoch(_)) => {
             return Err("invalid installation epoch row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::ProjectRoleChanges { project },
+                id,
+            })),
+            Record::Resource(Resource::ProjectRoleChange(change)),
+        ) if *project == change.project
+            && *id == change.id
+            && !id.is_nil()
+            && change.from != change.to
+            && ![change.from, change.to].contains(&Some(crate::ProjectRole::Viewer)) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::ProjectRoleChanges { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::ProjectRoleChange(_))) => {
+            return Err("invalid project role change row in snapshot");
+        }
         (RecordKey::RecoveryKey, Record::RecoveryKey(key)) if valid_recovery_key(key) => {}
         (RecordKey::RecoveryKey, _) | (_, Record::RecoveryKey(_)) => {
             return Err("invalid recovery key row in snapshot");
@@ -247,6 +268,7 @@ mod tests {
             created_at: 1,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

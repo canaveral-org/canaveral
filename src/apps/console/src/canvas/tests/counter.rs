@@ -1,10 +1,14 @@
 //! Example provider. Register its descriptor and implementation together.
 
 use super::super::{
-    Action, BlockId, BlockKind, BlockVisual, ConnectionRequest, Direction, Port, PortType,
-    Provider, Refusal, Registry, SubmissionId, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
+    ConnectionRequest, Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId,
+    Rgb, Side, SubmissionId, Tone, Zoom,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(super) const KIND: &str = "counter";
 pub(super) const OUTPUT: &str = "total";
@@ -18,6 +22,9 @@ pub(super) struct CounterState {
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) submissions: RefCell<Vec<Submission>>,
+    pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
+    pub(super) commands: RefCell<Vec<Command>>,
+    pub(super) panic_in_commands: Cell<bool>,
 }
 
 pub(super) struct Counter(Rc<CounterState>);
@@ -28,15 +35,22 @@ pub(super) fn register(registry: &mut Registry) -> Rc<CounterState> {
         .register(
             BlockKind {
                 name: KIND,
+                icon: "icons/asterisk.svg",
+                color: BlockColor {
+                    light: Rgb(0x2b5fb0),
+                    dark: Rgb(0x7fb0f5),
+                },
                 ports: &[
                     Port {
                         name: OUTPUT,
+                        side: Side::Right,
                         kind: PortType("number"),
                         direction: Direction::Output,
                         capacity: None,
                     },
                     Port {
                         name: OTHER_OUTPUT,
+                        side: Side::Right,
                         kind: PortType("text"),
                         direction: Direction::Output,
                         capacity: None,
@@ -54,6 +68,25 @@ impl Provider for Counter {
         BlockVisual {
             label: format!("Counter {}", block.0),
             detail: (zoom == Zoom::Normal).then(|| "Counting".into()),
+            rows: vec![BlockRow::Chart(
+                (0..32)
+                    .map(|step| {
+                        let step = (step + block.0 * 5) as f32;
+                        (step * 0.35).sin() + (step * 0.9).cos() * 0.4
+                    })
+                    .collect(),
+            )],
+            state: Some(BlockState {
+                tone: Tone::Active,
+                text: "Counting now".into(),
+            }),
+            copies: (0..block.0 % 4)
+                .map(|copy| match copy {
+                    2 => Tone::Busy,
+                    _ => Tone::Active,
+                })
+                .collect(),
+            draft: false,
         }
     }
 
@@ -62,6 +95,11 @@ impl Provider for Counter {
             Some((target, answer)) if *target == action => answer.clone(),
             _ => Some(Ok(())),
         }
+    }
+
+    fn commands(&self, _: BlockId) -> Vec<Command> {
+        assert!(!self.0.panic_in_commands.get(), "the provider failed");
+        self.0.commands.borrow().clone()
     }
 
     fn connection(&self, _: BlockId, _: &Port, _: PortType) -> Answer {
@@ -73,12 +111,25 @@ impl Provider for Counter {
     }
 
     fn submit_connection(&self, request: ConnectionRequest<'_>) -> Result<(), Refusal> {
-        self.0.submissions.borrow_mut().push((
-            request.id,
-            request.block,
-            request.port.name,
-            request.peer_type,
-        ));
+        self.0.submissions.borrow_mut().push(submission(&request));
         Ok(())
     }
+
+    fn submit_removal(
+        &self,
+        id: RemovalSubmissionId,
+        line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        self.0.removal.replace(Some((id, submission(&line))));
+        Ok(())
+    }
+}
+
+fn submission(request: &ConnectionRequest<'_>) -> Submission {
+    (
+        request.id,
+        request.block,
+        request.port.name,
+        request.peer_type,
+    )
 }

@@ -468,11 +468,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A Linux leg goes here and in tools/ci/console.coverage.mjs, with
-        # the x86_64-unknown-linux-musl cargo-deny of foundation-store. GPUI is
-        # unverified there and first needs fontconfig, freetype, xkbcommon, xcb,
-        # Wayland headers and a Vulkan loader installed.
         include:
+          - os: ubuntu-24.04
+            deny-target: x86_64-unknown-linux-musl
+            deny-sha256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
           - os: macos-26
             deny-target: aarch64-apple-darwin
             deny-sha256: aa23e2f32eaf0b92efb36de3fc925f3e1b841fdafcc555ddab43d4d146cec251
@@ -493,10 +492,28 @@ jobs:
             !src/apps/console/target/debug/build/canaveral-console
           key: ${{ env.CACHE_PREFIX }}${{ hashFiles('src/apps/console/Cargo.lock') }}
           restore-keys: ${{ env.CACHE_PREFIX }}
+      # GPUI links these for fonts, the keyboard and X11. It opens Wayland and
+      # the graphics drivers at run time.
+      - name: Install the libraries that GPUI links on Linux
+        run: |
+          [[ $RUNNER_OS == Linux ]] || exit 0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
       - run: cargo fmt --check
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
         working-directory: src/apps/console
+      # Clippy links nothing, so only this shows that the libraries above are
+      # enough. The build output then goes, to leave room in the repository's
+      # cache store: this leg is quick with only its downloads cached.
+      - name: Link the Console on Linux
+        working-directory: src/apps/console
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          [[ $RUNNER_OS == Linux ]] || exit 0
+          cargo build --locked
+          rm -rf target
       - name: Install checksum-pinned cargo-deny
         env:
           DENY_TARGET: ${{ matrix.deny-target }}

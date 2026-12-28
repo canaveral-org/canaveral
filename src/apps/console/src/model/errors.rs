@@ -109,11 +109,6 @@ pub const NOT_LOADED: Wording = w(
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
 /// The first owner of a new organisation is not an account ID.
-pub const FIRST_OWNER_INVALID: Wording = w(
-    "The first owner is not an account ID.",
-    "Enter the account ID of the person who will own the organisation.",
-);
-
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -484,7 +479,7 @@ pub fn describe_member_change(error: &Error) -> Wording {
 /// The text for a failed change to someone's project access.
 pub fn describe_project_access_change(error: &Error) -> Wording {
     match error.code() {
-        Some(ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
+        Some(ErrorCode::LastAdmin | ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
         _ => describe_change(error),
     }
 }
@@ -740,6 +735,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This still contains other things.",
             "Remove what it contains first.",
         ),
+        LastAdmin => LAST_PROJECT_ADMIN,
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
@@ -963,6 +959,15 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         PermanentReportAuthority | PermanentReportStale | PermanentPlacementStale => w(
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
+        ),
+        // Models.
+        ModelNotFound => w(
+            "The publisher does not offer this model and revision.",
+            "Check the name and the full commit.",
+        ),
+        ModelPublisherUnavailable => w(
+            "The model publisher did not give a usable answer.",
+            TRY_AGAIN,
         ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
@@ -1294,7 +1299,6 @@ mod tests {
             NOT_SIGNED_IN,
             NOT_LOADED,
             NAME_MISSING,
-            FIRST_OWNER_INVALID,
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
             SERVICE_MOVED,

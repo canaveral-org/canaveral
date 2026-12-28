@@ -465,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_has_the_level_the_owner_gave_it() {
+    fn every_kind_starts_on_its_default_level() {
         let levels = PriorityLevels::default();
         let names = LevelKind::ALL.map(|kind| {
             let rank = levels.resolve(LevelChoice::Default(kind), None);

@@ -304,7 +304,7 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
 }
 
 #[test]
-fn only_a_project_owner_chooses_a_level_and_only_for_what_exists() {
+fn only_a_project_admin_chooses_a_level_and_only_for_what_exists() {
     let (mut tx, first, owner) = status_fixture(&[HOST], 1);
     let project = first.collection.project().unwrap();
     let (member, member_id) = put_person(&mut tx, 71, false);

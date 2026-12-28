@@ -1,0 +1,1085 @@
+//! Draws a scene. Everything is drawn straight into the window, without an
+//! element for each block, and only what shows is drawn. Straight parts and
+//! corners of lines are rectangles, which cost far less than paths. Text is
+//! shaped once at full size and its glyphs are placed for the zoom in use, so
+//! zooming never shapes text again.
+
+use gpui_kit::{
+    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla,
+    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+};
+
+use super::{
+    geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
+    scene::{row_height, Node, Scene, Tip, FOOT, HEAD, PAD, WIDTH},
+    view::{CanvasView, Gesture},
+    BlockId, BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
+};
+use crate::model::palette::{Appearance, Palette, Rgb};
+
+/// Below this zoom a block shows only its name and state, larger.
+const OVERVIEW: f32 = 0.55;
+/// Below this zoom a state has a shape of its own, because its word is small.
+const SHAPES: f32 = 0.75;
+/// Below this zoom a name would be too small to read.
+pub(super) const NAMELESS: f32 = 0.3;
+
+const RADIUS: f32 = 14.;
+const BEND: f32 = 10.;
+const MARGIN: f32 = 14.;
+const TILE: f32 = 32.;
+/// The side of the square for a copy, and the space before the next.
+const COPY: f32 = 8.;
+const COPY_GAP: f32 = 4.;
+
+#[derive(Clone)]
+struct Colors {
+    appearance: Appearance,
+    fade: f32,
+    canvas: Rgba,
+    card: Hsla,
+    tile: Hsla,
+    edge: Hsla,
+    strong: Hsla,
+    ink: Hsla,
+    quiet: Hsla,
+    line: Hsla,
+    dot: Hsla,
+    accent: Hsla,
+    warning: Hsla,
+    danger: Hsla,
+    healthy: Hsla,
+}
+
+/// The surfaces and the healthy colour that the palette does not have yet.
+struct Look {
+    card: Rgb,
+    tile: Rgb,
+    healthy: Rgb,
+}
+
+impl Look {
+    const fn of(appearance: Appearance) -> Self {
+        match appearance {
+            Appearance::Light => Self {
+                card: Rgb(0xf0eeea),
+                tile: Rgb(0xe3dfda),
+                healthy: Rgb(0x1c6d3c),
+            },
+            Appearance::Dark => Self {
+                card: Rgb(0x252321),
+                tile: Rgb(0x34322f),
+                healthy: Rgb(0x6fcf97),
+            },
+        }
+    }
+}
+
+fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
+    let part = |a: f32, b: f32| a + (b - a) * share;
+    Rgba {
+        r: part(from.r, to.r),
+        g: part(from.g, to.g),
+        b: part(from.b, to.b),
+        a: 1.,
+    }
+}
+
+impl Colors {
+    /// `fade` moves every colour towards the background, for blocks that do
+    /// not take part.
+    fn new(appearance: Appearance, fade: f32) -> Self {
+        let palette = Palette::of(appearance);
+        let look = Look::of(appearance);
+        let base = |Rgb(value)| rgb(value);
+        let canvas = base(palette.canvas);
+        let faded = |colour| mix(base(colour), canvas, fade).into();
+        Self {
+            appearance,
+            fade,
+            canvas,
+            card: faded(look.card),
+            tile: faded(look.tile),
+            // The palette's own edge would be lost against the card.
+            edge: mix(
+                mix(base(palette.edge), base(palette.control_edge), 0.22),
+                canvas,
+                fade,
+            )
+            .into(),
+            strong: faded(palette.control_edge),
+            ink: faded(palette.ink),
+            quiet: faded(palette.quiet),
+            line: mix(
+                mix(base(palette.control_edge), base(palette.edge), 0.3),
+                canvas,
+                fade,
+            )
+            .into(),
+            dot: mix(base(palette.control_edge), canvas, 0.6).into(),
+            accent: faded(palette.accent),
+            warning: faded(palette.warning),
+            danger: faded(palette.danger),
+            healthy: faded(look.healthy),
+        }
+    }
+
+    fn kind(&self, node: &Node) -> Hsla {
+        let Some(color) = node.color else {
+            return self.quiet;
+        };
+        let Rgb(color) = match self.appearance {
+            Appearance::Light => color.light,
+            Appearance::Dark => color.dark,
+        };
+        mix(rgb(color), self.canvas, self.fade).into()
+    }
+
+    fn tone(&self, tone: Tone) -> Hsla {
+        match tone {
+            Tone::Idle | Tone::Busy => self.quiet,
+            Tone::Active => self.healthy,
+            Tone::Warning => self.warning,
+            Tone::Danger => self.danger,
+        }
+    }
+}
+
+/// The text of a block, shaped at 100%.
+pub(super) struct Texts {
+    label: ShapedLine,
+    small: ShapedLine,
+    detail: Option<ShapedLine>,
+    /// The name and value of each row that has them.
+    rows: Vec<Option<(ShapedLine, ShapedLine)>>,
+    state: Option<ShapedLine>,
+}
+
+const INNER: f32 = WIDTH - MARGIN * 2.;
+const BESIDE_ICON: f32 = MARGIN + TILE + 12.;
+
+/// How wide the squares of the copies are, with the space before them.
+fn copies_width(copies: usize) -> f32 {
+    match copies {
+        1..=BlockVisual::MOST_COPIES => 8. + copies as f32 * (COPY + COPY_GAP) - COPY_GAP,
+        _ => 0.,
+    }
+}
+
+impl Texts {
+    fn new(node: &Node, window: &Window) -> Self {
+        let shape = |text: &str, size, weight, room| shape(text, size, weight, room, window);
+        let beside = WIDTH - BESIDE_ICON - MARGIN;
+        let row = |name: &str, value: &str| {
+            let value = shape(value, 12., FontWeight::NORMAL, INNER * 0.6);
+            let room = INNER - f32::from(value.width) - 8.;
+            (shape(name, 12., FontWeight::NORMAL, room), value)
+        };
+        Self {
+            label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
+            small: shape(&node.overview, 22., FontWeight::SEMIBOLD, WIDTH - 68. - 12.),
+            detail: node
+                .visual
+                .detail
+                .as_ref()
+                .map(|text| shape(text, 12., FontWeight::NORMAL, beside)),
+            rows: node
+                .visual
+                .rows
+                .iter()
+                .map(|content| match content {
+                    BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+                        Some(row(name, value))
+                    }
+                    BlockRow::Chart(_) => None,
+                })
+                .collect(),
+            state: node.visual.state.as_ref().map(|state| {
+                let room = INNER - 14. - copies_width(node.visual.copies.len());
+                shape(&state.text, 12., FontWeight::NORMAL, room)
+            }),
+        }
+    }
+}
+
+/// One line of text, cut off with an ellipsis when it is wider than `room`.
+fn shape(text: &str, size: f32, weight: FontWeight, room: f32, window: &Window) -> ShapedLine {
+    let mut style = window.text_style();
+    style.font_weight = weight;
+    let line = |text: String| {
+        let run = style.to_run(text.len());
+        window
+            .text_system()
+            .shape_line(SharedString::from(text), px(size), &[run], None)
+    };
+    let text = text.replace(['\n', '\r'], " ");
+    let whole = line(text.clone());
+    if f32::from(whole.width) <= room {
+        return whole;
+    }
+    let ellipsis = f32::from(line("…".into()).width);
+    let end = whole
+        .index_for_x(px((room - ellipsis).max(0.)))
+        .unwrap_or(0);
+    line(format!("{}…", text[..end].trim_end()))
+}
+
+/// Draws the view into `bounds`.
+pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    let camera = view.camera;
+    let appearance = view.appearance(window);
+    let viewport = point(f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let shown = camera.shown(viewport);
+    let colors = Colors::new(appearance, 0.);
+    let faded = Colors::new(appearance, 0.6);
+    let scene = &view.scene;
+    let moved = |id| view.moved(id);
+    let connecting = match &view.gesture {
+        Gesture::Connect(connect) => Some(connect),
+        _ => None,
+    };
+    let mut pen = Pen {
+        scale: window.scale_factor(),
+        window,
+        cx,
+        bounds,
+        camera,
+        colors: &colors,
+    };
+
+    pen.background(viewport);
+
+    // Lines of the selected blocks come last, over the others.
+    let mut routes = Vec::new();
+    let mut marked = Vec::new();
+    for line in &scene.lines {
+        let route = scene.route(line, moved);
+        if !route.bounds().grown(4.).meets(&shown) {
+            continue;
+        }
+        let ends = [line.start, line.end].map(|tip| scene.nodes[tip.node].id);
+        let selected = view.selected_line == Some(line.id);
+        if connecting.is_none() && (selected || ends.iter().any(|id| view.selection.contains(id))) {
+            marked.push((route, line, selected));
+        } else {
+            routes.push((route, line));
+        }
+    }
+    pen.colors = if connecting.is_some() {
+        &faded
+    } else {
+        &colors
+    };
+    pen.layer(|pen| {
+        // Many lines close together would weigh more than the blocks.
+        let near = ((0.5 - camera.zoom) * 1.2).clamp(0., 0.4);
+        let color = pen
+            .colors
+            .line
+            .blend(Hsla::from(pen.colors.canvas).opacity(near));
+        for (route, line) in &routes {
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => color,
+            };
+            pen.line(route, &line.drawn, color, 1.5, view.pulse);
+        }
+    });
+    pen.colors = &colors;
+    pen.layer(|pen| {
+        for (route, line, selected) in &marked {
+            let width = if *selected { 2.5 } else { 1.75 };
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => pen.colors.ink,
+            };
+            pen.line(route, &line.drawn, color, width, view.pulse);
+        }
+    });
+
+    // Blocks that are being moved are over the ones they pass.
+    let visible: Vec<usize> = (0..scene.nodes.len())
+        .filter(|&index| {
+            let node = &scene.nodes[index];
+            node.area.moved(moved(node.id)).grown(16.).meets(&shown)
+        })
+        .collect();
+    let on_top = |index: &usize| view.selection.contains(&scene.nodes[*index].id);
+    let (upper, lower): (Vec<_>, Vec<_>) = visible.into_iter().partition(on_top);
+    for index in lower.into_iter().chain(upper) {
+        let node = &scene.nodes[index];
+        let takes_part = connecting.is_none_or(|connect| {
+            connect.from.node == index
+                || (0..node.dots.len()).any(|dot| connect.fits(Tip { node: index, dot }))
+        });
+        pen.colors = if takes_part { &colors } else { &faded };
+        let area = node.area.moved(moved(node.id));
+        pen.layer(|pen| pen.node(view, node, area));
+        // The ports sit on the edge, over it. One without a line only shows
+        // when it can be of use, which keeps a canvas at rest calm.
+        let wanted = connecting.is_some()
+            || view.hovered == Some(node.id)
+            || view.selection.contains(&node.id);
+        pen.layer(|pen| {
+            for (dot, port) in node.dots.iter().enumerate() {
+                let tip = Tip { node: index, dot };
+                if wanted || port.connected || view.hovered_port == Some(tip) {
+                    pen.port(view, tip, moved(node.id));
+                }
+            }
+        });
+    }
+    pen.colors = &colors;
+
+    pen.layer(|pen| match &view.gesture {
+        Gesture::Drag(drag) => {
+            for guide in &drag.guides {
+                pen.guide(*guide);
+            }
+        }
+        Gesture::Band { from, to, .. } => pen.band(Rect::between(*from, *to)),
+        Gesture::Connect(connect) => {
+            if let Some(route) = connect.route(scene) {
+                // The accent is for a line that can be dropped here.
+                let color = match view.refusal_of_target() {
+                    Some(_) => pen.colors.strong,
+                    None => pen.colors.accent,
+                };
+                pen.line(&route, &ConnectionState::Real, color, 2., 0.);
+            }
+        }
+        _ => {}
+    });
+    if let Some(connect) = connecting {
+        pen.layer(|pen| pen.port(view, connect.from, Place::default()));
+    }
+    if let Some(tip) = view.named_port() {
+        pen.layer(|pen| pen.port_name(scene, tip));
+    }
+}
+
+struct Pen<'a> {
+    window: &'a mut Window,
+    cx: &'a App,
+    bounds: Bounds<Pixels>,
+    camera: Camera,
+    colors: &'a Colors,
+    /// Device pixels for each point.
+    scale: f32,
+}
+
+impl Pen<'_> {
+    /// Everything in one layer is drawn by kind: shadows, areas, paths and
+    /// then text. That order suits a block, and one layer is one step in the
+    /// window's sorting.
+    fn layer(&mut self, draw: impl FnOnce(&mut Pen<'_>)) {
+        // The window lends itself to the closure of its own layer.
+        let Pen {
+            window,
+            cx,
+            bounds,
+            camera,
+            colors,
+            scale,
+        } = self;
+        let (cx, bounds, camera, colors, scale) = (*cx, *bounds, *camera, *colors, *scale);
+        window.paint_layer(|window| {
+            draw(&mut Pen {
+                window,
+                cx,
+                bounds,
+                camera,
+                colors,
+                scale,
+            });
+        });
+    }
+
+    /// An area of the viewport in the window.
+    fn area(&self, area: Rect) -> Bounds<Pixels> {
+        Bounds {
+            origin: self.bounds.origin + point(px(area.x), px(area.y)),
+            size: size(px(area.width), px(area.height)),
+        }
+    }
+
+    /// An area of the canvas in the viewport.
+    fn project(&self, area: Rect) -> Rect {
+        let origin = self.camera.to_view(point(area.x, area.y));
+        Rect {
+            x: origin.x,
+            y: origin.y,
+            width: area.width * self.camera.zoom,
+            height: area.height * self.camera.zoom,
+        }
+    }
+
+    /// The nearest device pixel.
+    fn snap(&self, value: f32) -> f32 {
+        (value * self.scale).round() / self.scale
+    }
+
+    fn fill(&mut self, area: Rect, radius: f32, color: Hsla) {
+        let bounds = self.area(area);
+        self.window
+            .paint_quad(fill(bounds, color).corner_radii(px(radius)));
+    }
+
+    fn circle(&mut self, at: Place, radius: f32, inside: Hsla, border: f32, color: Hsla) {
+        let bounds = self.area(Rect {
+            x: at.x - radius,
+            y: at.y - radius,
+            width: radius * 2.,
+            height: radius * 2.,
+        });
+        self.window.paint_quad(quad(
+            bounds,
+            px(radius),
+            inside,
+            px(border),
+            color,
+            BorderStyle::Solid,
+        ));
+    }
+
+    /// The background, with dots that keep their distance on screen: a level
+    /// of them fades in as it gets room.
+    fn background(&mut self, viewport: Place) {
+        let bounds = self.bounds;
+        self.window.paint_quad(fill(bounds, self.colors.canvas));
+        let mut gap = GRID * 2.;
+        while gap * self.camera.zoom < 20. {
+            gap *= 2.;
+        }
+        let apart = gap * self.camera.zoom;
+        let fine = self.colors.dot.opacity(((apart - 20.) / 14.).clamp(0., 1.));
+        let full = self.colors.dot;
+        let start = self.camera.to_canvas(Place::default());
+        // Between the grid lines, where blocks have their edges.
+        let first = |from: f32| (from / gap - 0.5).ceil() as i64;
+        let radius = (self.camera.zoom * 1.1).clamp(0.75, 1.5);
+        self.layer(|pen| {
+            let mut row = first(start.y);
+            loop {
+                let y = ((row as f32 + 0.5) * gap - start.y) * pen.camera.zoom;
+                if y > viewport.y {
+                    break;
+                }
+                let mut column = first(start.x);
+                loop {
+                    let x = ((column as f32 + 0.5) * gap - start.x) * pen.camera.zoom;
+                    if x > viewport.x {
+                        break;
+                    }
+                    let color = if row % 2 == 0 && column % 2 == 0 {
+                        full
+                    } else {
+                        fine
+                    };
+                    pen.circle(point(x, y), radius, color, 0., color);
+                    column += 1;
+                }
+                row += 1;
+            }
+        });
+    }
+
+    fn line(
+        &mut self,
+        route: &Route,
+        state: &ConnectionState,
+        color: Hsla,
+        width: f32,
+        pulse: f32,
+    ) {
+        let zoom = self.camera.zoom;
+        let width = width * zoom.clamp(0.5, 1.4);
+        match state {
+            ConnectionState::Real => self.solid(route, color, width),
+            ConnectionState::Draft | ConnectionState::Busy => {
+                self.dashed(route, color, width);
+                if *state == ConnectionState::Busy {
+                    let at = self.camera.to_view(route.along(pulse));
+                    self.circle(at, width * 2., color, 0., color);
+                }
+            }
+            ConnectionState::Failed(_) => {}
+        }
+    }
+
+    /// The corners on screen, on whole device pixels so that the straight
+    /// parts and the bends meet exactly.
+    fn corners(&self, route: &Route, half: f32) -> Vec<Place> {
+        let snap = |value: f32| self.snap(value - half) + half;
+        route
+            .places()
+            .iter()
+            .map(|&place| {
+                let at = self.camera.to_view(place);
+                point(snap(at.x), snap(at.y))
+            })
+            .collect()
+    }
+
+    fn bend(&self, before: Place, at: Place, after: Place) -> f32 {
+        let length = |a: Place, b: Place| (a.x - b.x).abs() + (a.y - b.y).abs();
+        self.snap(
+            (BEND * self.camera.zoom)
+                .min(length(before, at) / 2.)
+                .min(length(at, after) / 2.),
+        )
+    }
+
+    fn solid(&mut self, route: &Route, color: Hsla, width: f32) {
+        let width = self.snap(width).max(1. / self.scale);
+        let half = width / 2.;
+        let corners = self.corners(route, half);
+        let last = corners.len() - 1;
+        let mut start = corners[0];
+        for index in 1..=last {
+            let (before, at) = (corners[index - 1], corners[index]);
+            if index == last {
+                self.straight(start, at, half, color);
+                break;
+            }
+            let after = corners[index + 1];
+            let radius = self.bend(before, at, after);
+            let sign = |to: f32, from: f32| if to == from { 0. } else { (to - from).signum() };
+            let (into, out) = (
+                point(sign(at.x, before.x), sign(at.y, before.y)),
+                point(sign(after.x, at.x), sign(after.y, at.y)),
+            );
+            let enter = point(at.x - into.x * radius, at.y - into.y * radius);
+            let leave = point(at.x + out.x * radius, at.y + out.y * radius);
+            self.straight(start, enter, half, color);
+            self.corner(enter, at, leave, half, color);
+            start = leave;
+        }
+    }
+
+    fn straight(&mut self, from: Place, to: Place, half: f32, color: Hsla) {
+        let part = Rect::between(from, to);
+        if part.width + part.height == 0. {
+            return;
+        }
+        // Only as wide as the line: a bend starts right where this ends.
+        let area = if part.width > 0. {
+            Rect {
+                y: part.y - half,
+                height: half * 2.,
+                ..part
+            }
+        } else {
+            Rect {
+                x: part.x - half,
+                width: half * 2.,
+                ..part
+            }
+        };
+        self.fill(area, 0., color);
+    }
+
+    /// A quarter of a ring, cut out of a whole one: the window only rounds a
+    /// corner within its own quarter of an area.
+    fn corner(&mut self, enter: Place, at: Place, leave: Place, half: f32, color: Hsla) {
+        let inner = Rect::between(enter, leave);
+        let radius = inner.width + half;
+        // The two sides of the bend that the line runs along.
+        let left = at.x <= inner.center().x;
+        let top = at.y <= inner.center().y;
+        let center = point(
+            if left { inner.right() } else { inner.x },
+            if top { inner.bottom() } else { inner.y },
+        );
+        let ring = Rect {
+            x: center.x - radius,
+            y: center.y - radius,
+            width: radius * 2.,
+            height: radius * 2.,
+        };
+        let quarter = Rect {
+            x: if left { ring.x } else { center.x },
+            y: if top { ring.y } else { center.y },
+            width: radius,
+            height: radius,
+        };
+        let (ring, quarter) = (self.area(ring), self.area(quarter));
+        self.window
+            .with_content_mask(Some(ContentMask { bounds: quarter }), |window| {
+                window.paint_quad(quad(
+                    ring,
+                    px(radius),
+                    gpui_kit::transparent_black(),
+                    px(half * 2.),
+                    color,
+                    BorderStyle::Solid,
+                ));
+            });
+    }
+
+    /// Only for drafts and changes on their way, of which there are few.
+    fn dashed(&mut self, route: &Route, color: Hsla, width: f32) {
+        let zoom = self.camera.zoom.max(0.4);
+        let corners = self.corners(route, width / 2.);
+        let at = |place: Place| self.bounds.origin + point(px(place.x), px(place.y));
+        let mut path = PathBuilder::stroke(px(width)).dash_array(&[px(5. * zoom), px(4. * zoom)]);
+        path.move_to(at(corners[0]));
+        for index in 1..corners.len() - 1 {
+            let (before, corner, after) = (corners[index - 1], corners[index], corners[index + 1]);
+            let radius = self.bend(before, corner, after);
+            let towards = |to: Place| {
+                let (x, y) = (to.x - corner.x, to.y - corner.y);
+                let long = (x.abs() + y.abs()).max(f32::EPSILON);
+                point(corner.x + x / long * radius, corner.y + y / long * radius)
+            };
+            path.line_to(at(towards(before)));
+            path.curve_to(at(towards(after)), at(corner));
+        }
+        path.line_to(at(corners[corners.len() - 1]));
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, color);
+        }
+    }
+
+    /// Text at a place of the viewport, centred on the height of its line.
+    fn text(&mut self, line: &ShapedLine, x: f32, middle: f32, color: Hsla) {
+        let zoom = self.camera.zoom;
+        // Half points keep the number of glyph images small while zooming.
+        let size = (f32::from(line.font_size) * zoom * 2.).round().max(2.) / 2.;
+        let height = f32::from(line.ascent + line.descent) * zoom;
+        let baseline = middle - height / 2. + f32::from(line.ascent) * zoom;
+        let origin = self.bounds.origin + point(px(x), px(self.snap(baseline)));
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                let at = origin + point(glyph.position.x * zoom, glyph.position.y * zoom);
+                // A glyph that cannot be drawn leaves a gap.
+                let _ = if glyph.is_emoji {
+                    self.window.paint_emoji(at, run.font_id, glyph.id, px(size))
+                } else {
+                    self.window
+                        .paint_glyph(at, run.font_id, glyph.id, px(size), color)
+                };
+            }
+        }
+    }
+
+    fn icon(&mut self, path: &'static str, center: Place, side: f32, color: Hsla) {
+        let side = side.round().max(4.);
+        let area = Rect {
+            x: center.x - side / 2.,
+            y: center.y - side / 2.,
+            width: side,
+            height: side,
+        };
+        let bounds = self.area(area);
+        let (transformation, cx) = (TransformationMatrix::unit(), self.cx);
+        // An image that is missing leaves its tile empty.
+        let _ = self
+            .window
+            .paint_svg(bounds, path.into(), None, transformation, color, cx);
+    }
+
+    fn node(&mut self, view: &CanvasView, node: &Node, area: Rect) {
+        let zoom = self.camera.zoom;
+        let colors = self.colors;
+        let area = {
+            // Whole pixels keep the edges sharp and the content still.
+            let area = self.project(area);
+            Rect {
+                x: self.snap(area.x),
+                y: self.snap(area.y),
+                ..area
+            }
+        };
+        let radius = RADIUS * zoom;
+        let selected = view.selection.contains(&node.id);
+        let state = node.visual.state.as_ref();
+        let small = zoom < OVERVIEW;
+
+        // The keys go on from this block, also when it was taken out of the
+        // selection.
+        let current = view.focused && view.current == Some(node.id);
+        if selected || current {
+            let strong = view.focused && selected;
+            let ring = colors.ink.opacity(if strong { 0.16 } else { 0.08 });
+            self.fill(area.grown(4.), radius + 4., ring);
+        }
+        // From far away, trouble shows on the edge as well.
+        let alarm =
+            state.filter(|state| small && matches!(state.tone, Tone::Warning | Tone::Danger));
+        let (width, edge) = if selected {
+            (1.5, colors.ink)
+        } else if let Some(state) = alarm {
+            (1.5, colors.tone(state.tone))
+        } else if current || view.hovered == Some(node.id) || node.visual.draft {
+            (1., colors.strong)
+        } else {
+            (1., colors.edge)
+        };
+        let bounds = self.area(area);
+        self.window.paint_quad(quad(
+            bounds,
+            px(radius),
+            colors.card,
+            px(width),
+            edge,
+            if node.visual.draft {
+                BorderStyle::Dashed
+            } else {
+                BorderStyle::Solid
+            },
+        ));
+
+        let texts = node.texts.get_or_init(|| Texts::new(node, self.window));
+        if small {
+            self.small(node, area, texts);
+            return;
+        }
+        let at = |x: f32, y: f32| point(area.x + x * zoom, area.y + y * zoom);
+        let tile = at(MARGIN, (HEAD - TILE) / 2.);
+        self.tile(node, tile, TILE);
+
+        match &texts.detail {
+            Some(detail) => {
+                let place = at(BESIDE_ICON, 20.);
+                self.text(&texts.label, place.x, place.y, colors.ink);
+                let place = at(BESIDE_ICON, 37.5);
+                self.text(detail, place.x, place.y, colors.quiet);
+            }
+            None => {
+                let place = at(BESIDE_ICON, HEAD / 2.);
+                self.text(&texts.label, place.x, place.y, colors.ink);
+            }
+        }
+
+        let mut top = HEAD;
+        for (row, shaped) in node.visual.rows.iter().zip(&texts.rows) {
+            if let Some((name, value)) = shaped {
+                let place = at(MARGIN, top + 8.);
+                self.text(name, place.x, place.y, colors.quiet);
+                let end = at(WIDTH - MARGIN, 0.).x - f32::from(value.width) * zoom;
+                self.text(value, end, place.y, colors.ink);
+            }
+            match row {
+                BlockRow::Text { .. } => {}
+                BlockRow::Meter { share, .. } => {
+                    self.meter(at(MARGIN, top + 19.), *share, colors.kind(node));
+                }
+                BlockRow::Chart(values) => {
+                    let place = at(MARGIN, top);
+                    self.chart(
+                        Rect {
+                            x: place.x,
+                            y: place.y,
+                            width: INNER * zoom,
+                            height: (row_height(row) - 8.) * zoom,
+                        },
+                        values,
+                        colors.kind(node),
+                    );
+                }
+            }
+            top += row_height(row);
+        }
+        if !node.visual.rows.is_empty() {
+            top += PAD;
+        }
+
+        if let (Some(state), Some(text)) = (state, &texts.state) {
+            let place = at(0., top);
+            let hairline = Rect {
+                x: area.x + width,
+                y: self.snap(place.y),
+                width: area.width - width * 2.,
+                height: 1. / self.scale.min(1.5),
+            };
+            self.fill(hairline, 0., colors.edge);
+            let mark = at(MARGIN + 3.5, top + FOOT / 2.);
+            self.mark(mark, 3.5 * zoom, state.tone);
+            let place = at(MARGIN + 14., top + FOOT / 2.);
+            let color = match state.tone {
+                Tone::Warning | Tone::Danger => colors.tone(state.tone),
+                _ => colors.quiet,
+            };
+            self.text(text, place.x, place.y, color);
+            self.copies(node, at(WIDTH - MARGIN, top + FOOT / 2.));
+        }
+    }
+
+    /// A square for each copy, up to `end`. One that does not run is hollow.
+    fn copies(&mut self, node: &Node, end: Place) {
+        let zoom = self.camera.zoom;
+        let copies = &node.visual.copies;
+        if copies.len() > BlockVisual::MOST_COPIES {
+            return;
+        }
+        let color = self.colors.kind(node);
+        for (index, tone) in copies.iter().rev().enumerate() {
+            let side = COPY * zoom;
+            let area = self.area(Rect {
+                x: end.x - side - index as f32 * (COPY + COPY_GAP) * zoom,
+                y: end.y - side / 2.,
+                width: side,
+                height: side,
+            });
+            let inside = if matches!(tone, Tone::Active | Tone::Warning) {
+                color
+            } else {
+                self.colors.card
+            };
+            self.window.paint_quad(quad(
+                area,
+                px(2. * zoom),
+                inside,
+                px(1.25 * zoom),
+                color,
+                BorderStyle::Solid,
+            ));
+        }
+    }
+
+    /// A block from far away: what it is, and how it is.
+    fn small(&mut self, node: &Node, area: Rect, texts: &Texts) {
+        let zoom = self.camera.zoom;
+        let colors = self.colors;
+        let tone = node.visual.state.as_ref().map(|state| state.tone);
+        let middle = area.center();
+        if zoom < NAMELESS {
+            let side = 40. * zoom;
+            self.icon(node.icon, middle, side, colors.kind(node));
+        } else {
+            let tile = point(area.x + MARGIN * zoom, middle.y - 20. * zoom);
+            self.tile(node, tile, 40.);
+            self.text(&texts.small, area.x + 66. * zoom, middle.y, colors.ink);
+        }
+        if let Some(tone) = tone.filter(|tone| *tone != Tone::Active) {
+            let inset = 14. * zoom;
+            let at = point(area.right() - inset, area.y + inset);
+            self.mark(at, (6. * zoom).max(1.75), tone);
+        }
+    }
+
+    fn tile(&mut self, node: &Node, at: Place, side: f32) {
+        let zoom = self.camera.zoom;
+        let area = Rect {
+            x: at.x,
+            y: at.y,
+            width: side * zoom,
+            height: side * zoom,
+        };
+        self.fill(area, 8. * zoom, self.colors.tile);
+        self.icon(
+            node.icon,
+            area.center(),
+            side * 0.5 * zoom,
+            self.colors.kind(node),
+        );
+    }
+
+    /// Beside its word, a state is a dot. From far away there is no word, so
+    /// trouble then has a shape of its own and does not depend on its colour.
+    fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
+        let color = self.colors.tone(tone);
+        match tone {
+            Tone::Active => self.circle(at, radius, color, 0., color),
+            Tone::Idle => self.circle(at, radius, self.colors.card, radius * 0.4, color),
+            Tone::Busy => {
+                self.circle(at, radius, self.colors.card, radius * 0.4, color);
+                let half = self.area(Rect {
+                    x: at.x - radius,
+                    y: at.y - radius,
+                    width: radius,
+                    height: radius * 2.,
+                });
+                let whole = self.area(Rect::between(at, at).grown(radius));
+                self.window
+                    .with_content_mask(Some(ContentMask { bounds: half }), |window| {
+                        window.paint_quad(fill(whole, color).corner_radii(px(radius)));
+                    });
+            }
+            _ if self.camera.zoom >= SHAPES => self.circle(at, radius, color, 0., color),
+            Tone::Warning | Tone::Danger => {
+                let mut path = PathBuilder::fill();
+                let place = |x: f32, y: f32| {
+                    self.bounds.origin + point(px(at.x + x * radius), px(at.y + y * radius))
+                };
+                let corners = if tone == Tone::Warning {
+                    vec![place(0., -1.2), place(1.3, 1.), place(-1.3, 1.)]
+                } else {
+                    vec![
+                        place(0., -1.35),
+                        place(1.35, 0.),
+                        place(0., 1.35),
+                        place(-1.35, 0.),
+                    ]
+                };
+                path.add_polygon(&corners, true);
+                if let Ok(path) = path.build() {
+                    self.window.paint_path(path, color);
+                }
+            }
+        }
+    }
+
+    fn meter(&mut self, at: Place, share: f32, color: Hsla) {
+        let zoom = self.camera.zoom;
+        let bar = Rect {
+            x: at.x,
+            y: at.y,
+            width: INNER * zoom,
+            height: 4. * zoom,
+        };
+        self.fill(bar, 2. * zoom, self.colors.tile);
+        let share = if share.is_finite() {
+            share.clamp(0., 1.)
+        } else {
+            0.
+        };
+        if share > 0. {
+            let filled = Rect {
+                width: (bar.width * share).max(bar.height),
+                ..bar
+            };
+            self.fill(filled, 2. * zoom, color);
+        }
+    }
+
+    fn chart(&mut self, area: Rect, values: &[f32], color: Hsla) {
+        let finite = || values.iter().copied().filter(|value| value.is_finite());
+        let low = finite().fold(f32::INFINITY, f32::min);
+        let high = finite().fold(f32::NEG_INFINITY, f32::max);
+        if values.len() < 2 || low > high {
+            return;
+        }
+        let range = (high - low).max(f32::EPSILON);
+        let place = |index: usize, value: f32| {
+            point(
+                area.x + area.width * index as f32 / (values.len() - 1) as f32,
+                area.bottom() - (value - low) / range * area.height,
+            )
+        };
+        let bottom = |at: Place| point(at.x, area.bottom());
+        let origin = self.bounds.origin;
+        let on = |at: Place| origin + point(px(at.x), px(at.y));
+        let width = 1.5 * self.camera.zoom;
+        let mut line = PathBuilder::stroke(px(width));
+        let mut below = PathBuilder::fill();
+        let mut lines = false;
+        for (first, run) in runs(values) {
+            let start = place(first, run[0]);
+            if run.len() == 1 {
+                self.circle(start, width, color, 0., color);
+                continue;
+            }
+            lines = true;
+            line.move_to(on(start));
+            below.move_to(on(bottom(start)));
+            below.line_to(on(start));
+            let mut end = start;
+            for (index, &value) in run.iter().enumerate().skip(1) {
+                end = place(first + index, value);
+                line.line_to(on(end));
+                below.line_to(on(end));
+            }
+            below.line_to(on(bottom(end)));
+            below.close();
+        }
+        if !lines {
+            return;
+        }
+        if let (Ok(below), Ok(line)) = (below.build(), line.build()) {
+            self.window.paint_path(below, color.opacity(0.16));
+            self.window.paint_path(line, color);
+        }
+    }
+
+    fn port(&mut self, view: &CanvasView, tip: Tip, moved: Place) {
+        let dot = view.scene.dot(tip);
+        let at = self
+            .camera
+            .to_view(point(dot.at.x + moved.x, dot.at.y + moved.y));
+        let zoom = self.camera.zoom;
+        let radius = (4.5 * zoom).clamp(1.25, 7.);
+        let colors = self.colors;
+        if let Gesture::Connect(connect) = &view.gesture {
+            let target = connect.target == Some(tip);
+            if connect.from == tip || connect.fits(tip) {
+                let halo = if target { 2.6 } else { 1.9 };
+                let strength = if target { 0.3 } else { 0.18 };
+                let glow = colors.accent.opacity(strength);
+                self.circle(at, radius * halo, glow, 0., glow);
+                self.circle(at, radius * 1.15, colors.accent, 0., colors.accent);
+                return;
+            }
+        }
+        let hovered = view.hovered_port == Some(tip);
+        let color = if hovered { colors.ink } else { colors.strong };
+        // An output is filled once something is connected; an input keeps an
+        // open middle, so the direction of a line can be read at its ends.
+        let inside = match dot.port.direction {
+            Direction::Output if dot.connected => color,
+            _ => colors.card,
+        };
+        let radius = if hovered { radius * 1.3 } else { radius };
+        self.circle(at, radius, inside, (1.5 * zoom).clamp(0.5, 2.), color);
+        if dot.connected && dot.port.direction == Direction::Input {
+            self.circle(at, radius * 0.38, color, 0., color);
+        }
+    }
+
+    /// The name of a port beside it, outside its block. It keeps its size.
+    fn port_name(&mut self, scene: &Scene, tip: Tip) {
+        let dot = scene.dot(tip);
+        let line = shape(dot.port.name, 11., FontWeight::MEDIUM, WIDTH, self.window);
+        let at = self.camera.to_view(dot.at);
+        let (width, height) = (f32::from(line.width) + 12., 20.);
+        let away = 12.;
+        let (x, y) = match dot.port.side {
+            Side::Left => (at.x - away - width, at.y - height - 8.),
+            Side::Right => (at.x + away, at.y - height - 8.),
+            Side::Top => (at.x + 6., at.y - away - height),
+            Side::Bottom => (at.x + 6., at.y + away),
+        };
+        let area = Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+        let (card, edge, ink) = (self.colors.card, self.colors.edge, self.colors.ink);
+        let bounds = self.area(area);
+        self.window
+            .paint_quad(quad(bounds, px(5.), card, px(1.), edge, BorderStyle::Solid));
+        let zoom = std::mem::replace(&mut self.camera.zoom, 1.);
+        self.text(&line, x + 6., y + height / 2., ink);
+        self.camera.zoom = zoom;
+    }
+
+    fn guide(&mut self, guide: Guide) {
+        let (from, to) = (self.camera.to_view(guide.0), self.camera.to_view(guide.1));
+        self.straight(from, to, 0.5, self.colors.accent);
+    }
+
+    fn band(&mut self, area: Rect) {
+        let bounds = self.area(self.project(area));
+        let ink = self.colors.ink;
+        self.window.paint_quad(quad(
+            bounds,
+            px(3.),
+            ink.opacity(0.06),
+            px(1.),
+            ink.opacity(0.45),
+            BorderStyle::Solid,
+        ));
+    }
+}
+
+impl CanvasView {
+    /// How far a block is from its place while it is being moved.
+    pub(super) fn moved(&self, id: BlockId) -> Place {
+        match &self.gesture {
+            Gesture::Drag(drag) if self.selection.contains(&id) => drag.by,
+            _ => Place::default(),
+        }
+    }
+}

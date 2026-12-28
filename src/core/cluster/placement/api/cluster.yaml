@@ -418,7 +418,7 @@ paths:
       summary: Read the priority levels a project may choose
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -486,7 +486,7 @@ paths:
       description: The level decides who gets room first. It takes effect at once and does not restart anything. A level above the project's maximum returns priority_level_not_allowed.
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -522,7 +522,7 @@ paths:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
       x-authorization:
         - action: read_permanent
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -976,6 +976,7 @@ components:
           host_fenced,
           host_draining,
           host_not_enrolled,
+          host_outdated,
           mesh_admission_missing,
           project_network_pool_exhausted,
           project_host_slices_exhausted,
@@ -1866,6 +1867,12 @@ components:
             availableBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
         osName: {type: string}
         osVersion: {type: string}
+        features:
+          description: Workload features the node's software carries out. A node that names none runs an earlier version. Expect names this version does not document.
+          type: array
+          items: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9_]+$'}
+          maxItems: 32
+          uniqueItems: true
         virtualisation:
           type: object
           additionalProperties: false

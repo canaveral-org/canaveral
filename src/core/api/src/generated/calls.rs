@@ -2216,6 +2216,28 @@ impl Validate for ListProjectMembersParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListProjectRoleChangesParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListProjectRoleChangesParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListProjectsParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2338,6 +2360,21 @@ impl Validate for ListVolumesParams {
         self.limit.validate().map_err(|e| e.within("limit"))?;
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LookUpModelParams {
+    pub repository: ModelRepository,
+    pub revision: ModelCommit,
+}
+
+impl Validate for LookUpModelParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        self.revision.validate().map_err(|e| e.within("revision"))?;
         Ok(())
     }
 }
@@ -3422,6 +3459,29 @@ pub enum EditMeResponse {
 }
 
 impl EditMeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `lookUpModel`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LookUpModelResponse {
+    /// 200
+    Ok(ModelListing),
+}
+
+impl LookUpModelResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -4836,6 +4896,29 @@ impl SetIngressPermissionResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `listProjectRoleChanges`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListProjectRoleChangesResponse {
+    /// 200
+    Ok(ProjectRoleChangePage),
+}
+
+impl ListProjectRoleChangesResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

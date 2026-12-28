@@ -59,7 +59,7 @@ fn work_queue_order_is_the_order_requests_are_admitted_in() {
         put_tenant(
             &mut tx,
             scope,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
     }
     for _ in 0..15 {
@@ -235,7 +235,7 @@ fn work_queue_keeps_other_tenants_out_of_sight() {
     put_tenant(
         &mut tx,
         grant,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     // The machine is full of one tenant's work, and both wait.
     wait(&mut tx, owner, PROJECT, 1, 800);
