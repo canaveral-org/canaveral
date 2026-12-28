@@ -88,14 +88,14 @@ async fn record() -> Vec<Raw> {
         )
         .await;
     assert_eq!(refused.status, 426, "{}", refused.name);
-    let (mut watch, index) = driver.watch("watchProject", &query, &actors.engineer).await;
+    // An admin follows the services. The engineer, a member, gets no word of them.
+    let (mut watch, index) = driver.watch("watchProject", &query, &actors.operator).await;
     let checkpoint = corpus::next_frame(&mut watch).await;
     assert_eq!(checkpoint["type"], "checkpoint");
     driver.frames(index, &[checkpoint]);
 
     corpus::permanent_and_housekeeping(&mut driver, &actors).await;
-    // The project's changes in cursor order. The engineer may not read keys,
-    // so the key's deletion is not among them.
+    // The project's changes in cursor order.
     let frames =
         corpus::frames_until(&mut watch, corpus::change("upsert", corpus::SERVICE, 2)).await;
     let kinds: Vec<_> = frames.iter().map(|frame| frame["type"].clone()).collect();
@@ -114,7 +114,8 @@ async fn record() -> Vec<Raw> {
     drop(watch);
 
     // Reconnecting after the last message resumes without repeating it, and
-    // the stream closes when the session ends.
+    // the stream closes when the session ends. The engineer may not read keys,
+    // so the key's deletion is not among the changes.
     let (mut watch, index) = driver
         .watch(
             "watchProjectResume",

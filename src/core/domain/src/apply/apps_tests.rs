@@ -207,9 +207,8 @@ fn an_app_that_an_admin_stopped_is_broken_until_it_starts_again() {
     f.edit(serde_json::json!({"stopped": true}));
     let stopped = f.now();
     assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
+    // Its replica still counts as ready while it winds down.
     f.wait(2);
-    // Its replica still answers while it winds down.
-    f.observe(2, true);
     assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
 
     let sequence = f.sequence + 1;
@@ -346,23 +345,14 @@ fn a_project_shows_no_more_than_fifty_apps() {
     let extra = |number: usize| object(f.project, PermanentKind::Service, 5_000 + number as u128);
     let extras: Vec<_> = (0..MAX_SHOWN_APPS).map(extra).collect();
     for (number, object) in extras.iter().enumerate() {
-        let mut service = service.clone();
-        service.id = object.id;
-        service.spec.name = format!("extra-{number}");
-        service.observed.clear();
-        for collection in [
-            object.collection,
-            Collection::PermanentLive {
-                project: f.project,
-                resource_kind: PermanentKind::Service,
-            },
-        ] {
-            put_resource(
-                &mut f.tx,
-                Subject::Object(obj(collection, object.id)),
-                Resource::Permanent(Box::new(service.clone())),
-            );
-        }
+        let mut spec = Box::new(service.spec.clone());
+        spec.name = format!("extra-{number}");
+        let create = Mutation::CreatePermanent {
+            object: *object,
+            manager: PermanentManager::Direct,
+            spec,
+        };
+        resource_reply(f.send(f.admin, None, create));
         assert_eq!(f.show_as(f.admin, object.id), Applied::Empty);
     }
     let service_id = f.work.object.id;

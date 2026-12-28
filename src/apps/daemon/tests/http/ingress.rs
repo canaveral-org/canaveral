@@ -330,9 +330,13 @@ async fn publication_rechecks_permission_before_replay() {
         .send(Method::DELETE, &route, owner, None, Some(1))
         .await
         .assert_status(204);
-    let held = server.send(Method::GET, &route, member, None, None).await;
+    let held = server.send(Method::GET, &route, owner, None, None).await;
     held.assert_status(200);
     assert_eq!(held.json()["reason"], "withdrawal_pending");
+    server
+        .send(Method::GET, &route, member, None, None)
+        .await
+        .code(ErrorCode::NotFound);
     server.stop().await;
 }
 
