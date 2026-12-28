@@ -97,12 +97,14 @@ impl Provider for Things {
             },
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
-            Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
-                Err(Refusal::new(match thing {
-                    Thing::Volume(_) => text::NOT_YET,
-                    Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
-                }))
-            }
+            Action::Change
+            | Action::ConnectFrom
+            | Action::ConnectTo
+            | Action::Disconnect
+            | Action::Remove => Err(Refusal::new(match thing {
+                Thing::Volume(_) => text::NOT_YET,
+                Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
+            })),
         })
     }
 }
