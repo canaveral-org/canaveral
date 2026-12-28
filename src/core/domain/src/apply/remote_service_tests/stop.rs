@@ -4,7 +4,11 @@
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 
-fn execution(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentExecution {
+pub(super) fn execution(
+    tx: &MemoryTransaction,
+    object: Object,
+    replica: u16,
+) -> PermanentExecution {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(CONTROL),
@@ -34,7 +38,7 @@ fn walked(tx: &MemoryTransaction, object: Object) -> Vec<u16> {
 }
 
 /// Runs control's own planner over the service until it has nothing to do.
-fn drive(tx: &mut MemoryTransaction, object: Object) {
+pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
     for _ in 0..40 {
         let before = tx.change_bounds().unwrap().1;
         if permanent::row(tx, object).is_err() {
@@ -88,6 +92,10 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
                     node,
                 },
                 VisitAction::ResolveImages { .. } => panic!("the registry was asked again"),
+                VisitAction::AwaitReport => {
+                    lost_node::settle(tx, object, replica);
+                    continue;
+                }
                 VisitAction::Done | VisitAction::ReadPlacement => continue,
             };
             let applied = remote(tx, CONTROL, request);
@@ -103,7 +111,7 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
     panic!("control never settled");
 }
 
-fn edit(
+pub(super) fn edit(
     tx: &mut MemoryTransaction,
     owner: Actor,
     object: Object,
@@ -118,7 +126,12 @@ fn edit(
     )
 }
 
-fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn stop(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -128,7 +141,12 @@ fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> P
     ))
 }
 
-fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn start(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -138,7 +156,7 @@ fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> 
     ))
 }
 
-fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
+pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
     PermanentWork {
         object,
         replica,
@@ -164,7 +182,7 @@ fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     view.permit == Some(work.permit) && view.runnable
 }
 
-fn report(
+pub(super) fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
     sequence: Version,
@@ -186,7 +204,7 @@ fn report(
 }
 
 /// Three running replicas: 0 and 2 on HOST, 1 on SECOND.
-fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
+pub(super) fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     let (mut tx, object, owner) = status_fixture(&[HOST, SECOND], 3);
     drive(&mut tx, object);
     let works = [0, 1, 2].map(|replica| work(&tx, object, replica));
@@ -199,14 +217,14 @@ fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     (tx, object, owner, works)
 }
 
-fn held(tx: &MemoryTransaction, object: Object) -> u32 {
+pub(super) fn held(tx: &MemoryTransaction, object: Object) -> u32 {
     let project = object.collection.project().unwrap();
     permanent::usage(tx, EphemeralScope::Project { project })
         .unwrap()
         .count
 }
 
-fn only(value: &PermanentResource) -> &PermanentCondition {
+pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     let [condition] = value.conditions.as_slice() else {
         panic!("one condition: {:?}", value.conditions);
     };
@@ -381,7 +399,7 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     assert_eq!(
         only(&value).message,
         Some(format!(
-            "1 copy still has to stop. Nothing can confirm it for node {}, which left the cluster.",
+            "1 copy still has to stop. Control confirms it for node {}, which left the cluster, once nothing can run there any more.",
             SECOND.node_id
         ))
     );
