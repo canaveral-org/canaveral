@@ -207,6 +207,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            fixture.answer_settings("listNodeSettings", None);
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
@@ -223,6 +224,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            fixture.answer_settings("listSettings", Some("listSettingChanges"));
             // The workloads of Example Website, for whichever screen is drawn. Two
             // screens read the services, each with other made-up ones.
             if snapshot.route == Route::Databases {
