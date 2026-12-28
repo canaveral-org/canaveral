@@ -1283,6 +1283,7 @@ mod tests {
                     architecture: "aarch64".into(),
                     replicas: 1,
                     containers: vec![],
+                    stopped: false,
                 }),
             },
             images: Default::default(),

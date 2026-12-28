@@ -39,6 +39,15 @@ extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
 }
 
+/// An unnamed file in memory for what a tool reads or prints. The executor
+/// lists what is installed many times a minute, and even an unnamed file in
+/// `/tmp` costs an SD card a file system transaction.
+fn scratch() -> Result<File, Error> {
+    let file = rustix::fs::memfd_create("network-tool", rustix::fs::MemfdFlags::CLOEXEC)
+        .map_err(std::io::Error::from)?;
+    Ok(file.into())
+}
+
 /// Trusted root-owned executable verified against the installation receipt.
 pub struct Tool {
     path: PathBuf,
@@ -77,10 +86,10 @@ impl Tool {
     }
 
     fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-        let mut output = tempfile::tempfile()?;
+        let mut output = scratch()?;
         let stdin = match input {
             Some(bytes) => {
-                let mut file = tempfile::tempfile()?;
+                let mut file = scratch()?;
                 file.write_all(bytes)?;
                 file.rewind()?;
                 Stdio::from(file)
@@ -1646,4 +1655,20 @@ impl DnsServer {
         }
         Ok(served)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tool_output_stays_in_memory() {
+    const TMPFS_MAGIC: u32 = 0x0102_1994;
+    let mut file = scratch().unwrap();
+    assert_eq!(
+        rustix::fs::fstatfs(&file).unwrap().f_type as u32,
+        TMPFS_MAGIC
+    );
+    file.write_all(b"table").unwrap();
+    file.rewind().unwrap();
+    let mut read = String::new();
+    file.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "table");
 }

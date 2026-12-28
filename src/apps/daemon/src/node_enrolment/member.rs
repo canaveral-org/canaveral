@@ -1805,7 +1805,8 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
-            | Reply::OutputOfferV1 { .. } => Err(crypto_error()),
+            | Reply::OutputOfferV1 { .. }
+            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
@@ -1985,6 +1986,43 @@ fn pinned_voter(
     )
     .map_err(|_| crypto_error())?;
     Ok(subject.actor())
+}
+
+/// Sends one part of the measurements to every control node, since the API can
+/// be read on each of them. Answers how soon the most eager one wants more, or
+/// `None` when none took them or this node is not enrolled.
+pub(super) async fn send_metrics(
+    state: &MemberState,
+    local: &canaverald::metrics::Local,
+    part: canaverald::metrics::Part,
+) -> Option<u64> {
+    let key = state.local_identity().ok()?.1;
+    let Phase::Active { certificate } = &state.phase else {
+        return None;
+    };
+    let calls = state.endpoints.iter().map(|endpoint| {
+        let key = &key;
+        tokio::time::timeout(DEADLINE, async move {
+            let mut stream = connect(
+                std::slice::from_ref(endpoint),
+                &state.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            pinned_voter(
+                &stream,
+                state.installation_id,
+                &state.authorities,
+                state.checkpoint.as_ref(),
+            )?;
+            super::metrics::exchange(&mut stream, local, part).await
+        })
+    });
+    futures_util::future::join_all(calls)
+        .await
+        .into_iter()
+        .filter_map(|call| call.ok()?.ok())
+        .min()
 }
 
 #[cfg(target_os = "linux")]
