@@ -164,12 +164,13 @@ fn a_start_gets_the_current_values_after_they_are_on_record() {
     let host = Actor::Node(HOST);
     let [one, two] = start.secrets;
     let work = start.work;
+    // Offered is not accepted.
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    start.report(1, RemoteResult::Accepted);
     assert_eq!(start.read(host, 0), Err(ErrorCode::PermanentReportStale));
-    // A host with the image at hand asks before its report arrives.
+
     assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
     let first = start.read(host, 0).unwrap();
-    start.report(1, RemoteResult::Accepted);
-    assert_eq!(start.read(host, 0).unwrap(), first);
     // Its executor queues the start and cannot say more yet.
     start.report(2, RemoteResult::Unknown);
     assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);

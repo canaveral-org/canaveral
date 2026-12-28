@@ -865,14 +865,18 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
         ask(work, 0).await,
         Ok((1, b"synthetic first value".to_vec()))
     );
-    // A replacement before the start is what the next request returns.
+    // The host queued the start and knows no more. A replacement before the
+    // start is what the next request returns.
+    report(2, RemoteResult::Unknown).await;
     write(b"synthetic second value", Some(1)).await;
     assert_eq!(
         ask(work, 0).await,
         Ok((2, b"synthetic second value".to_vec()))
     );
-    report(2, RemoteResult::Started).await;
-    assert_eq!(ask(work, 0).await, refused);
+    for (sequence, result) in [(3, RemoteResult::Started), (4, RemoteResult::Unknown)] {
+        report(sequence, result).await;
+        assert_eq!(ask(work, 0).await, refused);
+    }
 
     // The host itself is known, but without a client certificate nobody is.
     let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
