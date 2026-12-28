@@ -30,14 +30,15 @@ sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
   "$target/$arch-unknown-linux-musl/release/canaveral-agent"
 
 cargo test -p canaverald --test microvm_native --locked --no-run
+# Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+cargo test -p canaverald --test microvm_native --locked --no-run --message-format=json 2>/dev/null > "$work/messages.json"
 test_bin=$(
-  cargo test -p canaverald --test microvm_native --locked --no-run --message-format=json 2>/dev/null |
-    node -e '
-      const lines = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      const target = lines.find(line => line.reason === "compiler-artifact" &&
-        line.target.name === "microvm_native" && line.executable);
-      if (!target) process.exit(1);
-      console.log(target.executable);
-    '
+  node -e '
+    const lines = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const target = lines.find(line => line.reason === "compiler-artifact" &&
+      line.target.name === "microvm_native" && line.executable);
+    if (!target) process.exit(1);
+    console.log(target.executable);
+  ' "$work/messages.json"
 )
 sudo -n env "CNV_MICROVM_FIXTURE=$fixture" "$test_bin" --ignored --nocapture --test-threads=1 "$@"

@@ -8,10 +8,15 @@ use serde_json::{json, Value};
 use super::{
     layout::arrange,
     map::{service_draft, Answers, Line, Map, Thing},
+    outline::Outline,
     provider::ProjectBlocks,
     text,
 };
-use crate::canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone};
+use crate::{
+    api::ProjectLists,
+    canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
+    model::look,
+};
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
 const SCOPE: &str = "7e000000-0000-4000-8000-000000000001";
@@ -409,7 +414,7 @@ fn the_worst_copy_decides_how_a_service_does() {
         state(&project.map(), thing),
         (
             Tone::Warning,
-            "2 of 3 healthy. No node has enough of its budget free"
+            "2 of 3 healthy. No machine has enough room left"
         )
     );
 }
@@ -684,6 +689,132 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
+
+fn outline(project: &Project) -> Outline {
+    Outline::new(&ProjectLists {
+        services: project.services.clone(),
+        volumes: project.volumes.clone(),
+        routes: project.routes.clone(),
+    })
+}
+
+#[test]
+fn a_card_says_how_a_project_does() {
+    let says = |project: &Project| {
+        let outline = outline(project);
+        let (tone, words) = outline.standing();
+        (tone, words, outline.health())
+    };
+    let mut project = Project::default();
+    let idle = (look::Tone::Idle, "Nothing in it yet".to_owned(), None);
+    assert_eq!(says(&project), idle);
+    project.volume(json!([]));
+    assert_eq!(says(&project).1, "No services");
+    project.service("web", &[1]);
+    assert_eq!(
+        says(&project),
+        (look::Tone::Active, "Service healthy".into(), None)
+    );
+    project.service("api", &[]);
+    assert_eq!(says(&project).1, "2 services healthy");
+    // The lists do not say whether an address takes traffic, so that is not
+    // left to be guessed from healthy services.
+    let mut published = Project::default();
+    published.volume(json!([]));
+    published.service("web", &[1]);
+    published.route("shop.example", 1, "http");
+    assert_eq!(
+        says(&published),
+        (
+            look::Tone::Active,
+            "Service healthy".into(),
+            Some("Address unchecked".into())
+        )
+    );
+
+    // On its way is no reason to look, so it comes without a name.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "starting")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (look::Tone::Busy, "1 of 2 services healthy".into(), None)
+    );
+
+    // What someone has to look at comes first, and the worst of it.
+    project.services[1].observed = serde_json::from_value(json!([report(0, "not_ready")])).unwrap();
+    assert_eq!(
+        says(&project),
+        (
+            look::Tone::Warning,
+            "api: Not healthy yet".into(),
+            Some("1 of 2 healthy".into())
+        )
+    );
+    project.route("gone.example", 9, "http");
+    assert_eq!(
+        says(&project).1,
+        "gone.example: Its service no longer exists, and 1 more"
+    );
+    assert_eq!(says(&project).0, look::Tone::Danger);
+}
+
+#[test]
+fn a_miniature_is_the_canvas_in_small() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.route("shop.example", 1, "http");
+    let outline = outline(&project);
+    let counts: Vec<_> = outline
+        .counts()
+        .into_iter()
+        .map(|(.., words)| words)
+        .collect();
+    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+
+    let miniature = outline.miniature;
+    let places = arrange(&project.map(), &BTreeMap::new());
+    assert_eq!(miniature.blocks.len(), places.len());
+    let named = |name: &str| {
+        let mut blocks = miniature.blocks.iter();
+        blocks.position(|block| block.name == name).unwrap()
+    };
+    let (address, web, folder) = (named("shop.example"), named("web"), named("data-1"));
+    let mut lines = miniature.lines.clone();
+    lines.sort_unstable_by_key(|(from, _)| miniature.blocks[*from].x as i32);
+    assert_eq!(lines, [(address, web), (web, folder)]);
+    let place = places[&Thing::Service(id(2, 1))];
+    let block = &miniature.blocks[web];
+    assert_eq!((block.x, block.y), (place.x, place.y));
+    // A volume that nothing uses has no folder, so it goes by its size.
+    named("10 GB");
+}
+
+#[test]
+fn a_service_names_the_public_image_that_it_runs() {
+    let public = |repository: &str, tag: Option<&str>| {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut image = json!({
+            "registry": "registry.example.com:5000", "repository": repository, "digest": digest,
+        });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        serde_json::from_value(image).unwrap()
+    };
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.containers[0].image = public("library/nginx", Some("1.29"));
+    let thing = Thing::Service(id(2, 1));
+    let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
+    assert_eq!(detail(&project), "nginx:1.29");
+
+    let containers = &mut project.services[0].spec.workload.config.containers;
+    containers[0].image = public("shop", None);
+    let beside = containers[0].clone();
+    containers.push(beside);
+    assert_eq!(detail(&project), "shop and 1 more");
 }
 
 #[test]

@@ -56,6 +56,7 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -65,6 +66,7 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                client_connect: true,
             },
         ),
         (
@@ -74,6 +76,7 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -83,6 +86,17 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: true,
+                client_connect: false,
+            },
+        ),
+        (
+            "client_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                client_connect: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),
@@ -968,6 +982,20 @@ fn placement_block_reasons_and_steps_match_contract() {
         serde_json::json!({"replica":32,"remotePlacement":{"state":"pending"}}),
     ] {
         assert!(!conforms(&root, schema, &wrong), "{wrong}");
+    }
+}
+
+/// A new action must also raise the number of actions that a key may have.
+#[test]
+fn a_key_may_have_every_action_of_the_contract() {
+    let root: Value = serde_yaml_ng::from_str(CONTRACT).unwrap();
+    let schemas = &root["components"]["schemas"];
+    let every = &schemas["KeyAction"]["enum"];
+    let one_too_many = [every.as_array().unwrap().clone(), vec![every[0].clone()]].concat();
+    for owner in ["ProjectKey", "ProjectKeyPut"] {
+        let actions = &schemas[owner]["properties"]["actions"];
+        assert!(conforms(&root, actions, every), "{owner}: {every}");
+        assert!(!conforms(&root, actions, &one_too_many.clone().into()));
     }
 }
 
