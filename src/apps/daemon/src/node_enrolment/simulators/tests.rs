@@ -358,10 +358,11 @@ async fn a_failed_listing_does_not_hide_what_the_mac_lends() {
     assert_eq!(listed(&mut worker).await, BTreeSet::new());
 }
 
-/// Control with one project, on the node that also lends.
+/// Control with one project, and the Mac that lends to it.
 struct Control {
     store: Arc<canaveral_store::SqliteStore>,
     operator: Actor,
+    controller: NodeActor,
     node: NodeActor,
     offers: Offers,
     _directory: tempfile::TempDir,
@@ -371,14 +372,12 @@ impl Control {
     async fn new() -> Self {
         let directory = private_scratch();
         let path = directory.path().join("store.sqlite3");
-        let (store, operator) = control::tests::fixture(directory.path(), &path).await;
-        let node = NodeActor {
-            node_id: store.identity().node_id,
-            incarnation: 1,
-        };
+        let (store, operator, [controller, node]) =
+            control::tests::fixture_with_mac(directory.path(), &path, HostRole::MobileDevice).await;
         let this = Self {
             store,
             operator,
+            controller,
             node,
             offers: Offers::default(),
             _directory: directory,
@@ -397,7 +396,7 @@ impl Control {
             first_owner_id: Uuid::new_v4(),
         })
         .await;
-        let View::Resource(Resource::Node(local)) = this
+        let View::Resource(Resource::Node(mac)) = this
             .read(
                 Actor::Internal,
                 QueryKind::LocalNode {
@@ -411,10 +410,7 @@ impl Control {
         let configure = Mutation::ConfigureNode {
             node,
             name: None,
-            roles: Some(NodeRoles {
-                control: true,
-                host: [HostRole::MobileDevice].into(),
-            }),
+            roles: None,
             budgets: Some(NodeBudgets {
                 ephemeral: SIMULATOR_RESOURCES,
                 ..NodeBudgets::default()
@@ -423,7 +419,7 @@ impl Control {
                 organisation_id: project.organisation_id,
             }),
         };
-        this.change_at(configure, Some(local.version)).await;
+        this.change_at(configure, Some(mac.version)).await;
         this
     }
 
@@ -478,7 +474,8 @@ impl Control {
             let Request::SimulatorsV1 { poll } = request else {
                 panic!("another request")
             };
-            answer(&self.store, None, &self.offers, self.node, self.node, poll).await
+            let (controller, node) = (self.controller, self.node);
+            answer(&self.store, None, &self.offers, controller, node, poll).await
         };
         worker.turn(answer).await.unwrap();
     }
@@ -537,7 +534,7 @@ async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal()
     };
     tokio::select! {
         () = lifecycle => {}
-        () = crate::microvm_scheduler::run(&control.store, control.node, false, &control.offers, None) => {}
+        () = crate::microvm_scheduler::run(&control.store, control.controller, false, &control.offers, None) => {}
         () = tokio::time::sleep(Duration::from_secs(120)) => panic!("the lease never settled"),
     }
 }
