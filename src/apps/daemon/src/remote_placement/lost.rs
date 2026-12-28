@@ -2,11 +2,16 @@
 //!
 //! Control lets go of a replica once its host reports that the container has
 //! ended. A removed node never reports again, so control settles the replica
-//! itself, after the container has certainly ended. A container runs only
-//! under a lease of 90 seconds that its own host enforces, and control grants
-//! none to a removed node. Every lease is therefore over 90 seconds after the
-//! removal was committed. Control counts them from the moment it first reads
-//! that removal, on its own CLOCK_BOOTTIME.
+//! itself, after its lease has ended. A container runs only under a lease of
+//! 90 seconds, and control grants none to a removed node. Every lease is
+//! therefore over 90 seconds after the removal was committed. Control counts
+//! them from the moment it first finds a withdrawn replica on that node, on
+//! its own CLOCK_BOOTTIME.
+//!
+//! The executor on the host enforces the lease, and one that starts again
+//! first stops what it finds. An executor that was stopped for good on a
+//! machine that stays on does neither: its containers run on, and control
+//! cannot know. A replica with a volume attached there is not settled.
 //!
 //! A node that is only silent is not removed, so its replicas wait. A node
 //! that enrols again gets a new incarnation, which no older permit names.
@@ -21,7 +26,8 @@ use std::collections::BTreeMap;
 /// removed and its lease has ended.
 const LOST_REPLICA_SETTLED: &str = "control_lost_replica_settled";
 /// The wait for a lost host: its lease, and 15 seconds for the stop itself and
-/// for clocks that run apart.
+/// for clocks that run apart. This does not cover a maintenance lease, which
+/// can last an hour. No host gets one today, because that gate is closed.
 const LEASE_END_NANOS: u64 = LEASE_DURATION_NS + 15_000_000_000;
 
 /// The removed nodes this controller waited for, with the time it first read
