@@ -3,7 +3,7 @@
 
 use super::{
     super::renewal_tests::project_endpoint_tests::{
-        container_host, container_inventory, fixture_service, offer_service,
+        container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
     },
     *,
 };
@@ -140,6 +140,99 @@ impl Container<'_> {
         assert!(self.due() > due, "{step}");
     }
 
+    /// Reads what the host needs for its running container. Only a voter with
+    /// a quorum may answer, and one that cannot is not waited for.
+    async fn read(&self, work: PermanentWork, step: &str) {
+        for (name, answer, took) in self.answers(work).await {
+            if let Err(error) = answer {
+                panic!("{step}: {name}: {error}");
+            }
+            // A connection to a voter that hangs is given up after 4 seconds.
+            assert!(took < Duration::from_secs(4), "{step}: {name}: {took:?}");
+        }
+    }
+
+    /// The voter that stays may not know the authority of the certificate any
+    /// more. That is no refusal, so the host keeps what it has. A voter that
+    /// hangs up on a read of readable names is asked again without them, and
+    /// the mesh says that it could not complete TLS with one that hangs.
+    async fn read_or_wait(&self, work: PermanentWork, step: &str) {
+        for (name, answer, _) in self.answers(work).await {
+            let waits = match &answer {
+                Ok(())
+                | Err(
+                    Failure::Network
+                    | Failure::Api(ErrorCode::Unavailable)
+                    | Failure::Local(placement::NAMES_UNANSWERED),
+                ) => true,
+                Err(error) => {
+                    member::control_contact_condition(error) == Some("control_tls_incomplete")
+                }
+            };
+            assert!(waits, "{step}: {name}: {answer:?}");
+        }
+    }
+
+    async fn answers(
+        &self,
+        work: PermanentWork,
+    ) -> Vec<(&'static str, Result<(), Failure>, Duration)> {
+        let member = self.executor.member().unwrap();
+        let nonce = Uuid::new_v4();
+        let requests = [
+            (
+                "fences",
+                placement::Request::FenceFloor {
+                    nonce,
+                    executions: vec![Uuid::from_u128(98)],
+                },
+            ),
+            (
+                "networks",
+                placement::Request::NetworkSync {
+                    nonce,
+                    change: None,
+                    member: None,
+                },
+            ),
+            (
+                "names",
+                placement::Request::ProjectEndpointsV2 {
+                    nonce,
+                    consumer: work,
+                },
+            ),
+        ];
+        let mut answers = vec![];
+        for (name, request) in requests {
+            let started = std::time::Instant::now();
+            let (probe, _unused) = mesh::probe_channel();
+            let reply = member::contact_placement(&member, self.key, request, probe).await;
+            let answer = reply.map(|reply| {
+                assert!(matches!(
+                    reply,
+                    placement::Reply::FenceFloor { .. }
+                        | placement::Reply::NetworkSync { .. }
+                        | placement::Reply::ProjectEndpointsV2 { .. }
+                ));
+            });
+            answers.push((name, answer, started.elapsed()));
+        }
+        let request = mesh::Request {
+            nonce,
+            public_key: MESH_KEY,
+            endpoint: "192.0.2.33:51820".parse().unwrap(),
+            publish_new_key: false,
+            previous_public: None,
+            floor: None,
+            applied: None,
+        };
+        let started = std::time::Instant::now();
+        let plan = member::contact_mesh(&member, self.key, request).await;
+        answers.push(("network plan", plan.map(drop), started.elapsed()));
+        answers
+    }
+
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
         let heartbeat = self.heartbeat();
@@ -242,7 +335,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         .unwrap(),
     )];
     let operator = tests::bootstrap_operator(&stores[0], voters[0].directory.path()).await;
-    propose(
+    tests::setup_write(
         stores[0].as_ref(),
         None,
         Actor::Node(first.actor()),
@@ -253,8 +346,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         },
         operation(105),
     )
-    .await
-    .unwrap();
+    .await;
     let mut servers = vec![voters[0].serve_with(stores[0].clone(), feature)];
 
     let time = PlacementTime {
@@ -457,6 +549,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     };
     let first_due = container.due();
     container.renew("under the only voter").await;
+    container.read(work, "under the only voter").await;
 
     // One voter becomes three.
     for (index, voter) in voters.iter().enumerate().skip(1) {
@@ -521,6 +614,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let three = control_proof::current(&stores[old]).await.unwrap();
     container.follow(three.position.index).await;
     container.renew("under three voters").await;
+    container.read(work, "under three voters").await;
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -533,6 +627,18 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
     container.renew("after a failover").await;
+    container.read(work, "after a failover").await;
+
+    // The voter that the host asks first now accepts connections and then says
+    // nothing. The host does not wait for it to give up.
+    let (stop, server) = servers.remove(old);
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    let hanging = TcpListener::bind(endpoints[old]).await.unwrap();
+    container.read(work, "beside a voter that hangs").await;
+    drop(hanging);
+    voters[old].listener = Some(TcpListener::bind(endpoints[old]).await.unwrap());
+    servers.insert(old, voters[old].serve_with(stores[old].clone(), feature));
 
     // Three voters become one. The cut-off voter, which the host asks first,
     // answers that it has no quorum. The other departing voter accepts
@@ -553,9 +659,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
             .collect(),
     };
     commit_membership(&stores[new], change, 230, &voters).await;
+    container
+        .read_or_wait(work, "before it knows the last voter")
+        .await;
     let last = control_proof::current(&stores[new]).await.unwrap();
     container.follow(last.position.index).await;
     container.renew("under the last voter").await;
+    container.read(work, "under the last voter").await;
     drop(hanging);
     voters[silent].listener = Some(TcpListener::bind(endpoints[silent]).await.unwrap());
     servers.push(voters[silent].serve_with(stores[silent].clone(), feature));

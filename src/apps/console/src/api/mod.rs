@@ -3,6 +3,8 @@
 //! module, and gets plain data and [`canaveral_sdk::Error`] back.
 
 mod changes;
+#[path = "../update/api/compatibility.rs"]
+mod compatibility;
 #[path = "../storage/api/databases.rs"]
 mod databases;
 #[path = "../compute/api/ephemeral.rs"]
@@ -14,6 +16,8 @@ mod ingress;
 #[path = "../access/api/links.rs"]
 mod links;
 pub mod live;
+#[path = "../networking/api/local_ports.rs"]
+mod local_ports;
 #[path = "../cluster/api/map.rs"]
 mod map;
 mod mutations;
@@ -56,6 +60,7 @@ pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
 pub use live::{Live, WithSpec};
+pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
 pub use map::{cluster_work, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
@@ -74,6 +79,7 @@ pub use secrets::{create_secret, replace_secret};
 use crate::{
     bridge,
     model::{
+        compatibility::Compatibility,
         errors::{self, Wording},
         session::{self as model, Attempt, ProfileRow, SignedOut},
     },
@@ -471,6 +477,13 @@ pub struct Session {
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
     poll: Option<Task<()>>,
+    /// How the installation differs from this Console, once it was compared.
+    compatibility: Option<Compatibility>,
+    /// Whether it was compared since the person signed in.
+    compared: bool,
+    /// How often a difference went away or became another one.
+    changes: u64,
+    comparing: Option<Task<()>>,
 }
 
 struct SessionGlobal(Entity<Session>);
@@ -503,12 +516,17 @@ pub fn init(connection: Connection, cx: &mut App) {
             made_link: None,
             connecting: None,
             poll: None,
+            compatibility: None,
+            compared: false,
+            changes: 0,
+            comparing: None,
         };
         session.connect(cx);
         session
     });
     cx.set_global(SessionGlobal(session));
     mutations::init(cx);
+    local_ports::init(cx);
 }
 
 impl Session {
@@ -668,6 +686,9 @@ impl Session {
                 let _ = this.update(cx, |this, cx| {
                     this.client = Some(client);
                     this.credentials = Some(credentials);
+                    // Ports of an earlier sign-in close now: the API may answer
+                    // late, and `report` only then.
+                    cx.notify();
                     this.read_me(cx);
                 });
             }
@@ -679,6 +700,8 @@ impl Session {
     pub fn report(&mut self, error: &Error, cx: &mut Context<Self>) {
         if self.client.is_some() && expired(error) {
             self.failed(error, cx);
+        } else {
+            let _ = self.suspect(error, false, cx);
         }
     }
 
@@ -774,6 +797,10 @@ impl Session {
     fn set(&mut self, state: model::Session, cx: &mut Context<Self>) {
         if state != model::Session::Connecting {
             self.connecting = None;
+        }
+        if state.me().is_none() {
+            // The next sign-in can be to another installation.
+            self.forget_comparison();
         }
         self.state = state;
         cx.notify();

@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -116,7 +122,6 @@ pub const NOT_LOADED: Wording = w(
 /// A name field was left empty.
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
-/// The first owner of a new organisation is not an account ID.
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -318,7 +323,7 @@ pub const SERVICE_HAS_DATABASE: Wording = w(
 /// The removal of a service that is not under direct management.
 pub const SERVICE_MANAGED: Wording = w(
     "Something else manages this service.",
-    "Change its management to direct changes first, then remove it.",
+    "Change its management to people and keys first, then remove it.",
 );
 
 /// The text for a failed change of a service.
@@ -417,6 +422,12 @@ pub const SIZE_INVALID: Wording = w(
     "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
+/// A new project key that may do nothing.
+pub const KEY_ACTION_MISSING: Wording = w(
+    "The key may not do anything yet.",
+    "Tick at least one thing that it may do.",
+);
+
 /// A form that needs one of its choices made, such as a role.
 pub const CHOICE_MISSING: Wording = w("A choice is needed.", "Choose one of the options.");
 
@@ -458,15 +469,15 @@ pub const STACK_ID_INVALID: Wording = w(
 
 /// A spec typed as JSON that is not a JSON object.
 pub const SPEC_NOT_JSON: Wording = w(
-    "The spec is not a JSON object.",
-    "Paste the spec as the command line tool takes it in a file.",
+    "The description is not a JSON object.",
+    "Paste the description as the command line tool takes it in a file.",
 );
 
 /// A new spec typed as JSON that does not match the contract, or that has a
 /// field this version does not know. The command line tool refuses it too.
 pub const SPEC_UNKNOWN: Wording = w(
-    "The spec does not match this kind of resource, or has a field this Console does not know.",
-    "Check the spec against the contract, then try again.",
+    "The description does not match this kind of resource, or has a field this Console does not know.",
+    "Check the description against the contract, then try again.",
 );
 
 /// A database name that is not a DNS label, as the contract asks.
@@ -529,10 +540,28 @@ pub const HOSTNAME_MISSING: Wording = w(
     "Enter a hostname, such as app.example.com.",
 );
 
-/// A backend whose service or ephemeral request ID is not a UUID.
-pub const BACKEND_ID_INVALID: Wording = w(
-    "The backend ID is not a UUID.",
-    "Enter the ID of a service, or of an ephemeral request, of this project.",
+/// A backend whose service is neither a name of one nor an ID.
+pub const SERVICE_UNKNOWN: Wording = w(
+    "This project has no service with that name.",
+    "Enter the name of a service of this project, or its ID.",
+);
+
+/// A service typed by a name that several services have.
+pub const SERVICE_NAME_SHARED: Wording = w(
+    "Several services of this project have that name.",
+    "Enter the ID of the one you mean.",
+);
+
+/// A service typed by its name while the services are not read.
+pub const SERVICES_UNREAD: Wording = w(
+    "The services of this project are not read yet, so the name can't be looked up.",
+    "Try again in a moment, or enter the ID of the service.",
+);
+
+/// A backend whose ephemeral request is not an ID.
+pub const REQUEST_ID_INVALID: Wording = w(
+    "An ephemeral request is found by its ID, and this is not one.",
+    "Enter the ID of an ephemeral request of this project.",
 );
 
 /// A backend without a port.
@@ -1454,7 +1483,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ClientConnectionLimit => w(
             "Too many connections to services are open.",
-            "Close some, then try again.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })

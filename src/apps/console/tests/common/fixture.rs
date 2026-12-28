@@ -10,8 +10,24 @@ use canaveral_sdk::{
     testing::{FakeApi, FakeResponse},
     ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tempfile::TempDir;
+
+/// The contract of an installation with these operations.
+pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
+    let paths: Map<_, _> = operations
+        .into_iter()
+        .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
+        .collect();
+    json!({ "openapi": "3.1.0", "paths": paths })
+}
+
+/// Every operation of this Console but `without`.
+pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
+    canaveral_sdk::routes()
+        .map(|route| route.operation_id.to_owned())
+        .filter(move |operation| operation != without)
+}
 
 /// A fake installation and profiles in a folder of their own. `store` is the
 /// session of the profile `default`.
@@ -797,12 +813,14 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -1512,12 +1530,15 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
@@ -1534,7 +1555,10 @@ impl Fixture {
                 ),
                 (
                     "explainPlacement",
-                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
+                    json!({
+                        "decision": { "kind": "blocked", "reason": "insufficient_budget" },
+                        "nodes": [],
+                    }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));

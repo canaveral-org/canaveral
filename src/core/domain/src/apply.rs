@@ -1902,6 +1902,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
         }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
         QueryKind::NodeEphemerals { node } => {
             scheduler_control(reader, identity)?;
             View::NodeEphemerals(environment::on_node(reader, node)?)
@@ -2216,6 +2220,8 @@ fn list(
                 permanent::strip_retired_conditions(permanent);
                 // The rows can come from the index of live services.
                 let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
             }

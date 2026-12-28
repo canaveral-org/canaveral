@@ -15,8 +15,8 @@ use std::{cell::RefCell, ops::Deref, rc::Rc};
 
 use canaveral_sdk::{Error, ErrorCode, Secret};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -169,6 +169,8 @@ pub enum Stage {
 
 pub struct ChangeDialog {
     fixed_version: bool,
+    /// Whether the change takes something away for good.
+    destructive: bool,
     title: &'static str,
     intro: &'static str,
     submit: &'static str,
@@ -302,6 +304,7 @@ impl ChangeDialog {
         }));
         Self {
             fixed_version: false,
+            destructive: false,
             title: change.title,
             intro: change.intro,
             submit: change.submit,
@@ -324,6 +327,16 @@ impl ChangeDialog {
 
     pub fn title(&self) -> &'static str {
         self.title
+    }
+
+    /// Whether it is marked as one that takes something away.
+    pub fn is_destructive(&self) -> bool {
+        self.destructive
+    }
+
+    /// What it is about and what the change does to it, below the introduction.
+    pub fn note(&self) -> &[String] {
+        &self.note
     }
 
     pub fn stage(&self) -> &Stage {
@@ -368,6 +381,21 @@ impl ChangeDialog {
 
     pub fn fields(&self) -> &[Field] {
         &self.fields
+    }
+
+    /// The button that sends the change.
+    fn main_action(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        if self.destructive {
+            kit::danger_action(id, label, enabled, on_click).into_any_element()
+        } else {
+            kit::main_action(id, label, enabled, on_click).into_any_element()
+        }
     }
 
     /// The fields of the part that draws itself.
@@ -503,27 +531,17 @@ impl Render for ChangeDialog {
         };
         let sending = self.stage == Stage::Sending;
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
-            kit::action(
-                "retry",
-                text::TRY_AGAIN,
-                None,
-                true,
-                cx.listener(|this, _, _, cx| this.retry(cx)),
-            )
-            .into_any_element()
+            let retry = cx.listener(|this, _, _, cx| this.retry(cx));
+            self.main_action("retry", text::TRY_AGAIN, true, retry)
         } else {
-            kit::action(
-                "submit",
-                if sending {
-                    text::dialogs::SENDING
-                } else {
-                    self.submit
-                },
-                None,
-                matches!(self.stage, Stage::Editing(_)),
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            )
-            .into_any_element()
+            let label = if sending {
+                text::dialogs::SENDING
+            } else {
+                self.submit
+            };
+            let ready = matches!(self.stage, Stage::Editing(_));
+            let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
+            self.main_action("submit", label, ready, submit)
         };
         let cancel = kit::action(
             "cancel",
@@ -576,7 +594,6 @@ impl Render for ChangeDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .px_4()
             .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
@@ -593,6 +610,32 @@ impl Render for ChangeDialog {
             })
             .child(kit::row("actions", vec![primary, cancel]))
     }
+}
+
+/// Says in the note of the dialog just opened what it is about.
+pub fn about(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.note.insert(0, name);
+            cx.notify();
+        });
+    }
+}
+
+/// Marks the dialog just opened as one that takes something away for good.
+pub fn destructive(dialog: &Option<WeakEntity<ChangeDialog>>, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.destructive = true;
+            cx.notify();
+        });
+    }
+}
+
+/// [`about`] and [`destructive`]: `name` is what is taken away.
+pub fn takes_away(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    about(dialog, name, cx);
+    destructive(dialog, cx);
 }
 
 /// The words for a failed change that needs nothing special.

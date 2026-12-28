@@ -6,10 +6,10 @@ use super::{
     super::{
         fills::Takes,
         format,
+        look::Tone,
         map::{
             ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
         },
-        tone::Tone,
     },
     permanent,
 };
@@ -228,7 +228,7 @@ pub fn tile(tile: &Tile) -> String {
 
 fn tone(tone: Tone) -> &'static str {
     match tone {
-        Tone::Good => "healthy",
+        Tone::Active => "healthy",
         Tone::Idle => "state not known",
         Tone::Busy => "changing",
         Tone::Warning => "needs attention",
@@ -407,7 +407,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     waiting.sort_unstable();
     waiting.dedup();
     let mut parts = Vec::new();
-    let mut worst = Tone::Good;
+    let mut worst = Tone::Active;
     for (number, one, many, tone) in [
         (away, "machine is away", "machines are away", Tone::Danger),
         (
@@ -490,17 +490,15 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     } else {
         "Every machine is healthy"
     };
-    (Tone::Good, text.into())
+    (Tone::Active, text.into())
 }
 
 /// Said when the account cannot see inside some projects.
 pub fn hidden(projects: u64) -> Option<String> {
     match projects {
         0 => None,
-        1 => Some("What runs in 1 project is not drawn, because you have no access to it.".into()),
-        projects => Some(format!(
-            "What runs in {projects} projects is not drawn, because you have no access to them."
-        )),
+        1 => Some("1 project is hidden from you".into()),
+        projects => Some(format!("{projects} projects are hidden from you")),
     }
 }
 

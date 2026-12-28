@@ -26,6 +26,7 @@ pub(super) enum Environment {
         #[arg(long)]
         spec: PathBuf,
     },
+    Run(super::run::Run),
     List(Page),
     Show {
         id: Uuid,
@@ -119,9 +120,16 @@ impl Environment {
         matches!(self, Self::List(_)).then_some(&ENVIRONMENTS)
     }
 
-    pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+    /// The answer to print, unless the command wrote its own output.
+    pub(super) async fn run(
+        self,
+        api: &Api,
+        org: Uuid,
+        project: Uuid,
+    ) -> Result<Option<Value>, Failure> {
         let client = &api.client;
         let call = match self {
+            Self::Run(run) => return run.run(api, org, project).await.map(|()| None),
             Self::Request { id, spec } => {
                 let value = read_spec(&spec)?;
                 decode_known::<EphemeralSubmit>(&value)
@@ -160,7 +168,7 @@ impl Environment {
                 .set_project_ephemeral_policy(org, project, policy(&spec)?)
                 .untyped(),
         };
-        api.send(call).await
+        api.send(call).await.map(Some)
     }
 }
 

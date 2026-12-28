@@ -366,9 +366,10 @@ impl CanvasView {
         self.current = item;
         self.selection = self.current.into_iter().collect();
         self.selected_line = None;
+        // The item with the mark is read by itself.
+        self.say("");
         if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
             let area = node.area;
-            self.spoken = self.describe(node).into();
             self.reveal_area(area, cx);
         }
         cx.emit(CanvasEvent::Selected);
@@ -380,7 +381,7 @@ impl CanvasView {
         let Some(node) = self.scene.node(block) else {
             return;
         };
-        let (area, words) = (node.area, self.describe(node));
+        let area = node.area;
         if chosen {
             self.selection.insert(block);
         } else {
@@ -388,9 +389,8 @@ impl CanvasView {
         }
         self.current = Some(block);
         self.selected_line = None;
-        let state = if chosen { "" } else { "not selected, " };
         let selected = count(self.selected_blocks().count());
-        self.say(format!("{words}, {state}{selected} selected"));
+        self.say(format!("{selected} selected."));
         self.reveal_area(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
@@ -435,7 +435,9 @@ impl CanvasView {
 
     pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
         let camera = self.aimed().revealing(area, self.viewport());
-        let map = self.corner_map(camera);
+        // It is not there while a line is drawn.
+        let connecting = matches!(self.gesture, Gesture::Connect(_));
+        let map = self.corner_map(camera).filter(|_| !connecting);
         self.glide_to(map.map_or(camera, |map| map.uncover(area, camera)), cx);
     }
 
@@ -617,8 +619,9 @@ impl CanvasView {
         drag.guides = guides;
     }
 
-    /// Gives the selected blocks a new place, as one step to undo.
-    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) {
+    /// Gives the selected blocks a new place, as one step to undo. Returns
+    /// whether they moved.
+    pub(super) fn move_selection(&mut self, by: Place, cx: &mut Context<Self>) -> bool {
         let moves: Vec<_> = self
             .selected_blocks()
             .filter_map(|id| {
@@ -631,20 +634,42 @@ impl CanvasView {
             })
             .collect();
         if by == Place::default() || moves.is_empty() {
-            return;
+            return false;
         }
         match self.update(cx, |canvas| canvas.move_blocks(&moves)) {
-            Ok(()) => cx.emit(CanvasEvent::Moved(
-                moves.into_iter().map(|(id, _)| id).collect(),
-            )),
-            Err(refusal) => self.refuse(refusal),
+            Ok(()) => {
+                let blocks = moves.into_iter().map(|(id, _)| id).collect();
+                cx.emit(CanvasEvent::Moved(blocks));
+                true
+            }
+            Err(refusal) => {
+                self.refuse(refusal);
+                false
+            }
         }
+    }
+
+    /// Where the keys moved the selection to. The keys can have led to a
+    /// block that is not in it, and that one did not move.
+    pub(super) fn say_where(&mut self) {
+        let moved = self.current.filter(|id| self.selection.contains(id));
+        let moved = moved.or_else(|| self.selection.first().copied());
+        let Some(area) = moved
+            .and_then(|id| self.scene.node(id))
+            .map(|node| node.area)
+        else {
+            return;
+        };
+        self.say(format!("Moved to {} across, {} down.", area.x, area.y));
     }
 
     pub(super) fn undo(&mut self, cx: &mut Context<Self>) {
         match self.update(cx, Canvas::undo) {
             Ok(Undone::Nothing) => {}
-            Ok(Undone::Moved(blocks)) => cx.emit(CanvasEvent::Moved(blocks)),
+            Ok(Undone::Moved(blocks)) => {
+                self.say(format!("{} moved back.", count(blocks.len())));
+                cx.emit(CanvasEvent::Moved(blocks));
+            }
             Ok(Undone::Withdrawn) => {
                 self.say("Draft taken back.");
                 cx.emit(CanvasEvent::Withdrawn);
@@ -663,8 +688,12 @@ impl CanvasView {
 
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
-        let block = self.scene.dot(port).block;
-        self.canvas.action(block, Action::ConnectFrom).err()
+        let dot = self.scene.dot(port);
+        // Without an answer it is only the end of a line.
+        if !dot.starts {
+            return None;
+        }
+        self.canvas.action(dot.block, Action::ConnectFrom).err()
     }
 
     /// Starts a line at a port, or says why not.
@@ -802,7 +831,12 @@ impl CanvasView {
     /// away there is none, because a block is too small to be pressed beside it.
     pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
         (self.camera.zoom >= paint::NAMELESS)
-            .then(|| self.port_near(at, PORT_REACH, |_| true))
+            .then(|| {
+                self.port_near(at, PORT_REACH, |tip| {
+                    let dot = self.scene.dot(tip);
+                    dot.starts || dot.connected
+                })
+            })
             .flatten()
     }
 
@@ -880,35 +914,10 @@ impl CanvasView {
         }
     }
 
-    /// What a screen reader says for a block.
-    fn describe(&self, node: &Node) -> String {
-        let mut parts = vec![node.visual.label.clone()];
-        parts.extend(node.visual.detail.clone());
-        parts.extend(node.visual.state.as_ref().map(|state| state.text.clone()));
-        let others: Vec<_> = self
-            .scene
-            .lines
-            .iter()
-            .filter_map(|line| {
-                let [start, end] = [line.start, line.end].map(|tip| &self.scene.nodes[tip.node]);
-                match (start.id == node.id, end.id == node.id) {
-                    (true, _) => Some(end.visual.label.as_str()),
-                    (_, true) => Some(start.visual.label.as_str()),
-                    _ => None,
-                }
-            })
-            .collect();
-        parts.push(if others.is_empty() {
-            "not connected".into()
-        } else {
-            format!("connected to {}", others.join(", "))
-        });
-        parts.join(", ")
-    }
-
     /// Takes in the place of this frame before it is drawn.
     fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let before = self.viewport();
+        let camera = self.camera;
         self.bounds = bounds;
         let revealing = self.revealing.take();
         if self.placed {
@@ -925,6 +934,10 @@ impl CanvasView {
             if let Some(area) = self.scene.area() {
                 self.camera = Camera::fitting(area, self.viewport());
             }
+        }
+        // The items for a screen reader are where the blocks were before this.
+        if self.camera != camera && window.is_a11y_active() {
+            window.request_animation_frame();
         }
         // Moving around while drawing a line brings other ports into view.
         self.ask();
@@ -959,6 +972,10 @@ pub(super) fn words(refusal: &Refusal) -> String {
         None => refusal.reason.clone(),
     }
 }
+
+/// What a screen reader says about the canvas as a whole.
+const KEYS: &str = "The arrow keys go from block to block, L goes through the lines, \
+    M opens the menu, and slash finds a block.";
 
 /// Something that lies over the canvas.
 pub(super) fn surface(palette: &Palette, appearance: Appearance) -> Div {
@@ -1003,7 +1020,12 @@ impl Render for CanvasView {
             Gesture::Connect(_) => CursorStyle::Crosshair,
             Gesture::Refused { .. } => CursorStyle::OperationNotAllowed,
             _ if self.port_refusal.is_some() => CursorStyle::OperationNotAllowed,
-            _ if self.hovered_port.is_some() => CursorStyle::Crosshair,
+            _ if self
+                .hovered_port
+                .is_some_and(|tip| self.scene.dot(tip).starts) =>
+            {
+                CursorStyle::Crosshair
+            }
             _ => CursorStyle::Arrow,
         };
         let reason = |refusal: &Refusal| {
@@ -1049,6 +1071,7 @@ impl Render for CanvasView {
             .test_support()
             .role(Role::Group)
             .aria_label("Canvas")
+            .aria_description(KEYS)
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1086,6 +1109,7 @@ impl Render for CanvasView {
                 .absolute()
                 .size_full(),
             )
+            .children(self.outline(window, cx))
             // The map is painted. The keys go over the blocks, so for a screen
             // reader it only has its name.
             .children(self.map().map(|map| {

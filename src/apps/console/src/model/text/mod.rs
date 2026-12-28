@@ -7,6 +7,8 @@
 pub mod account;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
+#[path = "../../update/model/text/compatibility.rs"]
+pub mod compatibility;
 #[path = "../../storage/model/text/databases.rs"]
 pub mod databases;
 pub mod dialogs;
@@ -69,7 +71,8 @@ pub fn pasted(text: &str) -> String {
     };
     format!("{lines} lines pasted. The {kept} are kept.")
 }
-
+/// On a screen that needs someone signed in.
+pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";
 

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
+    CanvasPlace, HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
 };
 use serde_json::{json, Value};
 
@@ -434,7 +434,8 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
 }
 
 #[test]
@@ -692,7 +693,12 @@ fn only_what_works_may_be_done_with_a_block() {
 }
 
 fn outline(project: &Project) -> Outline {
+    outline_at(project, Vec::new())
+}
+
+fn outline_at(project: &Project, places: Vec<CanvasPlace>) -> Outline {
     Outline::new(&ProjectLists {
+        places,
         services: project.services.clone(),
         volumes: project.volumes.clone(),
         routes: project.routes.clone(),
@@ -789,6 +795,40 @@ fn a_miniature_is_the_canvas_in_small() {
     assert_eq!((block.x, block.y), (place.x, place.y));
     // A volume that nothing uses has no folder, so it goes by its size.
     named("10 GB");
+}
+
+/// The picture on the card of a project is of the canvas that opens from it.
+#[test]
+fn a_miniature_has_the_blocks_where_people_put_them() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.service("api", &[]);
+    project.route("shop.example", 1, "http");
+    let place = |kind: &str, thing: Id, x: i64| {
+        serde_json::from_value(json!({ "kind": kind, "id": thing, "x": x, "y": -40 })).unwrap()
+    };
+    // One of them is of a service that is gone.
+    let gone = place("service", id(2, 9), 90_000);
+    let outline = outline_at(&project, vec![place("service", id(2, 1), 2_000), gone]);
+    let at = |name: &str| {
+        let mut blocks = outline.miniature.blocks.iter();
+        let block = blocks.find(|block| block.name == name).unwrap();
+        (block.x, block.y)
+    };
+    assert_eq!(outline.miniature.blocks.len(), 3);
+    assert_eq!(at("web"), (2_000., -40.));
+    // What nobody put anywhere is where the canvas puts it then.
+    let saved = [(
+        Thing::Service(id(2, 1)),
+        BlockPosition { x: 2_000., y: -40. },
+    )];
+    let places = arrange(&project.map(), &saved.into());
+    for (name, thing) in [
+        ("api", Thing::Service(id(2, 2))),
+        ("shop.example", Thing::Route(id(1, 1))),
+    ] {
+        assert_eq!(at(name), (places[&thing].x, places[&thing].y), "{name}");
+    }
 }
 
 #[test]
