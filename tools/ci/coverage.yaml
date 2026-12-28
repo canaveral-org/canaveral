@@ -2198,6 +2198,7 @@ coverage:
       - cli:member
       - cli:member create
       - cli:member list
+      - cli:member history
       - cli:member show
       - cli:member update
       - cli:member delete
@@ -2212,7 +2213,18 @@ coverage:
         tests:
           - http::cli_edits_and_reads_resources
           - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
-          - exchanges::project_admin_and_member_commands_keep_the_existing_wire_roles
+          - exchanges::project_admin_and_member_commands_send_public_wire_roles
+          - exchanges::member_history_reads_role_changes_and_passes_paging_options
+  - capabilities:
+      - cli:upgrade-preview
+    checks:
+      - job: core/foundation
+        tests:
+          - exchanges::upgrade_preview_pages_and_names_projects_the_caller_cannot_check
+          - exchanges::upgrade_preview_names_organisations_whose_projects_cannot_be_listed
+          - exchanges::upgrade_preview_reports_organisations_and_projects_it_cannot_see
+          - exchanges::upgrade_preview_recognises_an_upgraded_daemon_without_any_grants
+          - exchanges::upgrade_preview_reports_unknown_roles_and_propagates_other_errors
   - capabilities:
       - config-limit:max_connections
       - config-limit:max_connections_per_prefix
@@ -8067,8 +8079,11 @@ coverage:
         tests:
           - projects::access_is_granted_to_a_candidate
           - projects::a_role_is_changed_and_access_removed
-          - projects::existing_viewer_and_unknown_roles_require_an_explicit_choice
+          - projects::unknown_roles_require_an_explicit_choice
           - projects::last_admin_refusals_name_the_project_role
+          - projects::role_history_lists_changes_across_pages
+          - projects::role_history_is_hidden_when_project_members_cannot_be_read
+          - projects::role_history_reports_its_own_error_when_members_can_be_read
           - canaveral_console::model::text::projects::tests::roles_and_actions_read_well
   - capabilities:
       - feature:console-project-keys
@@ -16512,10 +16527,29 @@ coverage:
         tests:
           - http::openapi_conformance
           - http::tenant_matrix
-          - http::members_use_a_project_and_only_its_owners_build
+          - http::members_use_a_project_and_only_its_admins_build
           - http::project_permissions::project_membership_scopes_administration_and_borrowing
           - http::service_output_queries_share_project_scope_and_use_named_missing_state
           - http::ingress_cases::publication_rechecks_permission_before_replay
+
+  - capabilities:
+      - api:listProjectRoleChanges
+      - error:last_admin
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::project_role_tests::a_role_change_counts_from_the_next_command_and_keeps_what_was_built
+          - canaveral_store::tests::project_roles::schema_59_replays_lost_viewer_member_and_owner_entries_without_new_history
+          - canaveral_store::tests::project_roles::role_changes_survive_removal_restart_and_snapshot_install
+          - canaveral_store::tests::old_readers::the_formats_change_together_at_the_old_reader_gate
+          - canaveral_store::replication::tests::project_rules::schema_59_voters_agree_after_replaying_lost_role_rows
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::project_permissions::legacy_viewer_uses_member_access_without_invalidating_its_watch
+          - http::project_permissions::earlier_role_words_grant_the_current_roles
+          - http::project_permissions::role_history_lists_committed_changes_for_project_admins_only
+          - http::capability_routes::lease_keys_and_open_sessions_follow_current_owner_access
 
   - capabilities:
       - feature:console-canvas-engine
