@@ -65,7 +65,7 @@ impl Support {
             images: schemas.get("RegistryImageRef").is_some(),
             environment: has("PermanentContainer", "environment"),
             volumes: has("VolumeSpec", "name") && has("VolumeResource", "managedBy"),
-            internet: has("ServiceSpec", "internetAccess"),
+            internet: has("PermanentServiceConfig", "internetAccess"),
             // The API has no form for these yet.
             secrets: false,
         }

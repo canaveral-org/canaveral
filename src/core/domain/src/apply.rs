@@ -138,6 +138,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
@@ -369,6 +370,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.
@@ -871,6 +873,8 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
 }
@@ -888,6 +892,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::ServiceInternet => true,
         }
     }
@@ -900,6 +905,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::ServiceInternet => true,
         }
     }
@@ -915,6 +921,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::ServiceInternet => true,
         }
     }
@@ -928,7 +935,10 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::ServiceInternet => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -943,6 +953,7 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::ServiceInternet => true,
         }
     }
@@ -957,7 +968,22 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::ServiceInternet => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::ServiceInternet => true,
+        }
+    }
+
+    fn vm_settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::VmSettings | Self::ServiceInternet => true,
         }
     }
 
@@ -971,7 +997,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => false,
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
             Self::ServiceInternet => true,
         }
     }
@@ -986,6 +1013,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
@@ -1885,6 +1913,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
         }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
         QueryKind::NodeEphemerals { node } => {
             scheduler_control(reader, identity)?;
             View::NodeEphemerals(environment::on_node(reader, node)?)

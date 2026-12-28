@@ -5,24 +5,28 @@
 use std::{
     collections::HashMap,
     future::{poll_fn, Future},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     task::Poll,
 };
 
 use canaveral_sdk::{
     collect_pages,
     types::{
-        Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceMetrics,
-        ServiceResource,
+        HostnameStatus, Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem,
+        PermanentRouteConfigListener, Project, RouteResource, ServiceMetrics, ServiceResource,
     },
-    Call, CanaveralClient, Error, ErrorCode, GetServiceMetricsOptions, GetServiceOptions,
-    ListNodeMetricsOptions, ListOptions,
+    Call, CanaveralClient, Error, ErrorCode, GetNodeMetricsOptions, GetServiceMetricsOptions,
+    GetServiceOptions, ListNodeMetricsOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
-use super::live::{invalid, Live};
-use crate::model::{fills::Uses, map::Work};
+use super::live::{invalid, Answer, Live};
+use crate::model::{
+    fills::Uses,
+    map::Work,
+    usage::{self, MachineHour},
+};
 
 /// How many reads are out at the same time.
 const AT_ONCE: usize = 6;
@@ -32,7 +36,7 @@ fn typed<T>(value: Value, status: u16, read: fn(Value) -> Option<T>) -> Result<T
     read(value).ok_or_else(|| invalid(status))
 }
 
-async fn one<T, R: Send + 'static>(
+pub(super) async fn one<T, R: Send + 'static>(
     call: Call<R>,
     read: fn(Value) -> Option<T>,
 ) -> Result<T, Error> {
@@ -71,7 +75,7 @@ pub(super) fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
 
 /// Reads each of `items`, a few at a time, and keeps their order. The first
 /// failure ends it, and so does dropping it.
-async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
+pub(super) async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
 where
     F: Future<Output = Result<T, Error>>,
 {
@@ -144,8 +148,31 @@ pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
             |_| false,
             cx,
         )
+        .always_there()
         .while_seen()
     })
+}
+
+/// What a machine used during the last hour: `getNodeMetrics`. After the first
+/// read, only what is new is asked for.
+pub fn machine_hour(node: Id, cx: &mut App) -> Entity<Live<MachineHour>> {
+    let known = Arc::new(Mutex::new(MachineHour::default()));
+    let read = Arc::new(move |client: &CanaveralClient| -> Answer<MachineHour> {
+        let known = known.clone();
+        let since = known.lock().unwrap_or_else(PoisonError::into_inner).since();
+        let options = GetNodeMetricsOptions {
+            step: Some(usage::STEP),
+            since,
+        };
+        let call = client.get_node_metrics(node, options);
+        Box::pin(async move {
+            let answer = one(call, |value| serde_json::from_value(value).ok()).await?;
+            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.add(answer);
+            Ok(known.clone())
+        })
+    });
+    cx.new(|cx| Live::new(read, |_| false, cx).while_seen())
 }
 
 /// What each copy of the `services` uses now: `getServiceMetrics` for each,
@@ -176,13 +203,44 @@ pub fn service_uses(services: Vec<(Id, Id, Id)>, cx: &mut App) -> Entity<Live<Us
     })
 }
 
+/// The addresses of a project, and the claim of each that has a hostname.
+async fn addresses(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<(Vec<RouteResource>, Vec<HostnameStatus>), Error> {
+    let lists = client.clone();
+    let routes = all(
+        move |page| lists.list_routes(organisation, project, page),
+        |value| serde_json::from_value::<RouteResource>(value).ok(),
+    );
+    let routes = visible(routes.await)?.unwrap_or_default();
+    let mut hostnames = Vec::new();
+    for route in &routes {
+        let listener = &route.spec.workload.config.listener;
+        if matches!(listener, PermanentRouteConfigListener::Https(_)) {
+            let call = client.get_hostname(organisation, project, route.id);
+            let read = one(call, |value| serde_json::from_value(value).ok());
+            hostnames.extend(visible(read.await)?);
+        }
+    }
+    Ok((routes, hostnames))
+}
+
 /// What one project runs, or nothing where the account cannot see inside.
 async fn project_work(
     client: CanaveralClient,
     organisation: Id,
     project: Id,
     name: String,
+    with_addresses: bool,
 ) -> Result<Option<Work>, Error> {
+    // Before the services, so whatever an address names was there to be read.
+    let (routes, hostnames) = if with_addresses {
+        addresses(&client, organisation, project).await?
+    } else {
+        Default::default()
+    };
     let lists = client.clone();
     let services = all(
         move |page| lists.list_services(organisation, project, page),
@@ -219,12 +277,14 @@ async fn project_work(
         services,
         vms,
         volumes,
+        routes,
+        hostnames,
         projects: HashMap::from([(project, name)]),
         hidden: 0,
     }))
 }
 
-async fn work(client: CanaveralClient) -> Result<Work, Error> {
+async fn work(client: CanaveralClient, with_addresses: bool) -> Result<Work, Error> {
     let lists = client.clone();
     let organisations = all(
         move |page| lists.list_organisations(page),
@@ -249,7 +309,7 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
     });
     let projects: Vec<_> = projects.await?.into_iter().flatten().collect();
     let read = each(projects, |(organisation, project, name)| {
-        project_work(client.clone(), organisation, project, name)
+        project_work(client.clone(), organisation, project, name, with_addresses)
     });
     let mut found = Work::default();
     let mut seen = 0;
@@ -258,6 +318,8 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
         found.services.extend(project.services);
         found.vms.extend(project.vms);
         found.volumes.extend(project.volumes);
+        found.routes.extend(project.routes);
+        found.hostnames.extend(project.hostnames);
         found.projects.extend(project.projects);
     }
     found.hidden = counted.saturating_sub(seen);
@@ -266,9 +328,21 @@ async fn work(client: CanaveralClient) -> Result<Work, Error> {
 
 /// What runs in every project that the account can see, with where it runs.
 pub fn cluster_work(cx: &mut App) -> Entity<Live<Work>> {
+    live_work(false, cx)
+}
+
+/// The same with the addresses of every project, for who says how all of it
+/// does.
+pub fn all_work(cx: &mut App) -> Entity<Live<Work>> {
+    live_work(true, cx)
+}
+
+fn live_work(with_addresses: bool, cx: &mut App) -> Entity<Live<Work>> {
     cx.new(|cx| {
         Live::new(
-            Arc::new(|client: &CanaveralClient| Box::pin(work(client.clone()))),
+            Arc::new(move |client: &CanaveralClient| {
+                Box::pin(work(client.clone(), with_addresses))
+            }),
             |_| false,
             cx,
         )

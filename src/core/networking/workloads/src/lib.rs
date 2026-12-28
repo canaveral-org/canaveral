@@ -694,7 +694,7 @@ impl<E: Engine> ProjectNetworks<E> {
         };
         controller.refresh(floors)?;
         controller.check_range()?;
-        controller.recover_inventory(now)?;
+        controller.recover_inventory(now, None)?;
         for project in controller
             .state
             .projects
@@ -820,7 +820,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 _ => None,
             };
             if only.is_none() && !rechecked {
-                self.recover_inventory(now)?;
+                self.recover_inventory(now, None)?;
             }
             let mut inventories = Vec::new();
             for project in self.state.projects.values_mut() {
@@ -1071,6 +1071,33 @@ impl<E: Engine> ProjectNetworks<E> {
             .map(|project| project.subnet))
     }
 
+    /// The attachment `handle` names, with the deadline it has now, if it is
+    /// live. An executor that takes over a running replica starts from it.
+    pub fn live_attachment(
+        &mut self,
+        network: Network,
+        handle: AttachmentHandle,
+        floors: &AuthorityFloors,
+    ) -> Result<Option<Endpoint>, Error> {
+        self.refresh(floors)?;
+        let now = self.engine.now()?;
+        Ok(self
+            .active_project(network, now)
+            .and_then(|project| project.endpoints.get(&handle.attachment()))
+            .filter(|endpoint| {
+                endpoint.handle == handle
+                    && matches!(
+                        endpoint.state,
+                        EndpointState::Attached | EndpointState::Ready
+                    )
+                    && endpoint
+                        .spec
+                        .deadline
+                        .is_some_and(|deadline| deadline.valid_at(now))
+            })
+            .cloned())
+    }
+
     /// The attachment `handle` names, if it is live, on a routed slice and
     /// still holds `address`.
     ///
@@ -1091,21 +1118,11 @@ impl<E: Engine> ProjectNetworks<E> {
         let now = self.engine.now()?;
         Ok(self
             .active_project(network, now)
-            .filter(|project| project.subnet.routed())
-            .and_then(|project| project.endpoints.get(&handle.attachment()))
-            .filter(|endpoint| {
-                endpoint.handle == handle
-                    && endpoint.address == address
-                    && matches!(
-                        endpoint.state,
-                        EndpointState::Attached | EndpointState::Ready
-                    )
-                    && endpoint
-                        .spec
-                        .deadline
-                        .is_some_and(|deadline| deadline.valid_at(now))
-            })
-            .cloned())
+            .is_some_and(|project| project.subnet.routed())
+            .then(|| self.live_attachment(network, handle, floors))
+            .transpose()?
+            .flatten()
+            .filter(|endpoint| endpoint.address == address))
     }
 
     /// Replace the cutoff of one exact, still-live attachment. The trusted
@@ -1471,7 +1488,7 @@ impl<E: Engine> ProjectNetworks<E> {
         let now = self.engine.now()?;
         let changed = self.state.boot != now.clock;
         if changed {
-            self.recover_inventory(now)?;
+            self.recover_inventory(now, None)?;
         }
         Ok(changed)
     }
@@ -1488,7 +1505,7 @@ impl<E: Engine> ProjectNetworks<E> {
         self.journal.healthy()?;
         self.refresh(floors)?;
         if !self.recheck_boot()? && self.state.pending.contains_key(&project) {
-            self.recover_inventory(self.engine.now()?)?;
+            self.recover_inventory(self.engine.now()?, None)?;
         }
         Ok(self.authority_held || self.state.pending.contains_key(&project))
     }
@@ -1542,7 +1559,45 @@ impl<E: Engine> ProjectNetworks<E> {
         self.complete(network.project)
     }
 
-    fn recover_inventory(&mut self, now: Deadline) -> Result<(), Error> {
+    /// Settle what is unfinished in one project. Unlike `Command::Recover` it
+    /// does not check the other projects again, where one ended container or
+    /// one failed read would hold every renewal.
+    pub fn settle(&mut self, project: ProjectId, floors: &AuthorityFloors) -> Result<(), Error> {
+        self.journal.healthy()?;
+        self.refresh(floors)?;
+        if !self.recheck_boot()? {
+            let now = self.engine.now()?;
+            self.recover_inventory(now, Some(project))?;
+        }
+        self.release(project)
+    }
+
+    /// Let a project go on once nothing in it is unfinished. A fence marks it
+    /// as held while a renewal is pending, and settling that renewal does not
+    /// take the mark away.
+    fn release(&mut self, id: ProjectId) -> Result<(), Error> {
+        if self.authority_held || self.blocked(id) {
+            return Ok(());
+        }
+        let Some(project) = self
+            .state
+            .projects
+            .get_mut(&id)
+            .filter(|project| project.held && !project.removed)
+        else {
+            return Ok(());
+        };
+        if !matches!(
+            self.engine.audit(self.state.root, &project.installed()),
+            Ok(Confirmation::Confirmed)
+        ) {
+            return Ok(());
+        }
+        project.held = false;
+        self.save()
+    }
+
+    fn recover_inventory(&mut self, now: Deadline, only: Option<ProjectId>) -> Result<(), Error> {
         let rebooted = self.state.boot != now.clock;
         let ids: BTreeSet<_> = self
             .state
@@ -1557,6 +1612,7 @@ impl<E: Engine> ProjectNetworks<E> {
                     .filter(|(_, pending)| rebooted || self.stale(&pending.committed))
                     .map(|(id, _)| *id),
             )
+            .filter(|id| only.is_none_or(|only| only == *id))
             .collect();
         for id in ids {
             let before = self.before(id);
@@ -1589,7 +1645,7 @@ impl<E: Engine> ProjectNetworks<E> {
             self.save()?;
         }
         if self.state.boot == now.clock {
-            self.reconcile()?;
+            self.reconcile(only)?;
         }
         self.update_authority_hold(now);
         Ok(())
@@ -1822,19 +1878,21 @@ impl<E: Engine> ProjectNetworks<E> {
         Ok(())
     }
 
-    fn reconcile(&mut self) -> Result<(), Error> {
+    fn reconcile(&mut self, only: Option<ProjectId>) -> Result<(), Error> {
+        let included = |project: ProjectId| only.is_none_or(|only| only == project);
         let mut seen = BTreeSet::new();
         for (id, (network, _)) in self.state.fences.clone() {
-            if seen.insert(network) {
+            if included(network.project) && seen.insert(network) {
                 self.apply_fence(id)?;
             }
         }
         for project in self.state.pending.keys().copied().collect::<Vec<_>>() {
-            if self
-                .state
-                .fences
-                .values()
-                .any(|(network, _)| network.project == project)
+            if !included(project)
+                || self
+                    .state
+                    .fences
+                    .values()
+                    .any(|(network, _)| network.project == project)
             {
                 continue;
             }
@@ -1870,6 +1928,22 @@ impl<E: Engine> ProjectNetworks<E> {
             }
         }
         Ok(())
+    }
+
+    /// The installed networks without a port. One that control does not list
+    /// is left over from a control node that a restore replaced, and blocks
+    /// the project's next network until [`Self::cleanup_slice`] removed it.
+    pub fn empty_networks(&self) -> Vec<(Network, Subnet)> {
+        self.state
+            .projects
+            .iter()
+            .filter(|(id, project)| {
+                !project.removed
+                    && project.endpoints.is_empty()
+                    && !self.state.pending.contains_key(id)
+            })
+            .map(|(_, project)| (project.network, project.subnet))
+            .collect()
     }
 
     /// Clean a quarantined address or retire the exact empty network of a

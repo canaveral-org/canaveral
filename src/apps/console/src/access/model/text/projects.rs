@@ -17,6 +17,16 @@ pub const NOT_ADMIN: &str = "Only its admins see what is in it";
 pub const NOT_READ: &str = "Could not read what is in it";
 /// The same when its card still shows what was there before.
 pub const OLD: &str = "Could not read it again";
+
+/// Read out when the cards of `projects` begin to say one of these.
+pub fn unread(projects: usize) -> Option<String> {
+    match projects {
+        0 => None,
+        1 => Some("Could not read what is in 1 project".into()),
+        many => Some(format!("Could not read what is in {many} projects")),
+    }
+}
+
 pub const NEW: &str = "New project";
 pub const NEW_INTRO: &str = "You become the first admin of the new project.";
 pub const CREATE: &str = "Create";

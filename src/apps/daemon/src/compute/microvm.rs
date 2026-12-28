@@ -32,6 +32,9 @@ pub mod host;
 const MIB: u64 = 1 << 20;
 /// How long a guest may take from its start until its agent answers.
 const BOOT_LIMIT: Duration = Duration::from_secs(60);
+/// How long a node tries to prepare a microVM. A full disk can pass by itself,
+/// but the request must not hold the node until its deadline.
+const PREPARE_LIMIT: Duration = Duration::from_secs(60);
 /// One attempt to reach the agent. A guest that still boots does not answer.
 const AGENT_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -318,7 +321,7 @@ impl LinuxMicroVm {
         self.images
             .iter()
             .map(|image| EphemeralImage {
-                project: image.project,
+                project: Some(image.project),
                 name: image.name.clone(),
                 architecture: match image.architecture {
                     Architecture::X86_64 => "x86_64",
@@ -507,13 +510,24 @@ impl LinuxMicroVm {
                     spec,
                     request.spec.resources.disk_bytes,
                 );
-                let instance = match prepared {
-                    Err(DriverError::Refused(code)) if !passes(code) => {
-                        self.remove(&path, &mut record)?;
-                        return Err(LeaseError::Unstartable(code));
+                let given_up = match prepared {
+                    Err(DriverError::Refused(code)) if !passes(code) => Some(code),
+                    Err(
+                        DriverError::Refused(code)
+                        | DriverError::Failed(code)
+                        | DriverError::OutcomeUnknown(code),
+                    ) => {
+                        let tried = self.clock_sample()?.elapsed();
+                        (tried.saturating_sub(record.started_at.elapsed()) >= PREPARE_LIMIT)
+                            .then_some(code)
                     }
-                    prepared => prepared?,
+                    _ => None,
                 };
+                if let Some(code) = given_up {
+                    self.remove(&path, &mut record)?;
+                    return Err(LeaseError::Unstartable(code));
+                }
+                let instance = prepared?;
                 record.host_spec = None;
                 record.phase = Phase::Starting(instance.clone());
                 journal::save(&path, &record)?;

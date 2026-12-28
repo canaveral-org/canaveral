@@ -102,6 +102,27 @@ impl Inventory {
         })
     }
 
+    /// The run as an earlier process of this boot last knew it: running, with
+    /// nothing under way that could change that, and with a timer set to
+    /// `due`. The next observation has to confirm it.
+    pub(crate) fn guarded(self, generation: Uuid, due: Instant) -> Option<Self> {
+        let evidence = self.0;
+        let armed = [evidence.arming, evidence.armed]
+            .into_iter()
+            .flatten()
+            .find(|arm| arm.deadline.due == due)?;
+        (evidence.state == VmState::Running
+            && evidence.generation == Some(generation)
+            && evidence.uncertain.is_none()
+            && evidence.stop_initiated_at.is_none())
+        .then_some(Self(Evidence {
+            observed_at: None,
+            armed: Some(armed),
+            arming: None,
+            ..evidence
+        }))
+    }
+
     /// A same-boot reading before any durable sample cannot date new evidence.
     pub(crate) fn clock_floor(&self) -> Option<Instant> {
         self.0.dispatched_at.max(self.0.observed_at)

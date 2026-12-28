@@ -4,6 +4,7 @@
 
 use gpui_kit::{component::ActiveTheme as _, rgb, App, Hsla};
 
+use super::{look::palette, system::contrast};
 use crate::model::{map::COLOURS, palette::Rgb};
 
 const LIGHT: [Rgb; COLOURS] = [
@@ -29,8 +30,7 @@ const FULL: [Rgb; 2] = [Rgb(0xb07608), Rgb(0xe2a64c)];
 /// One of the colours for apps, counted round.
 pub fn hue(index: usize, cx: &App) -> Hsla {
     let hues = if cx.theme().is_dark() { &DARK } else { &LIGHT };
-    let Rgb(value) = hues[index % COLOURS];
-    rgb(value).into()
+    firm(hues[index % COLOURS], cx)
 }
 
 /// The colour of processors, wherever they are measured.
@@ -46,14 +46,19 @@ pub fn memory(cx: &App) -> Hsla {
 /// The colour of what is nearly full. A warning in words is darker, to be
 /// read as text.
 pub fn full(cx: &App) -> Hsla {
-    let Rgb(value) = FULL[usize::from(cx.theme().is_dark())];
+    firm(FULL[usize::from(cx.theme().is_dark())], cx)
+}
+
+/// The colour in the contrast in use.
+fn firm(colour: Rgb, cx: &App) -> Hsla {
+    let Rgb(value) = palette(cx).firm(contrast(cx), colour);
     rgb(value).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::palette::{Appearance, Palette};
+    use crate::model::palette::{Appearance, Contrast, Palette};
 
     fn luminance(Rgb(value): Rgb) -> f64 {
         let [r, g, b] = [16, 8, 0].map(|shift| {
@@ -69,11 +74,17 @@ mod tests {
 
     #[test]
     fn every_hue_stands_out_from_the_surfaces_it_is_on() {
-        for (appearance, hues, full) in [
-            (Appearance::Light, LIGHT, FULL[0]),
-            (Appearance::Dark, DARK, FULL[1]),
+        for (appearance, contrast, hues, full) in [
+            (Appearance::Light, Contrast::Usual, LIGHT, FULL[0]),
+            (Appearance::Dark, Contrast::Usual, DARK, FULL[1]),
+            (Appearance::Light, Contrast::More, LIGHT, FULL[0]),
+            (Appearance::Dark, Contrast::More, DARK, FULL[1]),
         ] {
-            let palette = Palette::of(appearance);
+            let palette = Palette::of(appearance, contrast);
+            let least = match contrast {
+                Contrast::Usual => 3.,
+                Contrast::More => 4.5,
+            };
             for surface in [
                 palette.canvas,
                 palette.grouped,
@@ -81,7 +92,32 @@ mod tests {
                 palette.hover,
             ] {
                 for hue in hues.into_iter().chain([full]) {
+                    let hue = palette.firm(contrast, hue);
                     let (a, b) = (luminance(hue), luminance(surface));
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    let look = (appearance, contrast);
+                    assert!(ratio >= least, "{look:?}: {hue:06x?} is {ratio:.2}");
+                }
+            }
+        }
+    }
+
+    /// Of what is in use and what is reserved, the first has to stand out from
+    /// the rest of its ring or meter.
+    #[test]
+    fn what_is_in_use_stands_out_with_more_contrast() {
+        let more = Contrast::More;
+        for (appearance, hues, full) in [
+            (Appearance::Light, LIGHT, FULL[0]),
+            (Appearance::Dark, DARK, FULL[1]),
+        ] {
+            let palette = Palette::of(appearance, more);
+            for surface in [palette.canvas, palette.grouped, palette.raised] {
+                let track = surface.towards(palette.ink, more.track());
+                for hue in hues.into_iter().chain([full]) {
+                    let used = palette.firm(more, hue);
+                    let reserved = track.towards(used, more.band(0.35));
+                    let (a, b) = (luminance(used), luminance(reserved));
                     let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
                     assert!(ratio >= 3., "{appearance:?}: {hue:06x?} is {ratio:.2}");
                 }

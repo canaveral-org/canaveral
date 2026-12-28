@@ -1064,6 +1064,7 @@ fn a_run_its_session_drops_records_its_stop_as_released() {
 
     let log = tempfile::NamedTempFile::new().unwrap();
     let writer = log.reopen().unwrap();
+    let _second = second_subscriber();
     let (exact, stop) = tracing::subscriber::with_default(crate::supervisor_logger(writer), || {
         let mut trial = Lifecycle::new();
         let (exact, heartbeat) = trial.prepare(None);

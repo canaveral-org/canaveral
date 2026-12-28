@@ -433,7 +433,8 @@ async fn body(response: Response<Incoming>) -> String {
 /// Send raw bytes and read until the connection closes.
 async fn raw(fixture: &Fixture, request: &str) -> String {
     let mut tls = fixture.tls().await;
-    tls.write_all(request.as_bytes()).await.unwrap();
+    // A refused request can be answered and closed before all of it is sent.
+    let _ = tls.write_all(request.as_bytes()).await;
     let mut answer = Vec::new();
     let _ = tokio::time::timeout(LIMIT, tls.read_to_end(&mut answer))
         .await

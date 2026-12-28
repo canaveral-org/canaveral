@@ -1,5 +1,5 @@
 pub(super) use super::context::Scope;
-use super::{context::Place, permanent, reference::Reference, Api, Failure};
+use super::{context::Place, permanent, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -13,8 +13,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+
+mod hostname;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -119,7 +122,7 @@ pub(super) enum Hostname {
         #[arg(long)]
         generation: u64,
     },
-    /// Show hostname and managed certificate status.
+    /// Show what a hostname does or waits for, with a summary in words.
     Status {
         route: Uuid,
     },
@@ -130,30 +133,14 @@ pub(super) enum Hostname {
     },
 }
 
+/// `service` has every command of `permanent service`, and shows its logs in
+/// a way of its own.
 #[derive(Subcommand)]
 pub(super) enum Service {
-    Show {
-        /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
-        id: Reference,
-    },
-}
-
-impl Service {
-    pub(super) async fn run(self, api: &Api, scope: Scope) -> Result<Value, Failure> {
-        match self {
-            Self::Show { id } => {
-                permanent::Command::Show { id }
-                    .run(
-                        api,
-                        scope.organisation,
-                        scope.project,
-                        permanent::Kind::Service,
-                    )
-                    .await
-            }
-        }
-    }
+    #[command(flatten)]
+    Common(permanent::Command),
+    /// Print the recent output lines of a service, oldest first.
+    Logs(super::logs::Logs),
 }
 
 /// Whether a limit fits the 16 bits that the API keeps for it.
@@ -193,17 +180,33 @@ impl Command {
                 ..
             }
         );
+        let status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Hostname(Hostname::Status { .. }),
+                ..
+            }
+        );
         // A command without a place does not read the scope.
         let scope = match self.place() {
             Some(place) => place.resolve(api).await?,
             None => Scope::default(),
         };
-        let value = api.send(self.call(&api.client, scope)?).await?;
+        let mut value = api.send(self.call(&api.client, scope)?).await?;
         if txt {
-            Ok(json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }))
-        } else {
-            Ok(value)
+            return Ok(
+                json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }),
+            );
         }
+        if status {
+            if let Ok(seen) = serde_json::from_value(value.clone()) {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |now| now.as_secs());
+                value["summary"] = json!(hostname::explain(&seen, now));
+            }
+        }
+        Ok(value)
     }
 
     fn place(&self) -> Option<&Place> {
@@ -515,7 +518,10 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id: crate::cli::reference::Reference::Id(id) }, ..
+            command: Service::Common(permanent::Command::Show {
+                id: crate::cli::reference::Reference::Id(id),
+            }),
+            ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);

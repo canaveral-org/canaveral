@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
+use crate::model::palette::{Appearance, Contrast, Palette};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -52,6 +53,17 @@ pub struct BlockKind {
 pub struct BlockColor {
     pub light: Rgb,
     pub dark: Rgb,
+}
+
+impl BlockColor {
+    /// The colour as it is drawn beside those of the palette in use.
+    pub fn shown(self, appearance: Appearance, contrast: Contrast) -> Rgb {
+        let color = match appearance {
+            Appearance::Light => self.light,
+            Appearance::Dark => self.dark,
+        };
+        Palette::of(appearance, contrast).firm(contrast, color)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -195,6 +207,9 @@ pub trait Provider {
         Vec::new()
     }
 
+    /// Whether this port may be an end of a line to a port of that type. A
+    /// refusal here also means that no line starts at the port, so nobody
+    /// begins one that can end nowhere.
     fn connection(
         &self,
         _block: BlockId,

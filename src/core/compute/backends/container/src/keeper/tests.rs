@@ -449,8 +449,82 @@ fn the_first_version_stays_readable() {
             "registration": registration, "session": 2, "note": "n", "state": "running",
         }})
     );
-    assert_eq!(
-        serde_json::to_value(Answer::Unsupported { versions: vec![1] }).unwrap(),
-        serde_json::json!({"unsupported": {"versions": [1]}})
-    );
+    let group = || "a".to_owned();
+    for (call, expected) in [
+        (Call::Open, serde_json::json!("open")),
+        (
+            Call::Renew {
+                session: 2,
+                group: group(),
+                deadline: 3,
+            },
+            serde_json::json!({"renew": {"session": 2, "group": "a", "deadline": 3}}),
+        ),
+        (
+            Call::End {
+                session: 2,
+                group: group(),
+            },
+            serde_json::json!({"end": {"session": 2, "group": "a"}}),
+        ),
+        (
+            Call::Adopt {
+                session: 2,
+                group: group(),
+            },
+            serde_json::json!({"adopt": {"session": 2, "group": "a"}}),
+        ),
+        (
+            Call::Note {
+                session: 2,
+                group: group(),
+                note: "n".into(),
+            },
+            serde_json::json!({"note": {"session": 2, "group": "a", "note": "n"}}),
+        ),
+        (Call::List, serde_json::json!("list")),
+    ] {
+        assert_eq!(serde_json::to_value(call).unwrap(), expected);
+    }
+    let answers = [
+        (
+            Answer::Opened { session: 2 },
+            serde_json::json!({"opened": {"session": 2}}),
+        ),
+        (
+            Answer::Listed {
+                boot: Uuid::from_u128(6),
+                entries: Vec::new(),
+            },
+            serde_json::json!({"listed": {"boot": id(6), "entries": []}}),
+        ),
+        (
+            Answer::Unsupported { versions: vec![1] },
+            serde_json::json!({"unsupported": {"versions": [1]}}),
+        ),
+    ];
+    let refusals = [
+        (Refusal::Malformed, "malformed"),
+        (Refusal::UnknownSession, "unknown_session"),
+        (Refusal::Superseded, "superseded"),
+        (Refusal::NotHolder, "not_holder"),
+        (Refusal::UnknownGroup, "unknown_group"),
+        (Refusal::GroupMismatch, "group_mismatch"),
+        (Refusal::AlreadyRegistered, "already_registered"),
+        (Refusal::Expired, "expired"),
+        (Refusal::EarlierDeadline, "earlier_deadline"),
+        (Refusal::NoteTooLong, "note_too_long"),
+    ]
+    .map(|(refusal, name)| {
+        (
+            Answer::Refused(refusal),
+            serde_json::json!({"refused": name}),
+        )
+    });
+    for (answer, expected) in answers.into_iter().chain(refusals) {
+        assert_eq!(serde_json::to_value(answer).unwrap(), expected);
+    }
+    for (state, name) in [(State::Stopping, "stopping"), (State::Stopped, "stopped")] {
+        assert_eq!(serde_json::to_value(state).unwrap(), name);
+    }
 }

@@ -92,13 +92,40 @@ pub struct IosDevice {
     pub device_type: String,
 }
 
+const IOS_RUNTIME: &str = "com.apple.CoreSimulator.SimRuntime.";
+const IOS_DEVICE_TYPE: &str = "com.apple.CoreSimulator.SimDeviceType.";
+
+impl IosDevice {
+    /// Both identifiers in the short form that a request carries, for example
+    /// `iPhone-17e@iOS-27-2`.
+    pub fn name(&self) -> String {
+        let short = |id: &str, prefix| id.strip_prefix(prefix).unwrap_or(id).to_owned();
+        format!(
+            "{}@{}",
+            short(&self.device_type, IOS_DEVICE_TYPE),
+            short(&self.runtime, IOS_RUNTIME)
+        )
+    }
+
+    /// The device that [`Self::name`] names.
+    pub fn from_name(name: &str) -> Option<Self> {
+        let (kind, runtime) = name.split_once('@')?;
+        let device = Self {
+            runtime: format!("{IOS_RUNTIME}{runtime}"),
+            device_type: format!("{IOS_DEVICE_TYPE}{kind}"),
+        };
+        device.validate(Arch::Arm64).ok().map(|()| device)
+    }
+}
+
 impl Device for IosDevice {
     const KIND: &'static str = "ios";
     const ISOLATION: IsolationClass = IsolationClass::SharedHost;
     fn validate(&self, _: Arch) -> Result<()> {
-        let kind =
-            identifier(&self.device_type)?.strip_prefix("com.apple.CoreSimulator.SimDeviceType.");
-        if identifier(&self.runtime)?.starts_with("com.apple.CoreSimulator.SimRuntime.iOS-")
+        let kind = identifier(&self.device_type)?.strip_prefix(IOS_DEVICE_TYPE);
+        if identifier(&self.runtime)?
+            .strip_prefix(IOS_RUNTIME)
+            .is_some_and(|runtime| runtime.starts_with("iOS-"))
             && kind.is_some_and(|kind| kind.starts_with("iPhone-") || kind.starts_with("iPad-"))
         {
             return Ok(());
@@ -132,8 +159,10 @@ impl Resources {
     }
 }
 
-/// One immutable placement of one device on this host.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// One immutable placement of one device on this host. Whoever creates a device keeps this
+/// until it is removed: only the same assignment can stop, remove or forget it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Assignment<D> {
     pub machine_id: Uuid,
     /// The one lease this device is for. Neither id is ever used again.

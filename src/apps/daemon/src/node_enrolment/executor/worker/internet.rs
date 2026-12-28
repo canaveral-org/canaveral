@@ -335,6 +335,14 @@ impl Access {
         shared.asking += 1;
         Ok(Asking(Arc::clone(self)))
     }
+
+    /// Ask for a copy that runs since before this executor started. It goes
+    /// on whether or not there is a link, and gets the link back once a check
+    /// allows it.
+    pub(super) fn still_asks(self: &Arc<Self>) -> Asking {
+        self.shared().asking += 1;
+        Asking(Arc::clone(self))
+    }
 }
 
 const UNAVAILABLE: &str = "host_executor_internet_unavailable";
@@ -509,6 +517,17 @@ mod tests {
         assert!(!access.asked());
         // The link is closing now, although the last check left it open.
         assert!(access.ask().unwrap().opened(short).is_err());
+    }
+
+    #[test]
+    fn a_copy_from_before_a_restart_gets_its_link_back() {
+        let access = Arc::new(Access::default());
+        let running = access.still_asks();
+        assert!(access.asked(), "before any check");
+        access.offer(Some(Internet::Closed(InternetBlock::NoRoute)));
+        assert!(access.asked(), "it still runs");
+        drop(running);
+        assert!(!access.asked());
     }
 
     #[test]
