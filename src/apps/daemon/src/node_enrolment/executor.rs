@@ -64,7 +64,7 @@ pub(super) struct Intent {
 fn features(internet: bool) -> Vec<&'static str> {
     SERVICE_FEATURES
         .into_iter()
-        .chain(internet.then_some(INTERNET_OPEN_FEATURE))
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
         .collect()
 }
 
@@ -1855,6 +1855,7 @@ pub(super) mod tests {
                         containers: vec![],
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 images: [(

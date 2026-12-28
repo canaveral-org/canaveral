@@ -226,6 +226,10 @@ fn samples() -> Golden {
         ),
         (
             Actor::Internal,
+            Mutation::SetCertificateClock { time_of_day: 12 },
+        ),
+        (
+            Actor::Internal,
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },
@@ -315,6 +319,20 @@ fn samples() -> Golden {
                 node: remote_node,
                 identity_revision: 3,
                 challenge_ack: Some(1),
+                serves_https: false,
+                observations: IngressObservations(BTreeMap::from([(
+                    IngressRuntimeState::ProjectConnectionShareExhausted,
+                    vec![1],
+                )])),
+            },
+        ),
+        (
+            Actor::Node(remote_node),
+            Mutation::IssueIngressProjection {
+                node: remote_node,
+                identity_revision: 3,
+                challenge_ack: Some(1),
+                serves_https: true,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -1192,6 +1210,7 @@ fn samples() -> Golden {
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1200,6 +1219,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "fixture.example".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id,
@@ -1860,10 +1880,11 @@ fn samples() -> Golden {
             Applied::PermanentPermit(ReportPermit { id: 1, reservation_revision: Some(2), node, generation: 1, protection: PermanentProtection::Local }),
             Applied::PermanentReceipt { version: 1 },
             Applied::IngressProjection(Box::new(IngressProjection {
-                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, grant_deadline: at + 35,
+                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, certificate_clock: None, grant_deadline: at + 35,
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {

@@ -230,6 +230,7 @@ pub enum PlacementBlockReason {
     HostNotEnrolled,
     HostOutdated,
     MeshAdmissionMissing,
+    InternetAccessUnavailable,
     ProjectNetworkPoolExhausted,
     ProjectHostSlicesExhausted,
     ProjectHostAddressesExhausted,
@@ -245,7 +246,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -257,6 +258,7 @@ impl PlacementBlockReason {
         Self::HostNotEnrolled,
         Self::HostOutdated,
         Self::MeshAdmissionMissing,
+        Self::InternetAccessUnavailable,
         Self::ProjectNetworkPoolExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectHostAddressesExhausted,
@@ -284,6 +286,7 @@ impl PlacementBlockReason {
             Self::HostNotEnrolled => "host_not_enrolled",
             Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
+            Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::VolumeHostMismatch => "volume_host_mismatch",
             Self::CapacityHeld => "capacity_held",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
@@ -469,12 +472,15 @@ impl PermanentSpec {
                 _ => true,
             }
         }
-        // `false` is how a patch starts a service. A running service is stored
-        // without the field.
-        if value["workload"]["kind"] == "service" && value["workload"]["config"]["stopped"] == false
-        {
+        // `false` is how a patch starts a service or takes its internet access
+        // away. The default is stored without the field.
+        if value["workload"]["kind"] == "service" {
             if let Some(config) = value["workload"]["config"].as_object_mut() {
-                config.remove("stopped");
+                for field in ["stopped", "internetAccess"] {
+                    if config.get(field) == Some(&serde_json::Value::Bool(false)) {
+                        config.remove(field);
+                    }
+                }
             }
         }
         let spec: Self =

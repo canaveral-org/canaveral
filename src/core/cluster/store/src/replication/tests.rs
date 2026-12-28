@@ -4415,6 +4415,26 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             None,
             CommandRules::ServiceStop,
         ),
+        (
+            serde_json::json!({"route_redirects": {"command": bare}}),
+            None,
+            CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"route_redirects": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"service_internet": {"command": bare}}),
+            None,
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"service_internet": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInternet,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4437,7 +4457,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceStop, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceInternet, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4447,6 +4467,8 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
+        serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_internet": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }

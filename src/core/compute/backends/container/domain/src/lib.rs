@@ -21,7 +21,7 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, INTERNET_OPEN_FEATURE, MAX_ENVIRONMENT_BYTES,
+    RegistryImageRef, ServiceImage, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES,
     MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
     SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
 };
@@ -272,6 +272,10 @@ pub struct ServiceSpec {
     /// No replica runs, and every setting stays, including `replicas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Its containers may open connections to the internet. Without it they
+    /// reach only their project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet_access: bool,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the

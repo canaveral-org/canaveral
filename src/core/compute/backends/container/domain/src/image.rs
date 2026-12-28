@@ -21,11 +21,12 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
-/// A host with this feature gives a service that asks for it the internet.
+/// A host with this feature gives a service internet access when it asks.
 pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
-/// A host with this feature has a checked, isolated internet link right now.
-/// It comes and goes, and a spec never requires it.
-pub const INTERNET_OPEN_FEATURE: &str = "internet_open";
+/// A host reports this only while it has a checked internet connection ready
+/// for a service that asks. It comes and goes, so a host without it is not
+/// outdated.
+pub const INTERNET_READY_FEATURE: &str = "internet_ready";
 /// The spec features this version's host executor carries out in full.
 pub const SERVICE_FEATURES: [&str; 3] = [
     SERVICE_ENVIRONMENT_FEATURE,
@@ -318,6 +319,7 @@ impl ServiceSpec {
                 ]
             })
             .flatten()
+            .chain(self.internet_access.then_some(SERVICE_INTERNET_FEATURE))
             .collect()
     }
 
@@ -332,6 +334,7 @@ impl ServiceSpec {
     /// and launches nothing from this spec.
     pub fn for_earlier_host(&self) -> Self {
         let mut service = self.clone();
+        service.internet_access = false;
         for container in &mut service.containers {
             container.image = ImageRef {
                 id: container.image.key(),

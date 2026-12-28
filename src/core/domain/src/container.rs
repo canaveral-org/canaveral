@@ -9,7 +9,7 @@ pub use canaveral_domain_container::{
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
     ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    INTERNET_OPEN_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
     SERVICE_OBSERVATION_STALE_SECONDS,
@@ -93,6 +93,7 @@ mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }
     }
@@ -135,6 +136,43 @@ mod tests {
             PermanentSpec::decode_write(encoded).unwrap().validate(),
             Err(ErrorCode::InvalidRequest)
         );
+    }
+
+    #[test]
+    fn internet_access_is_off_until_asked_for_and_changes_the_launch() {
+        let closed = service(None, None);
+        let mut open = closed.clone();
+        let PermanentConfig::Service(config) = &mut open.workload else {
+            unreachable!()
+        };
+        config.internet_access = true;
+        assert!(open.validate().is_ok());
+        let encoded = serde_json::to_value(&open).unwrap();
+        assert_eq!(encoded["workload"]["config"]["internetAccess"], true);
+        assert_eq!(PermanentSpec::decode_write(encoded).unwrap(), open);
+        let images = ServiceImages::new();
+        assert_ne!(
+            container_launch_digest(&open, &images),
+            container_launch_digest(&closed, &images)
+        );
+
+        // A service without it is stored as before; `false` says the same.
+        let mut encoded = serde_json::to_value(&closed).unwrap();
+        assert!(encoded["workload"]["config"]
+            .get("internetAccess")
+            .is_none());
+        encoded["workload"]["config"]["internetAccess"] = json!(false);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded.clone()).unwrap(),
+            closed
+        );
+        for value in [json!(null), json!("true"), json!(1)] {
+            encoded["workload"]["config"]["internetAccess"] = value;
+            assert_eq!(
+                PermanentSpec::decode_write(encoded.clone()),
+                Err(ErrorCode::InvalidRequest)
+            );
+        }
     }
 
     #[test]
