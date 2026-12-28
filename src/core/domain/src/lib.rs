@@ -30,7 +30,7 @@ pub(crate) use apply::{Reader, Record, RecordKey, Transaction};
 pub(crate) use canaveral_domain_cluster::*;
 // Cluster's crate, at the module path domain code names it by.
 pub(crate) use canaveral_domain_cluster as cluster;
-pub use canaveral_domain_compute::{VmBoot, VmSpec};
+pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
 pub(crate) use canaveral_domain_storage::*;
@@ -105,7 +105,6 @@ pub use cluster_records::{
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds,
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
-pub use container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,
@@ -119,6 +118,7 @@ pub use container::{
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
     SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
+pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
     committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode,

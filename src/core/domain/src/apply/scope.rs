@@ -189,6 +189,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Ct, C, "permanent_reservation", Legacy("CVRL-98")),
     row(Ct, C, "permanent_usage", Legacy("CVRL-98")),
     row(Ct, C, "subject", Legacy("CVRL-98")),
+    // Hosts run services and Linux VMs through one placement path.
+    row(Ct, Cm, "subject", Composed),
     row(S, C, "capacity_ledger", Legacy("CVRL-96")),
     row(S, C, "subject", Legacy("CVRL-96")),
     row(S, Cm, "subject", Legacy("CVRL-96")),
@@ -465,11 +467,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
         | M::SetPermanentProtection { object, .. }
+        | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
-        M::ReportServiceProbe { .. }
-        | M::RefreshServiceReadiness { .. }
-        | M::FinishServiceScaleDown { .. } => Owner::Container,
+        M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt
