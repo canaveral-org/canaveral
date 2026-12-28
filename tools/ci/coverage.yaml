@@ -12391,6 +12391,30 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - cli:model serve
+      - error:model_unresolved
+      - feature:service-names-an-installation-model
+      - feature:service-http-health-check
+      - feature:service-placed-where-its-model-is-complete
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::serve::tests::the_service_reads_the_model_and_asks_for_the_projects_key
+          - canaveral-bin::cli::serve::tests::the_first_file_is_chosen_only_when_there_is_one
+          - canaveral-bin::cli::serve::tests::machines_of_two_architectures_need_a_choice
+          - canaverald-bin::node_enrolment::executor::probes::tests::an_http_check_asks_for_its_path_and_wants_a_success
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - canaveral_domain_container::tests::a_health_path_is_one_request_line_and_a_model_has_an_id
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_names_a_model_that_is_there_to_stay
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_whose_model_is_gone_still_takes_other_edits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::every_placement_block_reason_is_reachable_and_shown
+          - canaveral_store::tests::old_readers::service_health_path_edits_replay_the_rule_of_the_original_entry
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_member_with_a_model_needs_exactly_its_own_directory
+  - capabilities:
       - command:AddModel
       - command:SetModelNodes
       - command:RemoveModel

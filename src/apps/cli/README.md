@@ -75,6 +75,7 @@ an SSH port forward.
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |
+| `model` | AI models, and `model serve` to give a project one (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
 Run `canaveral <command> --help` for arguments. `--output json` gives machine
