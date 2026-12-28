@@ -41,7 +41,7 @@ fn array(items: Value, limit: u64) -> Value {
     json!({"type":"array","maxItems":limit,"items":items})
 }
 
-fn environment() -> Value {
+fn variables() -> Value {
     json!({"type":"object","maxProperties":32,"propertyNames":string(1,128),"additionalProperties":string(0,MAX_TEXT)})
 }
 
@@ -330,7 +330,7 @@ fn build_list() -> Vec<Value> {
             &[
                 ("program", string(1, MAX_TEXT), true),
                 ("args", array(string(0, MAX_TEXT), 64), true),
-                ("env", environment(), true),
+                ("env", variables(), true),
                 ("cwd", string(0, MAX_TEXT), true),
                 ("stdin", string(0, MAX_FILE_BYTES.div_ceil(3) * 4), true),
                 ("timeout_ms", integer(1, 300_000), true),
@@ -361,7 +361,7 @@ fn build_list() -> Vec<Value> {
             &[
                 ("program", string(1, MAX_TEXT), true),
                 ("args", array(string(0, MAX_TEXT), 64), true),
-                ("env", environment(), true),
+                ("env", variables(), true),
                 ("cwd", string(0, MAX_TEXT), true),
                 ("rows", integer(1, MAX_CELLS), true),
                 ("cols", integer(1, MAX_CELLS), true),

@@ -973,7 +973,7 @@ async fn mcp_types_into_a_terminal_and_reads_it() {
     let mut first = None;
     timeout(RPC_WAIT, async {
         // Let it all go by.
-        sleep(Duration::from_secs(3)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
         loop {
             let read = json!({"session":session,"cursor":cursor,"waitMs":5000});
             let read = args(scope.clone(), read);
@@ -1001,8 +1001,7 @@ async fn mcp_types_into_a_terminal_and_reads_it() {
     assert_eq!(gone["structuredContent"]["code"], "capability_not_found");
 
     // Nothing to read is no failure.
-    let quiet = write_args(&scope, change + 2, open("exec sleep 600"));
-    let mut quiet = quiet;
+    let mut quiet = write_args(&scope, change + 2, open("exec sleep 600"));
     quiet["waitMs"] = json!(100);
     let quiet = agent.success("terminal_open", quiet).await;
     let nothing = json!({"offset":0,"eof":false,"size":0,"encoding":"text","data":""});
