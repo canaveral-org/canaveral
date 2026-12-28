@@ -1107,7 +1107,9 @@ pub fn machines(count: usize) -> Value {
             let seen = 1_765_756_800_u64;
             node["inventory"] = json!({
                 "architecture": architecture, "platform": platform, "logicalCpus": cpus,
-                "memoryBytes": memory << 30, "osName": "Debian", "osVersion": "12",
+                "memoryBytes": memory << 30,
+                "osName": if platform == "macos" { "macOS" } else { "Debian" },
+                "osVersion": if platform == "macos" { "26" } else { "12" },
                 "reportedAt": if index == 3 { seen - 7_500 } else { seen },
                 "health": { "healthy": true, "reportedAt": seen },
                 "disk": { "totalBytes": (cpus * 32) << 30,
@@ -1173,6 +1175,18 @@ impl Fixture {
             self.api.reply("listProjects", FakeResponse::new(200, page));
         }
         self.answer_joining(Value::Null);
+    }
+
+    /// What the panel of the machine `id` among `count` reads, once each.
+    pub fn answer_machine(&self, count: usize, id: &str) {
+        let machines = machines(count);
+        let mut all = machines["items"].as_array().unwrap().iter();
+        if let Some(machine) = all.find(|machine| machine["id"] == id) {
+            self.api
+                .reply("getNode", FakeResponse::new(200, machine.clone()));
+        }
+        self.api
+            .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
     }
 
     /// Everything that the map of `count` machines reads, once each: the

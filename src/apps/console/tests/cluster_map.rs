@@ -69,7 +69,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     let panel = r#""role": "Complementary""#;
     assert!(!spoken(cx, window).contains(panel));
 
-    fixture.answer_node();
+    fixture.answer_machine(5, &machine_id(1));
     click(cx, window, format!("open-{}", machine_id(1)));
     spoken(cx, window);
     settle(cx);
@@ -77,6 +77,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     let tree = spoken(cx, window);
     // The other machines are still there.
     assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
+    assert_spoken(&tree, &["Processor: ", " of 4 CPUs", "Debian 12"]);
 
     // The keyboard is in the panel, and goes back to the card.
     press(cx, window, &["escape"]);
@@ -86,6 +87,12 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     assert_eq!(route(cx), node);
     click(cx, window, "close-panel");
     assert_eq!(route(cx), Route::Nodes);
+
+    // One that is away says so, and that its numbers are old.
+    fixture.answer_machine(5, &machine_id(3));
+    click(cx, window, format!("open-{}", machine_id(3)));
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Away for 2 hours. 4 CPUs", words::LAST_KNOWN]);
 }
 
 #[gpui_kit::test]

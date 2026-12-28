@@ -150,7 +150,9 @@ impl NodesScreen {
     fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
         let machine = reads.map.read(cx).machine(id, cx);
-        let name = machine.as_ref().map(|machine| machine.name.clone());
+        // Its own read is the first to know of a new name.
+        let read = node.read(cx).name(cx);
+        let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
         node.update(cx, |node, _| node.machine = machine);
         let map = reads.map.clone();
         let navigate = self.navigate.clone();

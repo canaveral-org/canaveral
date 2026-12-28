@@ -166,7 +166,7 @@ impl MapView {
         .h(px(0.))
     }
 
-    fn head(&self, map: &ClusterMap, cx: &Context<Self>) -> impl IntoElement {
+    fn head(&self, map: &ClusterMap, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let work = self.work.read(cx).state();
         let known = work.loaded().is_some_and(|work| work.hidden == 0);
         let (tone, text) = words::summary(map, known);
@@ -182,7 +182,8 @@ impl MapView {
                     .role(Role::Status)
                     .aria_label(SharedString::from(text.clone()))
                     .flex_1()
-                    .min_w(px(280.))
+                    // Beside an open panel there may be less than that.
+                    .min_w(px(280.).min(width))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -290,7 +291,7 @@ impl MapView {
                                 Tone::Warning | Tone::Danger => kit::mark::color(tone, cx),
                                 _ => colors.quiet,
                             })
-                            .child(below),
+                            .child(words::unbroken(&below)),
                     ),
             )
             .child(
@@ -778,7 +779,7 @@ impl Render for MapView {
             .flex_col()
             .gap_4()
             .child(measure)
-            .child(self.head(&map, cx))
+            .child(self.head(&map, width, cx))
             .when(layout.dense, |this| this.child(self.legend(&map, cx)))
             .child(body)
             .children(self.notes(cx))

@@ -4,9 +4,9 @@
 
 use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     kit::{self, hue, mark::mark, meter::meter, ring::ring},
     model::{
         forms::{self, BudgetForm},
-        map::{Machine, Share},
+        map::{Condition, Machine, Share},
         text::{map, nodes as words},
         tone::Tone,
     },
@@ -226,6 +226,12 @@ impl NodeScreen {
 }
 
 impl NodeScreen {
+    /// The name of the node, once it is read.
+    pub(super) fn name(&self, cx: &App) -> Option<String> {
+        let node = self.reads.as_ref()?.node.read(cx).state().loaded()?;
+        Some(node.name.clone())
+    }
+
     /// How the machine is and how full, and what runs there, as the map has it.
     fn overview(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
@@ -259,6 +265,9 @@ impl NodeScreen {
                             .items_center()
                             .gap_2()
                             .text_sm()
+                            .when(matches!(tone, Tone::Warning | Tone::Danger), |this| {
+                                this.text_color(kit::mark::color(tone, cx))
+                            })
                             .child(mark(tone, 9.))
                             .child(condition),
                     )
@@ -266,15 +275,21 @@ impl NodeScreen {
                         div()
                             .text_size(px(12.))
                             .text_color(colors.quiet)
-                            .child(about),
+                            .child(map::unbroken(&about)),
                     ),
             );
         let gauge = |id, name: &'static str, share: Option<Share>, text: Option<String>, color| {
+            let known = text.is_some();
             let text = text.unwrap_or_else(|| map::NOT_REPORTED.into());
+            let whole = if known {
+                format!("{name}: {text} {}", map::RESERVED_PART)
+            } else {
+                format!("{name}: {text}")
+            };
             div()
                 .id(id)
                 .role(Role::Group)
-                .aria_label(SharedString::from(format!("{name}: {text}")))
+                .aria_label(SharedString::from(whole))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -282,11 +297,12 @@ impl NodeScreen {
                 .min_w_0()
                 .child(ring(share.map(Share::fraction), 56., color, cx))
                 .child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(12.))
-                        .child(name)
-                        .child(div().text_color(colors.quiet).child(text)),
+                    div().min_w_0().text_size(px(12.)).child(name).child(
+                        div()
+                            .text_color(colors.quiet)
+                            .child(text)
+                            .when(known, |this| this.child(map::RESERVED_PART)),
+                    ),
                 )
         };
         let gauges = div()
@@ -309,7 +325,7 @@ impl NodeScreen {
                         "machine-memory",
                         map::MEMORY,
                         machine.memory,
-                        machine.memory.map(map::disk),
+                        machine.memory.map(map::memory_part),
                         hue::memory(cx),
                     )),
             )
@@ -334,7 +350,7 @@ impl NodeScreen {
             }));
         let quiet = |text: &'static str| {
             div()
-                .id("runs-note")
+                .id(text)
                 .role(Role::Status)
                 .aria_label(text)
                 .text_size(px(12.))
@@ -371,8 +387,11 @@ impl NodeScreen {
                 if machine.only_control {
                     return this.child(quiet(map::NO_APPS));
                 }
-                this.child(gauges)
-                    .child(kit::section("runs", map::RUNS_HERE, runs, cx))
+                this.children(
+                    matches!(machine.condition, Condition::Away(_)).then(|| quiet(map::LAST_KNOWN)),
+                )
+                .child(gauges)
+                .child(kit::section("runs", map::RUNS_HERE, runs, cx))
             })
             .into_any_element()
     }

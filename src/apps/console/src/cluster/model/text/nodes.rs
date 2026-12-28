@@ -118,15 +118,21 @@ fn system(node: &Node) -> String {
 
 /// What most people want to know of a node. [`fields`] has the rest.
 pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
-    let inventory = &node.inventory;
-    let cpus = format::cpu(inventory.logical_cpus.saturating_mul(1000));
     vec![
         ("System", system(node)),
-        ("Processor", format!("{cpus}, {}", inventory.architecture)),
-        ("Memory", format::bytes(inventory.memory_bytes)),
+        ("Processor", processor(&node.inventory.architecture)),
         ("Used by", used_by(&node.cluster.tenancy)),
         ("Joined", format::date(node.cluster.joined_at)),
     ]
+}
+
+/// The kind of processor, which decides what images run there.
+fn processor(architecture: &str) -> String {
+    match architecture {
+        "x86_64" | "amd64" => "Intel or AMD, 64-bit".into(),
+        "aarch64" | "arm64" => "ARM, 64-bit".into(),
+        other => other.into(),
+    }
 }
 
 fn used_by(tenancy: &NodeTenancy) -> String {

@@ -28,6 +28,10 @@ pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
 pub const HEALTHY: &str = "Healthy";
+/// In the panel of a machine that is away.
+pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
+/// Below an amount, which is what a ring shows.
+pub const RESERVED_PART: &str = "reserved";
 pub const RUNS_HERE: &str = "Runs here";
 /// Without tiles, where that does not say that nothing runs.
 pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
@@ -55,11 +59,34 @@ pub fn memory(bytes: u64) -> String {
     }
 }
 
+/// The same words, with each amount and its unit on one line.
+pub fn unbroken(text: &str) -> String {
+    let text = text.replace(" GB", "\u{a0}GB");
+    text.replace(" CPU", "\u{a0}CPU")
+}
+
+/// One digit after the point below ten, where it matters beside a ring.
+fn amount(value: f64) -> String {
+    let tenths = (value * 10.).round() / 10.;
+    if tenths >= 10. {
+        format!("{value:.0}")
+    } else if value > 0. && tenths == 0. {
+        "0.1".into()
+    } else {
+        format!("{tenths}")
+    }
+}
+
 /// A part of the processors, such as "1.5 of 8 CPUs".
 pub fn processor(share: Share) -> String {
-    let part = format::cpu(share.part);
-    let part = part.split(' ').next().unwrap_or_default();
+    let part = amount(share.part as f64 / 1000.);
     format!("{part} of {}", format::cpu(share.whole))
+}
+
+/// A part of the memory, such as "6.4 of 8 GB".
+pub fn memory_part(share: Share) -> String {
+    let part = amount(share.part as f64 / (1_u64 << 30) as f64);
+    format!("{part} of {}", memory(share.whole))
 }
 
 /// A part of a disk, such as "93 of 200 GB".
@@ -367,4 +394,21 @@ pub fn hidden(projects: u64) -> Option<String> {
 /// How many more tiles a card has than it shows.
 pub fn more(tiles: usize) -> String {
     format!("+{tiles}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_agrees_with_its_ring() {
+        let share = |part, whole| Share { part, whole };
+        assert_eq!(processor(share(1_680, 8_000)), "1.7 of 8 CPUs");
+        assert_eq!(processor(share(20, 1_000)), "0.1 of 1 CPU");
+        assert_eq!(processor(share(0, 4_000)), "0 of 4 CPUs");
+        assert_eq!(processor(share(9_970, 64_000)), "10 of 64 CPUs");
+        let gib = |tenths: u64| tenths * (1 << 30) / 10;
+        assert_eq!(memory_part(share(gib(64), gib(80))), "6.4 of 8 GB");
+        assert_eq!(memory_part(share(gib(1_056), gib(2_560))), "106 of 256 GB");
+    }
 }

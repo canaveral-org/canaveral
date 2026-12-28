@@ -107,8 +107,9 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     for expected in [
         // How full it is, a few facts and what one can do.
         "Healthy. Runs the cluster · 8 CPUs · 16 GB",
-        "Processor: 1.5 of 8 CPUs",
-        "Memory: 2 of 16 GB",
+        "Processor: 1.5 of 8 CPUs reserved",
+        "Memory: 2 of 16 GB reserved",
+        "Intel or AMD, 64-bit",
         "Disk: 100 of 200 GB",
         "Debian 12",
         "Every organisation",

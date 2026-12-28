@@ -183,7 +183,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         // who owns Example Lab, so its screen and its projects have data as
         // well.
         FakeSession::SignedIn if snapshot.machines.is_some() => {
-            fixture.answer_cluster(snapshot.machines.unwrap_or(1));
+            let count = snapshot.machines.unwrap_or(1);
+            if let Route::Node(id) = snapshot.route {
+                // The panel asks before the map does.
+                fixture.answer_machine(count, &id.to_string());
+            }
+            fixture.answer_cluster(count);
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
