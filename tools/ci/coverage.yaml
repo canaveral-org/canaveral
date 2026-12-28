@@ -16702,6 +16702,11 @@ coverage:
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_block_chosen_without_a_click_stays_clear_of_its_details
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
+          - project_canvas::a_lost_connection_leaves_everything_where_it_was
+          - project_canvas::a_session_that_ends_leaves_nothing_of_the_project
+          - project_canvas::an_admin_who_is_one_no_more_gets_the_list
+          - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
+          - project_canvas::the_panel_stops_reading_when_the_list_is_shown
           - project_canvas::a_block_that_was_moved_stays_there_while_the_project_grows
           - project_canvas::an_empty_project_says_so
 

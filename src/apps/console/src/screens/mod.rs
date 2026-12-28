@@ -428,10 +428,9 @@ impl Screens {
                 let read = service.read(cx).state().loaded()?;
                 Some(read.resource.spec.name.clone())
             }
-            Route::ProjectCanvas(organisation, project) => self
-                .project_canvas(organisation, project)?
-                .read(cx)
-                .name(cx),
+            Route::ProjectCanvas(organisation, project) => {
+                self.project_canvas(organisation, project)?.read(cx).name()
+            }
             _ => None,
         }
     }

@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
+    api::Session,
     canvas::{BlockId, BlockPosition},
     model::route::Route,
     project_canvas::{map::Thing, screen::ProjectCanvas},
@@ -68,6 +69,29 @@ fn reload(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) {
         let things = screen.read(cx).things().clone();
         things.update(cx, |things, cx| things.reload(cx));
     });
+    settle(cx);
+}
+
+/// Answers everything that is read again after a while, once each.
+fn answer_again(fixture: &Fixture, shop: &Shop) {
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, project()));
+    fixture.api.reply("listProjectMembers", admin());
+    shop.answer(fixture);
+}
+
+/// Lets the time pass after which everything is read again.
+fn wait(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
+}
+
+/// Asks the API again who is signed in, without waiting for the time to pass.
+fn ask_who(cx: &mut TestAppContext) {
+    cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
     settle(cx);
 }
 
@@ -272,6 +296,123 @@ async fn a_block_that_was_moved_stays_there_while_the_project_grows(cx: &mut Tes
     let after = positions(cx, &screen);
     assert_eq!(after[..12], moved);
     assert_eq!(after.len(), 16);
+}
+
+#[gpui_kit::test]
+async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let before = positions(cx, &screen);
+    shop.answer_panel(&fixture, 0);
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    choose(cx, window, &screen, web());
+    press(cx, window, &["alt-shift-up"]);
+    click(cx, window, "close");
+    let moved = positions(cx, &screen);
+    assert_ne!(moved, before);
+
+    // Not even who is signed in is known any more.
+    fixture.api.disconnect("getMe");
+    ask_who(cx);
+    let tree = spoken(cx, window);
+    for text in [
+        "Example Website",
+        "This is how the project was on",
+        "The Console could not reach the installation.",
+        "Show all",
+    ] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    assert_eq!(positions(cx, &screen), moved);
+
+    answer_again(&fixture, &shop);
+    click(cx, window, "read-again");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("This is how the project was on"), "{tree}");
+    assert_eq!(positions(cx, &screen), moved);
+}
+
+#[gpui_kit::test]
+async fn a_session_that_ends_leaves_nothing_of_the_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), admin()).await;
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    ask_who(cx);
+    let tree = spoken(cx, window);
+    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+        assert!(!tree.contains(text), "still has {text}: {tree}");
+    }
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+}
+
+#[gpui_kit::test]
+async fn an_admin_who_is_one_no_more_gets_the_list(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("listProjectMembers", refused);
+    answer_again(&fixture, &shop);
+    wait(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("web. 3 of 3 healthy."), "{tree}");
+    assert!(!tree.contains("Show all"), "{tree}");
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+}
+
+#[gpui_kit::test]
+async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    for operation in ["getProject", "listProjectMembers", "listRoutes"] {
+        let gone = FakeResponse::problem(404, "not_found");
+        fixture.api.reply(operation, gone);
+    }
+    fixture.answer_me();
+    fixture.answer_projects();
+    wait(cx);
+    let tree = spoken(cx, window);
+    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+        assert!(!tree.contains(text), "still has {text}: {tree}");
+    }
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+
+    // Once let in again, one press brings everything back.
+    answer_again(&fixture, &shop);
+    click(cx, window, "reload");
+    let tree = spoken(cx, window);
+    for text in ["Example Website", "Show all"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    assert_eq!(positions(cx, &screen).len(), 3);
+}
+
+#[gpui_kit::test]
+async fn the_panel_stops_reading_when_the_list_is_shown(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "List");
+    spoken(cx, window);
+    let reads = |fixture: &Fixture| {
+        let reads = common::operations(fixture).into_iter();
+        reads.filter(|read| read == "getService").count()
+    };
+    let before = reads(&fixture);
+    answer_again(&fixture, &shop);
+    wait(cx);
+    // Only the project reads its services again.
+    assert_eq!(reads(&fixture) - before, shop.services.len());
 }
 
 #[gpui_kit::test]

@@ -1,6 +1,7 @@
 //! A project as its admins see it first: everything in it on a canvas, or in
 //! a list. What the canvas shows is what the API answered last. When the API
-//! stops answering, that stays, dimmed and with the time it is from.
+//! stops answering, that stays, dimmed and with the time it is from. It goes
+//! as soon as the API says that this person may not see it any more.
 
 use std::{
     collections::BTreeMap,
@@ -28,7 +29,10 @@ use crate::{
     },
     canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView},
     kit::{self, ListRow},
-    model::{live::LiveState, look::Kind, palette::Appearance, route::Route, text},
+    model::{
+        live::LiveState, look::Kind, palette::Appearance, route::Route,
+        session::Session as SessionState, text,
+    },
     screens::{self, Navigate},
     service_panel::{self, ServicePanel},
 };
@@ -51,6 +55,12 @@ pub struct ProjectCanvas {
     things: Entity<Live<ProjectThings>>,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
+    /// The last answer about them.
+    known_nodes: Vec<Node>,
+    /// The person that everything below was read for.
+    account: Option<Id>,
+    /// The last name of the project.
+    name: Option<String>,
     /// The last answer, and when it came.
     known: Option<(ProjectThings, u64)>,
     /// The last read failed, so what is known may be old.
@@ -81,7 +91,7 @@ impl ProjectCanvas {
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
-                cx.observe(&project, |_, _, cx| cx.notify()),
+                cx.observe(&project, |this, _, cx| this.read_name(cx)),
                 cx.observe(&members, |this, _, cx| this.follow(cx)),
                 cx.observe(&things, |this, _, cx| this.read(cx)),
             ],
@@ -92,6 +102,9 @@ impl ProjectCanvas {
             admin: None,
             things,
             nodes: None,
+            known_nodes: Vec::new(),
+            account: None,
+            name: None,
             known: None,
             lost: false,
             list: false,
@@ -101,13 +114,25 @@ impl ProjectCanvas {
             navigate,
         };
         this.follow(cx);
+        // Another screen may have read them already.
+        this.read_name(cx);
+        this.read(cx);
         this
     }
 
     /// The name of the project, once it is read.
-    pub fn name(&self, cx: &App) -> Option<String> {
-        let project = self.project.read(cx).state().loaded()?;
-        Some(project.name.clone())
+    pub fn name(&self) -> Option<String> {
+        self.name.clone()
+    }
+
+    fn read_name(&mut self, cx: &mut Context<Self>) {
+        let project = self.project.read(cx);
+        if let Some(project) = project.state().loaded() {
+            self.name = Some(project.name.clone());
+        } else if project.refused() {
+            self.name = None;
+        }
+        cx.notify();
     }
 
     pub fn things(&self) -> &Entity<Live<ProjectThings>> {
@@ -144,49 +169,83 @@ impl ProjectCanvas {
         });
     }
 
+    /// Forgets what is in the project, and everything made from it.
+    fn forget(&mut self) {
+        self.known = None;
+        self.lost = false;
+        self.places.clear();
+        self.close_canvas();
+    }
+
+    fn close_canvas(&mut self) {
+        self.drawn = None;
+        self.panel = None;
+    }
+
     /// Follows who is signed in and what they may read.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let Some(me) = session.state().me() else {
-            // Someone else may sign in, so nothing of this person stays.
-            self.known = None;
-            self.drawn = None;
-            self.panel = None;
-            self.nodes = None;
-            self.admin = None;
-            self.places.clear();
-            cx.notify();
+        let me = session.state().me();
+        let me = me.map(|me| (me.account.id, me.account.operator));
+        if me.is_none() && session.is_reconnecting() {
+            self.lost = true;
+            self.draw(cx);
             return;
-        };
-        if !me.account.operator {
+        }
+        let account = me.map(|(id, _)| id);
+        if self.account != account {
+            // Someone else may sign in, so nothing of this person stays.
+            self.account = account;
+            self.forget();
             self.nodes = None;
+            self.name = None;
+            self.admin = None;
+        }
+        if !me.is_some_and(|(_, operator)| operator) {
+            self.nodes = None;
+            self.known_nodes.clear();
         } else if self.nodes.is_none() {
             let nodes = live::nodes(cx);
-            let observing = cx.observe(&nodes, |this, _, cx| this.draw(cx));
+            let observing = cx.observe(&nodes, |this, _, cx| this.read_nodes(cx));
             self.nodes = Some((nodes, observing));
+            self.read_nodes(cx);
         }
-        match self.members.read(cx).state() {
-            LiveState::Loaded(_) | LiveState::Empty => self.admin = Some(true),
-            // A read that fails later may only mean that nothing answers.
-            LiveState::Failed(_) if self.admin.is_none() => self.admin = Some(false),
-            _ => {}
+        let members = self.members.read(cx);
+        if members.state().has_answered() {
+            self.admin = Some(true);
+        } else if members.refused() {
+            self.admin = Some(false);
+            self.close_canvas();
+        } else if matches!(members.state(), LiveState::Failed(_)) && self.admin.is_none() {
+            // Later it may only mean that nothing answers.
+            self.admin = Some(false);
         }
         cx.notify();
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        match self.things.read(cx).state() {
+        let things = self.things.read(cx);
+        match things.state() {
             LiveState::Loaded(things) => {
                 self.known = Some((things.clone(), now()));
                 self.lost = false;
             }
+            LiveState::Failed(_) if things.refused() => self.forget(),
             LiveState::Failed(_) => self.lost = true,
             _ => {}
         }
         self.draw(cx);
     }
 
-    fn map(&self, cx: &App) -> Map {
+    fn read_nodes(&mut self, cx: &mut Context<Self>) {
+        let nodes = self.nodes.as_ref();
+        if let Some(nodes) = nodes.and_then(|(nodes, _)| nodes.read(cx).state().loaded()) {
+            self.known_nodes.clone_from(nodes);
+        }
+        self.draw(cx);
+    }
+
+    fn map(&self) -> Map {
         let Some((things, _)) = &self.known else {
             return Map::default();
         };
@@ -195,20 +254,13 @@ impl ProjectCanvas {
             volumes: &things.volumes,
             routes: &things.routes,
             hostnames: Some(&things.hostnames),
-            nodes: self.known_nodes(cx),
+            nodes: &self.known_nodes,
         })
-    }
-
-    fn known_nodes<'a>(&self, cx: &'a App) -> &'a [Node] {
-        let nodes = self.nodes.as_ref();
-        nodes
-            .and_then(|(nodes, _)| nodes.read(cx).state().loaded())
-            .map_or(&[], Vec::as_slice)
     }
 
     /// Makes the canvas the same as what is known.
     fn draw(&mut self, cx: &mut Context<Self>) {
-        let map = self.map(cx);
+        let map = self.map();
         if let Some(drawn) = &mut self.drawn {
             drawn.blocks.set_stale(self.lost);
             let (blocks, places) = (&mut drawn.blocks, &self.places);
@@ -314,7 +366,7 @@ impl ProjectCanvas {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .when(self.admin == Some(true), |bar| {
+            .when(self.admin == Some(true) && self.known.is_some(), |bar| {
                 bar.child(kit::views(
                     "views",
                     words::SHOW_AS,
@@ -360,8 +412,10 @@ impl ProjectCanvas {
 
     /// Said above what is known while the API does not answer.
     fn old(&self, since: u64, cx: &mut Context<Self>) -> impl IntoElement {
-        let what = match self.things.read(cx).state() {
-            LiveState::Failed(wording) => wording.what.to_string(),
+        let what = match (self.session.read(cx).state(), self.things.read(cx).state()) {
+            (SessionState::ConnectionLost(wording), _) | (_, LiveState::Failed(wording)) => {
+                wording.what.to_string()
+            }
             _ => words::READING_AGAIN.into(),
         };
         div()
@@ -372,15 +426,34 @@ impl ProjectCanvas {
             .px_6()
             .pb_4()
             .child(kit::note("old", vec![words::old(since), what], cx))
-            .child(kit::button("read-again", text::TRY_AGAIN, {
-                let things = self.things.clone();
-                move |_, _, cx| things.update(cx, |things, cx| things.reload(cx))
-            }))
+            .child(kit::button(
+                "read-again",
+                text::TRY_AGAIN,
+                cx.listener(|this, _, _, cx| this.read_again(cx)),
+            ))
+    }
+
+    /// Reads again what did not answer.
+    fn read_again(&mut self, cx: &mut Context<Self>) {
+        if self.session.read(cx).is_reconnecting() {
+            // Everything is read again once the session is back.
+            let session = self.session.clone();
+            session.update(cx, |session, cx| session.retry_connection(cx));
+            return;
+        }
+        self.things.update(cx, |things, cx| things.reload(cx));
+        // Someone who was refused may have been let in since.
+        if self.members.read(cx).refused() {
+            self.members.update(cx, |members, cx| members.reload(cx));
+        }
+        if self.project.read(cx).refused() {
+            self.project.update(cx, |project, cx| project.reload(cx));
+        }
     }
 
     /// Everything in the project, by what it is.
     fn rows(&self, cx: &App) -> AnyElement {
-        let map = self.map(cx);
+        let map = self.map();
         let part = |id, title, belongs: fn(&Thing) -> bool| {
             let rows: Vec<_> = map
                 .blocks
@@ -481,7 +554,7 @@ impl ProjectCanvas {
 
     /// What the canvas itself knows of an address or a volume.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let map = self.map(cx);
+        let map = self.map();
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
             BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
@@ -552,14 +625,19 @@ impl Render for ProjectCanvas {
                 .pb_6()
                 .child(content)
         };
-        if self.session.read(cx).state().me().is_none() {
+        // A panel that nobody sees must not go on reading.
+        if !self.shows_canvas() {
+            self.panel = None;
+        }
+        let session = self.session.read(cx);
+        let kept = session.is_reconnecting() && self.known.is_some() && self.admin.is_some();
+        if session.state().me().is_none() && !kept {
             let content = screens::signed_out(&self.session, cx);
             return frame.child(padded(content));
         }
         let (known, since) = match &self.known {
             Some((things, since)) if self.admin.is_some() => (things, *since),
             _ => {
-                let things = self.things.clone();
                 let state = match self.things.read(cx).state() {
                     LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),
                     _ => LiveState::Loading,
@@ -571,7 +649,7 @@ impl Render for ProjectCanvas {
                         loading: words::LOADING,
                         empty: Vec::new(),
                     },
-                    move |_, _, cx| things.update(cx, |things, cx| things.reload(cx)),
+                    cx.listener(|this, _, _, cx| this.read_again(cx)),
                     |()| div().into_any_element(),
                     cx,
                 )
