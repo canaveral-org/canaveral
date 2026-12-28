@@ -72,6 +72,10 @@ enum Operation {
         about = "Check, set up, close or remove the network a Linux host gives its mesh and project containers"
     )]
     HostNetwork(crate::host_network::HostNetwork),
+    #[command(
+        about = "Check, fetch, run, configure or release the container runtime of a Linux host"
+    )]
+    HostRuntime(crate::host_runtime::HostRuntime),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -175,9 +179,44 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             .map(Some)
         }
         #[cfg(feature = "installer")]
-        Operation::Installer(command) => command
-            .run()
-            .map_err(|error| Failure::Startup(error.to_string())),
+        Operation::Installer(command) => {
+            // An earlier setup that still runs also keeps the network busy.
+            #[cfg(target_os = "linux")]
+            let takeover = command.adopts().map(crate::takeover::plan).transpose()?;
+            // A retry without the option goes on with what the first run recorded.
+            #[cfg(target_os = "linux")]
+            let resumes = takeover.is_none()
+                && command.installs()
+                && rustix::process::geteuid().is_root()
+                && {
+                    let moves = canaveral_install::unfinished_takeover()
+                        .map_err(|error| Failure::Startup(error.to_string()))?;
+                    crate::takeover::unused(&moves)?;
+                    !moves.is_empty()
+                };
+            #[cfg(target_os = "linux")]
+            if command.gives_back() {
+                crate::takeover::vacant()?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            let takeover = None;
+            // Say what this machine lacks before anything changes.
+            // The installer itself refuses anybody but root.
+            if command.manages_mesh() && rustix::process::geteuid().is_root() {
+                crate::host_network::suitable()?;
+            }
+            #[cfg(target_os = "linux")]
+            if rustix::process::geteuid().is_root()
+                && command
+                    .runs_containers(canaveral_install::installed_runtime)
+                    .map_err(|error| Failure::Startup(error.to_string()))?
+            {
+                crate::host_runtime::suitable(takeover.is_some() || resumes)?;
+            }
+            command
+                .run(takeover)
+                .map_err(|error| Failure::Startup(error.to_string()))
+        }
         Operation::Serve(serve) => {
             Box::pin(serve.run(args.output)).await?;
             Ok(None)
@@ -203,6 +242,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostNetwork(network) => network.run().map(Some),
+        Operation::HostRuntime(runtime) => runtime.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -279,6 +319,7 @@ mod tests {
             "mesh-worker",
             "mesh-link",
             "host-network",
+            "host-runtime",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",

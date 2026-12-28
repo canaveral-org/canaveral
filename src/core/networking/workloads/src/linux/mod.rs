@@ -312,8 +312,23 @@ enum PortReadBack {
     Require(AttachmentHandle),
 }
 
+/// Refuse a network namespace that sends bridged packets through its IP
+/// filters, where they would meet rules meant for routed ones.
+fn bridges_unfiltered() -> Result<(), Error> {
+    let setting = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
+    if setting.exists() && std::fs::read_to_string(setting)?.trim() != "0" {
+        return Err(Error::Engine);
+    }
+    Ok(())
+}
+
 impl Linux {
     pub fn new(config: LinuxConfig) -> Result<Self, Error> {
+        bridges_unfiltered()?;
+        Self::open(config)
+    }
+
+    fn open(config: LinuxConfig) -> Result<Self, Error> {
         if config.dns_port == 0
             || config.denied.len() > 256
             || config.uplink.as_ref().is_some_and(|name| {
@@ -334,10 +349,6 @@ impl Linux {
         if config.uplink.is_some()
             && std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1"
         {
-            return Err(Error::Engine);
-        }
-        let bridge_nf = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
-        if bridge_nf.exists() && std::fs::read_to_string(bridge_nf)?.trim() != "0" {
             return Err(Error::Engine);
         }
         config.ip.verify()?;
@@ -386,9 +397,10 @@ impl Linux {
         fixture: bool,
     ) -> Result<Self, Error> {
         policy::check_routed_egress(config.uplink.as_deref(), &config.upstream)?;
-        // The checks in `new` are about an uplink in the host's namespace.
+        // The uplink and bridge checks for the host's namespace say nothing
+        // about this one. Docker turns bridge filtering on for the host.
         let uplink = config.uplink.take();
-        let mut engine = Self::new(config)?;
+        let mut engine = Self::open(config)?;
         engine.config.uplink = uplink;
         engine.upstream.link = Some((
             Arc::new(NetNamespace(namespace.0.try_clone()?)),
@@ -399,7 +411,7 @@ impl Linux {
             if std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1" {
                 return Err(Error::Engine);
             }
-            Ok(())
+            bridges_unfiltered()
         })?;
         engine.routed = Some(routed);
         Ok(engine)

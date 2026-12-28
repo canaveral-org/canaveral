@@ -1163,6 +1163,9 @@ mod fence_floor;
 #[cfg(any(target_os = "linux", test))]
 mod liveness;
 #[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) mod organisation;
+#[cfg(any(target_os = "linux", test))]
 mod output;
 #[cfg(any(target_os = "linux", test))]
 mod probes;

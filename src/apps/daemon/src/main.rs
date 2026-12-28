@@ -7,6 +7,7 @@
 mod config;
 #[cfg(unix)]
 mod host_network;
+mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
 #[cfg(unix)]
@@ -24,6 +25,8 @@ mod registry_fixture;
 mod remote_placement;
 #[cfg(unix)]
 mod service_secrets;
+#[cfg(all(feature = "installer", target_os = "linux"))]
+mod takeover;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};
