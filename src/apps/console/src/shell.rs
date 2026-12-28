@@ -119,6 +119,10 @@ pub struct Shell {
     /// The account that `audience` belongs to. It stays while the connection is
     /// lost, which comes back for the same person.
     account: Option<Id>,
+    /// Who was signed in last, also once they are signed out.
+    person: Option<Id>,
+    /// Whether the projects have said before what this account may do.
+    heard: bool,
     /// Whether the person is on the dashboard only because what they may do
     /// could not be read. Once it is, they go to where they work.
     waits: bool,
@@ -176,6 +180,8 @@ impl Shell {
             settled: true,
             follows: home,
             account: None,
+            person: None,
+            heard: false,
             waits: false,
             apps: None,
             restored: None,
@@ -208,6 +214,10 @@ impl Shell {
         }
         let account = session.state().me().map(|me| me.account.id);
         let arrived = account != std::mem::replace(&mut self.account, account);
+        self.heard &= !arrived;
+        let before = self.person;
+        self.person = account.or(before);
+        let someone_else = before.is_some() && before != self.person;
         let known = match session.state().me() {
             None => Some(Audience::Operators),
             // Nobody has a role in a project without one in its organisation.
@@ -230,9 +240,11 @@ impl Shell {
             });
             let state = live.read(cx).state();
             // Only a cluster from before the dashboard has none of it. It cannot
-            // say who only uses apps, so everyone keeps the screens of then.
-            let unheard = live.read(cx).refused();
-            self.settled = state.has_answered() || unheard;
+            // say who only uses apps, so everyone keeps the screens of then. Once
+            // it answered, a refusal means that something of the person is gone.
+            let unheard = live.read(cx).refused() && !self.heard;
+            self.heard |= state.has_answered();
+            self.settled = state.has_answered() || live.read(cx).refused();
             match state {
                 LiveState::Loaded(projects) => apps::audience(projects),
                 LiveState::Empty => Audience::Members,
@@ -248,9 +260,11 @@ impl Shell {
         if self.follows {
             self.follow_sign_in(window, cx);
         }
-        // Nothing that they may not see stays on screen or behind Back.
+        // Nothing that they may not see stays on screen or behind Back. It waits
+        // for an answer, unless it was someone else who went there.
         let may_visit = |route| audience.may_visit(route);
-        if self.settled && self.history.retain(may_visit, Route::Dashboard) {
+        if (self.settled || someone_else) && self.history.retain(may_visit, Route::Dashboard) {
+            self.waits = !self.settled;
             self.moved(true, window, cx);
         }
         let back = self.back.is_focused(window) && !self.history.can_go_back();
@@ -400,7 +414,10 @@ impl Shell {
         }
         self.screens.reopened(self.route(), cx);
         self.screens.left_for(self.route(), cx);
-        self.session.read(cx).keep_place(self.route());
+        // Where they work is not where they are only for now.
+        if self.settled {
+            self.session.read(cx).keep_place(self.route());
+        }
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {

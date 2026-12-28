@@ -1,7 +1,7 @@
 //! The apps that projects show to their members, as `canaveral app` reads and
 //! changes them.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use canaveral_sdk::{
     collect_pages,
@@ -18,15 +18,12 @@ use super::{
 };
 use crate::model::{apps::ProjectApps, errors::Wording};
 
-/// The apps of one project, and which project that is.
-type ProjectRead = ((Id, Id), WeakEntity<Live<ShownApps>>);
-
 /// What is read now, so that a change of an app reads it again.
 #[derive(Default)]
 struct Reads {
     every: Option<WeakEntity<Live<Vec<ProjectApps>>>>,
-    /// The project looked at last.
-    project: Option<ProjectRead>,
+    /// Those of one project, by its organisation and itself.
+    projects: HashMap<(Id, Id), WeakEntity<Live<ShownApps>>>,
 }
 
 impl Global for Reads {}
@@ -51,9 +48,8 @@ pub fn shown_apps(cx: &mut App) -> Entity<Live<Vec<ProjectApps>>> {
 /// The apps of one project: `listShownApps`.
 pub fn project_apps(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ShownApps>> {
     let place = (organisation, project);
-    let shared = cx.default_global::<Reads>().project.clone();
-    let shared = shared.filter(|(kept, _)| *kept == place);
-    if let Some(live) = shared.and_then(|(_, live)| live.upgrade()) {
+    let shared = cx.default_global::<Reads>().projects.get(&place);
+    if let Some(live) = shared.and_then(WeakEntity::upgrade) {
         return live;
     }
     let live = cx.new(|cx| {
@@ -63,7 +59,9 @@ pub fn project_apps(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<
         };
         Live::new(Arc::new(read), |_| false, cx)
     });
-    cx.default_global::<Reads>().project = Some((place, live.downgrade()));
+    let projects = &mut cx.default_global::<Reads>().projects;
+    projects.retain(|_, live| live.upgrade().is_some());
+    projects.insert(place, live.downgrade());
     live
 }
 
@@ -71,11 +69,12 @@ pub fn project_apps(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<
 /// the button that was pressed.
 fn reload(cx: &mut App) {
     let reads = cx.default_global::<Reads>();
-    let (every, project) = (reads.every.clone(), reads.project.clone());
+    let every = reads.every.clone();
+    let projects: Vec<_> = reads.projects.values().cloned().collect();
     if let Some(live) = every.and_then(|live| live.upgrade()) {
         live.update(cx, |live, cx| live.refresh(cx));
     }
-    if let Some(live) = project.and_then(|(_, live)| live.upgrade()) {
+    for live in projects.iter().filter_map(WeakEntity::upgrade) {
         live.update(cx, |live, cx| live.refresh(cx));
     }
 }
@@ -92,7 +91,12 @@ async fn read(client: CanaveralClient) -> Result<Vec<ProjectApps>, Error> {
         let projects: Vec<Project> = {
             let client = client.clone();
             let list = move |page| client.list_projects(organisation, page);
-            every(list, |item| serde_json::from_value(item).ok()).await?
+            match every(list, |item| serde_json::from_value(item).ok()).await {
+                Ok(projects) => projects,
+                // Someone was removed from it between two reads.
+                Err(error) if is_gone(&error) => continue,
+                Err(error) => return Err(error),
+            }
         };
         for project in projects {
             match client.list_shown_apps(organisation, project.id).await {
@@ -115,6 +119,13 @@ async fn read(client: CanaveralClient) -> Result<Vec<ProjectApps>, Error> {
         Some(error) if found.is_empty() => Err(error),
         _ => Ok(found),
     }
+}
+
+fn is_gone(error: &Error) -> bool {
+    matches!(
+        error.code(),
+        Some(ErrorCode::Forbidden | ErrorCode::NotFound)
+    )
 }
 
 fn shown(answer: Value) -> Result<ShownApps, Error> {

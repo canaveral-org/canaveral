@@ -400,6 +400,61 @@ async fn the_next_person_gets_nothing_of_the_last_one(cx: &mut TestAppContext) {
     assert_eq!(route(cx, &shell), Route::Dashboard);
 }
 
+/// Nothing says yet what the next person may do, and the installation is busy.
+#[gpui_kit::test]
+async fn the_next_person_does_not_start_where_the_last_one_was(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    let refused = || FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("listServices", refused());
+    visit(cx, window, &shell, Route::Services);
+    let expired = FakeResponse::problem(401, "unauthenticated");
+    fixture.api.reply("getMe", expired);
+    session(cx, |session, cx| session.refresh_me(cx));
+    assert_eq!(route(cx, &shell), Route::Services);
+
+    fixture.api.reply("getMe", ok(someone_else()));
+    for _ in 0..3 {
+        let busy = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("listOrganisations", busy);
+        // The screens that the last person opened read for this one too.
+        fixture.answer_projects();
+        fixture.api.reply("listServices", refused());
+    }
+    fixture.answer_empty_projects();
+    session(cx, Session::connect);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    press(cx, window, &["secondary-["]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+}
+
+#[gpui_kit::test]
+async fn a_member_whose_only_project_goes_stays_a_member(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_member(cx, [shown_apps(false), other_apps()]).await;
+    // It is still in the list, and gone when its apps are read.
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    fixture.answer_projects();
+    for _ in 0..2 {
+        let gone = FakeResponse::problem(404, "not_found");
+        fixture.api.reply("listShownApps", gone);
+    }
+    read_again(cx);
+    lacks(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+
+    // The same when the organisation is gone, which leaves nothing to show.
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    let gone = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("listProjects", gone);
+    read_again(cx);
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::NO_PROJECT]);
+    lacks(&tree, &["\"Projects\"", "\"Storage\""]);
+}
+
 /// The installation is busy just when an admin of a project signs in.
 #[gpui_kit::test]
 async fn a_first_read_that_fails_leads_on_once_it_works(cx: &mut TestAppContext) {
@@ -444,6 +499,34 @@ async fn a_cluster_from_before_the_dashboard_keeps_every_screen(cx: &mut TestApp
 fn answer_targets(fixture: &Fixture) {
     fixture.api.reply("listRoutes", ok(routes()));
     fixture.api.reply("listShownApps", ok(shown_apps(true)));
+}
+
+/// The canvas of one project can stay behind the screen of another.
+#[gpui_kit::test]
+async fn a_change_is_read_again_in_every_project_that_is_kept(cx: &mut TestAppContext) {
+    const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_empty_projects();
+    launch(cx, &fixture).await;
+    let read = |cx: &mut TestAppContext, project: &str| {
+        fixture.api.reply("listShownApps", ok(shown_apps(true)));
+        let live = cx.update(|cx| api::project_apps(id(LAB), id(project), cx));
+        settle(cx);
+        live
+    };
+    let _kept = [read(cx, PROJECT), read(cx, DOCS)];
+    for _ in 0..2 {
+        fixture.api.reply("listShownApps", ok(shown_apps(false)));
+    }
+    let done = FakeResponse::new(204, Value::Null);
+    fixture.api.reply("clearAppReport", done);
+    let place = (id(LAB), id(PROJECT), id(STOCK));
+    cx.update(|cx| api::clear_app_report(place, cx)).unwrap();
+    settle(cx);
+    let reads = operations(&fixture).into_iter();
+    assert_eq!(reads.filter(|sent| sent == "listShownApps").count(), 4);
 }
 
 #[gpui_kit::test]

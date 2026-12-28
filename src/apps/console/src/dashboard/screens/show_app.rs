@@ -431,7 +431,7 @@ impl Render for ServiceTile {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(kit::note("app-report", vec![report], cx))
+                .child(kit::paragraphs("app-report", vec![report], cx))
                 .child(clear)
         });
         let waiting = reading
