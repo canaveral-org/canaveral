@@ -254,7 +254,7 @@ pub(in crate::apply) fn require(
 }
 
 /// Whether the node has a complete copy of every model and keeps it.
-pub(in crate::apply) fn on_node(
+pub(in crate::apply) fn ready_on(
     reader: &impl Reader,
     models: &BTreeSet<Uuid>,
     node_id: Uuid,
