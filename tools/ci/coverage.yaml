@@ -12800,7 +12800,9 @@ coverage:
           - canaverald::storage_compose::substitution::local::provision_grow_restart_and_delete
           - canaverald::storage_compose::substitution::fake::restart_discovers_the_copy_and_replays_its_dispatch
           - canaverald::storage_compose::substitution::local::restart_discovers_the_copy_and_replays_its_dispatch
+          - canaverald::storage_compose::substitution::fake::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::fake::superseded_incarnation_cannot_step
+          - canaverald::storage_compose::substitution::local::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::local::superseded_incarnation_cannot_step
           - canaverald::storage_compose::substitution::fake::out_of_date_dispatch_is_refused_before_the_engine
           - canaverald::storage_compose::substitution::local::out_of_date_dispatch_is_refused_before_the_engine

@@ -12353,6 +12353,7 @@ pub struct VolumeSnapshotPreview {
     #[serde(deserialize_with = "validate::present")]
     pub block: Option<VolumeSnapshotBlock>,
     pub copy_seconds: u64,
+    pub max_pause_seconds: u64,
     pub measured: bool,
     pub needed_bytes: u64,
     #[serde(deserialize_with = "validate::present")]
@@ -12365,6 +12366,8 @@ impl Validate for VolumeSnapshotPreview {
         self.block.validate().map_err(|e| e.within("block"))?;
         validate::field(&self.copy_seconds, "copySeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.copy_seconds.validate().map_err(|e| e.within("copySeconds"))?;
+        validate::field(&self.max_pause_seconds, "maxPauseSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.max_pause_seconds.validate().map_err(|e| e.within("maxPauseSeconds"))?;
         self.measured.validate().map_err(|e| e.within("measured"))?;
         validate::field(&self.needed_bytes, "neededBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
         self.needed_bytes.validate().map_err(|e| e.within("neededBytes"))?;

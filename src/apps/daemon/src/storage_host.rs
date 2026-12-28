@@ -105,6 +105,8 @@ pub enum VolumeHold {
     Floor,
     /// The driver could not answer. The dispatch stays outstanding.
     Fault(VolumeFault),
+    /// The volume starts as a copy of a snapshot, which this host cannot make.
+    Restore,
 }
 
 /// What one step did.
@@ -592,6 +594,10 @@ impl VolumeAuthority {
         let Some(effect) = effect(&dispatch) else {
             return Ok(Err(StorageStep::Held(VolumeHold::Attachment)));
         };
+        if dispatch.restore.is_some() {
+            // An empty volume must never pass for the restored one.
+            return Ok(Err(StorageStep::Held(VolumeHold::Restore)));
+        }
         let volume_id = volume_engine_id(object);
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })

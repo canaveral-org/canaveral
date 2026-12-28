@@ -7174,6 +7174,11 @@ components:
           maximum: 9007199254740991
           minimum: 0
           type: integer
+        maxPauseSeconds:
+          description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
         measured:
           description: The times come from an earlier snapshot on that node and not from a careful assumption.
           type: boolean
@@ -7200,6 +7205,7 @@ components:
       - reservedBytes
       - copySeconds
       - pauseSeconds
+      - maxPauseSeconds
       - measured
       type: object
     VolumeSnapshotResource:

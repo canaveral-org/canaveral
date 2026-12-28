@@ -8211,6 +8211,8 @@ pub struct VolumeSnapshotPreview {
     pub block: Option<VolumeSnapshotBlock>,
     #[serde(rename = "copySeconds")]
     pub copy_seconds: u64,
+    #[serde(rename = "maxPauseSeconds")]
+    pub max_pause_seconds: u64,
     #[serde(rename = "measured")]
     pub measured: bool,
     #[serde(rename = "neededBytes")]
@@ -8226,6 +8228,7 @@ impl Fits for VolumeSnapshotPreview {
         true
             && self.block.fits()
             && self.copy_seconds.fits()
+            && self.max_pause_seconds.fits()
             && self.measured.fits()
             && self.needed_bytes.fits()
             && self.pause_seconds.fits()
