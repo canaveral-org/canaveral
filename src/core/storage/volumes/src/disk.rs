@@ -27,11 +27,18 @@ pub(super) const STAGE_MARKER: &str = "user.canaveral.stage-v2";
 pub(super) const STAGE_PREFIX: &str = ".pending-";
 const ATTRIBUTE_BYTES: usize = 4096;
 /// The part of the disk, one in this many, that volumes and snapshots leave
-/// free for everything else that the machine keeps there.
+/// free for everything else that the machine keeps there. For volumes that is at
+/// most [`MOST_SPARE_BYTES`], since a large disk with a small part free is not full.
 pub(super) const MARGIN: u64 = 20;
 /// At least this much stays free, also on a small disk, for the filesystem's own
 /// records and for the markers that the engine writes after it takes space.
 const SPARE_BYTES: u64 = 1 << 20;
+const MOST_SPARE_BYTES: u64 = 2 << 30;
+
+/// What a new or larger volume leaves free on a disk of this size.
+pub(super) fn spare(size: u64) -> u64 {
+    (size / MARGIN).clamp(SPARE_BYTES, MOST_SPARE_BYTES)
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct FileId {
@@ -700,8 +707,8 @@ impl Root {
         }
         let disk = fs::fstatvfs(&self.directory)?;
         let free = disk.f_bavail.saturating_mul(disk.f_frsize);
-        let kept = disk.f_blocks.saturating_mul(disk.f_frsize) / MARGIN;
-        Ok(free >= bytes.saturating_add(kept.max(SPARE_BYTES)))
+        let size = disk.f_blocks.saturating_mul(disk.f_frsize);
+        Ok(free >= bytes.saturating_add(spare(size)))
     }
 
     /// Take all the space of a volume now, so that a full disk cannot fail a
