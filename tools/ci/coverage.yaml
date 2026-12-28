@@ -15178,6 +15178,7 @@ coverage:
       - job: core/container-native
         tests: [containerd_native::a_pinned_image_starts_after_a_reboot_without_its_registry]
   - capabilities:
+      - container-error:ImageRoom
       - feature:container-room-from-images-no-service-has-first
       - query:PinnedImages
     checks:
@@ -15190,7 +15191,9 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_host_keeps_the_images_of_services_that_run_or_are_stopped
       - job: core/foundation
-        tests: [canaverald-bin::node_enrolment::placement::tests::a_question_about_images_fits_one_request]
+        tests:
+          - canaverald-bin::node_enrolment::placement::tests::a_question_about_images_fits_one_request
+          - canaverald-bin::node_enrolment::placement::tests::control_is_asked_about_every_image
       - job: core/container-native
         tests: [containerd_native::a_pinned_image_starts_after_a_reboot_without_its_registry]
   - capabilities:

@@ -2,7 +2,7 @@
 //! week, or until a copy needs its room.
 
 use super::*;
-use canaveral_domain::{ProjectImage, MAX_PROJECT_IMAGES};
+use canaveral_domain::ProjectImage;
 
 /// How often the images that nothing uses are counted.
 const INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -116,6 +116,8 @@ impl Host {
 
     /// Removes unused images until `bytes` are free. The ones a service may
     /// start from again go last, and stay if control does not say which.
+    /// Returns whether to try again: even with nothing removed, another copy
+    /// may have made room, or an import that was cut off gave its room back.
     fn make_room(
         &self,
         work: PermanentWork,
@@ -128,7 +130,7 @@ impl Host {
             .and_then(|images| self.pinned_images(images))
             .and_then(|needed| unused.make_room(bytes, &needed).map_err(engine_unavailable));
         match removed {
-            Ok(0) => false,
+            Ok(0) => true,
             Ok(images) => {
                 tracing::info!(
                     condition = ROOM_MADE,
@@ -152,32 +154,28 @@ impl Host {
     }
 
     /// Those of `images` that a service still has, whether it runs or is
-    /// stopped. Control answers for a limited number at once; the rest count
-    /// as needed.
+    /// stopped.
     fn pinned_images(
         &self,
-        mut images: BTreeSet<ProjectImage>,
+        images: BTreeSet<ProjectImage>,
     ) -> Result<BTreeSet<ProjectImage>, Failure> {
-        let rest = match images.iter().nth(MAX_PROJECT_IMAGES).cloned() {
-            Some(first) => images.split_off(&first),
-            None => BTreeSet::new(),
-        };
         if images.is_empty() {
-            return Ok(rest);
+            return Ok(images);
         }
         let member = self.member()?;
         let (subject, key) = member.local_identity()?;
         if subject != self.queue.subject {
             return Err(local("host_executor_enrolment_changed"));
         }
-        let (probe, _unused) = mesh::probe_channel();
-        let nonce = Uuid::new_v4();
-        let request = placement::Request::PinnedImages { nonce, images };
-        let reply = member::contact_placement(&member, &key, request, probe);
-        let placement::Reply::PinnedImages { mut pinned, .. } = self.io.block_on(reply)? else {
-            return Err(crypto_error());
-        };
-        pinned.extend(rest);
-        Ok(pinned)
+        placement::pinned_of_all(images, |images| {
+            let (probe, _unused) = mesh::probe_channel();
+            let nonce = Uuid::new_v4();
+            let request = placement::Request::PinnedImages { nonce, images };
+            let reply = member::contact_placement(&member, &key, request, probe);
+            match self.io.block_on(reply)? {
+                placement::Reply::PinnedImages { pinned, .. } => Ok(pinned),
+                _ => Err(crypto_error()),
+            }
+        })
     }
 }
