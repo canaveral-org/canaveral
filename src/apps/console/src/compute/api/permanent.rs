@@ -197,6 +197,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let port = |(name, port): &(String, u64)| PermanentServicePort {
         name: name.clone(),
         port: *port,
+        clients: None,
     };
     let container = PermanentContainer {
         name: entry.name.clone(),

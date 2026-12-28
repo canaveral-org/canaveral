@@ -51,9 +51,12 @@ const RECHECK: Duration = Duration::from_secs(1);
 const RECHECK_PAUSE: Duration = Duration::from_millis(100);
 /// How long the connection may go on while the store cannot answer.
 const BLIND_LIMIT: Duration = Duration::from_secs(5);
-/// How long the caller may send nothing at all, not even a pong. A program
-/// that pauses its download also stops answering pings for a while.
+/// How long the caller may send nothing at all, not even a pong, while it may
+/// still have data to read. A program that pauses its download also stops
+/// answering pings for a while.
 const SILENCE_LIMIT: Duration = Duration::from_secs(300);
+/// How many pings a caller that has read everything may leave unanswered.
+const MISSED_PINGS: u32 = 3;
 /// How long the last frames may take.
 const CLOSE_LIMIT: Duration = Duration::from_secs(5);
 
@@ -293,7 +296,7 @@ async fn carry<S: Store>(
     let ping = state.config.limits.watch_ping_interval;
     let end = async {
         // The upgrade took a moment, so look once more before any byte.
-        check(state, wanted, work).await?;
+        check(state, wanted, work, Instant::now() + BLIND_LIMIT).await?;
         tokio::select! {
             biased;
             error = monitor(state, wanted, work, changes) => Err(error),
@@ -332,13 +335,16 @@ fn text(event: &Event) -> Message {
     Message::Text(text.into())
 }
 
-/// Whether the caller may still have this connection to this copy.
+/// Whether the caller may still have this connection to this copy. A store
+/// that does not answer before `deadline` is unavailable.
 async fn check<S: Store>(
     state: &State<S>,
     wanted: &Wanted,
     work: PermanentWork,
+    deadline: Instant,
 ) -> Result<(), ErrorCode> {
-    let target = timeout(BLIND_LIMIT / 2, wanted.target(state))
+    let deadline = deadline.min(Instant::now() + BLIND_LIMIT / 2);
+    let target = timeout_at(deadline, wanted.target(state))
         .await
         .map_err(|_| ErrorCode::Unavailable)??;
     if target.copies.contains(&work) {
@@ -359,23 +365,58 @@ async fn monitor<S: Store>(
     loop {
         tokio::time::sleep(RECHECK_PAUSE).await;
         // Without a change the clock alone can end a session or readiness.
-        if let Ok(Err(_)) = timeout(RECHECK, changes.changed()).await {
+        let blind = confirmed + BLIND_LIMIT;
+        let next = blind.min(Instant::now() + RECHECK);
+        if let Ok(Err(_)) = timeout_at(next, changes.changed()).await {
             return ErrorCode::Unavailable;
         }
         let asked = Instant::now();
-        match check(state, wanted, work).await {
+        match check(state, wanted, work, blind).await {
             Ok(()) => confirmed = asked,
             Err(
                 error @ (ErrorCode::Unavailable
                 | ErrorCode::ServiceClockUnavailable
                 | ErrorCode::Internal),
             ) => {
-                if confirmed.elapsed() >= BLIND_LIMIT {
+                if Instant::now() >= blind {
                     return error;
                 }
             }
             Err(error) => return error,
         }
+    }
+}
+
+/// Whether the caller has read all data. It answers pings in the order of the
+/// frames, so the answer to a ping confirms everything sent before it.
+#[derive(Default)]
+struct Reading {
+    pings: AtomicU64,
+    /// The first ping after the last data.
+    needed: AtomicU64,
+    answered: AtomicU64,
+}
+
+impl Reading {
+    fn data(&self) {
+        let next = self.pings.load(Ordering::Relaxed) + 1;
+        self.needed.store(next, Ordering::Relaxed);
+    }
+
+    fn ping(&self) -> Message {
+        let number = self.pings.fetch_add(1, Ordering::Relaxed) + 1;
+        Message::Ping(Bytes::copy_from_slice(&number.to_be_bytes()))
+    }
+
+    fn pong(&self, answer: &[u8]) {
+        if let Ok(number) = answer.try_into() {
+            self.answered
+                .fetch_max(u64::from_be_bytes(number), Ordering::Relaxed);
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.answered.load(Ordering::Relaxed) >= self.needed.load(Ordering::Relaxed)
     }
 }
 
@@ -400,12 +441,20 @@ async fn transfer(
     // What the caller may still send, so `chunks` never holds more.
     let credit = AtomicUsize::new(WINDOW);
     let lost = |_| ErrorCode::ClientCopyLost;
+    let reading = Reading::default();
 
     // Everything the caller sends. Its end is the end of the connection.
     let receive = async {
         let mut chunks = Some(chunks);
         loop {
-            let Ok(frame) = timeout(SILENCE_LIMIT, source.next()).await else {
+            let heard = Instant::now();
+            let patience = SILENCE_LIMIT.min(ping.saturating_mul(MISSED_PINGS));
+            let mut frame = timeout(patience, source.next()).await;
+            if frame.is_err() && !reading.done() {
+                frame = timeout_at(heard + SILENCE_LIMIT, source.next()).await;
+            }
+            // A silent caller is gone, and its place is for someone else.
+            let Ok(frame) = frame else {
                 return Ok(());
             };
             match frame {
@@ -423,7 +472,8 @@ async fn transfer(
                     Ok(Control::Close) => return Ok(()),
                     Err(_) => return Err(ErrorCode::InvalidRequest),
                 },
-                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Pong(answer))) => reading.pong(&answer),
+                Some(Ok(Message::Ping(_))) => {}
                 _ => return Ok(()),
             }
         }
@@ -474,13 +524,14 @@ async fn transfer(
                 next = queued.recv() => match next {
                     Some(Outgoing::Data(data)) => {
                         counts.to_client.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        reading.data();
                         Message::Binary(data.into())
                     }
                     Some(Outgoing::Credit(bytes)) => text(&Event::Credit { bytes }),
                     Some(Outgoing::HalfClose) => text(&Event::HalfClose),
                     None => return Ok(()),
                 },
-                _ = ping.tick() => Message::Ping(Bytes::new()),
+                _ = ping.tick() => reading.ping(),
             };
             sink.send(message).await.map_err(gone)?;
         }

@@ -32,8 +32,9 @@ pub const DIAL_WAIT: Duration = Duration::from_secs(2);
 /// How long the API waits for one host: until its request arrives, and then
 /// for its answer. A host that is there asks again within moments.
 const OPEN_WAIT: Duration = Duration::from_secs(4);
-/// Offers that wait for one host's next request.
-const PENDING_PER_HOST: usize = 16;
+/// Offers that wait for one host's next request. A host takes them one by
+/// one, so all connections that one service may have can arrive at once.
+const PENDING_PER_HOST: usize = PER_SERVICE;
 
 /// The most connections of one person or project key.
 pub const PER_PRINCIPAL: usize = 32;
