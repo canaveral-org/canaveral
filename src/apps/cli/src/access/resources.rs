@@ -1,4 +1,5 @@
 use super::{
+    context::{self, Reference},
     render::{self, Cell, Listing, Tone},
     token, Api, Failure,
 };
@@ -122,10 +123,12 @@ pub(super) enum Org {
     },
     List(Page),
     Show {
-        id: Uuid,
+        /// Organisation, by name or ID.
+        id: Reference,
     },
     Update {
-        id: Uuid,
+        /// Organisation, by name or ID.
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(value_enum)]
@@ -178,8 +181,12 @@ impl Org {
                 }))
             }
             Self::List(page) => api.send(client.list_organisations(page.into())).await,
-            Self::Show { id } => api.send(client.get_organisation(id)).await,
+            Self::Show { id } => {
+                let id = context::organisation(api, Some(&id)).await?;
+                api.send(client.get_organisation(id)).await
+            }
             Self::Update { id, version, state } => {
+                let id = context::organisation(api, Some(&id)).await?;
                 let state = match state {
                     State::Active => "active",
                     State::Disabled => "disabled",
@@ -431,16 +438,19 @@ pub(super) enum Project {
     },
     List(Page),
     Show {
-        id: Uuid,
+        /// Project, by name or ID.
+        id: Reference,
     },
     Update {
-        id: Uuid,
+        /// Project, by name or ID.
+        id: Reference,
         #[arg(long)]
         version: u64,
         name: String,
     },
     Delete {
-        id: Uuid,
+        /// Project, by name or ID.
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
@@ -475,12 +485,21 @@ impl Project {
                 .untyped()
                 .untyped()
                 .untyped(),
-            Self::Show { id } => client.get_project(org, id).untyped(),
-            Self::Update { id, version, name } => client
-                .edit_project(org, id, version, Body::raw(json!({"name": name})))
-                .untyped()
-                .untyped(),
-            Self::Delete { id, version } => client.delete_project(org, id, version).untyped(),
+            Self::Show { id } => {
+                let id = context::project_id(api, org, &id).await?;
+                client.get_project(org, id).untyped()
+            }
+            Self::Update { id, version, name } => {
+                let id = context::project_id(api, org, &id).await?;
+                client
+                    .edit_project(org, id, version, Body::raw(json!({"name": name})))
+                    .untyped()
+                    .untyped()
+            }
+            Self::Delete { id, version } => {
+                let id = context::project_id(api, org, &id).await?;
+                client.delete_project(org, id, version).untyped()
+            }
         };
         api.send(call).await
     }
@@ -496,6 +515,9 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        /// Let an agent borrow environments, for example through `canaveral mcp`.
+        #[arg(long)]
+        ephemeral_use: bool,
         #[arg(long, help = "Reach service ports that are open to clients")]
         client_connect: bool,
         /// Let the key create and change services that name secrets. Whoever
@@ -530,6 +552,7 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                ephemeral_use,
                 client_connect,
                 secret_use,
                 secret_write,
@@ -539,6 +562,7 @@ impl Key {
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    ephemeral_use.then_some(KeyAction::EphemeralUse),
                     client_connect.then_some(KeyAction::ClientConnect),
                     secret_use.then_some(KeyAction::SecretUse),
                     secret_write.then_some(KeyAction::SecretWrite),

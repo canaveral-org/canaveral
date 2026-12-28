@@ -85,8 +85,8 @@ fn a_collapsed_group_stands_for_its_blocks(cx: &mut TestAppContext) {
 
         // The keys reach it like a block.
         keys(&["right", "left"], window, cx);
-        let words = "Shelf, 2 blocks, connected to Readout, Readout";
-        assert_eq!(stage.spoken(cx), words);
+        let words = "Shelf, 2 blocks. Connected to Readout, Readout";
+        assert_eq!(stage.view.read(cx).read_out(), words);
         keys(&["enter"], window, cx);
         assert_eq!(stage.selection(cx), [COUNTER, OTHER_COUNTER]);
         assert_eq!(stage.spoken(cx), "Shelf expanded, 2 blocks.");
@@ -203,7 +203,8 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         stage
             .view
             .update(cx, |view, cx| view.select(Some(READOUT), cx));
-        assert!(stage.spoken(cx).contains("Readout: Almost full"));
+        let words = stage.view.read(cx).read_out();
+        assert!(words.contains("Readout: Almost full"), "{words}");
 
         let refusal = Refusal::new("Hidden.");
         let hidden = Some((Action::Look, Some(Err(refusal))));
@@ -211,6 +212,8 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         stage.refresh(cx);
         assert_eq!(state(stage, cx), None);
         assert_eq!(stage.spoken(cx), "", "it named the hidden block");
+        let words = stage.view.read(cx).read_out();
+        assert!(!words.contains("Readout"), "{words}");
         let detail = stage.shown(cx, |node| node.visual.detail.clone());
         assert_eq!(detail.flatten().as_deref(), Some("2 blocks"));
 
