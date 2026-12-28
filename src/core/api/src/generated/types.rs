@@ -4410,6 +4410,10 @@ pub enum ErrorCode {
     EphemeralAdmissionChanged,
     #[serde(rename = "internal")]
     Internal,
+    #[serde(rename = "model_not_found")]
+    ModelNotFound,
+    #[serde(rename = "model_publisher_unavailable")]
+    ModelPublisherUnavailable,
     #[serde(rename = "unavailable")]
     Unavailable,
     #[serde(rename = "voter_required")]
@@ -4429,7 +4433,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4579,6 +4583,8 @@ impl ErrorCode {
             Self::EphemeralUnsatisfiable => "ephemeral_unsatisfiable",
             Self::EphemeralAdmissionChanged => "ephemeral_admission_changed",
             Self::Internal => "internal",
+            Self::ModelNotFound => "model_not_found",
+            Self::ModelPublisherUnavailable => "model_publisher_unavailable",
             Self::Unavailable => "unavailable",
             Self::VoterRequired => "voter_required",
             Self::MeshFenceCapacity => "mesh_fence_capacity",
@@ -6173,6 +6179,134 @@ impl Validate for Me {
     fn validate(&self) -> Result<(), Invalid> {
         self.account.validate().map_err(|e| e.within("account"))?;
         self.memberships.validate().map_err(|e| e.within("memberships"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ModelCommit(String);
+
+impl ModelCommit {
+    pub const CHECKS: &'static [Check] = &[Check::Pattern("^[0-9a-f]{40}$")];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for ModelCommit {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<ModelCommit> for String {
+    fn from(value: ModelCommit) -> Self {
+        value.0
+    }
+}
+
+impl Validate for ModelCommit {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelFile {
+    pub path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+impl Validate for ModelFile {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.path, "path", &[Check::MinLength(1), Check::MaxLength(256)])?;
+        self.path.validate().map_err(|e| e.within("path"))?;
+        validate::field(&self.sha256, "sha256", &[Check::Pattern("^[0-9a-f]{64}$")])?;
+        self.sha256.validate().map_err(|e| e.within("sha256"))?;
+        validate::field(&self.size_bytes, "sizeBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelListing {
+    pub files: Vec<ModelFile>,
+    #[serde(deserialize_with = "validate::present")]
+    pub license: Option<String>,
+    pub needs_account: bool,
+    pub repository: ModelRepository,
+    pub revision: ModelCommit,
+}
+
+impl Validate for ModelListing {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.files, "files", &[Check::MaxItems(512)])?;
+        self.files.validate().map_err(|e| e.within("files"))?;
+        validate::field(&self.license, "license", &[Check::MinLength(1), Check::MaxLength(256)])?;
+        self.license.validate().map_err(|e| e.within("license"))?;
+        self.needs_account.validate().map_err(|e| e.within("needsAccount"))?;
+        self.repository.validate().map_err(|e| e.within("repository"))?;
+        self.revision.validate().map_err(|e| e.within("revision"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ModelRepository(String);
+
+impl ModelRepository {
+    pub const CHECKS: &'static [Check] = &[Check::MinLength(3), Check::MaxLength(193), Check::Pattern("^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for ModelRepository {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<ModelRepository> for String {
+    fn from(value: ModelRepository) -> Self {
+        value.0
+    }
+}
+
+impl Validate for ModelRepository {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

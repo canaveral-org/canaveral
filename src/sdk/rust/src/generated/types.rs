@@ -3916,6 +3916,54 @@ impl Fits for Me {
     }
 }
 
+pub type ModelCommit = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelFile {
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "sha256")]
+    pub sha256: String,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: u64,
+}
+
+impl Fits for ModelFile {
+    fn fits(&self) -> bool {
+        true
+            && self.path.fits()
+            && self.sha256.fits()
+            && self.size_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelListing {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "needsAccount")]
+    pub needs_account: bool,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelListing {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.needs_account.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
+
+pub type ModelRepository = String;
+
 pub type Name = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -7790,6 +7838,10 @@ pub fn round_trip(
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "Me" => again::<Me>(value),
+        "ModelCommit" => again::<ModelCommit>(value),
+        "ModelFile" => again::<ModelFile>(value),
+        "ModelListing" => again::<ModelListing>(value),
+        "ModelRepository" => again::<ModelRepository>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),

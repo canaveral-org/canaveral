@@ -280,11 +280,6 @@ pub fn name(text: &str) -> Result<String, Wording> {
     }
 }
 
-/// The account ID of the first owner of a new organisation.
-pub fn first_owner(text: &str) -> Result<Id, Wording> {
-    Id::parse_str(text.trim()).map_err(|_| errors::FIRST_OWNER_INVALID)
-}
-
 /// What a new account needs besides its setup credential: a name, and the same
 /// password twice.
 pub fn new_account(display_name: &str, password: &str, repeated: &str) -> Result<(), Wording> {
@@ -317,9 +312,6 @@ mod tests {
     fn a_name_is_trimmed_and_not_empty() {
         assert_eq!(name("  Example Lab \n"), Ok("Example Lab".into()));
         assert_eq!(name(" \t"), Err(errors::NAME_MISSING));
-        let id = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5";
-        assert_eq!(first_owner(id).unwrap().to_string(), id);
-        assert_eq!(first_owner("ada"), Err(errors::FIRST_OWNER_INVALID));
     }
 
     #[test]
