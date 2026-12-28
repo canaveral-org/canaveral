@@ -8,23 +8,42 @@ const PHONE: &str = "iPhone-17e@iOS-27-3";
 
 /// The fixture's node lends its simulators to one organisation.
 async fn lend(f: &Fixture, organisation_id: Uuid, offers: &Offers) {
-    let View::Resource(Resource::Node(local)) =
-        f.s.read(Query {
+    let local = async || {
+        let kind = QueryKind::LocalNode { node_id: f.node };
+        let query = Query {
             actor: Actor::Internal,
             at: time(),
-            kind: QueryKind::LocalNode { node_id: f.node },
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .value
-    else {
-        panic!("missing local node")
+            kind,
+        };
+        match f.s.read(query).await.unwrap().unwrap().value {
+            View::Resource(Resource::Node(local)) => local,
+            _ => panic!("missing local node"),
+        }
     };
+    let mut inventory = local().await.inventory;
+    // The fixture's own node is too small for a simulator.
+    inventory.memory_bytes = 64 << 30;
+    inventory.disk = Some(DiskInventory {
+        total_bytes: 64 << 30,
+        available_bytes: 64 << 30,
+    });
+    inventory.reported_at += 1;
     let node = NodeActor {
         node_id: f.node,
-        incarnation: local.cluster.incarnation,
+        incarnation: local().await.cluster.incarnation,
     };
+    proposal(
+        &f.s,
+        Actor::Node(node),
+        Mutation::ReportInventory {
+            node_id: node.node_id,
+            incarnation: node.incarnation,
+            inventory,
+        },
+        None,
+        time(),
+    )
+    .await;
     proposal(
         &f.s,
         f.operator,
@@ -41,7 +60,7 @@ async fn lend(f: &Fixture, organisation_id: Uuid, offers: &Offers) {
                 ..Default::default()
             }),
         },
-        Some(local.version),
+        Some(local().await.version),
         time(),
     )
     .await;
