@@ -92,7 +92,11 @@ fn problem(problem: &Problem) -> Vec<String> {
         Problem::NotRestored(path) => {
             return vec![
                 "The new version did not start, and this one could not be put back.".into(),
-                format!("It is at {}. Move it to where the app was.", path.display()),
+                format!(
+                    "It is at {}. That folder is hidden: in the Finder, choose Go to Folder and enter it.",
+                    path.parent().unwrap_or(path).display()
+                ),
+                "Then move the app back to where it was.".into(),
             ]
         }
     };
