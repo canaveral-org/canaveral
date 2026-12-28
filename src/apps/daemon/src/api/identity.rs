@@ -573,7 +573,7 @@ pub(super) async fn change_password<S: Store + 'static>(
     request: Request,
     operation_id: Uuid,
 ) -> ApiResult<Response> {
-    let ip = source(&request);
+    let ip = source(request.extensions());
     auth::change_password(state, actor, request, ip, operation_id).await
 }
 
