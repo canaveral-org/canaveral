@@ -406,7 +406,7 @@ async fn decode(
                 note,
             } = body(request).await?;
             if let Some(note) = note.as_deref() {
-                validate_setup_note(note)?;
+                setup_note(note)?;
             }
             let setup = Grant {
                 id: required(ids.setup_id)?,
@@ -432,7 +432,7 @@ async fn decode(
                 note,
             } = body(request).await?;
             if let Some(note) = note.as_deref() {
-                validate_setup_note(note)?;
+                setup_note(note)?;
             }
             timed(
                 ttl_seconds,
@@ -524,6 +524,16 @@ async fn decode(
         }
         _ => return Err(ErrorCode::Internal.into()),
     })
+}
+
+/// Apply keeps the token kinds it has always refused in a note, so that every
+/// control node decides a logged command alike. A lease key is refused here.
+fn setup_note(note: &str) -> ApiResult<()> {
+    validate_setup_note(note)?;
+    if note.contains(CredentialKind::LeaseKey.prefix()) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(())
 }
 
 /// signIn, after the shared Origin and authentication checks.

@@ -3010,7 +3010,11 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let mut input = json!({
         "memberId": id(8), "token": credential(CredentialKind::Setup), "ttlSeconds": 1800,
     });
-    for bad_note in [" ", CredentialKind::Session.prefix()] {
+    for bad_note in [
+        " ",
+        CredentialKind::Session.prefix(),
+        CredentialKind::LeaseKey.prefix(),
+    ] {
         input["note"] = json!(bad_note);
         server
             .send(
