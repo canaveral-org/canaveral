@@ -5,6 +5,9 @@ pub const RECEIPT_QUOTA: u16 = 256;
 pub const PRUNE_LIMIT: usize = 32;
 pub const SCHEDULER_RECEIPT_WINDOW: Timestamp = 5 * 60;
 pub const SCHEDULER_RECEIPT_QUOTA: u16 = 60_000;
+/// Moves on a canvas share the short window. A move names where its blocks
+/// go, so repeating one after its receipt is gone puts them there once more.
+pub const CANVAS_RECEIPT_QUOTA: u16 = 1_024;
 /// Expired receipts a budget prunes from its own queue each time it records
 /// one. Two per record means its expired backlog can only shrink while it
 /// keeps recording.
@@ -18,6 +21,7 @@ pub(super) fn quota(budget: ReceiptBudget) -> Option<u16> {
         ReceiptBudget::Scheduler(_) | ReceiptBudget::Observation(_) => {
             Some(SCHEDULER_RECEIPT_QUOTA)
         }
+        ReceiptBudget::Canvas(_) => Some(CANVAS_RECEIPT_QUOTA),
         ReceiptBudget::Terminal(_) => None,
     }
 }
