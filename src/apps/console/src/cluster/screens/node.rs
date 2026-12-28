@@ -530,7 +530,14 @@ impl NodeScreen {
             }
             _ => return None,
         };
+        // The top of a chart is all that the machine has.
+        let limit = Some(1.);
         let chart = |id: &'static str, name, measure, color| {
+            let place = div().flex_1().min_w_0();
+            // Half of the machine can be measured without the other half.
+            if !hour.is_empty() && hour.peak(measure).is_none() {
+                return place;
+            }
             let parts = hour.lines(measure);
             let last = parts.last().and_then(|part| part.last());
             // As its ring, where it ends nearly full.
@@ -538,10 +545,7 @@ impl NodeScreen {
             let color = if full { hue::full(cx) } else { color };
             let line = Line { parts, first: true };
             let name = map::hour(name, hour, measure);
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(timeline(id, name, vec![line], None, color, cx))
+            place.child(timeline(id, name, vec![line], limit, color, cx))
         };
         let charts = div()
             .flex()
