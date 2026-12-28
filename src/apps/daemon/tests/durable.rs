@@ -3249,10 +3249,14 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
 }
 
 async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) -> bool) -> Value {
+    let mut seen = Vec::new();
     timeout(TIMEOUT, async {
         loop {
             let status = work.local_status().await;
             let leader = &status["raftLeader"];
+            if seen.last() != Some(leader) {
+                seen.push(leader.clone());
+            }
             if status["raftRunning"] == true && matches(leader) {
                 return leader.clone();
             }
@@ -3260,7 +3264,9 @@ async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) 
         }
     })
     .await
-    .expect("local status did not report the expected Raft leadership")
+    .unwrap_or_else(|_| {
+        panic!("local status did not report the expected Raft leadership: {seen:?}")
+    })
 }
 
 // Runs only while the control daemon is stopped. Fixture daemons run without
