@@ -152,6 +152,167 @@ async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn an_app_lights_up_on_every_machine_that_has_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    assert_spoken(&spoken(cx, window), &[words::RINGS, "Light up web"]);
+    // Its button keeps it lit up, with how many machines have it.
+    let light = "light-2c000000-0000-4000-8000-000000000100";
+    click(cx, window, light);
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["web is on 10 machines", "Stop lighting up web"]);
+    assert!(!tree.contains(words::RINGS), "{tree}");
+    click(cx, window, light);
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[words::RINGS]);
+    assert!(!tree.contains("web is on"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_app_in_the_panel_lights_up_under_the_keyboard(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&spoken(cx, window), &[words::RINGS]);
+    // Past the button that closes the panel, to the first app.
+    press(cx, window, &["tab", "tab"]);
+    spoken(cx, window);
+    settle(cx);
+    assert_spoken(&spoken(cx, window), &["api is on 1 machine"]);
+    press(cx, window, &["escape"]);
+    assert_spoken(&spoken(cx, window), &[words::RINGS]);
+}
+
+#[gpui_kit::test]
+async fn an_app_that_was_opened_is_not_lit_up_any_more(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, shell) = on_map(cx, &fixture).await;
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    press(cx, window, &["tab", "tab"]);
+    spoken(cx, window);
+    settle(cx);
+    assert_spoken(&spoken(cx, window), &["api is on 1 machine"]);
+
+    // The button goes with the whole screen, and cannot say that it did.
+    fixture.answer_every_read(1);
+    press(cx, window, &["enter"]);
+    let opened = cx.update(|cx| shell.read(cx).route());
+    assert!(matches!(opened, Route::Service(..)), "{opened:?}");
+    fixture.answer_cluster(5);
+    visit(cx, window, &shell, Route::Nodes);
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[words::RINGS]);
+    assert!(!tree.contains("api is on"), "{tree}");
+}
+
+/// Answers the next look at the cluster of `count` machines without its apps,
+/// and the one after that with them.
+fn answer_without_apps(fixture: &Fixture, count: usize) {
+    let none = json!({ "items": [], "nextCursor": null });
+    let reply = FakeResponse::new(200, none);
+    fixture.api.reply("listServices", reply);
+    fixture.answer_cluster(count);
+    fixture.answer_cluster(count);
+}
+
+fn next_look(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    spoken(cx, window)
+}
+
+/// Moves the pointer to the corner of the window, where nothing is.
+fn point_at_nothing(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    use gpui_kit::InputEvent as _;
+    cx.update_window(window, |_, window, cx| {
+        let event = gpui_kit::MouseMoveEvent {
+            position: gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(1.)),
+            ..Default::default()
+        };
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn an_app_that_is_gone_does_not_stay_lit_up(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    let web = "2c000000-0000-4000-8000-000000000100";
+    click(cx, window, format!("light-{web}"));
+    assert_spoken(&spoken(cx, window), &["Stop lighting up web"]);
+
+    answer_without_apps(&fixture, 40);
+    let tree = next_look(cx, window);
+    assert!(!tree.contains("lighting up web"), "{tree}");
+    point_at_nothing(cx, window);
+    // Nothing remembers it when it is back.
+    let tree = next_look(cx, window);
+    assert_spoken(&tree, &[words::RINGS, "Light up web"]);
+    assert!(!tree.contains("Stop lighting up"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_tile_that_goes_from_under_the_pointer_is_not_lit_up(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    let web = "2c000000-0000-4000-8000-000000000100";
+    let tile = format!("tile-{}-{web}-App-0", machine_id(0));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.hover(gpui_kit::ElementId::Name(tile.into()), cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert_spoken(&spoken(cx, window), &["web is on "]);
+
+    answer_without_apps(&fixture, 5);
+    next_look(cx, window);
+    // The tile is not there to say that the pointer leaves.
+    point_at_nothing(cx, window);
+    let tree = next_look(cx, window);
+    assert_spoken(&tree, &[words::RINGS, "web"]);
+    assert!(!tree.contains("web is on "), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_app_does_not_stay_lit_up_without_its_button(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    let resize = |cx: &mut TestAppContext, width: f32| {
+        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.));
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_resize(size);
+        settle(cx);
+        spoken(cx, window);
+        settle(cx);
+        spoken(cx, window)
+    };
+    // Five machines have small cards and the buttons only beside a panel that
+    // leaves them little room.
+    assert!(!resize(cx, 760.).contains("Light up web"));
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    assert_spoken(&resize(cx, 760.), &["Light up web"]);
+    click(cx, window, "light-2c000000-0000-4000-8000-000000000100");
+    assert_spoken(&spoken(cx, window), &["Stop lighting up web"]);
+    click(cx, window, "close-panel");
+    let tree = resize(cx, 760.);
+    assert!(!tree.contains("ight up web"), "{tree}");
+    assert_spoken(&tree, &[words::RINGS]);
+    assert!(!tree.contains("web is on"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(4);
