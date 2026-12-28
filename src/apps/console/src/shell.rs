@@ -108,11 +108,19 @@ pub struct Shell {
     /// Whom the bars and the menu are for. While nobody is signed in they
     /// offer everything, and no screen shows anything.
     audience: Audience,
+    /// Whether `audience` is an answer and not what holds until there is one.
+    settled: bool,
+    /// Whether a sign-in leads anywhere.
+    follows: bool,
     /// The sign-in that `audience` belongs to.
     epoch: Option<u64>,
     /// What the projects show, which tells whom the window is for when the
     /// account does not.
     apps: Option<(Entity<Live<Vec<ProjectApps>>>, Subscription)>,
+    /// Until it is known whether the project that opened at the start may still
+    /// be opened.
+    restored: Option<Subscription>,
+    _announced: Subscription,
     _appearance: Subscription,
     _focus: Subscription,
     _session: Subscription,
@@ -132,10 +140,10 @@ impl Shell {
 
     fn new(home: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let observing = cx.observe_in(&session, window, move |shell, _, window, cx| {
-            if home {
-                shell.follow_sign_in(window, cx);
-            }
+        if home {
+            session.update(cx, |session, _| session.follow_places());
+        }
+        let observing = cx.observe_in(&session, window, |shell, _, window, cx| {
             shell.follow_audience(window, cx);
         });
         let content = cx.focus_handle();
@@ -156,8 +164,12 @@ impl Shell {
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
             audience: Audience::Operators,
+            settled: true,
+            follows: home,
             epoch: None,
             apps: None,
+            restored: None,
+            _announced: cx.observe_global::<kit::Announced>(|_, cx| cx.notify()),
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
             // another screen. Without a focus no key would reach the window.
@@ -187,6 +199,7 @@ impl Shell {
         let arrived = epoch != std::mem::replace(&mut self.epoch, epoch);
         let audience = if let Some(audience) = known {
             self.apps = None;
+            self.settled = true;
             audience
         } else {
             let (live, _) = self.apps.get_or_insert_with(|| {
@@ -196,7 +209,9 @@ impl Shell {
                 });
                 (live, observing)
             });
-            match live.read(cx).state() {
+            let state = live.read(cx).state();
+            self.settled = !matches!(state, LiveState::SignedOut | LiveState::Loading);
+            match state {
                 LiveState::Loaded(projects) => apps::audience(projects),
                 LiveState::Empty => Audience::Members,
                 // A read that fails takes no screen away.
@@ -206,6 +221,9 @@ impl Shell {
         };
         if audience != std::mem::replace(&mut self.audience, audience) {
             set_menus(audience, cx);
+        }
+        if self.follows {
+            self.follow_sign_in(window, cx);
         }
         if !audience.may_visit(self.route()) {
             // Nothing that they may not see stays behind Back.
@@ -217,12 +235,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// Goes from the Connection screen to where the person works, once each
-    /// time they sign in. Someone who went elsewhere meanwhile stays there.
+    /// Goes from the Connection screen to where the person left off, once each
+    /// time they sign in and it is known whom the window is for. Someone who went
+    /// elsewhere meanwhile stays there.
     fn follow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.read(cx);
-        let home = match session.state() {
-            State::SignedIn(me) => Route::home(me),
+        let start = match session.state() {
+            State::SignedIn(_) if !self.settled => return,
+            State::SignedIn(me) => Route::start(me, self.audience, session.last_place()),
             State::SignedOut(_) | State::Expired => {
                 self.leads_home = true;
                 return;
@@ -233,10 +253,32 @@ impl Shell {
         // the person needs to sign in again.
         let stays = session.new_account().is_some();
         if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
-            // Back does not lead to a form that is no longer there.
-            self.history = History::new(home);
+            // Back leads from a project to all of them, but not to a form that is
+            // no longer there.
+            self.history = History::new(start.parent());
+            self.history.visit(start);
             window.focus(&self.content, cx);
+            if let Route::ProjectCanvas(organisation, project) = start {
+                let canvas = self.screens.open_canvas(organisation, project, cx);
+                let restored = cx.observe_in(&canvas, window, move |shell, canvas, window, cx| {
+                    let Some(is_open) = canvas.read(cx).is_open(cx) else {
+                        return;
+                    };
+                    shell.restored = None;
+                    if !is_open && shell.route() == start {
+                        shell.leave_restored(window, cx);
+                    }
+                });
+                self.restored = Some(restored);
+            }
         }
+    }
+
+    /// Goes to all projects instead of one that is gone, or that the person may
+    /// no longer look into. Back does not lead there.
+    fn leave_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::new(Route::Projects);
+        self.moved(true, window, cx);
     }
 
     /// The current screen.
@@ -290,6 +332,9 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        self.screens.reopened(self.route(), cx);
+        self.screens.left_for(self.route(), cx);
+        self.session.read(cx).keep_place(self.route());
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {
@@ -426,8 +471,12 @@ impl Shell {
             State::Expired => Tone::Warning,
             State::ConnectionLost(_) => Tone::Danger,
         };
-        let word = text::session_status(session.state(), session.profile());
-        Some(kit::status("session", tone, word, cx).into_any_element())
+        Some(kit::status("session", tone, self.session_status(cx), cx).into_any_element())
+    }
+
+    fn session_status(&self, cx: &App) -> String {
+        let session = self.session.read(cx);
+        text::session_status(session.state(), session.profile())
     }
 
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -502,6 +551,8 @@ impl Shell {
                     }),
             )
             .child(kit::announcement("screen", route.title()))
+            .child(kit::announcement("session-said", self.session_status(cx)))
+            .child(kit::announced(cx))
     }
 }
 

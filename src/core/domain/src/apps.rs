@@ -187,7 +187,9 @@ impl AppHistory {
             return (AppState::Broken, Some(since.unwrap_or(self.changed_at)));
         }
         if health.failing || now >= self.changed_at.saturating_add(APP_START_SECONDS) {
-            (AppState::Broken, Some(self.changed_at))
+            // A new version that did not help leaves it down since before.
+            let since = self.stopped_at.unwrap_or(self.changed_at);
+            (AppState::Broken, Some(since))
         } else if self.worked == 0 {
             (AppState::Starting, None)
         } else {

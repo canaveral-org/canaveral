@@ -53,8 +53,10 @@ during setup. Move it offline and keep it secret.
 | `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
+| `host-keeper` | End containers at their deadline when no executor does, or end them all, as root (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
+| `microvm-host` | Run [microVMs](#microvms) on this enrolled worker (Linux, as root). |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -91,6 +93,9 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
+| `model_download_bytes_per_second` | 50000000 |
+| `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
 | `max_connections_per_prefix` | 64 per IPv4 /24 or IPv6 /64, loopback exempt |
@@ -114,6 +119,41 @@ Other variables:
 
 Logs are JSON lines on stderr.
 
+## MicroVMs
+
+A worker with `/dev/kvm` runs sandbox requests as microVMs while
+`canaverald microvm-host` runs beside its daemon, as root. The process
+downloads the engine this version pins and checks its digest. `--state-dir` is
+the [state directory](#state-and-backups) of the daemon. It reads
+`/etc/canaveral/microvm.json`, or the file from `--config`. Only root may be
+able to change it:
+
+```json
+{
+  "vcpus": 4,
+  "memoryMib": 8192,
+  "images": [
+    {
+      "project": { "organisationId": "…", "projectId": "…" },
+      "name": "small",
+      "directory": "/var/lib/canaveral-images/small"
+    }
+  ]
+}
+```
+
+`vcpus` and `memoryMib` are the largest microVM the node starts. The node's
+ephemeral budget bounds all of them together. An image directory is the output
+of `tools/build/microvm-image/build.sh`. A request uses the image by its name
+and asks for whole processors and whole mebibytes. Without internet access, set
+`engineArchive` to a local copy of the engine's release archive.
+
+Restart the process after you change the file or an image, and after the node
+joins again. Running microVMs stay when the node is still the same.
+
+A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
+Control hands out requests only while it has one voter.
+
 ## State and backups
 
 | Mode | Configuration file | State directory |
@@ -135,6 +175,20 @@ the installation. A marker without its matching database stops startup.
 `control-ca.json`, `node-enrolment.json` and `mesh-key.json`, and
 credentials. Stop the daemon, copy the whole directory and encrypt the copy.
 
+The key that seals project secrets, `service-secrets-wrapping-key`, is in it
+too, so a copy opens every secret. To keep the two apart, leave that file out
+of the copy and back it up separately. When you restore, put it back with the
+daemon's account as its owner and mode 0600. Only the control node that created
+the key has it. **Without the key no secret can be read again, and no new one
+can be stored, even after you delete them all.**
+
+A daemon that you start yourself can keep the key outside the state directory.
+Create the first secret, stop the daemon, move the file, set
+`service_secrets_key_file` to its new path and start the daemon. From then on
+the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
+is cleared. The installed service does not support this setting yet: its
+configuration belongs to the installer, which refuses to upgrade a changed one.
+
 ## Upgrade
 
 Upgrade an installed service with the newer release's
@@ -149,7 +203,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 66 to 67 is one). Old and new voters cannot
+  change (database schema 68 to 69 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)

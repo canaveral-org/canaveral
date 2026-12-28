@@ -142,6 +142,9 @@ pub(in crate::apply) fn authorize<'r>(
             read,
             ephemeral_use,
             permanent_write,
+            secret_use,
+            secret_write,
+            client_connect,
         } => {
             let in_project = project.is_some() && project == object.collection.project();
             visible |= in_project
@@ -159,6 +162,9 @@ pub(in crate::apply) fn authorize<'r>(
                 project_read: read,
                 ephemeral_use,
                 permanent_write,
+                secret_use,
+                secret_write,
+                client_connect,
             }
         }
         Identity::Person {
@@ -215,7 +221,8 @@ pub(in crate::apply) fn authorize<'r>(
                                 }
                                 Collection::ProjectMembers { .. }
                                 | Collection::ProjectRoleChanges { .. }
-                                | Collection::ProjectKeys { .. } => {
+                                | Collection::ProjectKeys { .. }
+                                | Collection::Secrets { .. } => {
                                     project_role == Some(ProjectRole::Admin)
                                 }
                                 // Who does not build gets the answer of a

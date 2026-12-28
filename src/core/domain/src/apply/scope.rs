@@ -265,6 +265,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
         | K::DatabaseService(_)
+        | K::SecretValue(_)
+        | K::SecretName(..)
+        | K::SecretCount(_)
+        | K::SecretsKey
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -373,6 +377,7 @@ fn object_owner(object: &Object) -> Owner {
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
         Collection::Models
         | Collection::Databases { .. }
+        | Collection::Secrets { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -441,6 +446,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportModel { .. }
         | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
+        | M::RegisterSecretsKey { .. }
+        | M::CreateSecret { .. }
+        | M::ReplaceSecret { .. }
+        | M::DeleteSecret { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::DeleteVolume { .. }
@@ -533,6 +542,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::SubmitEphemeral { .. }
         | M::CancelEphemeral { .. }
         | M::AdmitEphemeral { .. }
+        | M::AdmitOfferedEphemeral { .. }
         | M::ReadyEphemeral { .. }
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }

@@ -1,9 +1,14 @@
+mod guest;
 mod ingress;
 mod internet;
+mod internet_changes;
+mod internet_probe;
 mod routed;
 mod upstream;
 
+pub use guest::GuestLink;
 pub use internet::{Internet, InternetPath, InternetTools};
+pub use internet_changes::InternetChanges;
 
 use crate::dns_tcp::Answer;
 use crate::forwarder::Pending;
@@ -62,6 +67,19 @@ impl Tool {
         let tool = Self { path, sha256 };
         tool.verify()?;
         Ok(tool)
+    }
+
+    /// A tool that belongs to the distribution and changes with its updates,
+    /// so no receipt names it. `None` when the machine does not have it.
+    pub fn installed(name: &str) -> Result<Option<Self>, Error> {
+        let path = match Path::new("/usr/sbin").join(name).canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut hash = Sha256::new();
+        std::io::copy(&mut File::open(&path)?, &mut hash)?;
+        Self::new(path, hash.finalize().into()).map(Some)
     }
 
     fn verify(&self) -> Result<(), Error> {
@@ -253,18 +271,10 @@ impl Names {
 
     fn port(&self, endpoint: &Endpoint) -> Port {
         let hash = format!("{:x}", Sha256::digest(endpoint.handle.token.as_bytes()));
-        let mac = format!(
-            "02:{}:{}:{}:{}:{}",
-            &hash[..2],
-            &hash[2..4],
-            &hash[4..6],
-            &hash[6..8],
-            &hash[8..10]
-        );
         Port {
             endpoint: endpoint.clone(),
             name: format!("cv{}", &hash[..12]),
-            mac,
+            mac: port_mac(endpoint.address),
         }
     }
 
@@ -282,6 +292,15 @@ fn creation_mac(hash: &str) -> String {
         &hash[18..20],
         &hash[20..22]
     )
+}
+
+/// The address of a container's own interface. It follows the IP address, so
+/// a container that takes over an address is reachable at once: its callers
+/// keep an ARP entry, and one for a different interface costs them about
+/// eight seconds of dropped packets.
+fn port_mac(address: Ipv4Addr) -> String {
+    let [a, b, c, d] = address.octets();
+    format!("02:63:{a:02x}:{b:02x}:{c:02x}:{d:02x}")
 }
 
 fn peer_name(port: &Port) -> String {
@@ -310,8 +329,23 @@ enum PortReadBack {
     Require(AttachmentHandle),
 }
 
+/// Refuse a network namespace that sends bridged packets through its IP
+/// filters, where they would meet rules meant for routed ones.
+fn bridges_unfiltered() -> Result<(), Error> {
+    let setting = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
+    if setting.exists() && std::fs::read_to_string(setting)?.trim() != "0" {
+        return Err(Error::Engine);
+    }
+    Ok(())
+}
+
 impl Linux {
     pub fn new(config: LinuxConfig) -> Result<Self, Error> {
+        bridges_unfiltered()?;
+        Self::open(config)
+    }
+
+    fn open(config: LinuxConfig) -> Result<Self, Error> {
         if config.dns_port == 0
             || config.denied.len() > 256
             || config.uplink.as_ref().is_some_and(|name| {
@@ -332,10 +366,6 @@ impl Linux {
         if config.uplink.is_some()
             && std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1"
         {
-            return Err(Error::Engine);
-        }
-        let bridge_nf = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
-        if bridge_nf.exists() && std::fs::read_to_string(bridge_nf)?.trim() != "0" {
             return Err(Error::Engine);
         }
         config.ip.verify()?;
@@ -384,9 +414,10 @@ impl Linux {
         fixture: bool,
     ) -> Result<Self, Error> {
         policy::check_routed_egress(config.uplink.as_deref(), &config.upstream)?;
-        // The checks in `new` are about an uplink in the host's namespace.
+        // The uplink and bridge checks for the host's namespace say nothing
+        // about this one. Docker turns bridge filtering on for the host.
         let uplink = config.uplink.take();
-        let mut engine = Self::new(config)?;
+        let mut engine = Self::open(config)?;
         engine.config.uplink = uplink;
         engine.upstream.link = Some((
             Arc::new(NetNamespace(namespace.0.try_clone()?)),
@@ -397,7 +428,7 @@ impl Linux {
             if std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1" {
                 return Err(Error::Engine);
             }
-            Ok(())
+            bridges_unfiltered()
         })?;
         engine.routed = Some(routed);
         Ok(engine)
@@ -581,8 +612,8 @@ impl Linux {
     }
 
     /// Whether a workload that asked for the internet can be attached: the
-    /// uplink exists and, on a routed host, both the link and the rules
-    /// beside it are in place.
+    /// uplink exists and, on a routed host, both the link and the rules of an
+    /// open one are in place. A closed link has no set of workloads.
     fn uplink_ready(&self) -> Result<bool, Error> {
         let Some(uplink) = &self.config.uplink else {
             return Ok(false);
@@ -599,7 +630,10 @@ impl Linux {
                     .as_ref()
                     .is_some_and(|alias| alias.starts_with("canaveral-internet:"))
         }) && self
-            .nft(&["list", "table", "inet", internet_rules::TABLE], None)
+            .nft(
+                &["list", "set", "inet", internet_rules::TABLE, "workloads"],
+                None,
+            )
             .is_ok())
     }
 

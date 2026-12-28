@@ -8,8 +8,8 @@ use crate::{
     PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -26,6 +26,7 @@ pub enum Resource {
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
     Model(Box<crate::Model>),
+    Secret(Box<crate::Secret>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -73,6 +74,7 @@ impl Resource {
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
             Self::Model(value) => value.version,
+            Self::Secret(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -96,6 +98,7 @@ impl Resource {
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
             Self::Model(value) => value.version = version,
+            Self::Secret(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -283,6 +286,26 @@ pub enum Mutation {
     BindDatabase {
         object: Object,
         service_id: Option<Uuid>,
+    },
+    /// The control leader names the key that seals every secret. The first
+    /// key stays: a different one is refused.
+    RegisterSecretsKey {
+        key_id: crate::SecretsKeyId,
+    },
+    CreateSecret {
+        object: Object,
+        name: String,
+        sealed: crate::SealedSecret,
+    },
+    /// `revision` is the one `sealed` was bound to. Only the next one is
+    /// accepted, or the value could never be opened again.
+    ReplaceSecret {
+        object: Object,
+        revision: Version,
+        sealed: crate::SealedSecret,
+    },
+    DeleteSecret {
+        object: Object,
     },
     CreateVolume {
         object: Object,
@@ -668,7 +691,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

@@ -2,8 +2,6 @@
 
 use canaveral_sdk::types::{Id, Me};
 
-use super::apps;
-
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
@@ -149,20 +147,65 @@ impl Route {
         }
     }
 
-    /// Where a person starts once signed in: with what they run, with the apps
-    /// that others show them, else with the machines they look after. Someone who has neither yet starts at their
-    /// account, which is where they accept an invitation.
-    pub fn home(me: &Me) -> Route {
+    /// Where a person starts once signed in: with their projects or the apps that
+    /// are shown to them, else with the machines they look after. Someone who has
+    /// neither yet starts at their account, which is where they accept an
+    /// invitation.
+    pub fn home(me: &Me, audience: Audience) -> Route {
         if !me.memberships.is_empty() {
-            match apps::runs(me) {
-                Some(_) => Route::Projects,
-                None => Route::Dashboard,
+            match audience {
+                Audience::Members => Route::Dashboard,
+                Audience::Builders | Audience::Operators => Route::Projects,
             }
         } else if me.account.operator {
             Route::Nodes
         } else {
             Route::Account
         }
+    }
+
+    /// Where a person starts once signed in: where they `left` off, if they may
+    /// still go there, and otherwise at [`Route::home`].
+    pub fn start(me: &Me, audience: Audience, left: Option<Route>) -> Route {
+        left.filter(|route| audience.may_visit(*route) && route.is_open_to(me, audience))
+            .unwrap_or_else(|| Route::home(me, audience))
+    }
+
+    /// Whether there is anything on this screen for this person. The screens of
+    /// projects need an organisation, and a project needs its own.
+    fn is_open_to(self, me: &Me, audience: Audience) -> bool {
+        let is_member = |of: Id| {
+            let mut memberships = me.memberships.iter();
+            memberships.any(|membership| membership.organisation_id == of)
+        };
+        match self {
+            Route::ProjectCanvas(organisation, _) | Route::Project(organisation, _) => {
+                is_member(organisation)
+            }
+            route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
+            Route::Databases => !me.memberships.is_empty(),
+            route => route.is_offered(audience),
+        }
+    }
+
+    /// The name that keeps this screen for the next start. A thing that may be
+    /// gone by then is kept as the screen that lists it, except a project. The
+    /// screens of the account are no place to start.
+    pub fn keep(self) -> Option<&'static str> {
+        match self {
+            Route::ProjectCanvas(..) => Some(self.title()),
+            route if route.area().main() == Route::Account => None,
+            route => Some(route.parent().title()),
+        }
+    }
+
+    /// The screen that `name` keeps, if this version has it. `project` is the
+    /// one chosen last, after its organisation.
+    pub fn kept(name: &str, project: Option<(Id, Id)>) -> Option<Route> {
+        let project = project.map(|(organisation, id)| Route::ProjectCanvas(organisation, id));
+        Route::all()
+            .chain(project)
+            .find(|route| route.keep() == Some(name))
     }
 
     /// Whether the navigation offers this screen.
@@ -185,7 +228,7 @@ impl Route {
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
             Route::Nodes => "Cluster",
-            Route::Node(_) => "Node",
+            Route::Node(_) => "Machine",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
             Route::ProjectCanvas(..) => "Project",
@@ -263,11 +306,77 @@ mod tests {
 
     #[test]
     fn a_person_starts_with_what_they_have() {
-        assert_eq!(Route::home(&me(false, Some("owner"))), Route::Projects);
-        assert_eq!(Route::home(&me(true, Some("member"))), Route::Projects);
-        assert_eq!(Route::home(&me(false, Some("member"))), Route::Dashboard);
-        assert_eq!(Route::home(&me(true, None)), Route::Nodes);
-        assert_eq!(Route::home(&me(false, None)), Route::Account);
+        use Audience::{Builders, Members, Operators};
+        let member = me(false, Some("member"));
+        assert_eq!(Route::home(&member, Builders), Route::Projects);
+        assert_eq!(Route::home(&member, Members), Route::Dashboard);
+        assert_eq!(
+            Route::home(&me(true, Some("member")), Operators),
+            Route::Projects
+        );
+        assert_eq!(Route::home(&me(true, None), Operators), Route::Nodes);
+        assert_eq!(Route::home(&me(false, None), Members), Route::Account);
+    }
+
+    #[test]
+    fn a_person_starts_where_they_left_off_if_they_may() {
+        let (lab, other) = (LAB.parse().unwrap(), THING.parse().unwrap());
+        let project = PROJECT.parse().unwrap();
+        let builder = &(me(false, Some("member")), Audience::Builders);
+        let member = &(me(false, Some("member")), Audience::Members);
+        let operator = &(me(true, None), Audience::Operators);
+        for ((me, audience), left, start) in [
+            (builder, None, Route::Projects),
+            (builder, Some(Route::Services), Route::Services),
+            (builder, Some(Route::Databases), Route::Databases),
+            (
+                builder,
+                Some(Route::ProjectCanvas(lab, project)),
+                Route::ProjectCanvas(lab, project),
+            ),
+            // They left that organisation, or someone else signed in.
+            (
+                builder,
+                Some(Route::ProjectCanvas(other, project)),
+                Route::Projects,
+            ),
+            // They are no longer an operator.
+            (builder, Some(Route::Nodes), Route::Projects),
+            (operator, Some(Route::Placement), Route::Placement),
+            // They belong to no organisation any more.
+            (operator, Some(Route::Services), Route::Nodes),
+            (operator, Some(Route::Databases), Route::Nodes),
+            // They no longer build anything, or never did.
+            (member, None, Route::Dashboard),
+            (member, Some(Route::Dashboard), Route::Dashboard),
+            (member, Some(Route::Services), Route::Dashboard),
+            (
+                member,
+                Some(Route::ProjectCanvas(lab, project)),
+                Route::Dashboard,
+            ),
+        ] {
+            assert_eq!(Route::start(me, *audience, left), start, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_place_is_found_again() {
+        let ids = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        for route in Route::all() {
+            let account = route.area().main() == Route::Account;
+            let kept = route.keep().and_then(|name| Route::kept(name, None));
+            assert_eq!(kept, (!account).then_some(route), "{route:?}");
+        }
+        let project = Route::ProjectCanvas(ids.0, ids.1);
+        let name = project.keep().unwrap();
+        assert_eq!(Route::kept(name, Some(ids)), Some(project));
+        assert_eq!(Route::kept(name, None), None);
+        // One thing of a project is kept as the list that it is in.
+        for detail in details() {
+            assert_eq!(detail.keep(), detail.parent().keep());
+        }
+        assert_eq!(Route::kept("Somewhere", Some(ids)), None);
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub(super) struct ComposedEndpoints<'r, R: Reader> {
     pub(super) reader: &'r R,
 }
 
-fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
+pub(super) fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
     obj(
         Collection::Permanent {
             project,
@@ -81,6 +81,88 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
             })
             .collect())
     }
+}
+
+/// What the caller may reach on `port` of the service `object` from outside
+/// the cluster. The caller needs the right to connect in the service's
+/// project, and the port must say that it is open to clients. For a member the
+/// project must also show the service: any other is to them as if it did not
+/// exist.
+pub(super) fn client_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    port: &str,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(
+        reader,
+        identity,
+        Action::ConnectClient,
+        Target::Object(object),
+    )?;
+    if matches!(identity, Identity::Person { .. }) && !sees(reader, identity, object)? {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let principal = match identity {
+        Identity::Person { account, .. } => ClientPrincipal::Account(account),
+        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
+        _ => return Err(ErrorCode::NotFound.into()),
+    };
+    let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    let PermanentConfig::Service(spec) = &service.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if service.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let port = spec
+        .containers
+        .iter()
+        .flat_map(|container| &container.ports)
+        .find(|declared| declared.name == port && declared.open_to_clients())
+        .ok_or(ErrorCode::ClientPortClosed)?
+        .port;
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_set(reader, object, &service, clock)?
+        .into_iter()
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        port,
+        copies,
+    })
+}
+
+/// Whether a person may know of the service `object`: they read what the
+/// project runs, or the project shows it to its members.
+fn sees(reader: &impl Reader, identity: Identity, object: Object) -> Decision<bool> {
+    match check(
+        reader,
+        identity,
+        Action::ReadPermanent,
+        Target::Object(object),
+    ) {
+        Ok(()) => return Ok(true),
+        Err(Failure::Rejected(_)) => {}
+        Err(error) => return Err(error),
+    }
+    let Some(project) = object.collection.project() else {
+        return Ok(false);
+    };
+    Ok(apps::get(&OwnerView::reader(reader), project, object.id)?.is_some())
 }
 
 /// The project whose endpoints the execution `consumer` may read, with the
@@ -168,8 +250,9 @@ pub(super) fn project_candidates(
 }
 
 /// Only publish names that are unique among the project's declared services.
-/// A service without ready replicas still blocks an ambiguous label. Bound
-/// the read by the endpoint budget and omit aliases if uniqueness cannot be
+/// A service without ready replicas still blocks an ambiguous label, but one
+/// that is being deleted has given its name up: its host may stay away, and
+/// its replacement must not wait for that. Bound the read by the endpoint budget and omit aliases if uniqueness cannot be
 /// determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
@@ -189,7 +272,8 @@ pub(crate) fn project_endpoint_aliases(
         resource_kind: PermanentKind::Service,
     };
     let mut names = BTreeMap::new();
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         let Record::Resource(Resource::Permanent(value)) = record else {
             return Err(StoreError::Corrupt);
         };
@@ -199,7 +283,7 @@ pub(crate) fn project_endpoint_aliases(
         {
             return Err(StoreError::Corrupt);
         }
-        if valid_alias(&value.spec.name) {
+        if value.state == PermanentState::Desired && valid_alias(&value.spec.name) {
             names
                 .entry(value.spec.name)
                 .and_modify(|id| *id = None)
@@ -237,7 +321,8 @@ pub(crate) fn project_label(
         return Ok(None);
     };
     let mut unique = true;
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         match record {
             Record::Resource(Resource::Project(value)) => {
                 unique &=
@@ -257,27 +342,27 @@ fn label_of(name: &str) -> Option<String> {
         .then_some(label)
 }
 
-/// Visit the rows of `collection` within the endpoint budget, and return
-/// whether that was all of them.
-fn every_row(
+/// Visit the rows of `collection` within the `remaining` budget, which each
+/// row takes one of, and return whether that was all of them.
+pub(super) fn every_row(
     reader: &impl Reader,
     collection: Collection,
+    remaining: &mut usize,
     mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
 ) -> StorageResult<bool> {
     let mut after = None;
-    let mut remaining = MAX_PROJECT_ENDPOINTS;
-    while remaining > 0 {
-        let limit = remaining.min(MAX_PAGE_SIZE.into());
+    while *remaining > 0 {
+        let limit = (*remaining).min(MAX_PAGE_SIZE.into());
         let rows = reader.objects(collection, after, limit)?;
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
             visit(object, record)?;
         }
+        *remaining -= count;
         if count < limit {
             return Ok(true);
         }
-        remaining -= count;
     }
     Ok(reader.next_object_id(collection, after)?.is_none())
 }
@@ -385,6 +470,29 @@ mod tests {
         };
         let expected = BTreeMap::from([
             ("svc-friendly".into(), Uuid::from_u128(18)),
+            ("web".into(), Uuid::from_u128(11)),
+        ]);
+        assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
+
+        // A service being deleted holds no name, ready or not.
+        let delete = |tx: &mut MemoryTransaction, id| {
+            let collection = Collection::PermanentLive {
+                project,
+                resource_kind: PermanentKind::Service,
+            };
+            let key = RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(id))));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&key).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.state = PermanentState::Deleting;
+            tx.put(key, Record::Resource(Resource::Permanent(value)))
+                .unwrap();
+        };
+        delete(&mut tx, 13);
+        delete(&mut tx, 18);
+        let expected = BTreeMap::from([
+            ("duplicate".into(), Uuid::from_u128(12)),
             ("web".into(), Uuid::from_u128(11)),
         ]);
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);

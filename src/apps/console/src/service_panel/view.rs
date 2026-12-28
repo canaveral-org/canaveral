@@ -19,11 +19,13 @@ use super::{
 use crate::{
     kit::{self, hue, timeline::Line, Icon},
     model::{
-        format,
+        errors, format,
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
-        text::{apps, permanent as shared, services as list_words, TRY_AGAIN},
+        text::{
+            apps, new_service as form, permanent as shared, services as list_words, TRY_AGAIN,
+        },
         usage::{self, Measure, Usage},
     },
     screens,
@@ -138,7 +140,7 @@ impl ServicePanel {
         let colors = colors(cx);
         let reading = self.usage.as_ref().map(|(_, usage, _)| usage.read(cx));
         let failed = match reading.map(|usage| usage.state()) {
-            Some(LiveState::Failed(wording)) => Some(wording.what.as_ref()),
+            Some(LiveState::Failed(wording)) => Some(wording),
             _ => None,
         };
         let unknown = Usage::default();
@@ -154,7 +156,12 @@ impl ServicePanel {
         });
         let answered = self.used.is_some() || failed.is_some();
         if answered && !used.is_known() {
-            let unread = failed.map(|_| {
+            let unread = failed.map(|wording| {
+                if !self.measures && *wording == errors::USE_NOT_MEASURED {
+                    // Reading again does not help.
+                    let text = format!("{} {}", wording.what, wording.then);
+                    return quiet(0, text).into_any_element();
+                }
                 let reload: Reload = |this, cx| {
                     if let Some((_, usage, _)) = &this.usage {
                         usage.update(cx, |live, cx| live.reload(cx));
@@ -186,7 +193,7 @@ impl ServicePanel {
             .flex_col()
             .gap(px(8.))
             .child(div().flex().flex_wrap().gap(px(16.)).children(charts))
-            .children(old.map(|what| quiet(0, words::no_newer(what))))
+            .children(old.map(|wording| quiet(0, words::no_newer(&wording.what))))
             .children(messages)
             .into_any_element()
     }
@@ -324,7 +331,11 @@ impl ServicePanel {
                 words::PROCESSOR,
                 format::cpu(needs.cpu_millicores),
             ),
-            limit("memory", words::MEMORY, words::size(needs.memory_bytes)),
+            limit(
+                "memory",
+                words::MEMORY,
+                format::exact_bytes(needs.memory_bytes),
+            ),
         ];
         let cards = look::cards("limit-cards", words::LIMITS, limits);
         look::part("limits", words::LIMITS, None, cards, cx)
@@ -616,7 +627,7 @@ impl ServicePanel {
                     cx,
                 ))
             }));
-            let size = said("size", size.map(words::size).unwrap_or_default())
+            let size = said("size", size.map(format::exact_bytes).unwrap_or_default())
                 .flex_none()
                 .text_color(colors.quiet);
             ended(index, Kind::Volume, text, size, cx)
@@ -663,12 +674,13 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.stop_or_start(window, cx))
         };
-        let (id, label) = match services::rest(service) {
-            None => ("stop", list_words::STOP),
-            Some(_) => ("start", list_words::START),
+        // One button, so that the focus stays on it when its word changes.
+        let label = match services::rest(service) {
+            None => list_words::STOP,
+            Some(_) => list_words::START,
         };
         let actions = vec![
-            self.act(id, label, enabled, stop_or_start, cx),
+            self.act("stop-or-start", label, enabled, stop_or_start, cx),
             self.act("change", words::CHANGE, enabled, toggle, cx),
             self.act("remove", list_words::REMOVE, enabled, remove, cx),
         ];
@@ -708,17 +720,18 @@ impl ServicePanel {
                 .child(div().text_size(px(12.)).text_color(colors.quiet).child(now));
             (name, surface)
         };
+        let needs = services::needs(&service.spec);
         let (name, surface) = change(
-            words::COPIES_CHANGE.into(),
-            words::copies_now(config.replicas),
+            form::SIZE.into(),
+            words::size_now(config.replicas, (needs.cpu_millicores, needs.memory_bytes)),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
             this.chosen(window, cx);
             this.service
-                .update(cx, |service, cx| service.change_copies(window, cx));
+                .update(cx, |service, cx| service.change_size(window, cx));
             cx.notify();
         });
-        let copies = kit::pressable("change-copies", name, surface, press);
+        let size = kit::pressable("change-size", name, surface, press);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
             let (name, surface) = change(
                 words::container_change(&one.name, several),
@@ -737,7 +750,7 @@ impl ServicePanel {
         let choices = look::surface("change-choices", self.ground(cx))
             .p(px(4.))
             .gap(px(0.))
-            .child(copies)
+            .child(size)
             .children(containers.collect::<Vec<_>>());
         Some(look::part("changes", words::CHANGES, None, choices, cx))
     }
@@ -1032,6 +1045,14 @@ fn ended(
 
 impl Render for ServicePanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((_, usage, _)) = &self.usage {
+            usage.update(cx, |live, cx| live.seen(cx));
+            // Its observer does not run for a read that starts while this is
+            // drawn, and what was read before may be hours old.
+            if matches!(usage.read(cx).state(), LiveState::Loading) {
+                self.used = None;
+            }
+        }
         let content = self.content(cx);
         if self.beside.is_some() {
             self.beside(content, cx)

@@ -4,7 +4,7 @@ mod tar_framing;
 use super::registry_fixture::{reply, request, Registry};
 use canaveral_container::registry::{
     PullError, PullLimits, PulledImage, RegistryClient, RegistryCredentials, RegistryLogin,
-    RegistryProject, RegistryReference,
+    RegistryProject, RegistryReference, ResolvedImage,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{json, Value};
@@ -59,14 +59,20 @@ fn run<T>(future: impl std::future::Future<Output = T>) -> T {
 }
 
 pub fn external(root: &Path, project: RegistryProject, reference: &str) -> PulledImage {
-    pull(&client(project, &root.join("root")), reference).unwrap()
+    pull(&client(project, &root.join("root")), reference)
+        .unwrap()
+        .1
 }
 
-fn pull(client: &RegistryClient, reference: &str) -> Result<PulledImage, PullError> {
+fn pull(
+    client: &RegistryClient,
+    reference: &str,
+) -> Result<(ResolvedImage, PulledImage), PullError> {
     run(async {
         let reference = RegistryReference::parse(reference)?;
         let pin = client.resolve(&reference).await?;
-        client.pull(&pin).await
+        let image = client.pull(&pin).await?;
+        Ok((pin, image))
     })
 }
 
@@ -87,7 +93,7 @@ pub fn check(reference: &str) {
         PullLimits::default(),
     )
     .unwrap();
-    let verified = pull(&client, reference).unwrap_or_else(|error| {
+    let (_, verified) = pull(&client, reference).unwrap_or_else(|error| {
         eprintln!("verify registry image: {error}");
         std::process::exit(1);
     });
@@ -95,6 +101,19 @@ pub fn check(reference: &str) {
 }
 
 pub fn loopback(root: &Path, project: RegistryProject, defaults: Option<Value>) -> PulledImage {
+    serve(root, project, defaults).1
+}
+
+/// The fixture image with its pin. The registry it came from has stopped.
+pub fn pinned(root: &Path, project: RegistryProject) -> (ResolvedImage, PulledImage) {
+    serve(root, project, None)
+}
+
+fn serve(
+    root: &Path,
+    project: RegistryProject,
+    defaults: Option<Value>,
+) -> (ResolvedImage, PulledImage) {
     // Build the layer with Go's PAX writer, including the fractional
     // mtime that makes it emit a local extended header.
     let layer = Command::new(root.join("tar-header"))
@@ -134,7 +153,7 @@ fn serve_layer(
     project: RegistryProject,
     layer: Vec<u8>,
     defaults: Option<Value>,
-) -> Result<PulledImage, PullError> {
+) -> Result<(ResolvedImage, PulledImage), PullError> {
     let layer_digest = digest(&layer);
     let arch = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -224,9 +243,9 @@ fn serve_layer(
         Some(PullError::Transport)
     );
     let client = client(Some(&ca))?;
-    let image = pull(&client, &reference)?;
+    let (pin, image) = pull(&client, &reference)?;
     assert!(image.image_digest().as_str().ends_with(&manifest_digest));
-    Ok(image)
+    Ok((pin, image))
 }
 
 fn digest(bytes: &[u8]) -> String {

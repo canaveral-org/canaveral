@@ -452,6 +452,9 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
             .replace(named.split('?').next().unwrap(), &id(995).to_string());
         let missing = real.replace(&id(995).to_string(), &id(4242).to_string());
         let ask = async |path: String| {
+            if name == "connectService" {
+                return server.connect_request(&path, member).await;
+            }
             let body = case.body.clone();
             let method = method.clone();
             server.send(method, &path, member, body, version).await
