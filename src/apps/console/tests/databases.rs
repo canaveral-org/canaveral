@@ -758,6 +758,7 @@ async fn on_database(
     on_databases(cx, fixture, |fixture| {
         fixture.answer_projects();
         answer_reload(fixture, only(&database));
+        answer_volumes(fixture, &[]);
         fixture
             .api
             .reply("listServices", FakeResponse::new(200, common::services()));
