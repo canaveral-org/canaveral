@@ -117,6 +117,7 @@ pub(super) const MESH_PREFIXES: Poller = Poller {
 
 /// The internet link of a routed host. Each poll waits for a change of the
 /// machine by itself, and a check runs a few dozen commands.
+#[cfg(target_os = "linux")]
 pub(super) const INTERNET_LINK: Poller = Poller {
     name: "host-internet-link",
     period: Duration::from_millis(1),

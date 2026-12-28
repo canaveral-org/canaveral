@@ -130,9 +130,9 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Example Builder, Desired, x86-64, reported ready",
+        "Example Builder, Desired, Intel or AMD, 64-bit, reported ready",
         // A block reason is worded, not given as a code.
-        "Example Mac, Desired, ARM64 (aarch64), placement blocked, no node has its architecture",
+        "Example Mac, Desired, ARM, 64-bit, placement blocked, no machine has the processor it needs",
         "Open virtual machine Example Builder",
         words::NEW,
         shared::NEW_JSON,
@@ -175,7 +175,7 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
         r#""label": "Virtual machine""#,
         "Example Builder",
         &format!("Linux from image {IMAGE}"),
-        "Replica 0 is ready, after 1 restarts.",
+        "Copy 1 is ready, after 1 restart.",
         "Direct changes",
         BUILDER,
         shared::EDIT_JSON,
@@ -200,7 +200,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         common::focused(cx, window),
         canaveral_console::model::text::NAME
     );
-    let typed = ["Example Runner", IMAGE, "1500, 2 GiB, 20 GiB, 0", "", ""];
+    let typed = ["Example Runner", IMAGE, "1500, 2 GB, 20 GB, 0", "", ""];
     for (index, text) in typed.into_iter().enumerate() {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
@@ -373,7 +373,7 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
         Stage::Editing(Some(errors::NOTHING_CHANGED))
     );
     let resources = field(cx, &dialog, 2);
-    retype(cx, window, &resources, "3000, 4 GiB, 40 GiB, 0");
+    retype(cx, window, &resources, "3000, 4 GB, 40 GB, 0");
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));
