@@ -168,7 +168,24 @@ impl Shell {
         } else if self.forward.is_focused(window) && !self.history.can_go_forward() {
             window.focus(&self.back, cx);
         }
+        // Keys reach the window's actions only while something has the focus.
+        // What had it on the last screen is gone, and so may be its tab.
+        if !self.keeps_focus(window) {
+            window.focus(&self.content, cx);
+        }
         cx.notify();
+    }
+
+    /// Whether the focus is on something that is still there on this screen.
+    fn keeps_focus(&self, window: &Window) -> bool {
+        let shown = self.tab_routes();
+        let tabs = Route::all().zip(&self.tabs);
+        let tabs = tabs.filter(|(tab, _)| shown.contains(tab));
+        [&self.back, &self.forward]
+            .into_iter()
+            .chain(&self.places)
+            .chain(tabs.map(|(_, focus)| focus))
+            .any(|focus| focus.is_focused(window))
     }
 
     /// A place that a bar leads to.
@@ -210,15 +227,26 @@ impl Shell {
 
     /// The screens beside this one in its place. A screen of one thing has
     /// none: Back leads from it to where it was opened.
+    fn tab_routes(&self) -> &'static [Route] {
+        let route = self.route();
+        let routes = route.area().routes;
+        if routes.len() > 1 && routes.contains(&route) {
+            routes
+        } else {
+            &[]
+        }
+    }
+
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let route = self.route();
         let area = route.area();
-        if area.routes.len() < 2 || !area.routes.contains(&route) {
+        let shown = self.tab_routes();
+        if shown.is_empty() {
             return None;
         }
         let places = Route::all()
             .zip(&self.tabs)
-            .filter(|(tab, _)| area.routes.contains(tab))
+            .filter(|(tab, _)| shown.contains(tab))
             .map(|(tab, focus)| self.place(tab.tab(), None, tab, tab == route, focus, cx))
             .collect();
         Some(kit::tabs(area.title, places, window, cx).into_any_element())

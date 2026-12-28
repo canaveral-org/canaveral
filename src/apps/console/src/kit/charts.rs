@@ -25,7 +25,7 @@ fn filling(share: f32, color: Hsla, cx: &App) -> Hsla {
 }
 
 /// How full something is, as a bar under its name and its value in words,
-/// such as "3.8 of 10 GB".
+/// such as "3.8 of 10 GB". A share that is not known has only a dashed outline.
 pub fn meter(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -36,11 +36,14 @@ pub fn meter(
 ) -> impl IntoElement {
     let (name, value) = (name.into(), value.into());
     let full = share.unwrap_or(0.).clamp(0., 1.);
-    let bar = div()
-        .w_full()
-        .h(px(6.))
-        .rounded_full()
-        .bg(hsla(palette(cx).tile));
+    let bar = div().w_full().h(px(6.)).rounded_full();
+    let bar = if share.is_some() {
+        bar.bg(hsla(palette(cx).tile))
+    } else {
+        bar.border_1()
+            .border_dashed()
+            .border_color(hsla(palette(cx).control_edge))
+    };
     div()
         .id(id)
         .role(Role::Meter)
@@ -164,7 +167,7 @@ fn arc(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Window) {
 /// The last values of something, oldest first, each from 0 to 1, and `None`
 /// where nothing was measured, which leaves a gap in the line. `name` says
 /// what it shows and what the last one is, such as "Processor, last hour, now
-/// 31%". With fewer than two there is no line to draw yet.
+/// 31%". Without two in a row there is no line to draw yet.
 pub fn sparkline(
     id: impl Into<ElementId>,
     name: impl Into<SharedString>,
@@ -183,7 +186,7 @@ pub fn sparkline(
             gpui_kit::canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
-                    if points.iter().flatten().count() < 2 {
+                    if runs(&points).next().is_none() {
                         nothing_yet(bounds, empty, window);
                     } else {
                         line(bounds, &points, color, window);

@@ -7,7 +7,7 @@ use gpui_kit::{
     component::{ActiveTheme as _, Icon as Svg},
     div, px, App, AssetSource as _, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, PathBuilder, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _,
+    Styled as _, TestSupportExt as _,
 };
 
 use crate::model::{
@@ -136,6 +136,7 @@ pub fn status(
     let word = word.into();
     div()
         .id(id)
+        .test_support()
         .role(Role::Label)
         .aria_label(word.clone())
         .flex()

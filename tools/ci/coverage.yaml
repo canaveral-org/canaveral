@@ -7748,6 +7748,7 @@ coverage:
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
+          - window::keys_still_work_when_what_had_the_focus_is_gone
           - window::a_screen_reader_gets_every_screen
           - window::the_profile_and_setup_forms_work_from_the_keyboard
           - window::a_screen_reader_gets_every_control_of_the_connection_screen

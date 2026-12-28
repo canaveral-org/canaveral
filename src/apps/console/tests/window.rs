@@ -253,6 +253,37 @@ async fn the_focus_survives_the_ends_of_the_history(cx: &mut TestAppContext) {
     .await;
 }
 
+/// Without the focus on anything, no key would reach the window.
+#[gpui_kit::test]
+async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        // A tab, on the way to a place without tabs.
+        press(window, cx, &["shift-tab", "right", "right", "enter"]);
+        assert_eq!(focus(window), "Organisations");
+        press(window, cx, &["secondary-3"]);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
+        assert_eq!(focus(window), "content");
+
+        // A tab, on the way to a place with other tabs.
+        press(window, cx, &["secondary-2", "shift-tab"]);
+        assert_eq!(focus(window), Route::Nodes.tab());
+        press(window, cx, &["secondary-["]);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
+        assert_eq!(focus(window), "content");
+
+        // A field on the screen itself.
+        press(window, cx, &["secondary-[", "secondary-[", "tab"]);
+        assert_eq!(shell.read(cx).route(), Route::Connection);
+        assert_eq!(focus(window), text::ACCOUNT_ID);
+        press(window, cx, &["secondary-2"]);
+        assert_eq!(shell.read(cx).route(), Route::Nodes);
+        assert_eq!(focus(window), "content");
+        press(window, cx, &["secondary-4"]);
+        assert_eq!(shell.read(cx).route(), Route::Account);
+    })
+    .await;
+}
+
 #[gpui_kit::test]
 async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
@@ -303,6 +334,10 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             // heading its place.
             let name = format!(r#""label": "{}""#, route.title());
             assert!(tree.matches(&name).count() >= 2, "{route:?}: {tree}");
+            // The side bar says it too, so the notice is looked at by itself.
+            let notice = window.find("session");
+            let status = text::session_status(state, session.profile());
+            assert_eq!(notice.label(), Some(status.as_str()));
             let heading = window.find("screen-title");
             assert_eq!(heading.role(), Some(Role::Heading));
             assert_eq!(heading.label(), Some(route.area().title));
