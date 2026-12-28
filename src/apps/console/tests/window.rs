@@ -407,15 +407,15 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
         window.click("add-profile", cx);
         window.render_frame(cx);
         assert_eq!(focus(window), text::PROFILE_NAME);
-        for expected in [
+        let form = [
             text::ADDRESS,
             text::CA_CERTIFICATE_FILE,
             text::SAVE_PROFILE,
             text::CANCEL,
-            "Account",
-        ] {
+        ];
+        for expected in form.iter().chain(MENUS).chain(&["Account"]) {
             press(window, cx, &["tab"]);
-            assert_eq!(focus(window), expected);
+            assert_eq!(focus(window), *expected);
         }
         window.click("open-setup", cx);
         window.render_frame(cx);
