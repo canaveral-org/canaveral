@@ -40,6 +40,12 @@ test('the round runs each planned check once and builds started programs first',
     const starts = group.checks.some(({ args }) => args[0] === 'test' && /canaverald|domain-access/.test(args.join()));
     assert.deepEqual(group.prepare, starts ? builds : [], group.id);
   }
+  // The round saves no cache, so each one it asks for is saved by a job of core.
+  const { jobs } = parse(readFileSync(new URL('../../.github/workflows/core.yaml', import.meta.url), 'utf8'));
+  const saved = Object.values(jobs).filter(job => JSON.stringify([job['runs-on'], job.strategy?.matrix]).includes('"ubuntu-24.04"')).flatMap(job => job.steps.map(step => step.with?.build));
+  const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
+  assert.equal(native.length, 1);
+  for (const { id, cache } of [...groups, ...native]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
 });
 
 test('the parts of a divided suite run every test once', () => {

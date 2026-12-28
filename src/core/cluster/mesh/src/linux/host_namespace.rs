@@ -1,7 +1,7 @@
 //! The network namespace a host keeps for its mesh and project containers.
 #![allow(unsafe_code)]
 
-use super::host_link::{inside, open_namespace};
+use super::host_link::{any_namespace, inside, open_namespace};
 use super::{context, gate::KernelGate, netlink, wire};
 use std::ffi::CString;
 use std::io;
@@ -30,10 +30,27 @@ pub fn lock_namespaces(path: &Path) -> io::Result<std::fs::File> {
             std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    let directory = std::fs::File::open(directory)?;
-    directory.lock()?;
-    Ok(directory)
+    let lock = std::fs::File::open(directory)?;
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    while let Err(error) = lock.try_lock() {
+        match error {
+            std::fs::TryLockError::Error(error) => return Err(error),
+            std::fs::TryLockError::WouldBlock if std::time::Instant::now() >= deadline => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("another program keeps {} locked", directory.display()),
+                ));
+            }
+            std::fs::TryLockError::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    Ok(lock)
 }
+
+/// Any local user can take the lock, so nothing waits for it without end.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Create the namespace at `path` unless it is there, and set it up. Returns
 /// whether it had to be created. Hold [`lock_namespaces`].
@@ -112,7 +129,7 @@ pub fn namespace_exists(path: &Path) -> io::Result<bool> {
     if metadata.is_file() && metadata.len() == 0 && metadata.dev() == directory.dev() {
         return Ok(false);
     }
-    open_namespace(path).map(|_| true)
+    any_namespace(path).map(|_| true)
 }
 
 fn configure() -> io::Result<()> {
