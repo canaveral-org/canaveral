@@ -7778,6 +7778,12 @@ coverage:
           - ios::an_uncertain_boot_holds_off_new_starts_until_stop_is_proven
           - ios::a_foreign_simulator_in_the_set_is_never_deleted
   - capabilities:
+      - feature:ios-simulator-stop-proof-after-a-restart
+    checks:
+      - job: core/mobile-native
+        tests:
+          - ios::a_restart_of_the_host_settles_a_stop_that_its_processes_cannot_prove
+  - capabilities:
       - feature:swift-package-build
       - feature:swift-package-hosted-suites
     checks:

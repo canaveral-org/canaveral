@@ -6344,9 +6344,13 @@ fn a_project_reads_what_it_can_ask_for_without_the_nodes() {
         let offers = vec![offer.clone()];
         read_at_ten(tx, actor, QueryKind::EphemeralChoices { project, offers })
     };
-    let images = |view| match view {
-        Ok(View::EphemeralChoices(found)) => found.into_iter().map(|choice| choice.image).collect(),
-        other => panic!("expected choices: {other:?}"),
+    let images = |view| -> Vec<String> {
+        match view {
+            Ok(View::EphemeralChoices(found)) => {
+                found.into_iter().map(|choice| choice.image).collect()
+            }
+            other => panic!("expected choices: {other:?}"),
+        }
     };
     let phone = ["iPhone-17e@iOS-27-3".to_owned()];
     assert_eq!(images(choices(&tx, owner, PROJECT)), phone);
