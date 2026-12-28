@@ -1219,7 +1219,9 @@ pub(super) mod tests {
             own_queue(&queue).unwrap_err().to_string(),
             local("host_executor_already_owned").to_string()
         );
-        drop(running);
+        // A process that another test starts at this moment has this file open
+        // too, so closing it here might not free the lock.
+        running.unlock().unwrap();
         drop(own_queue(&queue).unwrap());
         for (refusal, condition) in [
             (LiveJournal, "host_executor_namespace_is_live"),
@@ -1865,6 +1867,27 @@ pub(super) mod tests {
         queue.enqueue(&conflicting).unwrap();
         assert!(queue.enqueue(&dispatch).is_err());
         assert_eq!(queue.start(&dispatch).await, RemoteResult::Unknown);
+    }
+
+    #[tokio::test]
+    async fn work_of_a_restored_control_node_does_not_meet_used_permits() {
+        let (subject, dispatch) = fixture();
+        let directory = tempfile::tempdir().unwrap();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        // What the lost node still handed out after its last backup.
+        for permit in 8..12 {
+            let mut used = dispatch.clone();
+            used.work.permit.id = permit;
+            used.spec.name = format!("lost-{permit}");
+            queue.enqueue(&used).unwrap();
+        }
+        // The same numbers again would never start.
+        assert!(queue.enqueue(&dispatch).is_err());
+        let mut restored = dispatch;
+        restored.work.permit.id += canaveral_store::backup::NUMBER_MARGIN;
+        queue.enqueue(&restored).unwrap();
+        let newest = queue.queued_intents().unwrap().pop().unwrap();
+        assert_eq!(newest.dispatch.work, restored.work);
     }
 
     pub(in crate::node_enrolment) fn fixture() -> (SubjectId, RemoteDispatch) {

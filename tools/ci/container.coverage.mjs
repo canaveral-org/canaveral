@@ -69,6 +69,7 @@ export const rustRuns = [
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
       'node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure',
       'node_enrolment::executor::worker::ingress::tests::obsolete_ingress_cleanup_rotates_past_a_held_row',
+      'node_enrolment::executor::worker::ingress::tests::packet_gate_closes_no_later_than_the_reactor',
       'node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope',
     ],
   },
@@ -80,6 +81,7 @@ export const rustRuns = [
     platformJob: true,
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+      'storage_host::local::service::linux::native::a_restored_control_node_takes_over_a_volume_that_is_still_mounted',
       'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
       'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],

@@ -95,7 +95,8 @@ done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
-# Mounted volumes: a full disk under one, one left paused and a restored one.
+# Mounted volumes: a full disk under one, one left paused, a restored one, and
+# one that a control node restored from a backup takes over.
 # Their mounts end with their namespace.
 sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
   storage_host::local::service::linux::native::
