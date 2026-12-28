@@ -13898,13 +13898,15 @@ coverage:
           - canaveral_volume::local::snapshot::tests::writes_during_the_copy_are_in_the_snapshot_up_to_the_pause
           - canaveral_volume::local::snapshot::tests::only_what_a_service_wrote_is_copied_again
           - canaveral_volume::local::snapshot::tests::the_pause_does_not_read_what_nothing_wrote
-          - canaveral_volume::linux::writes::tests::a_trace_names_every_write_and_waits_for_the_rest_of_a_record
+          - canaveral_volume::linux::writes::tests::a_trace_names_every_write_that_reached_the_disk
+          - canaveral_volume::linux::writes::tests::a_trace_with_a_doubtful_record_is_not_used
           - canaveral_volume::local::snapshot::tests::a_service_is_released_at_the_limit_and_the_snapshot_fails
           - canaveral_volume::local::snapshot::tests::a_writer_that_arrives_during_the_copy_makes_it_fail
       - job: core/storage-native
         tests:
           - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
           - snapshot_native::the_kernel_names_every_write_to_the_disk_of_a_volume
+          - snapshot_native::a_snapshot_of_a_very_busy_volume_holds_what_the_disk_held_at_the_pause
           - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
   - capabilities:
       - snapshot-error:Unused

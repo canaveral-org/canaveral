@@ -305,7 +305,11 @@ impl Drop for FixtureProcess {
 }
 
 fn all_features() -> std::collections::BTreeSet<String> {
-    let daemon = [canaverald::CONTROL_CHANGE_FEATURE, VOLUME_SNAPSHOT_FEATURE];
+    let daemon = [
+        canaverald::CONTROL_CHANGE_FEATURE,
+        VOLUME_SNAPSHOT_FEATURE,
+        VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    ];
     SERVICE_FEATURES
         .iter()
         .chain(&daemon)

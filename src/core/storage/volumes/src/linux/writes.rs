@@ -2,6 +2,7 @@
 //! A copy of the disk then only has to read those again.
 use crate::snapshot::Writes;
 use rustix::{
+    event::{self, PollFd, PollFlags, Timespec},
     fs::{self, Mode, OFlags},
     mount::{self, FsMountFlags, FsOpenFlags, MountAttrFlags},
 };
@@ -18,17 +19,22 @@ const BLKTRACESTART: u32 = 0x1274;
 const BLKTRACESTOP: u32 = 0x1275;
 const BLKTRACETEARDOWN: u32 = 0x1276;
 /// The two kinds of a record that count here. Their bits are the same in the
-/// mask of a trace and, shifted, in the action of its records.
+/// mask of a trace and, shifted, in the action of its records. A write that is
+/// only queued may still reach the disk after somebody copied that part, so
+/// only its completion counts.
 const WRITE: u32 = 1 << 1;
-const QUEUE: u32 = 1 << 4;
+const COMPLETE: u32 = 1 << 7;
+/// Such a record is about the trace itself and has no number.
+const NOTIFY: u32 = 1 << 10;
 const KIND_SHIFT: u32 = 16;
 /// "ea" and the version of the record.
 const MAGIC: u32 = 0x6561_7407;
 const RECORD: usize = 48;
 const SECTOR: u64 = 512;
-/// For each CPU. It has to hold what is written between two reads.
-const BUFFER_BYTES: u32 = 256 << 10;
-const BUFFERS: u32 = 8;
+/// For each CPU. Together they have to hold what is written between two reads.
+/// Only full ones are read while the disk is followed, so each is small.
+const BUFFER_BYTES: u32 = 1 << 10;
+const BUFFERS: u32 = 2 << 10;
 
 #[repr(C)]
 struct Setup {
@@ -47,14 +53,14 @@ const _: () = assert!(size_of::<Setup>() == 72);
 pub struct DiskWrites {
     device: File,
     folder: OwnedFd,
-    traces: Vec<Trace>,
+    traces: Vec<Trace<File>>,
 }
 
 /// What one CPU recorded.
-struct Trace {
-    file: File,
-    /// The start of a record whose end was not there yet.
-    partial: Vec<u8>,
+struct Trace<R> {
+    records: R,
+    /// The number of its last record. They count up from 1.
+    last: u32,
 }
 
 impl DiskWrites {
@@ -64,7 +70,7 @@ impl DiskWrites {
         let device = device_of(directory)?;
         let mut setup = Setup {
             name: [0; 32],
-            kinds: QUEUE as u16,
+            kinds: COMPLETE as u16,
             buffer_bytes: BUFFER_BYTES,
             buffers: BUFFERS,
             start: 0,
@@ -92,11 +98,11 @@ impl DiskWrites {
             traces: Vec::new(),
         };
         for cpu in writes.cpus()? {
-            let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let flags = OFlags::RDONLY | OFlags::CLOEXEC;
             let file = fs::openat(&writes.folder, format!("trace{cpu}"), flags, Mode::empty())?;
             writes.traces.push(Trace {
-                file: file.into(),
-                partial: Vec::new(),
+                records: file.into(),
+                last: 0,
             });
         }
         if writes.traces.is_empty() {
@@ -105,35 +111,35 @@ impl DiskWrites {
         Ok(writes)
     }
 
-    fn read_records(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
-        let mut buffer = vec![0; BUFFER_BYTES as usize];
+    /// The kernel makes room for a record before it fills it in. A read that
+    /// comes in between gets an older record there, and never sees the right
+    /// one. No record goes into a full buffer any more.
+    fn read_full(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
         for trace in &mut self.traces {
-            loop {
-                let read = match trace.file.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(read) => read,
-                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => return Err(error),
-                };
-                trace.partial.extend_from_slice(&buffer[..read]);
-                let used = records(&trace.partial, seen)?;
-                trace.partial.drain(..used);
-            }
+            while has_full_buffer(&trace.records)? && trace.read_one(seen)? {}
         }
         Ok(())
     }
 
     fn read_last(mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
-        // It also hands over the buffers that are not full.
+        // After this no record is on its way, also not in a buffer that is not
+        // full.
         request(&self.device, BLKTRACESTOP)?;
-        self.read_records(seen)?;
+        let mut written = false;
+        for trace in &mut self.traces {
+            while trace.read_one(&mut |range| {
+                written = true;
+                seen(range);
+            })? {}
+        }
         let mut dropped = String::new();
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         File::from(fs::openat(&self.folder, "dropped", flags, Mode::empty())?)
             .read_to_string(&mut dropped)?;
-        let complete = dropped.trim() == "0"
-            && self.traces.iter().all(|trace| trace.partial.is_empty())
+        // The pause itself writes to the disk. The kernel hands every record to
+        // somebody else while its own tracer is on.
+        let complete = written
+            && dropped.trim() == "0"
             // A CPU that came in the meantime has records of its own.
             && self.cpus()?.len() == self.traces.len();
         if !complete {
@@ -164,7 +170,7 @@ impl Writes for DiskWrites {
     }
 
     fn read(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
-        self.read_records(seen)
+        self.read_full(seen)
     }
 
     fn finish(self: Box<Self>, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
@@ -216,15 +222,11 @@ fn device_of(directory: BorrowedFd<'_>) -> io::Result<File> {
     Ok(device.into())
 }
 
-/// The kernel's debug files of a disk, through a mount that only this process
-/// sees. Not every machine has them mounted.
+/// The kernel's debug files of a disk.
 fn debug_folder(name: &[u8; 32]) -> io::Result<OwnedFd> {
     let name = name.split(|byte| *byte == 0).next().unwrap_or_default();
     let name = std::str::from_utf8(name).map_err(io::Error::other)?;
-    let context = mount::fsopen("debugfs", FsOpenFlags::FSOPEN_CLOEXEC)?;
-    mount::fsconfig_create(&context)?;
-    let read_only = MountAttrFlags::MOUNT_ATTR_RDONLY;
-    let root = mount::fsmount(&context, FsMountFlags::FSMOUNT_CLOEXEC, read_only)?;
+    let root = kernel_files("debugfs")?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     Ok(fs::openat(
         &root,
@@ -234,39 +236,86 @@ fn debug_folder(name: &[u8; 32]) -> io::Result<OwnedFd> {
     )?)
 }
 
-/// Read the whole records at the start of `bytes`, and say how long they are.
-fn records(bytes: &[u8], seen: &mut dyn FnMut(Range<u64>)) -> io::Result<usize> {
-    let mut used = 0;
-    while let Some(record) = bytes[used..].first_chunk::<RECORD>() {
+/// Files of the kernel, through a mount that only this process sees. Not every
+/// machine has them mounted.
+fn kernel_files(filesystem: &str) -> io::Result<OwnedFd> {
+    let context = mount::fsopen(filesystem, FsOpenFlags::FSOPEN_CLOEXEC)?;
+    mount::fsconfig_create(&context)?;
+    let read_only = MountAttrFlags::MOUNT_ATTR_RDONLY;
+    Ok(mount::fsmount(
+        &context,
+        FsMountFlags::FSMOUNT_CLOEXEC,
+        read_only,
+    )?)
+}
+
+/// Whether the kernel keeps its traces from everybody, as it does on many
+/// machines with Secure Boot.
+pub fn locked_down() -> bool {
+    let read = || {
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC;
+        let root = kernel_files("securityfs")?;
+        let mut state = String::new();
+        File::from(fs::openat(&root, "lockdown", flags, Mode::empty())?)
+            .read_to_string(&mut state)?;
+        io::Result::Ok(state)
+    };
+    match read() {
+        Ok(state) => !state.contains("[none]"),
+        // A kernel that is built without it.
+        Err(error) => !matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENODEV)),
+    }
+}
+
+fn has_full_buffer(trace: &File) -> io::Result<bool> {
+    let mut wanted = [PollFd::new(trace, PollFlags::IN)];
+    event::poll(&mut wanted, Some(&Timespec::default()))?;
+    Ok(wanted[0].revents().contains(PollFlags::IN))
+}
+
+impl<R: Read> Trace<R> {
+    /// Read one record, or say that there is none. A record never lies in two
+    /// buffers.
+    fn read_one(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<bool> {
+        let mut record = [0; RECORD];
+        let read = self.records.read(&mut record)?;
+        if read == 0 {
+            return Ok(false);
+        }
+        self.records.read_exact(&mut record[read..])?;
         let word = |at: usize| u32::from_ne_bytes(record[at..at + 4].try_into().expect("4 bytes"));
-        if word(0) != MAGIC {
+        let extra = u16::from_ne_bytes([record[46], record[47]]);
+        self.records.read_exact(&mut vec![0; extra.into()])?;
+        let sector = u64::from_ne_bytes(record[16..24].try_into().expect("8 bytes"));
+        let (length, kinds) = (word(24), word(28) >> KIND_SHIFT);
+        if word(0) != MAGIC || kinds == 0 {
             return Err(io::Error::other(
                 "the kernel records writes in another form",
             ));
         }
-        let sector = u64::from_ne_bytes(record[16..24].try_into().expect("8 bytes"));
-        let (length, action) = (word(24), word(28));
-        let extra = u16::from_ne_bytes([record[46], record[47]]);
-        let end = used + RECORD + usize::from(extra);
-        if end > bytes.len() {
-            break;
+        if kinds & NOTIFY != 0 {
+            return Ok(true);
         }
-        if (action >> KIND_SHIFT) & WRITE != 0 && length != 0 {
+        self.last = self.last.wrapping_add(1);
+        if word(4) != self.last {
+            return Err(io::Error::other("a record of the kernel is missing"));
+        }
+        if kinds & WRITE != 0 && kinds & COMPLETE != 0 && length != 0 {
             let start = sector.saturating_mul(SECTOR);
             seen(start..start.saturating_add(length.into()));
         }
-        used = end;
+        Ok(true)
     }
-    Ok(used)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn record(action: u32, sector: u64, length: u32, extra: &[u8]) -> Vec<u8> {
+    fn record(number: u32, action: u32, sector: u64, length: u32, extra: &[u8]) -> Vec<u8> {
         let mut bytes = vec![0; RECORD];
         bytes[..4].copy_from_slice(&MAGIC.to_ne_bytes());
+        bytes[4..8].copy_from_slice(&number.to_ne_bytes());
         bytes[16..24].copy_from_slice(&sector.to_ne_bytes());
         bytes[24..28].copy_from_slice(&length.to_ne_bytes());
         bytes[28..32].copy_from_slice(&action.to_ne_bytes());
@@ -275,31 +324,48 @@ mod tests {
         bytes
     }
 
+    fn read(records: &[u8]) -> io::Result<Vec<Range<u64>>> {
+        let (mut seen, mut trace) = (Vec::new(), Trace { records, last: 0 });
+        while trace.read_one(&mut |range| seen.push(range))? {}
+        Ok(seen)
+    }
+
+    const WRITTEN: u32 = 7 | (WRITE | COMPLETE) << KIND_SHIFT;
+
     #[test]
-    fn a_trace_names_every_write_and_waits_for_the_rest_of_a_record() {
-        let write = 1 | (WRITE | QUEUE) << KIND_SHIFT;
-        let read = 1 | (1 | QUEUE) << KIND_SHIFT;
+    fn a_trace_names_every_write_that_reached_the_disk() {
         let bytes = [
-            record(write, 8, 4096, b"a note"),
-            record(read, 64, 4096, &[]),
+            record(0, NOTIFY << KIND_SHIFT, 0, 0, b"a process"),
+            record(1, WRITTEN, 8, 4096, b"a note"),
+            record(2, 7 | (1 | COMPLETE) << KIND_SHIFT, 64, 4096, &[]),
+            // Queued, and not on the disk yet.
+            record(3, 1 | (WRITE | 1 << 4) << KIND_SHIFT, 128, 4096, &[]),
             // A flush without data.
-            record(write, 0, 0, &[]),
-            record(write, 1 << 30, 512, &[]),
+            record(4, WRITTEN, 0, 0, &[]),
+            record(5, WRITTEN, 1 << 30, 512, &[]),
         ]
         .concat();
         let expected = [4096..8192, 1 << 39..(1 << 39) + 512];
-        for split in 0..bytes.len() {
-            let (mut seen, mut partial) = (Vec::new(), Vec::new());
-            for part in [&bytes[..split], &bytes[split..]] {
-                partial.extend_from_slice(part);
-                let used = records(&partial, &mut |range| seen.push(range)).unwrap();
-                partial.drain(..used);
-            }
-            assert_eq!(seen, expected, "split at {split}");
-            assert!(partial.is_empty());
-        }
-        let mut other = bytes;
+        assert_eq!(read(&bytes).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_trace_with_a_doubtful_record_is_not_used() {
+        let whole = record(1, WRITTEN, 8, 4096, b"a note");
+        assert!(read(&whole).is_ok());
+        let mut other = whole.clone();
         other[0] ^= 1;
-        assert!(records(&other, &mut |_| {}).is_err());
+        let doubtful = [
+            other,
+            whole[..RECORD / 2].to_vec(),
+            whole[..RECORD + 3].to_vec(),
+            // The kernel had not filled it in yet.
+            record(1, 0, 0, 0, &[]),
+            // The one before it is missing.
+            record(2, WRITTEN, 8, 4096, &[]),
+        ];
+        for bytes in doubtful {
+            assert!(read(&bytes).is_err(), "{bytes:?}");
+        }
     }
 }

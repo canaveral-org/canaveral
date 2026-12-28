@@ -17,10 +17,11 @@ const ROUNDS: usize = 8;
 pub trait Writes {
     /// Start. It is called while writes are held back.
     fn begin(&self) -> io::Result<()>;
-    /// Name the bytes that were written since the last call.
+    /// Name bytes that were written, each after they reached the disk: a copy
+    /// made earlier may miss them. A write may be named late.
     fn read(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()>;
-    /// The same for the last time, while writes are held back again. It must
-    /// be an error when a write is missing from what was named.
+    /// Name the rest, while writes are held back again. It must be an error
+    /// when a write was never named.
     fn finish(self: Box<Self>, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()>;
 }
 
@@ -84,7 +85,10 @@ impl Changes {
                 self.read();
                 going()
             })?;
-            rehash(to.file, &parts, digests, &going)?;
+            rehash(to.file, &parts, digests, || {
+                self.read();
+                going()
+            })?;
         }
         Ok(())
     }
@@ -172,7 +176,7 @@ pub(super) fn rehash(
     copy: &File,
     parts: &[bool],
     digests: &mut [Digest],
-    going: impl Fn() -> Result<()>,
+    mut going: impl FnMut() -> Result<()>,
 ) -> Result<()> {
     let length = copy.metadata()?.len();
     let mut buffer = vec![0; CHUNK as usize];
