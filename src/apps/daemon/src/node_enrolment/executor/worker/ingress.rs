@@ -742,8 +742,10 @@ impl LinuxPlatform {
         let through = eligible
             .iter()
             .map(|backend| {
-                let lifetime = backend.valid_until.saturating_sub(clock);
-                (horizon.sent_nanos / 1_000_000).saturating_add(lifetime.saturating_mul(1_000))
+                gate_millis(
+                    horizon.sent_nanos,
+                    backend.valid_until.saturating_sub(clock),
+                )
             })
             .min()
             .unwrap_or_default()
@@ -1150,6 +1152,12 @@ impl LinuxPlatform {
     }
 }
 
+/// Until when the packet gate lets traffic reach a replica that stays valid
+/// for `seconds` of the committed clock. The reactor ends it at the same time.
+fn gate_millis(sent_nanos: u64, seconds: u64) -> u64 {
+    (sent_nanos / 1_000_000).saturating_add(committed_seconds(seconds).as_millis() as u64)
+}
+
 fn deadlines(
     projection: &IngressProjection,
     horizon: Horizon,
@@ -1311,6 +1319,17 @@ mod native;
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "run by the Linux executor fixture job"]
+    fn packet_gate_closes_no_later_than_the_reactor() {
+        let sent = 5_000_000_123;
+        for seconds in [0, 1, 14, 25] {
+            let reactor = sent + committed_seconds(seconds).as_nanos() as u64;
+            assert!(gate_millis(sent, seconds) * 1_000_000 <= reactor);
+        }
+        assert_eq!(gate_millis(sent, 14), 5_000 + 14 * 998);
+    }
 
     #[tokio::test(start_paused = true)]
     #[ignore = "run by the Linux executor fixture job"]
