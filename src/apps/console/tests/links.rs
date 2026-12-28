@@ -11,8 +11,9 @@ use canaveral_console::{
     shell::Shell,
 };
 use canaveral_sdk::{
-    stored::ProfileName, testing::FakeResponse, ApiOrigin, CertificateProblem, ConnectionLink,
-    LinkError, Uuid,
+    stored::{ProfileName, StoreError},
+    testing::FakeResponse,
+    ApiOrigin, CertificateProblem, ConnectionLink, LinkError, Uuid,
 };
 use common::{
     click, field, open, operations, profiles, retype, settle, spoken, state, value, Fixture,
@@ -42,8 +43,18 @@ async fn first_start(
     cx: &mut TestAppContext,
     fixture: &Fixture,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    start_with(cx, fixture, None).await
+}
+
+/// The Console as it starts with `CANAVERAL_CORE_PROFILE`, if that is set.
+async fn start_with(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    profile: Option<&str>,
+) -> (AnyWindowHandle, Entity<Shell>) {
     let api = fixture.api.clone();
     let connection = Connection::from_settings(Settings {
+        profile: profile.map(Into::into),
         profiles_root: Some(fixture.profiles.root().to_owned()),
         ..Settings::default()
     })
@@ -353,6 +364,54 @@ async fn the_last_used_cluster_opens_at_the_next_start(cx: &mut TestAppContext) 
     assert!(tree.contains(text::start::THIS_COMPUTER), "{tree}");
     assert!(!tree.contains(text::PASSWORD), "{tree}");
     assert!(fixture.api.requests().is_empty());
+}
+
+/// A last used cluster that cannot be read is named, with the reason. Another
+/// one never takes its place, and it opens again once it can be read.
+#[gpui_kit::test]
+async fn a_damaged_last_used_cluster_does_not_open_another(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("default", "https://canaveral.example");
+    fixture.save_profile("work", "https://192.0.2.7:8443");
+    let work = ProfileName::new("work").unwrap();
+    fixture.profiles.set_last_used(&work).unwrap();
+    let record = fixture.profiles.root().join("work/profile.json");
+    let saved = std::fs::read(&record).unwrap();
+    std::fs::write(&record, "{").unwrap();
+
+    let (window, _) = first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx), None);
+    let tree = spoken(cx, window);
+    let wording = errors::store(StoreError::UnreadableProfile).unwrap();
+    assert!(tree.contains(wording.what.as_ref()), "{tree}");
+    let card = format!("work, {}", text::ADDRESS_LOST);
+    assert!(tree.contains(&card), "{tree}");
+    assert!(!tree.contains(text::PASSWORD), "{tree}");
+    assert!(tree.contains(&text::use_profile("default")), "{tree}");
+    assert_eq!(fixture.profiles.last_used(), Some(work));
+
+    std::fs::write(&record, saved).unwrap();
+    first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx).as_deref(), Some("work"));
+}
+
+/// A setting is for one start: it wins, and the next start without it opens
+/// the cluster from before.
+#[gpui_kit::test]
+async fn a_set_profile_is_not_remembered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    fixture.save_profile("lab", "https://canaveral.example");
+    let origin = fixture.save_profile("work", "https://192.0.2.7:8443");
+    fixture.sign_in_profile("work", &origin);
+    fixture.answer_me();
+    let lab = ProfileName::new("lab").unwrap();
+    fixture.profiles.set_last_used(&lab).unwrap();
+
+    start_with(cx, &fixture, Some("work")).await;
+    assert_eq!(in_use(cx).as_deref(), Some("work"));
+    assert_eq!(fixture.profiles.last_used(), Some(lab));
+    first_start(cx, &fixture).await;
+    assert_eq!(in_use(cx).as_deref(), Some("lab"));
 }
 
 /// Another program that removes the cluster in use, or another window that

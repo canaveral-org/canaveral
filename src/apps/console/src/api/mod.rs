@@ -254,6 +254,11 @@ impl Connection {
         }
     }
 
+    /// Whether only the profile says where the cluster is.
+    fn asks_the_profile(&self) -> bool {
+        matches!(&self.source, Source::Settings(settings) if settings.api.is_none())
+    }
+
     /// Builds the client and finds the session. This reads files, so it runs
     /// off the UI thread.
     fn open(self) -> Opening {
@@ -501,7 +506,7 @@ impl Session {
     }
 
     /// The installation's address, as the person set it or the profile
-    /// recorded it.
+    /// recorded it. Empty if the profile cannot be read.
     pub fn address(&self) -> &str {
         &self.address
     }
@@ -519,6 +524,7 @@ impl Session {
     pub fn title(&self) -> &str {
         match self.rows.iter().find(|row| row.current) {
             Some(row) => row.title(),
+            None if self.address.is_empty() => self.profile().unwrap_or_default(),
             None if self.is_this_computer() => model::THIS_COMPUTER,
             None => &self.address,
         }
@@ -576,7 +582,11 @@ impl Session {
         let connection = self.connection.clone();
         self.connection.remember = false;
         let opened = bridge::run_blocking(cx, move || {
+            let asks_the_profile = connection.asks_the_profile();
             let opening = connection.open();
+            let lost = asks_the_profile
+                && opening.opened.is_err()
+                && matches!(&opening.profile, Some((profiles, name)) if profiles.get(name).is_err());
             let opened = opening.opened.as_ref().ok();
             let origin = opened.map(|opened| opened.client.origin());
             let rows = opening
@@ -587,10 +597,10 @@ impl Session {
                 let credentials = opened.store.load(opened.client.origin());
                 (opened, credentials)
             });
-            (opening.profile, opening.generation, rows, loaded)
+            (opening.profile, opening.generation, rows, loaded, lost)
         });
         self.connecting = Some(cx.spawn(async move |this, cx| {
-            let (profile, generation, rows, loaded) = opened.await;
+            let (profile, generation, rows, loaded, lost) = opened.await;
             let loaded = this.update(cx, |this, cx| {
                 this.generation = generation;
                 this.signing = None;
@@ -608,6 +618,10 @@ impl Session {
                 let (opened, credentials) = match loaded {
                     Ok(loaded) => loaded,
                     Err(wording) => {
+                        if lost {
+                            // Not the address of the cluster before it.
+                            this.address = String::new();
+                        }
                         this.set(model::Session::SignedOut(SignedOut::Unusable(wording)), cx);
                         return None;
                     }

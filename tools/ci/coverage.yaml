@@ -7496,6 +7496,8 @@ coverage:
           - links::an_address_with_a_public_certificate_needs_no_file
           - links::a_saved_cluster_comes_before_the_ways_to_another
           - links::the_last_used_cluster_opens_at_the_next_start
+          - links::a_damaged_last_used_cluster_does_not_open_another
+          - links::a_set_profile_is_not_remembered
           - links::an_open_console_stays_with_its_cluster
           - links::an_earlier_refusal_does_not_hide_a_false_cluster
           - links::a_link_names_every_saved_cluster_that_it_moves

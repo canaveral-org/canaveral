@@ -225,12 +225,15 @@ impl ProfileStore {
     }
 
     /// The profile that a program with a window, such as the Console, used
-    /// last. `None` when there is none, or it is no longer saved. The command
-    /// line tool does not look at it: it keeps to `default`.
+    /// last. `None` when there is none, or it is no longer saved. One that cannot
+    /// be read is still named, so that the program says so instead of using
+    /// another. The command line tool does not look at it: it keeps to
+    /// `default`.
     pub fn last_used(&self) -> Option<ProfileName> {
         let text = read_private(&self.root.join(LAST_USED), Checked::Directory).ok()?;
         let name = ProfileName::new(text.trim()).ok()?;
-        self.get(&name).ok().flatten().map(|profile| profile.name)
+        let removed = matches!(self.get(&name), Ok(None));
+        (!removed).then_some(name)
     }
 
     /// Record the profile in use for the next start. This is not a change to
@@ -928,6 +931,10 @@ mod tests {
         // Another program that watches the profiles has nothing to do.
         assert_eq!(store.generation(), generation);
         assert_eq!(store.list().unwrap().len(), 1);
+
+        let record = directory.path().join("profiles/work/profile.json");
+        fs::write(record, "{").unwrap();
+        assert_eq!(store.last_used(), Some(work.clone()));
 
         store.remove(&work).unwrap();
         assert_eq!(store.last_used(), None);
