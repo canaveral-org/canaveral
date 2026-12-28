@@ -49,8 +49,8 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains("Open project Example Website"), "{tree}");
     // Only an operator can read these, so they are not offered.
-    for hidden in [Route::Installation, Route::Nodes] {
-        let row = format!(r#""label": "{}""#, hidden.title());
+    for hidden in ["Cluster", "Nodes", "Placement", "Installation"] {
+        let row = format!(r#""label": "{hidden}""#);
         assert!(!tree.contains(&row), "{tree}");
     }
     // The start is not a step back to the Connection screen.
@@ -58,17 +58,11 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
         .update_window(window, |_, window, _| window.find("back").disabled())
         .unwrap();
     assert_eq!(back, Some(true));
-    // Their way to the cluster opens at what they can read, by key and button.
+    // Its key does nothing, and the others keep their places.
     press(cx, window, &["secondary-2"]);
-    assert_eq!(route(cx, &shell), Route::Placement);
-    press(cx, window, &["secondary-1"]);
-    click(cx, window, "Cluster");
-    assert_eq!(route(cx, &shell), Route::Placement);
-    let tree = spoken(cx, window);
-    for hidden in [Route::Installation, Route::Nodes] {
-        let tab = format!(r#""label": "{}""#, hidden.title());
-        assert!(!tree.contains(&tab), "{tree}");
-    }
+    assert_eq!(route(cx, &shell), Route::Projects);
+    press(cx, window, &["secondary-4"]);
+    assert_eq!(route(cx, &shell), Route::Account);
 }
 
 #[gpui_kit::test]
@@ -86,8 +80,28 @@ async fn signing_in_leads_to_the_projects_once(cx: &mut TestAppContext) {
     click(cx, window, "sign-in");
     assert_eq!(route(cx, &shell), Route::Projects);
     // The keyboard still works: the form that had the focus is gone.
+    press(cx, window, &["secondary-4"]);
+    assert_eq!(route(cx, &shell), Route::Account);
+}
+
+/// An operator keeps the whole cluster, by key and button.
+#[gpui_kit::test]
+async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_projects();
+    fixture.answer_nodes();
+    let (window, shell) = launch(cx, fixture.connection()).await;
     press(cx, window, &["secondary-2"]);
-    assert_eq!(route(cx, &shell), Route::Placement);
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Nodes);
+    let tree = spoken(cx, window);
+    for tab in ["Placement", "Installation"] {
+        assert!(tree.contains(&format!(r#""label": "{tab}""#)), "{tree}");
+    }
+    press(cx, window, &["secondary-1"]);
+    click(cx, window, "Cluster");
+    assert_eq!(route(cx, &shell), Route::Nodes);
 }
 
 #[gpui_kit::test]
@@ -122,6 +136,36 @@ async fn a_new_account_stays_where_its_id_is_shown(cx: &mut TestAppContext) {
     assert!(tree.contains(&text::new_account(&account_id)[0]), "{tree}");
 }
 
+/// Ada Example, who is not an operator, comes back after a session that ended.
+fn sign_in_again(cx: &mut TestAppContext, fixture: &Fixture) {
+    fixture.answer_me();
+    fixture.answer_projects();
+    cx.update(|cx| {
+        let session = canaveral_console::api::Session::global(cx);
+        session.update(cx, |session, cx| session.retry_connection(cx));
+    });
+    settle(cx);
+}
+
+/// Someone signs in while a place has the focus that they are not offered.
+#[gpui_kit::test]
+async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    click(cx, window, "Account");
+    press(cx, window, &["up", "up"]);
+    assert_eq!(common::focused(cx, window), "Cluster");
+
+    sign_in_again(cx, &fixture);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
+    press(cx, window, &["secondary-1"]);
+    assert_eq!(route(cx, &shell), Route::Projects);
+}
+
 /// Someone signs in while a tab has the focus that they are not offered.
 #[gpui_kit::test]
 async fn keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus(cx: &mut TestAppContext) {
@@ -133,17 +177,13 @@ async fn keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus(cx: &mut Te
     press(cx, window, &["secondary-2", "shift-tab", "right", "right"]);
     assert_eq!(common::focused(cx, window), Route::Installation.title());
 
-    fixture.answer_me();
-    fixture.answer_projects();
-    fixture.answer_nodes();
-    cx.update(|cx| {
-        let session = canaveral_console::api::Session::global(cx);
-        session.update(cx, |session, cx| session.retry_connection(cx));
-    });
-    settle(cx);
+    sign_in_again(cx, &fixture);
     let tree = spoken(cx, window);
     let tab = format!(r#""label": "{}""#, Route::Installation.title());
     assert!(!tree.contains(&tab), "{tree}");
     press(cx, window, &["secondary-1"]);
     assert_eq!(route(cx, &shell), Route::Projects);
+    // Out of the place that they are not offered, there is no way back into it.
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
 }

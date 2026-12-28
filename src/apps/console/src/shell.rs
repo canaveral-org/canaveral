@@ -2,6 +2,7 @@
 
 use std::rc::Rc;
 
+use canaveral_sdk::types::Me;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
@@ -59,12 +60,20 @@ pub(crate) fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    set_menus(None, cx);
+}
+
+/// The application menu, with what this person is offered.
+fn set_menus(me: Option<&Me>, cx: &mut App) {
     // The main places first, and then what is inside them.
     let main = AREAS
         .iter()
+        .filter(|area| area.entrance(me).is_some())
         .map(|area| MenuItem::action(area.title, GoTo(area.main())));
     let deeper = AREAS.iter().flat_map(|area| &area.routes[1..]);
-    let deeper = deeper.map(|route| MenuItem::action(route.title(), GoTo(*route)));
+    let deeper = deeper
+        .filter(|route| route.is_offered(me))
+        .map(|route| MenuItem::action(route.title(), GoTo(*route)));
     cx.set_menus([
         Menu::new(text::APP_NAME).items([MenuItem::action(text::QUIT, Quit)]),
         Menu::new(text::GO_MENU).items(
@@ -95,6 +104,8 @@ pub struct Shell {
     /// Whether the next sign-in leads from the Connection screen to where the
     /// person works. A connection that comes back does not move them.
     leads_home: bool,
+    /// Whether the menu is made for an operator, while someone is signed in.
+    menus_for: Option<bool>,
     _appearance: Subscription,
     _session: Subscription,
 }
@@ -117,9 +128,14 @@ impl Shell {
             if home {
                 shell.follow_sign_in(window, cx);
             }
-            // Someone else may be offered other tabs.
-            if shell.on_hidden_tab(window, cx) {
+            // Someone else may be offered other places and tabs.
+            if shell.on_hidden_place(window, cx) {
                 window.focus(&shell.content, cx);
+            }
+            let me = shell.session.read(cx).state().me().cloned();
+            let menus_for = me.as_ref().map(|me| me.account.operator);
+            if menus_for != std::mem::replace(&mut shell.menus_for, menus_for) {
+                set_menus(me.as_ref(), cx);
             }
             cx.notify();
         });
@@ -140,6 +156,7 @@ impl Shell {
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
+            menus_for: None,
             _appearance: kit::theme::follow_system(window, cx),
             _session: observing,
         }
@@ -221,7 +238,7 @@ impl Shell {
             window.focus(&self.back, cx);
         }
         // Keys reach the window's actions only while something has the focus.
-        // What had it on the last screen is gone, and so may be its tab.
+        // What had it on the last screen is gone, and so may be its tab or place.
         if !self.keeps_focus(window, cx) {
             window.focus(&self.content, cx);
         }
@@ -234,14 +251,26 @@ impl Shell {
             .into_iter()
             .chain(&self.places)
             .chain(&self.tabs);
-        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_tab(window, cx)
+        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window, cx)
     }
 
-    /// Whether a tab that this screen does not show has the focus.
-    fn on_hidden_tab(&self, window: &Window, cx: &App) -> bool {
+    /// Whether a place or a tab that the bars do not show has the focus.
+    fn on_hidden_place(&self, window: &Window, cx: &App) -> bool {
         let shown = self.tab_routes(cx);
         let mut tabs = Route::all().zip(&self.tabs);
+        let mut places = AREAS.iter().zip(&self.places);
         tabs.any(|(tab, focus)| focus.is_focused(window) && !shown.contains(&tab))
+            || places.any(|(area, focus)| {
+                focus.is_focused(window) && self.place_route(area, cx).is_none()
+            })
+    }
+
+    /// Where a place in the side bar leads. A place that this person is not
+    /// offered is left out, except while they are in it.
+    fn place_route(&self, area: &Area, cx: &App) -> Option<Route> {
+        let current = self.route();
+        let entrance = area.entrance(self.session.read(cx).state().me());
+        entrance.or_else(|| (area == current.area()).then_some(current))
     }
 
     /// A place that a bar leads to.
@@ -268,14 +297,13 @@ impl Shell {
 
     fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.route().area();
-        let me = self.session.read(cx).state().me().cloned();
         let places = AREAS
             .iter()
             .zip(&self.places)
-            .map(|(area, focus)| {
+            .filter_map(|(area, focus)| {
                 let symbol = Some(symbol(area));
-                let route = area.entrance(me.as_ref());
-                self.place(area.title, symbol, route, area == current, focus, cx)
+                let route = self.place_route(area, cx)?;
+                Some(self.place(area.title, symbol, route, area == current, focus, cx))
             })
             .collect();
         let session = self.session.read(cx);
@@ -422,14 +450,17 @@ impl Render for Shell {
             .flex()
             .key_context(CONTEXT)
             .on_action(cx.listener(|shell, GoTo(route), window, cx| {
-                // The key of a place opens it where its button does.
+                // The key of a place opens it where its button does, and does
+                // nothing where there is no button.
                 let area = route.area();
                 let route = if *route == area.main() {
-                    area.entrance(shell.session.read(cx).state().me())
+                    shell.place_route(area, cx)
                 } else {
-                    *route
+                    Some(*route)
                 };
-                shell.go_to(route, window, cx);
+                if let Some(route) = route {
+                    shell.go_to(route, window, cx);
+                }
             }))
             // An action without a handler is also disabled in the menu.
             .when(self.history.can_go_back(), |this| {
