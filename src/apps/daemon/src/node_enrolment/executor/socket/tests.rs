@@ -383,6 +383,18 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o770)).unwrap();
     assert!(host.bind().is_err());
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // A directory above it that others can change, and a link on the way.
+    let above = directory.join("above");
+    let below = above.join("own");
+    std::fs::create_dir_all(&below).unwrap();
+    std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(own_directory(&below.join("file")).is_ok());
+    std::os::unix::fs::symlink(&above, directory.join("link")).unwrap();
+    assert!(own_directory(&directory.join("link/own/file")).is_err());
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(own_directory(&below.join("file")).is_err());
 }
 
 /// The kernel's own account checks, with the executor as root and callers

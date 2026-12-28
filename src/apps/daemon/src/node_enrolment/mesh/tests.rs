@@ -1316,7 +1316,17 @@ fn installed_prefixes_need_a_fresh_report_with_an_open_gate() {
     );
     // Control never grants this long, so the daemon made it up.
     time.set(Duration::from_secs(99));
+    let early = time.get() + REPORT_FRESHNESS;
+    write(GateState::Open, Some((boot, early)));
+    assert_eq!(read(), expected);
     assert_eq!(grant(2), None, "a grant longer than control gives");
+    // Nor does it refresh a report this far ahead.
+    write(
+        GateState::Open,
+        Some((boot, early + Duration::from_nanos(1))),
+    );
+    assert!(read().is_empty());
+    write(GateState::Open, fresh);
     time.set(Duration::from_secs(100));
     // A refresh that stops leaves the report stale before the grant ends.
     time.set(Duration::from_secs(100) + REPORT_FRESHNESS);
