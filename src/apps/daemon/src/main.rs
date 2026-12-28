@@ -9,6 +9,7 @@ mod config;
 mod host_keeper;
 #[cfg(unix)]
 mod host_network;
+#[cfg(unix)]
 mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
 mod install_cli;
