@@ -4455,7 +4455,7 @@ fn room_for_receipts_is_what_the_budget_then_admits() {
         operation_id: Uuid::from_u128(u128::from(index) + 1),
     };
     // The first `old` of the `held` receipts have left the window.
-    let later = AT + RECEIPT_REPLAY_WINDOW;
+    let later = issuer_deadline(AT, RECEIPT_REPLAY_WINDOW).unwrap();
     for (held, old) in [
         (0, 0),
         (quota - 5, 0),
@@ -4467,7 +4467,7 @@ fn room_for_receipts_is_what_the_budget_then_admits() {
     ] {
         let mut tx = MemoryTransaction::default();
         for index in 0..held {
-            let at = if index < old { AT } else { AT + 1 };
+            let at = if index < old { AT } else { AT + 100 };
             maintenance::record(&mut tx, key(index), budget, at).unwrap();
         }
         let room = |receipts| maintenance::has_room(&tx, budget, later, receipts).unwrap();
