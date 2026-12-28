@@ -415,24 +415,6 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
     "Apply the change instead.",
 );
 
-/// A placement query without an architecture.
-pub const ARCHITECTURE_INVALID: Wording = w(
-    "An architecture is needed, of at most 64 characters.",
-    "Enter one, such as x86_64 or aarch64.",
-);
-
-/// A placement query whose role is not one host role.
-pub const ROLE_INVALID: Wording = w(
-    "The role is not a host role the installation knows.",
-    "Enter one of vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay.",
-);
-
-/// A placement query whose bucket is neither permanent nor ephemeral.
-pub const BUCKET_INVALID: Wording = w(
-    "The bucket is neither permanent nor ephemeral.",
-    "Enter permanent or ephemeral.",
-);
-
 /// A placement query whose CPU is not a whole number of millicores.
 pub const CPU_INVALID: Wording = w(
     "The CPU is not a whole number of millicores.",
@@ -445,22 +427,10 @@ pub const SIZE_INVALID: Wording = w(
     "Write a whole number of bytes, or a number with KiB, MiB, GiB or TiB, such as 8 GiB.",
 );
 
-/// An organisation ID that is not a UUID.
-pub const ORGANISATION_ID_INVALID: Wording = w(
-    "The organisation is not an organisation ID.",
-    "Enter the organisation's ID, or leave the field empty.",
-);
-
-/// A node ID that is not a UUID.
-pub const NODE_ID_INVALID: Wording = w(
-    "The required node is not a node ID.",
-    "Enter the node's ID, or leave the field empty.",
-);
-
-/// A yes-or-no field with something else in it.
-pub const YES_NO_INVALID: Wording = w(
-    "Failover takes yes or no.",
-    "Enter yes or no, or leave the field empty for no.",
+/// An amount of the placement form that is not a size.
+pub const ROOM_INVALID: Wording = w(
+    "A size is not a number with a unit.",
+    "Write a number with MB, GB or TB, such as 8 GB, or 0.",
 );
 
 /// A form that needs one of its choices made, such as a role.

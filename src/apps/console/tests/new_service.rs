@@ -680,8 +680,11 @@ async fn a_form_that_waits_to_retry_is_free_again_after_the_session_ended(cx: &m
     // Signed in again, the same form takes the next service.
     fixture.answer_me();
     fixture.answer_services();
-    visit(cx, window, &shell, Route::Connection);
-    click(cx, window, "try-again");
+    fixture.save_session_for(fixture.api.client().origin());
+    // The Console notices the new session by itself.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
     assert!(matches!(session(cx), State::SignedIn(_)));
     visit(cx, window, &shell, Route::NewService(id(LAB), id(PROJECT)));
     expect(

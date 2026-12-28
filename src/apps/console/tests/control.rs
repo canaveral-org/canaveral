@@ -201,10 +201,10 @@ async fn the_control_set_shows_voters_and_members_awaiting_confirmation(cx: &mut
         cluster::NO_PENDING,
         cluster::PREPARE,
         // The voters, and the leader.
-        NODE_ONE,
+        "Node One",
         "Entry 412, term 2",
         // Node Two last confirmed an older control set.
-        &format!("{NODE_TWO}, Last confirmed entry 40, term 1"),
+        "Node Two, Last confirmed entry 40, term 1",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }

@@ -98,6 +98,11 @@ impl Fixture {
     /// The API knows Ada Example, a member of two organisations.
     pub fn answer_me(&self) {
         self.api.reply("getMe", FakeResponse::new(200, me()));
+        self.answer_organisations();
+    }
+
+    /// The organisations, once.
+    pub fn answer_organisations(&self) {
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
     }
@@ -1430,6 +1435,10 @@ impl Fixture {
                 (
                     "explainEphemeral",
                     json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+                (
+                    "explainPlacement",
+                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
