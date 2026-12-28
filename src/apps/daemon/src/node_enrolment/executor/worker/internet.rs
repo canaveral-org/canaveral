@@ -83,6 +83,8 @@ struct Keeper<L> {
     state: Option<State>,
     /// Whether a workload here asks for the internet.
     asked: bool,
+    /// Whether the mesh worker is one that closes the mesh over a link.
+    refused: bool,
     /// Something changed that no check has seen.
     changed: bool,
     last: Option<std::time::Instant>,
@@ -97,6 +99,7 @@ impl<L: Link> Keeper<L> {
             nodes: None,
             state: None,
             asked: false,
+            refused: false,
             changed: false,
             last: None,
             failures: 0,
@@ -115,10 +118,19 @@ impl<L: Link> Keeper<L> {
 
     fn step(&mut self, changed: bool, mesh: InternetLink, now: std::time::Instant) {
         self.changed |= changed && self.state != Some(State::Failed);
+        let refused = mesh == InternetLink::Refused;
+        let turned = refused && !self.refused;
+        self.refused = refused;
         match mesh {
             InternetLink::Refused => {
                 self.nodes = None;
-                let waits = self.state == Some(State::Failed) && now < self.next;
+                // The machine's changes do not matter without a link.
+                self.changed = false;
+                if turned {
+                    // It does not wait for the checks that failed before.
+                    self.failures = 0;
+                }
+                let waits = !turned && self.state == Some(State::Failed) && now < self.next;
                 if self.state != Some(State::Removed) && !waits {
                     let removed = self.link.remove();
                     self.record(removed.map(|()| State::Removed), now);
@@ -136,6 +148,7 @@ impl<L: Link> Keeper<L> {
             InternetLink::Admitted(None) | InternetLink::Unknown => {}
         }
         let Some(nodes) = &self.nodes else {
+            self.changed = false;
             // Nobody can check a link from before a restart, so it closes.
             if self.state.is_none() || (self.state == Some(State::Failed) && now >= self.next) {
                 let closed = self.link.close();
@@ -643,6 +656,18 @@ mod tests {
         }
         // After 0, 2, 6, 14, 30, 62 and 126 seconds, then every 64.
         assert_eq!(calls(&mut keeper).len(), 8);
+        // An older mesh worker does not wait for the next check, and without
+        // a link the machine's changes keep nobody busy.
+        keeper.step(true, InternetLink::Refused, now);
+        assert_eq!(calls(&mut keeper), ["remove"]);
+        keeper.step(true, InternetLink::Refused, now + RETRY - PAUSE);
+        assert!(calls(&mut keeper).is_empty());
+        keeper.link.broken = false;
+        keeper.step(true, InternetLink::Refused, now + RETRY);
+        keeper.step(true, InternetLink::Refused, now + RETRY);
+        assert_eq!(calls(&mut keeper), ["remove"]);
+        keeper.step(true, InternetLink::Unknown, now + RETRY);
+        assert!(!keeper.changed && calls(&mut keeper).is_empty());
         // A link that cannot be closed is tried again as well.
         let mut keeper = Keeper::new(Fake::default(), now);
         keeper.link.broken = true;
