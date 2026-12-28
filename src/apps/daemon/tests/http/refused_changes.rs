@@ -101,9 +101,19 @@ async fn a_refused_change_never_reaches_the_log() {
                 case.body = Some(body);
             }
             let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
-            let reply = server
-                .send(method, &case.path, f.auth(actor), case.body, Some(1))
-                .await;
+            let send = || {
+                let (auth, body) = (f.auth(actor), case.body.clone());
+                server.send(method.clone(), &case.path, auth, body, Some(1))
+            };
+            let mut reply = send().await;
+            // The clock runs once the server has seen it advance.
+            for _ in 0..100 {
+                if name != "issueLeaseKey" || reply.status != 503 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                reply = send().await;
+            }
             if !matches!(reply.status, 401 | 403 | 404) {
                 accepted_or_failed.push(format!("{name} answered {actor} with {}", reply.status));
             }

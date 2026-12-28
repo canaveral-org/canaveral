@@ -11,6 +11,8 @@ pub mod acme;
 mod api;
 mod auth;
 mod capability_store;
+#[doc(hidden)]
+pub mod client_stream;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 #[path = "config/compose.rs"]
@@ -20,7 +22,6 @@ pub mod compose;
 #[path = "config/compose.rs"]
 mod compose;
 pub mod compute;
-#[doc(hidden)]
 pub mod container_output;
 pub mod control_features;
 pub mod control_membership;
@@ -158,7 +159,9 @@ impl ApiError {
             ErrorCode::RateLimited | ErrorCode::LossRetentionFull => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
             }
-            ErrorCode::CapabilityBusy | ErrorCode::LeaseKeyClaimRaced => {
+            ErrorCode::CapabilityBusy
+            | ErrorCode::LeaseKeyClaimRaced
+            | ErrorCode::ClientConnectionLimit => {
                 headers.insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
             }
             ErrorCode::HostnameVerificationLimited => {
