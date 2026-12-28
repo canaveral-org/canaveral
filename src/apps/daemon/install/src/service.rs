@@ -1,6 +1,6 @@
 use crate::{
     host::{command, output_text},
-    layout::{LABEL, LAUNCH_TARGET},
+    layout::{LABEL, LAUNCH_TARGET, NETWORK_UNIT},
     Deployment, Error, Host, InstallMode, Kind, Layout, Platform, Result,
 };
 use serde::Deserialize;
@@ -120,10 +120,12 @@ fn inspect_inner(
             }
             Ok(Service {
                 loaded: true,
+                // The network unit stays active without a process.
                 running: field("ActiveState") == Some("active")
-                    && field("MainPID")
-                        .and_then(|pid| pid.parse::<u32>().ok())
-                        .is_some_and(|pid| pid > 0),
+                    && (layout.service == NETWORK_UNIT
+                        || field("MainPID")
+                            .and_then(|pid| pid.parse::<u32>().ok())
+                            .is_some_and(|pid| pid > 0)),
                 enabled,
             })
         }
@@ -239,6 +241,10 @@ pub(crate) fn start(host: &impl Host, layout: Layout) -> Result<()> {
             }
             if !service.running {
                 command(host, SYSTEMCTL, &["start", layout.service])?;
+            } else if layout.service == NETWORK_UNIT {
+                // A new release may set up more. Stopping it would take the
+                // network from running containers.
+                command(host, SYSTEMCTL, &["reload", layout.service])?;
             }
         }
         Platform::MacOs => {
@@ -288,8 +294,6 @@ enum ControlJoinRole {
 
 pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 pub(crate) const CONTROL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const JOIN_DIAGNOSTIC_LIMIT: usize = 1024;
-
 pub(crate) fn verify_join(
     host: &impl Host,
     layout: Layout,
@@ -310,14 +314,7 @@ pub(crate) fn verify_join(
     };
     let output = host.run_as(layout.binary, &args[1..], owner, timeout)?;
     if !output.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        let end = stderr.floor_char_boundary(JOIN_DIAGNOSTIC_LIMIT);
-        let mut detail = stderr[..end].replace(char::is_control, " ");
-        if end < stderr.len() {
-            detail.push('…');
-        }
-        return Err(Error::JoinProbe(detail));
+        return Err(Error::JoinProbe(output.diagnostic()));
     }
     Ok(())
 }

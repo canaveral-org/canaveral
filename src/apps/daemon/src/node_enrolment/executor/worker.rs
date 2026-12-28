@@ -4,10 +4,11 @@ use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
+use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -15,7 +16,9 @@ use std::{
 
 mod clients;
 mod driver;
+mod images;
 mod ingress;
+mod internet;
 mod machine;
 mod routed;
 mod volumes;
@@ -23,6 +26,7 @@ use driver::{Engine, ExecutionDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::{Daemon, Served};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -75,7 +79,8 @@ impl LaunchClock {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
-    organisation: Uuid,
+    // Absent where the host asks control which organisation it serves.
+    organisation: Option<Uuid>,
     // Absent on workers without a separately provisioned private root.
     volume_root: Option<PathBuf>,
     volume_mount: Option<volumes::Mount>,
@@ -85,6 +90,8 @@ struct Settings {
     containerd_socket: PathBuf,
     containerd_version: String,
     cgroup_parent: PathBuf,
+    /// Absent on hosts that were set up before the keeper existed.
+    keeper_socket: Option<PathBuf>,
     cpu_millis: u32,
     memory_bytes: u64,
     process_limit: u32,
@@ -125,9 +132,32 @@ impl Settings {
         }
     }
 
+    /// The process that ends this host's containers when this one cannot.
+    fn keeper(&self) -> Result<Option<Arc<containers::keeper::Client>>, Failure> {
+        let Some(socket) = &self.keeper_socket else {
+            tracing::warn!(
+                condition = "host_executor_without_keeper",
+                "no keeper is configured; containers outlive an executor that stops for good"
+            );
+            return Ok(None);
+        };
+        containers::keeper::Client::open(socket.clone())
+            .map(|keeper| Some(Arc::new(keeper)))
+            .map_err(|failure| {
+                tracing::error!(
+                    condition = "host_executor_keeper_unavailable",
+                    ?failure,
+                    "the keeper does not answer; no container can start"
+                );
+                local("host_executor_keeper_unavailable")
+            })
+    }
+
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        let organisation =
-            containers::Id::try_from(self.organisation).map_err(engine_unavailable)?;
+        let organisation = self
+            .organisation
+            .ok_or_else(|| local("host_executor_organisation_unknown"))?;
+        let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
@@ -157,9 +187,10 @@ impl Settings {
 
 impl ClearNamespace {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let _owner = own_queue(&self.queue)?;
+        settings.organisation = organisation::known(&self.queue, settings.organisation)?;
         let mut runtime = settings.container_runtime()?;
         let previous = self.previous_journal;
         match runtime
@@ -244,19 +275,28 @@ struct FenceFloor {
     fenced: BTreeSet<network::AssignmentId>,
 }
 
+/// Together longer than the five seconds in which control counts requests,
+/// and shorter than the eight in which a start needs its authority.
+const RATE_LIMIT_RETRIES: u32 = 11;
+const RATE_LIMIT_PAUSE: Duration = Duration::from_millis(500);
+
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    config: PathBuf,
     identity: member::host_trust::Identity,
     daemon: Option<Daemon>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     machines: Option<Arc<machine::Machines>>,
+    /// Executions cleaned up since the volume worker last looked.
+    containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
+    keeper: Option<Arc<containers::keeper::Client>>,
     network: Arc<Mutex<Networks>>,
     /// Serves project DNS on a thread of its own; it never takes `network`.
     dns: network::DnsServer,
@@ -391,6 +431,13 @@ impl Networks {
                 }
                 other => engine_unavailable(other),
             })
+    }
+
+    /// Settle what is unfinished in one project, without touching the others.
+    fn settle(&mut self, project: network::ProjectId) -> Result<(), Failure> {
+        self.controller
+            .settle(project, &self.floors)
+            .map_err(engine_unavailable)
     }
 
     fn attachment_absent(
@@ -584,6 +631,9 @@ impl Worker {
                 .open(&host.io, host.queue.clone())
             })
             .transpose()?;
+        if let Some(routed) = &host.settings.routed_network {
+            routed.keep_bridges_unfiltered()?;
+        }
         host.run_loop(|| false)
     }
 
@@ -638,7 +688,7 @@ impl Worker {
 
     /// `daemon` is set when the daemon has an account of its own.
     fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
         // A service that waits to write to a paused volume cannot be killed.
@@ -651,6 +701,7 @@ impl Worker {
             .map_err(|_| local("host_executor_restart_containment_unconfirmed"))?;
         let restart_contained_at =
             BootClock::open().and_then(|clock| clock.sample_non_decreasing());
+        let keeper = settings.keeper()?;
 
         let state = self.state_dir.clone();
         let identity = match daemon {
@@ -658,19 +709,22 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
+        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
         let machines = settings
             .virtual_machines
             .as_ref()
-            .map(|machines| {
-                machines.open(
+            .and_then(|machines| {
+                // The host still runs its containers. Control sends it no
+                // machine, because it does not report the feature.
+                let opened = machines.open(
                     subject.installation_id,
                     &settings.cgroup_parent,
                     io.handle(),
-                )
+                );
+                opened.ok()
             })
-            .transpose()?
             .map(Arc::new);
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
@@ -717,14 +771,21 @@ impl Worker {
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
+        let routed = settings.routed_network.is_some();
         let network_config = network::LinuxConfig {
             ip: settings.ip.network()?,
             nsenter: settings.nsenter.network()?,
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
-            uplink: None,
+            // Named in the rules of a project only once a workload of it asks
+            // for the internet, and none can ask yet.
+            uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: Vec::new(),
+            upstream: network::PUBLIC_RESOLVERS
+                .into_iter()
+                .filter(|_| routed)
+                .map(|resolver| SocketAddrV4::new(resolver, 53))
+                .collect(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -761,6 +822,7 @@ impl Worker {
         })?;
         let host = Host {
             state_dir: self.state_dir,
+            config: self.config,
             identity,
             daemon,
             queue,
@@ -769,6 +831,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            containers_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io,
@@ -777,6 +840,7 @@ impl Worker {
             output: Arc::new(super::output::HostOutput::new(output_reader)),
             restart_cutoffs: Arc::new(restart_cutoffs),
             restart_contained_at,
+            keeper,
             dns: network.dns_server(),
             publications: Arc::default(),
             project_reads: Arc::default(),
@@ -795,6 +859,39 @@ impl Worker {
     }
 }
 
+/// The organisation this host serves. Waits until control names one, because
+/// an operator usually dedicates a node only after it has joined.
+fn serving(
+    queue: &std::path::Path,
+    configured: Option<Uuid>,
+    identity: &Identity,
+) -> Result<Uuid, Failure> {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(engine_unavailable)?;
+    let mut said = None;
+    loop {
+        if let Some(organisation) = organisation::known(queue, configured)? {
+            return Ok(organisation);
+        }
+        let member = identity.member()?;
+        let (_, key) = member.local_identity()?;
+        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+            Ok(Some(_)) => continue,
+            Ok(None) => "host_executor_node_not_dedicated",
+            Err(_) => "host_executor_organisation_unanswered",
+        };
+        if said.replace(condition) != Some(condition) {
+            tracing::warn!(
+                condition,
+                "containers wait until control dedicates this node to an organisation"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+}
+
 type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
 
 #[derive(Default)]
@@ -806,9 +903,69 @@ struct Reaper {
     recovery: Option<std::thread::JoinHandle<()>>,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
+    images: images::Sweep,
     namespace: NamespaceRetirement,
     settled: settled::Schedule,
     settling: Option<Settling>,
+}
+
+/// The most control addresses that a member's trust bundle holds.
+const CONTROL_ADDRESSES: usize = 16;
+
+/// Serve output reads of one control address until the task is stopped.
+async fn poll_output(
+    output: Arc<super::output::HostOutput>,
+    identity: member::host_trust::Identity,
+    subject: SubjectId,
+    endpoint: usize,
+    polled: Arc<std::sync::Mutex<std::collections::BTreeSet<Uuid>>>,
+) {
+    const RETRY: Duration = Duration::from_secs(2);
+    let mut sweep = super::output::Sweep::default();
+    let mut version = super::output::Version::default();
+    let mut retry = RETRY;
+    loop {
+        let now = tokio::time::Instant::now();
+        let session = version.session(now);
+        let retained = sweep.retained(now, || output.retained_slots());
+        let result = tokio::time::timeout(DEADLINE, async {
+            member::poll_output(
+                &identity.member()?,
+                subject,
+                member::OutputPoll {
+                    endpoint,
+                    session,
+                    polled: &polled,
+                },
+                retained,
+                |read| output.read(read),
+                |expired| output.expire(expired),
+            )
+            .await
+        })
+        .await;
+        let delay = match result {
+            Ok(Ok(member::OutputPolled::Served)) => {
+                version.served();
+                retry = RETRY;
+                Duration::from_millis(250)
+            }
+            Ok(Ok(member::OutputPolled::Unused)) => Duration::from_secs(10),
+            Ok(Ok(member::OutputPolled::Closed)) => {
+                version.closed(now);
+                // Control has not read the list that went with the request.
+                sweep = Default::default();
+                Duration::from_millis(250)
+            }
+            _ => {
+                version = Default::default();
+                let delay = retry;
+                retry = (retry * 2).min(Duration::from_secs(10));
+                delay
+            }
+        };
+        tokio::time::sleep(delay).await;
+    }
 }
 
 /// A background task that ends with the loop that started it.
@@ -821,7 +978,20 @@ impl Drop for Background {
 }
 
 impl Host {
+    fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        runtime.namespace_claim().map_err(engine_unavailable)
+    }
+
+    fn report_foreign_namespace(&self, previous: Uuid) {
+        report_foreign_namespace(&self.queue.root, &self.config, previous);
+    }
+
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
+        // Every start would be refused, so say it before the first one.
+        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = self.namespace_claim() {
+            self.report_foreign_namespace(previous);
+        }
         let mut ingress = ingress::Supervisor::default();
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
@@ -832,9 +1002,22 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let output = Arc::clone(&self.output);
-        let identity = self.identity.clone();
-        let subject = self.queue.subject;
+        let mut internet = internet::keep(self)?;
+        let polled = Arc::default();
+        // Stopped when the loop returns, on every path.
+        let mut polls = tokio::task::JoinSet::new();
+        for endpoint in 0..CONTROL_ADDRESSES {
+            polls.spawn_on(
+                poll_output(
+                    Arc::clone(&self.output),
+                    self.identity.clone(),
+                    self.queue.subject,
+                    endpoint,
+                    Arc::clone(&polled),
+                ),
+                self.io.handle(),
+            );
+        }
         let _clients = Background(self.io.spawn(clients::serve(
             self.identity.clone(),
             self.queue.subject,
@@ -843,34 +1026,10 @@ impl Host {
         )));
         let _metrics = Background(self.io.spawn(super::usage::run(
             self.identity.clone(),
-            subject,
+            self.queue.subject,
             self.usage.clone(),
             Arc::clone(&self.output),
         )));
-        let _poll = Background(self.io.spawn(async move {
-            let mut sweep = super::output::Sweep::default();
-            loop {
-                let retained =
-                    sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(DEADLINE, async {
-                    member::poll_output(
-                        &identity.member()?,
-                        subject,
-                        retained,
-                        |read| output.read(read),
-                        |expired| output.expire(expired),
-                    )
-                    .await
-                })
-                .await;
-                let delay = if matches!(result, Ok(Ok(()))) {
-                    Duration::from_millis(250)
-                } else {
-                    Duration::from_secs(2)
-                };
-                tokio::time::sleep(delay).await;
-            }
-        }));
         let mut jobs = BTreeMap::new();
         let mut next_scan = std::time::Instant::now();
         let mut reaper = Reaper::default();
@@ -887,6 +1046,7 @@ impl Host {
             }
             reaper.network_sweep.poll(self, stopping)?;
             reaper.volumes.poll(self, stopping)?;
+            reaper.images.poll(self, stopping)?;
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
@@ -894,9 +1054,10 @@ impl Host {
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
+                && reaper.images.idle()
             {
-                // A host that stops idle, such as one drained before its
-                // removal, does not wait out the settle period.
+                // A host that stops idle and without images does not wait
+                // out the settle period.
                 if self
                     .queue
                     .queued_intents()
@@ -909,6 +1070,9 @@ impl Host {
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
+            }
+            if let Some(internet) = &mut internet {
+                internet.check();
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -978,8 +1142,7 @@ impl Host {
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
-        // once the host has stayed idle long enough that no replacement is
-        // on its way.
+        // once its last image is gone.
         if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
@@ -1391,7 +1554,7 @@ impl Host {
             // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
-        if project.organisation_id != self.settings.organisation {
+        if Some(project.organisation_id) != self.settings.organisation {
             return Err(local("host_executor_organisation_mismatch"));
         }
         let scope = registry::RegistryProject {
@@ -1464,8 +1627,10 @@ impl Host {
             }
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
-            let (control, roster, epoch) = sole_control_voter(checkpoint)?;
-            self.refresh_floor(vec![intent.generation])?;
+            let (roster, epoch) = control_voters(checkpoint)?;
+            let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
+                .ok_or_else(crypto_error)?;
+            after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
             if self
                 .networks()?
                 .floors
@@ -1474,11 +1639,6 @@ impl Host {
             {
                 return Err(local("host_executor_assignment_fenced"));
             }
-            let issuer = checkpoint
-                .peers
-                .get(&control)
-                .ok_or_else(crypto_error)?
-                .identity;
             let target = ss::Target {
                 installation: subject.installation_id,
                 host: subject.node_id,
@@ -1506,6 +1666,15 @@ impl Host {
                 None => Engine::Containers {
                     runtime: Arc::clone(&self.runtime),
                     watchdog: Mutex::new(None),
+                    kept: self.keeper.clone().map(|keeper| driver::Kept {
+                        keeper,
+                        service: work.object.id,
+                        launch: container_launch_digest(
+                            &intent.dispatch.spec,
+                            &intent.dispatch.images,
+                        )
+                        .bytes(),
+                    }),
                 },
             };
             let owner = SupervisorToken::issue();
@@ -1576,43 +1745,46 @@ impl Host {
                 retry: false,
             };
             let (probe, _unused) = mesh::probe_channel();
-            let reply = self
-                .io
-                .block_on(member::contact_placement(
+            let reply = after_rate_limit(|| {
+                self.io.block_on(member::contact_placement(
                     &member,
                     &key,
                     placement::Request::Authorize {
                         claim: Box::new(challenge),
                     },
-                    probe,
+                    probe.clone(),
                 ))
-                .inspect_err(|error| {
-                    let field = match error {
-                        Failure::Api(ErrorCode::InvalidRequest) => "admission",
-                        Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
-                        _ => "",
-                    };
-                    tracing::warn!(
-                        condition = "host_executor_execution_held",
-                        request = "authorize",
-                        path = "placement_v1/authorize",
-                        field,
-                        %error,
-                        "container execution held at first-placement authority"
-                    );
-                })?;
+            })
+            .inspect_err(|error| {
+                let field = match error {
+                    Failure::Api(ErrorCode::InvalidRequest) => "admission",
+                    Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
+                    _ => "",
+                };
+                tracing::warn!(
+                    condition = "host_executor_execution_held",
+                    request = "authorize",
+                    path = "placement_v1/authorize",
+                    field,
+                    %error,
+                    "container execution held at first-placement authority"
+                );
+            })?;
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
-            let authority = grant.verify(
-                challenge,
-                subject,
-                NodeActor {
-                    node_id: control,
-                    incarnation: issuer.incarnation,
-                },
-                checkpoint,
-            )?;
+            // Whichever voter leads. The contact held it to its certificate,
+            // and the lease counts for every voter of the list.
+            let issuer = grant
+                .issuer()
+                .and_then(|voter| checkpoint.peers.get(&voter))
+                .ok_or_else(crypto_error)?
+                .identity;
+            let issuer = NodeActor {
+                node_id: issuer.node_id,
+                incarnation: issuer.incarnation,
+            };
+            let authority = grant.verify(challenge, subject, issuer, checkpoint)?;
             if !matches!(
                 binding.dispatch(ss::Event::Authority(&authority)).outcome,
                 Some(ss::Outcome::Accepted(_))
@@ -1639,15 +1811,9 @@ impl Host {
                 &mut cut,
                 &driver,
                 &mut binding,
+                trust,
                 &launch,
             );
-            // The lease and its watchdog stay in force while a database
-            // server writes its last pages.
-            if cut.start_confirmed {
-                if let Some(signal) = engine_stop_signal(&intent) {
-                    driver.stop_cleanly(signal, work.permit.id);
-                }
-            }
             drop(binding);
             driver.wind_down();
             if driver.fence_natural_end().is_err() {
@@ -1687,6 +1853,7 @@ impl Host {
         cut: &mut Cut,
         driver: &Arc<ExecutionDriver>,
         binding: &mut ss::DriverBinding<'_, ExecutionDriver, ss::FileStore>,
+        mut trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
         let containers = match driver.machine() {
@@ -1761,13 +1928,9 @@ impl Host {
                 )
                 .map_err(engine_unavailable)?;
             if result != containers::Outcome::Applied(containers::Effect::Create) {
-                return Err(local(prepare_refusal(&result, || {
-                    self.runtime
-                        .lock()
-                        .map_err(engine_unavailable)?
-                        .namespace_claim(driver.execution)
-                        .map_err(engine_unavailable)
-                })));
+                let foreign = |previous| self.report_foreign_namespace(previous);
+                let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
+                return Err(local(refusal));
             }
             launch.reached("created");
         }
@@ -1834,7 +1997,7 @@ impl Host {
             self.prepare_machine(machine, intent, private, handle, &namespace)?;
             launch.reached("created");
         }
-        self.refresh_floor(vec![intent.generation])?;
+        after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
         if self
             .networks()?
             .floors
@@ -1891,6 +2054,14 @@ impl Host {
         // The supervisor boot, lease due and last observation of the task.
         let mut lease: Option<(Uuid, Instant, Instant)> = None;
         let mut last_renewal = None;
+        let ending = Ending {
+            driver,
+            intent,
+            network_id,
+            assignment,
+            private,
+            cut_file,
+        };
         loop {
             #[cfg(all(test, feature = "native-host-fixture"))]
             if let Some(control) = &self.fixture_control {
@@ -1990,6 +2161,7 @@ impl Host {
                     match liveness::after_unconfirmed_renewal(fenced_here, transient, cutoff, now) {
                         liveness::DeadlineRenewal::Retry => {}
                         liveness::DeadlineRenewal::Fenced => {
+                            self.end_cleanly(&ending, due);
                             self.queue.record_authority_loss(
                                 intent,
                                 liveness::AuthorityLoss::AssignmentFenced,
@@ -2067,6 +2239,7 @@ impl Host {
                     .fenced_assignments
                     .contains(&assignment);
                 if fenced_here {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2096,6 +2269,7 @@ impl Host {
                     let network = self.networks().ok()?;
                     Some(network.floors.fenced_assignments.contains(&assignment))
                 }) {
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2103,13 +2277,33 @@ impl Host {
                     )?;
                     return Ok(());
                 }
+                // Control renews only for its current voters. A task whose
+                // voters changed keeps its deadline until it has followed.
+                let member = self.member()?;
+                let followed = member.follow_voters(&mut trust, |previous, next| {
+                    binding.activate_renewal_configuration(previous, next)
+                });
+                match followed {
+                    None => {}
+                    Some(Ok(())) => tracing::info!(
+                        condition = "host_executor_voters_followed",
+                        permit = work.permit.id,
+                        roster = trust.configuration().roster.id.index,
+                        "container follows the current control nodes"
+                    ),
+                    Some(Err(outcome)) => tracing::warn!(
+                        condition = "host_executor_voters_not_followed",
+                        permit = work.permit.id,
+                        ?outcome,
+                        "container cannot follow the current control nodes"
+                    ),
+                }
                 let request = binding.renewal_client().record_request(None);
                 match (
                     self.queue.track_renewal_recording(intent, request)?,
                     renew.take(),
                 ) {
                     (Some(heartbeat), Some(mut worker)) => {
-                        let member = self.member()?;
                         let (_, key) = member.local_identity()?;
                         let io = Arc::clone(&self.io);
                         let clock = self.queue.clock.clone();
@@ -2233,19 +2427,7 @@ impl Host {
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
         // replica of an organisation on this host still unpacks inside create.
-        let preparer = self
-            .runtime
-            .lock()
-            .map_err(engine_unavailable)?
-            .image_preparer(execution);
-        if let Some(Err(error)) = preparer.map(|preparer| preparer.prepare(&images)) {
-            tracing::debug!(
-                condition = "host_executor_image_unpack_in_create",
-                permit = intent.dispatch.work.permit.id,
-                ?error,
-                "images unpack inside create instead"
-            );
-        }
+        self.prepare_images(intent.dispatch.work, execution, &images)?;
         launch.reached("images_ready");
         Ok((spec, images))
     }
@@ -2341,18 +2523,58 @@ impl Host {
                             })
                         })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
-                    pulled.insert(
-                        image,
-                        client
-                            .pull(&registry::ResolvedImage::from(pin))
+                    let pin = registry::ResolvedImage::from(pin);
+                    let found = self.local_image(&pin, scope, execution).await?;
+                    let ready = match found {
+                        Some(ready) => ready,
+                        None => client
+                            .pull(&pin)
                             .await
                             .map_err(|_| local("host_executor_registry_pull_refused"))?,
-                    );
+                    };
+                    pulled.insert(image, ready);
                 }
                 Err(refusal) => return Err(launch_refused(refusal)),
             }
         };
         Ok((replica, pulled.into_values().collect()))
+    }
+
+    /// The pinned image, if this machine still has it as it fetched it for
+    /// this project. Starting from it asks no registry anything.
+    async fn local_image(
+        &self,
+        pin: &registry::ResolvedImage,
+        scope: registry::RegistryProject,
+        execution: containers::Execution,
+    ) -> Result<Option<registry::PulledImage>, Failure> {
+        let preparer = self
+            .runtime
+            .lock()
+            .map_err(engine_unavailable)?
+            .image_preparer(execution);
+        let Some(preparer) = preparer else {
+            return Ok(None);
+        };
+        let wanted = pin.clone();
+        // Reading an image from a slow disk takes seconds.
+        let found = tokio::task::spawn_blocking(move || preparer.find(scope, &wanted))
+            .await
+            .map_err(engine_unavailable)?;
+        let error = match found {
+            Ok(registry::LocalImage::Ready(image)) => return Ok(Some(*image)),
+            Ok(registry::LocalImage::Absent) => return Ok(None),
+            Ok(registry::LocalImage::Damaged) => None,
+            Err(error) => Some(error),
+        };
+        tracing::warn!(
+            condition = "host_executor_local_image_unusable",
+            project = %Uuid::from(scope.project),
+            image = pin.image_digest().ok().as_ref().map(|image| image.as_str()),
+            ?error,
+            "the image this machine has is damaged or could not be checked; fetching it again"
+        );
+        Ok(None)
     }
 
     fn registry_client(
@@ -2411,6 +2633,90 @@ impl Host {
         }
     }
 
+    /// Gives a task that control ends on purpose the time to end by itself:
+    /// SIGTERM, then a wait of at most [`liveness::CLEAN_END_NS`] while its
+    /// lease still runs. It decides nothing. Whatever happens here, the caller
+    /// goes on to contain and remove the task, and its supervisor still stops
+    /// it when the lease runs out.
+    ///
+    /// Its network goes first. Until this endpoint is fenced, the controller
+    /// refuses the work of every other execution on this host.
+    fn end_cleanly(&self, ending: &Ending<'_>, lease_due: Instant) {
+        let driver = ending.driver;
+        // A machine still needs its network to end well. `wind_down` follows.
+        if driver.machine().is_some() {
+            return;
+        }
+        let mut cleanup = Cleanup {
+            host: self,
+            intent: ending.intent,
+            execution: driver.execution,
+            network_id: ending.network_id,
+            assignment: ending.assignment,
+            private: ending.private,
+            cut_file: ending.cut_file,
+            retain_output: false,
+            recovering: false,
+        };
+        if recovery::Cleanup::withdraw_endpoints(&mut cleanup).is_err()
+            || recovery::Cleanup::fence_network(&mut cleanup).is_err()
+        {
+            return;
+        }
+        // From here an exit is the answer to the request, not one of its own.
+        driver.ending();
+        let asked = match self.runtime.lock() {
+            Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
+            Err(_) => return,
+        };
+        // Another execution can have held the runtime, so count from the request.
+        let Some((_, began)) = self.queue.sample() else {
+            return;
+        };
+        let mut left = asked.len();
+        while left != 0 {
+            let Some((_, now)) = self.queue.sample() else {
+                break;
+            };
+            if !liveness::may_end_cleanly(began, now, lease_due) {
+                break;
+            }
+            // Another execution can hold the runtime. The next look follows.
+            let seen = self.runtime.try_lock().ok().and_then(|mut runtime| {
+                runtime
+                    .observe_current(driver.execution, &container_floors())
+                    .ok()
+            });
+            if let Some(seen) = seen {
+                left = seen
+                    .members
+                    .iter()
+                    .filter(|member| {
+                        asked.contains(&member.member)
+                            && !matches!(
+                                member.lifecycle,
+                                containers::Lifecycle::Exited { .. }
+                                    | containers::Lifecycle::Absent { .. }
+                            )
+                    })
+                    .count();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let waited_ms = self
+            .queue
+            .sample()
+            .map(|(_, now)| now.0.saturating_sub(began.0) / 1_000_000);
+        tracing::info!(
+            condition = "host_executor_ended_on_request",
+            permit = ending.intent.dispatch.work.permit.id,
+            asked = asked.len(),
+            left,
+            waited_ms,
+            "asked the containers to end before removing them"
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn cleanup(
         &mut self,
@@ -2467,6 +2773,7 @@ impl Host {
         }
         cut.done = true;
         save(cut_file, cut, true)?;
+        self.containers_ended.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn recover_attachment(
@@ -2497,6 +2804,16 @@ impl Host {
             .find(|endpoint| endpoint.spec.assignment == assignment)
             .map(|endpoint| endpoint.handle))
     }
+}
+
+/// What ending a running task on request needs.
+struct Ending<'a> {
+    driver: &'a ExecutionDriver,
+    intent: &'a Intent,
+    network_id: network::Network,
+    assignment: network::AssignmentId,
+    private: &'a Path,
+    cut_file: &'a Path,
 }
 
 struct Cleanup<'a> {
@@ -2571,10 +2888,16 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            networks.execute(
-                operation,
-                network::Command::Fence(self.network_id, self.assignment),
-                None,
+            recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        operation,
+                        network::Command::Fence(self.network_id, self.assignment),
+                        None,
+                    )
+                },
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -2648,18 +2971,31 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             (_, handle) => handle,
         };
         if let Some(handle) = attach {
-            let detached = self.host.networks()?.execute(
-                self.op(10),
-                network::Command::Detach(
-                    handle,
-                    network::DetachProof {
-                        retired: handle,
-                        evidence: self.op(4),
-                    },
-                ),
-                None,
+            let mut networks = self.host.networks()?;
+            let detached = recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        self.op(10),
+                        network::Command::Detach(
+                            handle,
+                            network::DetachProof {
+                                retired: handle,
+                                evidence: self.op(4),
+                            },
+                        ),
+                        None,
+                    )
+                },
             )?;
             if detached != network::Outcome::Detached {
+                tracing::warn!(
+                    condition = "host_executor_detach_unconfirmed",
+                    permit = self.intent.dispatch.work.permit.id,
+                    outcome = ?detached,
+                    "the network of an ended execution was not removed"
+                );
                 return Err(local("host_executor_detach_unconfirmed"));
             }
         }
@@ -2679,17 +3015,18 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 }
 
-/// How the engine of a service is asked to end by itself. Everything else
-/// is stopped at once, as before.
-fn engine_stop_signal(intent: &Intent) -> Option<u32> {
-    const SIGINT: u32 = 2;
-    match &intent.dispatch.spec.workload {
-        // PostgreSQL's fast shutdown: end the sessions, then write everything.
-        PermanentConfig::Service(service) => service.engine.map(|engine| match engine {
-            ServiceEngine::Postgresql => SIGINT,
-        }),
-        _ => None,
+/// Asks again when control already took this host's requests for the period.
+/// Control refuses those before it looks at them, and a start that gave up
+/// on one would have to begin again with a new permit. The period is five
+/// seconds, so one of these falls in the next.
+fn after_rate_limit<T>(mut ask: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+    for _ in 0..RATE_LIMIT_RETRIES {
+        match ask() {
+            Err(Failure::Api(ErrorCode::RateLimited)) => std::thread::sleep(RATE_LIMIT_PAUSE),
+            answer => return answer,
+        }
     }
+    ask()
 }
 
 fn refusal_condition(error: &Failure) -> &'static str {
@@ -2718,4 +3055,44 @@ fn timing() -> Result<ss::Timing, Failure> {
         timer_quantum_ns: 25_000_000,
     })
     .map_err(engine_unavailable)
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    /// A start whose request comes too much in this period goes on in the
+    /// next one. Every other refusal still ends it at once, and so does a
+    /// limit that stays.
+    #[test]
+    fn a_start_waits_for_the_next_period_instead_of_giving_up() {
+        let limited = || Err::<i32, _>(Failure::Api(ErrorCode::RateLimited));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            if asked < 3 {
+                limited()
+            } else {
+                Ok(asked)
+            }
+        });
+        assert!(matches!(answer, Ok(3)));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            Err::<(), _>(Failure::Api(ErrorCode::PermanentReportAuthority))
+        });
+        assert!(matches!(
+            answer,
+            Err(Failure::Api(ErrorCode::PermanentReportAuthority))
+        ));
+        assert_eq!(asked, 1);
+        let mut asked = 0;
+        assert!(after_rate_limit(|| {
+            asked += 1;
+            limited()
+        })
+        .is_err());
+        assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
 }

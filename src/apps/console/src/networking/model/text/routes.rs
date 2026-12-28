@@ -7,7 +7,7 @@ use canaveral_sdk::types::{
     PermanentRouteConfigBackend, PermanentRouteConfigListener, RouteResource,
 };
 
-use super::permanent;
+use super::{nodes::Names, permanent};
 use crate::model::{format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
@@ -17,7 +17,7 @@ pub const NEW: &str = "New route";
 pub const NEW_INTRO: &str = "A route takes traffic for an HTTPS hostname or a TCP port and sends it to a service or an ephemeral request of the project.";
 pub const NEW_JSON_TITLE: &str = "New route from JSON";
 pub const EDIT_TITLE: &str = "Edit route";
-pub const EDIT_INTRO: &str = "Saving sends the whole spec on the version shown. Fields that this form does not show are kept as they are.";
+pub const EDIT_INTRO: &str = "What this form does not show stays as it is.";
 pub const EDIT_JSON_TITLE: &str = "Edit route as JSON";
 pub const DELETE_TITLE: &str = "Delete route";
 pub const DELETE_INTRO: &str = "The route is marked for deletion. The installation removes it once its hostname claim or publication is withdrawn.";
@@ -29,7 +29,7 @@ pub const ADDRESS: &str = "Hostname (HTTPS) or port (TCP)";
 pub const BACKEND: &str = "Sends to";
 pub const SERVICE: &str = "A service";
 pub const ENVIRONMENT: &str = "An ephemeral request";
-pub const TARGET: &str = "Service or ephemeral request ID";
+pub const TARGET: &str = "Name of the service, or ID of the ephemeral request";
 pub const PORT: &str = "Port: a service's port name, or a port number";
 pub const AUDIENCE: &str = "Audience";
 
@@ -41,8 +41,8 @@ pub const HOSTNAME_LOADING: &str = "Loading the hostname claim…";
 pub const NO_HOSTNAME: &str = "No hostname is claimed for this route.";
 pub const CLAIM: &str = "Claim hostname";
 pub const CLAIM_TITLE: &str = "Claim the hostname";
-pub const CLAIM_INTRO: &str = "This claims the route's exact hostname for the project. Name the ingress nodes that serve it; each needs the shared web ports reserved.";
-pub const NODES: &str = "Serving node IDs, separated by commas";
+pub const CLAIM_INTRO: &str = "This claims the route's exact hostname for the project. Name the ingress machines that serve it; each needs the shared web ports reserved.";
+pub const NODES: &str = "Serving machine IDs, separated by commas";
 pub const VERIFY: &str = "Verify";
 pub const VERIFY_TITLE: &str = "Verify the hostname";
 pub const VERIFY_INTRO: &str =
@@ -57,8 +57,8 @@ pub const PUBLICATION_SECTION: &str = "Publication";
 pub const PUBLICATION_LOADING: &str = "Loading the publication…";
 pub const PUBLISH: &str = "Publish";
 pub const PUBLISH_TITLE: &str = "Publish the TCP port";
-pub const PUBLISH_INTRO: &str = "This reserves the route's port on the addresses given. Each address must be delegated to the project on its node.";
-pub const BINDS: &str = "Binds: node ID@address, separated by commas";
+pub const PUBLISH_INTRO: &str = "This reserves the route's port on the addresses given. Each address must be delegated to the project on its machine.";
+pub const BINDS: &str = "Binds: machine ID@address, separated by commas";
 pub const WITHDRAW_PUBLICATION: &str = "Withdraw publication";
 pub const WITHDRAW_PUBLICATION_TITLE: &str = "Withdraw the publication";
 pub const WITHDRAW_PUBLICATION_INTRO: &str =
@@ -70,8 +70,8 @@ pub const TXT_NAME: &str = "TXT record";
 pub const TXT_VALUE: &str = "TXT value";
 pub const VERIFICATION: &str = "Verification";
 pub const CERTIFICATE: &str = "Certificate";
-pub const SERVING_NODES: &str = "Serving nodes";
-pub const READY_NODES: &str = "Ready nodes";
+pub const SERVING_NODES: &str = "Serving machines";
+pub const READY_NODES: &str = "Ready machines";
 pub const PORT_LABEL: &str = "Port";
 pub const REASON: &str = "Reason";
 pub const CLAIM_GENERATION: &str = "Claim generation";
@@ -101,10 +101,11 @@ pub fn listener(route: &RouteResource) -> String {
     }
 }
 
-pub fn backend(route: &RouteResource) -> String {
+/// Where a route sends, with the names of the project's `services`.
+pub fn backend(route: &RouteResource, services: &Names) -> String {
     match &route.spec.workload.config.backend {
         PermanentRouteConfigBackend::Service(service) => {
-            format!("service {}, port {}", service.service_id, service.port)
+            format!("{}, port {}", services.of(service.service_id), service.port)
         }
         PermanentRouteConfigBackend::Environment(environment) => format!(
             "ephemeral request {}, port {}",
@@ -139,19 +140,19 @@ fn publication_reason(reason: &IngressStatusReason) -> String {
     let text = match reason {
         PublicationRequired => "it has to be published",
         ListenerPending => "the listener is being set up",
-        BackendUnresolved => "its backend is not resolved",
-        NoReadyReplica => "no replica of its backend is ready",
-        NodeUnavailable => "a node is unavailable",
-        NodeBindingWithdrawn => "a node's binding was withdrawn",
+        BackendUnresolved => "what it leads to is not known yet",
+        NoReadyReplica => "no copy of what it leads to is ready",
+        NodeUnavailable => "a machine is unavailable",
+        NodeBindingWithdrawn => "a machine's binding was withdrawn",
         BindAddressRevoked => "an address was revoked",
         DelegationRevoked => "the port's delegation was revoked",
         WithdrawalPending => "its withdrawal is pending",
         Serving => "it serves",
         ProjectConnectionShareExhausted => "the project's share of connections is used up",
-        NodeConnectionLimitExhausted => "the node's connections are used up",
+        NodeConnectionLimitExhausted => "the machine's connections are used up",
         ConnectionSharePending => "its share of connections is pending",
-        DescriptorLimitInsufficient => "the node cannot open enough connections",
-        ListenerAddressInUse => "the address is in use on the node",
+        DescriptorLimitInsufficient => "the machine cannot open enough connections",
+        ListenerAddressInUse => "the address is in use on the machine",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
     text.into()
@@ -167,17 +168,17 @@ fn route_publication(route: &RouteResource) -> Option<String> {
 }
 
 /// The API leaves the publication out of a list, so a row does not tell it.
-pub fn row_detail(route: &RouteResource) -> String {
+pub fn row_detail(route: &RouteResource, services: &Names) -> String {
     format!(
         "{}, to {}, {}",
         listener(route),
-        backend(route),
+        backend(route, services),
         permanent::state(&route.state)
     )
 }
 
-pub fn row_name(route: &RouteResource) -> String {
-    format!("{}, {}", route.spec.name, row_detail(route))
+pub fn row_name(route: &RouteResource, services: &Names) -> String {
+    format!("{}, {}", route.spec.name, row_detail(route, services))
 }
 
 pub fn open(route: &RouteResource) -> String {
@@ -185,25 +186,20 @@ pub fn open(route: &RouteResource) -> String {
 }
 
 /// Every part of a route, under a plain label.
-pub fn details(route: &RouteResource) -> Vec<(&'static str, String)> {
+pub fn details(route: &RouteResource, services: &Names) -> Vec<(&'static str, String)> {
     let mut details = vec![
         (super::NAME, route.spec.name.clone()),
         (permanent::STATE, permanent::state(&route.state)),
         (LISTENER, listener(route)),
-        (BACKEND, backend(route)),
+        (BACKEND, backend(route, services)),
         (AUDIENCE, audience(&route.spec.workload.config.audience)),
     ];
     details.extend(route_publication(route).map(|state| (PUBLICATION_SECTION, state)));
+    details.extend(permanent::management(
+        &route.managed_by,
+        route.drift.as_ref(),
+    ));
     details.extend([
-        (permanent::MANAGED_BY, permanent::manager(&route.managed_by)),
-        (
-            permanent::DRIFT,
-            route
-                .drift
-                .as_ref()
-                .map(permanent::manager)
-                .unwrap_or_else(|| NONE.into()),
-        ),
         (
             permanent::CONDITIONS,
             permanent::conditions(&route.conditions),
@@ -239,6 +235,16 @@ fn verification(result: &HostnameVerificationResult) -> String {
         Unknown(other) => return format!("a result this Console does not know ({other})"),
     };
     text.into()
+}
+
+/// What the check of a hostname found, from the API's answer to it.
+pub fn checked(answer: &serde_json::Value) -> String {
+    let status = serde_json::from_value::<HostnameStatus>(answer.clone());
+    let found = status.ok().and_then(|status| status.verification);
+    match found {
+        Some(found) => format!("Hostname check: {}.", verification(&found.result)),
+        None => "The hostname was checked. The details say what was found.".into(),
+    }
 }
 
 fn certificate(state: &HostnameCertificateStatusState) -> String {
@@ -277,7 +283,7 @@ pub fn hostname(status: &HostnameStatus) -> Vec<(&'static str, String)> {
             match &status.verification {
                 None => NOT_YET.into(),
                 Some(verification) => format!(
-                    "On {}, {} (node {})",
+                    "On {}, {} (machine {})",
                     format::moment(verification.observed_at),
                     self::verification(&verification.result),
                     verification.verifier.node_id

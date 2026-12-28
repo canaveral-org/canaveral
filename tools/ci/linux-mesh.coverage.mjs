@@ -5,6 +5,7 @@ export const rustRuns = [{
   targets: ['canaveral_mesh'],
   explicitIgnored: [
     'linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued',
+    'linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again',
     'linux::native::qualification::linux_kernel_preflight',
     'linux::native::qualification::linux_wire_fixture',
   ],

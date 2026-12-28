@@ -146,8 +146,8 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
     let tree = spoken(cx, window);
     let unnamed = format!("volume-{}", &INDEX[INDEX.len() - 12..]);
     for expected in [
-        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API".to_owned(),
-        format!("{unnamed}, volume of 2 GiB, Being made, not used by a service"),
+        "/var/lib/uploads, volume of 10 GB, In use, used by Example API".to_owned(),
+        format!("{unnamed}, volume of 2 GB, Being made, not used by a service"),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
     }
@@ -162,7 +162,7 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
         .reply("listServices", FakeResponse::new(200, common::services()));
     click(cx, window, "refresh-databases");
     let tree = spoken(cx, window);
-    assert!(tree.contains("volume of 10 GiB, Being removed"), "{tree}");
+    assert!(tree.contains("volume of 10 GB, Being removed"), "{tree}");
     assert!(!tree.contains(&unnamed), "{tree}");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -260,7 +260,7 @@ async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
     .await;
     let tree = spoken(cx, window);
     for expected in [
-        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API (being removed)",
+        "/var/lib/uploads, volume of 10 GB, In use, used by Example API (being removed)",
         "orders, PostgreSQL, Connected to Example API (being removed)",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -284,7 +284,7 @@ async fn a_volume_that_no_service_holds_may_belong_to_a_virtual_machine(cx: &mut
     })
     .await;
     let tree = spoken(cx, window);
-    let held = "volume of 10 GiB, Attached, a virtual machine may use it";
+    let held = "volume of 10 GB, Attached, a virtual machine may use it";
     assert!(tree.contains(held), "{tree}");
     // The service of this database is not in the list either.
     assert!(tree.contains("which this project does not list"), "{tree}");
@@ -309,7 +309,7 @@ async fn volumes_show_without_a_database_and_when_the_services_are_refused(
     })
     .await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("volume of 10 GiB, In use"), "{tree}");
+    assert!(tree.contains("volume of 10 GB, In use"), "{tree}");
     // Who uses it is not known, so nothing says that nobody does.
     assert!(!tree.contains(volume_words::UNUSED), "{tree}");
     assert!(!tree.contains(words::EMPTY), "{tree}");
@@ -562,7 +562,7 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     let new = dialog(cx, &shell);
     // Before anything is created, the dialog says what cannot be undone yet.
     let tree = spoken(cx, window);
-    for expected in [words::NEW_INTRO, "This screen cannot delete a database yet"] {
+    for expected in [words::NEW_INTRO, "A database cannot be deleted yet"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
@@ -705,6 +705,10 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, format!("disconnect-{ORDERS}"));
     let disconnect = dialog(cx, &shell);
+    cx.update(|cx| {
+        assert!(disconnect.read(cx).is_destructive());
+        assert_eq!(disconnect.read(cx).note(), ["orders"]);
+    });
     assert!(spoken(cx, window).contains(words::DISCONNECT_INTRO));
     fixture.api.reply(
         "bindDatabase",

@@ -23,6 +23,9 @@ pub struct Entry {
 pub const ROOT: (u32, u32) = (0, 0);
 pub const MAX_BINARY: usize = 256 * 1024 * 1024;
 
+/// The most that one error repeats of what a program said.
+pub(crate) const DIAGNOSTIC_LIMIT: usize = 1024;
+
 pub struct Output {
     pub status: Option<i32>,
     pub stdout: Vec<u8>,
@@ -32,6 +35,18 @@ pub struct Output {
 impl Output {
     pub fn success(&self) -> bool {
         self.status == Some(0)
+    }
+
+    /// What the program said about its failure, on one line.
+    pub(crate) fn diagnostic(&self) -> String {
+        let stderr = String::from_utf8_lossy(&self.stderr);
+        let stderr = stderr.trim();
+        let end = stderr.floor_char_boundary(DIAGNOSTIC_LIMIT);
+        let mut detail = stderr[..end].replace(char::is_control, " ");
+        if end < stderr.len() {
+            detail.push('…');
+        }
+        detail
     }
 }
 
@@ -60,6 +75,11 @@ pub trait Host {
     /// preserving owners and modes. Only the service account's regular files
     /// may have multiple links. The destination must not exist.
     fn copy_tree(&self, source: &str, destination: &str, service_uid: u32) -> Result<()>;
+    /// Moves a file or directory within one file system. Never replaces.
+    fn rename(&self, from: &str, to: &str) -> Result<()>;
+    /// Gives a file, or a directory with all it holds, to `owner`, with the
+    /// same walk as recursive removal.
+    fn own_tree(&self, path: &str, owner: (u32, u32)) -> Result<()>;
     fn children(&self, path: &str) -> Result<Vec<String>>;
     fn run(&self, program: &str, args: &[&str]) -> Result<Output>;
     fn run_with_timeout(&self, program: &str, args: &[&str], _timeout: Duration) -> Result<Output> {
@@ -100,7 +120,12 @@ pub(crate) fn parent(path: &str) -> &str {
 pub(crate) fn command(host: &impl Host, program: &str, args: &[&str]) -> Result<Output> {
     let output = host.run(program, args)?;
     if !output.success() {
-        return Err(Error::Command(format!("{program} {}", args[0])));
+        let mut failed = format!("{program} {}", args[0]);
+        let detail = output.diagnostic();
+        if !detail.is_empty() {
+            failed = format!("{failed}: {detail}");
+        }
+        return Err(Error::Command(failed));
     }
     Ok(output)
 }

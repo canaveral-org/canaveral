@@ -16,6 +16,8 @@ component = "client"
 [features]
 # A port on this computer that reaches a service, on the program's tokio runtime.
 local-port = ["tokio/io-util", "tokio/macros", "tokio/net", "tokio/rt", "tokio/sync"]
+# Stack files: plan them against a project and carry a plan out.
+stack = ["dep:canaveral-stack"]
 # Sign-in state and trust settings on disk, shared by the first-party programs.
 stored-credentials = ["dep:libc", "dep:rustix", "dep:tempfile"]
 # An API in memory, for the tests of programs that use the SDK.
@@ -23,6 +25,7 @@ testing = ["tokio/sync"]
 
 [dependencies]
 base64 = "0.22"
+canaveral-stack = { path = "../../core/compute/stack", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
 httpdate = "1"
@@ -45,7 +48,7 @@ zeroize = "1"
 axum = { version = "0.8", features = ["ws"] }
 canaveral-domain = { path = "../../core/domain" }
 # The tests of this crate cover every feature.
-canaveral-sdk = { path = ".", features = ["local-port", "stored-credentials", "testing"] }
+canaveral-sdk = { path = ".", features = ["local-port", "stack", "stored-credentials", "testing"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"

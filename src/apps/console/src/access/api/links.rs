@@ -50,10 +50,11 @@ impl Session {
             Source::Settings(settings) => {
                 settings.api.is_some()
                     || settings.session_file.is_some()
-                    || settings
-                        .profile
-                        .as_ref()
-                        .is_some_and(|profile| profile != DEFAULT_PROFILE)
+                    || !self.connection.picked
+                        && settings
+                            .profile
+                            .as_ref()
+                            .is_some_and(|profile| profile != DEFAULT_PROFILE)
             }
             Source::Given { .. } => true,
         };
@@ -80,7 +81,7 @@ impl Session {
     /// Goes to the cluster on this computer, at the address of the command
     /// line tool.
     pub fn choose_this_computer(&mut self, cx: &mut Context<Self>) {
-        if !self.needs_a_cluster() {
+        if !self.stands_here() {
             self.choose_profile(DEFAULT_PROFILE, cx);
         }
     }
