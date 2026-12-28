@@ -86,6 +86,27 @@ impl Tone {
     }
 }
 
+/// A block of a [`Miniature`], on the grid of the canvas it is a drawing of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MiniatureBlock {
+    pub name: String,
+    pub kind: Kind,
+    pub tone: Tone,
+    pub x: f32,
+    pub y: f32,
+    /// To the left edge of a block right beside it.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// A project in small: where its blocks stand and what joins them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Miniature {
+    pub blocks: Vec<MiniatureBlock>,
+    /// The start and the end of each line, by their place in `blocks`.
+    pub lines: Vec<(usize, usize)>,
+}
+
 /// From this share of what there is, a meter or ring asks for attention.
 pub const ALMOST_FULL: f32 = 0.8;
 
