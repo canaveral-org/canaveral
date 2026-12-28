@@ -453,6 +453,7 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         };
         copy.dispatch = Some(VolumeDispatch {
             operation_id: 3,

@@ -145,6 +145,10 @@ mod tests {
             (Tone::Warning, "Nearly full".into())
         );
         assert_eq!(
+            state(json!({ "conditions": ["node_full", "provision_pending"] })),
+            (Tone::Warning, "Its machine is full".into())
+        );
+        assert_eq!(
             state(json!({ "conditions": ["management_drift"] })),
             state(json!({}))
         );

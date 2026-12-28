@@ -201,8 +201,15 @@ impl ServiceWriters {
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        slot.apply_writer(driver, job, action, before_release)
-            .map_err(|reason| self.hold(job.object.id, reason))?;
+        if let Err(reason) = slot.apply_writer(driver, job, action, before_release) {
+            let full = growing && reason == VolumeHold::Fault(VolumeFault::Full);
+            let held = self.hold(job.object.id, reason);
+            return if full {
+                Ok(receipt.without_room())
+            } else {
+                Err(held)
+            };
+        }
         self.free(job.object.id);
         Ok(receipt)
     }

@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 68 gates the report that a node has no room for a volume. An
+//! earlier reader cannot decode it and would drop the mark on the copy.
+//!
 //! Schema 67 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
 //! would drop the new fields of a volume.
@@ -36,13 +39,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 67;
+pub(crate) const SCHEMA_VERSION: u32 = 68;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP56";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_node_full {
+    pub(crate) const SCHEMA_VERSION: u32 = 67;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {

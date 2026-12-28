@@ -390,6 +390,9 @@ fn publish(
         if copy.refusal.is_some() {
             conditions.push(VolumeCondition::EngineRefused);
         }
+        if copy.no_room {
+            conditions.push(VolumeCondition::NodeFull);
+        }
         match copy.observed_bytes {
             None if !copy.provisioned && !copy.ownership_uncertain => {
                 conditions.push(VolumeCondition::ProvisionPending)
@@ -1119,6 +1122,7 @@ pub(super) fn prepare(
                 epoch: 1,
                 attachment: None,
                 dispatch: None,
+                no_room: false,
             };
             write_floor(&mut plan, object, copy, false);
             bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
@@ -1334,6 +1338,11 @@ pub(super) fn prepare(
             {
                 copy.dispatch = None;
             }
+            // What waits for room must not hold up a delete. The host changed
+            // nothing yet. If it did since, the delete finds and removes that.
+            if operation == VolumeOperation::Delete && copy.no_room {
+                copy.dispatch = None;
+            }
             if let Some(dispatch) = copy.dispatch {
                 if dispatch.operation == operation {
                     if matches!(operation, VolumeOperation::Attach { .. }) {
@@ -1360,7 +1369,7 @@ pub(super) fn prepare(
             if apply_report(&mut plan, reader, object, &value, &mut copy, report)? {
                 plan = release_copy(reader, copy, command.at)?;
                 finish_delete(&mut plan, reader, object, &value)?;
-            } else {
+            } else if copy != before {
                 if copy.attachment != before.attachment
                     || copy.answered_epoch != before.answered_epoch
                 {
@@ -1548,6 +1557,7 @@ fn begin(
         size_bytes: matches!(operation, Provision | Grow).then_some(copy.reserved_bytes),
     };
     copy.dispatch = Some(dispatch);
+    copy.no_room &= matches!(operation, Provision | Grow);
     if matches!(operation, Detach | ResolveDetach { .. }) {
         copy.attachment
             .as_mut()
@@ -1622,6 +1632,16 @@ fn apply_report(
         || report.sequence > MAX_API_INTEGER
     {
         return Err(ErrorCode::VolumeReportStale.into());
+    }
+    if report.event == VolumeEvent::NoRoom {
+        if !matches!(
+            dispatch.operation,
+            VolumeOperation::Provision | VolumeOperation::Grow
+        ) {
+            return Err(ErrorCode::VolumeReportStale.into());
+        }
+        copy.no_room = true;
+        return Ok(false);
     }
     let result = match (dispatch.operation, report.event) {
         (VolumeOperation::Provision, VolumeEvent::Provisioned { size_bytes })
@@ -1759,5 +1779,6 @@ fn apply_report(
     };
     copy.observed_sequence = report.sequence;
     copy.dispatch = None;
+    copy.no_room = false;
     Ok(result)
 }

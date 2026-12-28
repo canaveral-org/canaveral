@@ -198,6 +198,7 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, BlockState)> {
         DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
         StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
         NearlyFull => (4, state(Tone::Warning, "Nearly full")),
+        NodeFull => (4, state(Tone::Warning, "Its machine is full")),
         Unavailable => (5, state(Tone::Danger, "Not available")),
         EngineRefused => (5, state(Tone::Danger, "The node refused it")),
         // Who manages it says nothing about how it does.

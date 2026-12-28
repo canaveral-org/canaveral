@@ -377,3 +377,58 @@ fn only_the_current_writer_reports_how_full_a_volume_is() {
     f.report_usage(volume, epoch, 399);
     assert_eq!(f.volume(volume).conditions, [VolumeCondition::NearlyFull]);
 }
+
+#[test]
+fn a_volume_says_that_its_node_is_full_until_there_is_room() {
+    let stale = Applied::Rejected(ErrorCode::VolumeReportStale);
+    let full = |f: &Volumes, volume| {
+        let conditions = f.volume(volume).conditions;
+        conditions.contains(&VolumeCondition::NodeFull)
+    };
+    let mut f = Volumes::new();
+    let (volume, _) = f.create(300, 4096);
+    f.allocate(volume, id(400), HOST);
+    f.begin(volume, VolumeOperation::Provision);
+    f.complete(volume, VolumeEvent::NoRoom);
+    assert!(full(&f, volume));
+    let waits = f.volume(volume);
+    let pending = f.copy(volume).dispatch;
+    assert!(pending.is_some());
+    // To say it again changes nothing, so it wakes no watcher.
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), Applied::Empty);
+    assert_eq!(f.volume(volume).version, waits.version);
+    assert_eq!(f.copy(volume).dispatch, pending);
+    f.complete(volume, VolumeEvent::Provisioned { size_bytes: 4096 });
+    assert!(f.volume(volume).conditions.is_empty());
+    // The rows of other volumes stay as an earlier version wrote them.
+    let row = serde_json::to_value(f.copy(volume)).unwrap();
+    assert_eq!(row.get("noRoom"), None);
+
+    // The same for more space under a running service, which keeps running.
+    let mut f = Volumes::new();
+    let (volume, work) = f.in_use();
+    f.begin(volume, ATTACH);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), stale);
+    f.complete(volume, VolumeEvent::Attached);
+    f.grow(volume, 8192);
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::NoRoom);
+    assert_eq!(
+        f.volume(volume).conditions,
+        [VolumeCondition::NodeFull, VolumeCondition::GrowthPending]
+    );
+    assert_eq!(f.access(work), VolumeAccess::Ready);
+    f.complete(volume, VolumeEvent::Grown { size_bytes: 8192 });
+    assert!(f.volume(volume).conditions.is_empty());
+
+    // A delete does not wait for room.
+    let mut f = Volumes::new();
+    let (volume, _) = f.create(300, 4096);
+    f.allocate(volume, id(400), HOST);
+    f.begin(volume, VolumeOperation::Provision);
+    f.complete(volume, VolumeEvent::NoRoom);
+    f.delete(volume);
+    f.begin(volume, VolumeOperation::Delete);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), stale);
+    assert_eq!(f.complete(volume, VolumeEvent::Deleted), Applied::Empty);
+}

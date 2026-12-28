@@ -28,6 +28,10 @@ pub struct WriterReceipt {
     generation: Version,
     operation: Version,
     proof: Option<Uuid>,
+    /// The volume could not grow yet: the disk under it is full. An earlier
+    /// control refuses a receipt that says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_room: bool,
 }
 
 impl WriterReceipt {
@@ -56,7 +60,21 @@ impl WriterReceipt {
             generation: dispatch.generation,
             operation: dispatch.operation_id,
             proof: dispatch.proof_id,
+            no_room: false,
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn no_room(&self) -> bool {
+        self.no_room
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::storage_host) fn without_room(self) -> Self {
+        Self {
+            no_room: true,
+            ..self
+        }
     }
 }
 
@@ -237,15 +255,24 @@ impl Member<'_> {
                     return Err(DENIED);
                 }
                 let event = if let Some(receipt) = receipt {
+                    let done = WriterReceipt {
+                        no_room: false,
+                        ..*receipt
+                    };
                     if dispatch.operation != operation
-                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != *receipt
+                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != done
+                        || (receipt.no_room && operation != VolumeOperation::Grow)
                     {
                         return Err(DENIED);
+                    }
+                    if receipt.no_room && copy.no_room {
+                        return Ok(None);
                     }
                     Some(match operation {
                         VolumeOperation::Detach => VolumeEvent::Detached {
                             proof_id: dispatch.proof_id,
                         },
+                        VolumeOperation::Grow if receipt.no_room => VolumeEvent::NoRoom,
                         VolumeOperation::Grow => VolumeEvent::Grown {
                             size_bytes: dispatch.size_bytes.ok_or(DENIED)?,
                         },

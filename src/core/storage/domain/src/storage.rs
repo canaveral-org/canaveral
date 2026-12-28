@@ -97,6 +97,8 @@ pub enum VolumeCondition {
     StaleCopy,
     ManagementDrift,
     NearlyFull,
+    /// The disk of its node has no room for the volume, or for its growth.
+    NodeFull,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -219,6 +221,9 @@ pub struct VolumeCopy {
     pub epoch: Version,
     pub attachment: Option<VolumeAttachment>,
     pub dispatch: Option<VolumeDispatch>,
+    /// The node had no room to do `dispatch`. It keeps trying.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_room: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -252,6 +257,9 @@ pub enum VolumeEvent {
     Refused {
         reason: VolumeRefusal,
     },
+    /// The node's disk is full. Nothing changed on it and the operation stays
+    /// open, so this is no answer to it.
+    NoRoom,
     Deleted,
     Observed {
         state: VolumeEngineState,

@@ -12690,6 +12690,18 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - state:VolumeCondition.NodeFull
+      - feature:volume-waits-for-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_says_that_its_node_is_full_until_there_is_room
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::disk::tests::a_worker_without_room_says_so_and_keeps_its_work
+          - canaverald::storage_compose::substitution::fake::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::local::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+  - capabilities:
       - feature:volume-grow-in-use
     checks:
       - job: core/host-executor-native

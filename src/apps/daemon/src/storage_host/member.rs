@@ -204,6 +204,18 @@ impl Member<'_> {
         if matches!(request, Request::Report { .. }) && candidate.copy.dispatch.is_none() {
             return Err(ErrorCode::VolumeReportAuthority);
         }
+        // The worker says so again on every try. Only the first is a change.
+        if candidate.copy.no_room
+            && matches!(
+                request,
+                Request::Report {
+                    event: VolumeEvent::NoRoom,
+                    ..
+                }
+            )
+        {
+            return Ok(Reply::Reported);
+        }
         self.admitted(store, now()?, None).await?;
         let Ok(job) = owner
             .dispatch(store, candidate)

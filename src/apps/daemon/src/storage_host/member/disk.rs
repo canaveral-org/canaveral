@@ -5,12 +5,12 @@ use super::super::{
     VolumeDriver, VolumeFault, FLOOR_PAGE,
 };
 use super::{Reply, Request, Work};
-use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
+use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-pub struct MemberDisk {
-    driver: LocalVolumeDriver,
+pub struct MemberDisk<D = LocalVolumeDriver> {
+    driver: D,
     recovery: Option<Recovery>,
     after: Option<Uuid>,
     /// The last fault, so that the log names it once and not on every sweep.
@@ -104,6 +104,7 @@ impl MemberDisk {
         self.writer_after = next_after;
         let Some(job) = job else { return Ok(()) };
         let receipt = writers.apply(&self.driver, runtime, &job)?;
+        let waits = receipt.no_room();
         if !matches!(
             exchange(Request::Writer {
                 after,
@@ -114,9 +115,14 @@ impl MemberDisk {
         ) {
             return Err(ErrorCode::VolumeNotReady);
         }
+        if waits {
+            return Err(ErrorCode::VolumeNotReady);
+        }
         writers.reported(&job)
     }
+}
 
+impl<D: VolumeDriver> MemberDisk<D> {
     /// One recovery page or one detached step. The caller runs this off
     /// the lease and queue threads, serially, through the member channel.
     pub async fn step(
@@ -179,10 +185,16 @@ impl MemberDisk {
             Err(fault) => {
                 if self.fault.as_ref() != Some(&(call.volume, fault.clone())) {
                     tracing::warn!(volume = %call.volume, ?fault, "work on a volume cannot finish");
-                    self.fault = Some((call.volume, fault));
+                    self.fault = Some((call.volume, fault.clone()));
                 }
                 self.recovery = Some(Recovery::default());
                 self.after = next_after;
+                if fault == VolumeFault::Full && call.effect.takes_room() {
+                    // An earlier control refuses this. It then only shows that
+                    // the volume waits.
+                    let event = VolumeEvent::NoRoom;
+                    let _ = exchange(Request::Report { after, call, event }).await;
+                }
                 return Err(held);
             }
         };
@@ -202,6 +214,7 @@ impl MemberDisk {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::{VolumeCall, VolumeEffect};
     use super::*;
 
     #[test]
@@ -216,6 +229,84 @@ mod tests {
         use Turn::{Disk, Usage, Writer};
         assert_eq!(turns(true), [Usage, Writer, Disk, Usage, Writer, Disk]);
         assert_eq!(turns(false), [Writer, Disk, Writer, Disk, Writer, Disk]);
+    }
+
+    /// A disk without room for anything.
+    struct Full;
+
+    impl VolumeDriver for Full {
+        fn open(&mut self, _: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
+            Ok(())
+        }
+        fn call(
+            &mut self,
+            _: VolumeCall,
+            _: VolumeEngineFloor,
+        ) -> Result<VolumeEvent, VolumeFault> {
+            Err(VolumeFault::Full)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_without_room_says_so_and_keeps_its_work() {
+        let floor = VolumeEngineFloor {
+            volume_id: Uuid::from_u128(2),
+            copy_id: Uuid::from_u128(3),
+            generation: 1,
+            epoch: 1,
+            deleted: false,
+            attach_authorized: false,
+            answered_epoch: None,
+        };
+        let call = |effect| VolumeCall {
+            operation_id: 1,
+            volume: floor.volume_id,
+            copy: floor.copy_id,
+            generation: 1,
+            epoch: 1,
+            consumer: floor.copy_id,
+            effect,
+        };
+        let grow = VolumeEffect::Grow { size_bytes: 8192 };
+        let provision = VolumeEffect::Provision { size_bytes: 4096 };
+        for (effect, said) in [
+            (provision, true),
+            (grow, true),
+            (VolumeEffect::Delete, false),
+        ] {
+            let mut disk = MemberDisk {
+                driver: Full,
+                recovery: None,
+                after: None,
+                fault: None,
+                #[cfg(target_os = "linux")]
+                writer_after: None,
+                #[cfg(target_os = "linux")]
+                last: Turn::default(),
+            };
+            let mut events = Vec::new();
+            let result = disk
+                .step(async |request| match request {
+                    Request::Next { after: None } => Ok(Reply::Next {
+                        next_after: Some(floor.volume_id),
+                        work: Some(Box::new(Work {
+                            call: call(effect),
+                            floor,
+                        })),
+                    }),
+                    Request::Report {
+                        after: None, event, ..
+                    } => {
+                        events.push(event);
+                        // As an earlier control answers.
+                        Err(ErrorCode::InvalidRequest)
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .await;
+            assert_eq!(result, Err(ErrorCode::VolumeNotReady));
+            assert_eq!(events == [VolumeEvent::NoRoom], said, "{events:?}");
+        }
     }
 
     #[tokio::test]

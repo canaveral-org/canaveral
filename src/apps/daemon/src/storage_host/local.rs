@@ -55,6 +55,7 @@ fn fault(error: Error) -> VolumeFault {
     match error {
         Error::JournalBehind => VolumeFault::Behind,
         Error::Busy => VolumeFault::Busy,
+        Error::Io(error) if error.kind() == std::io::ErrorKind::StorageFull => VolumeFault::Full,
         other => VolumeFault::Engine(other.to_string()),
     }
 }
