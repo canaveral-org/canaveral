@@ -8165,6 +8165,8 @@ coverage:
           - services::a_copy_that_starts_for_the_first_time_has_no_last_error
           - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
           - services::a_service_says_which_volumes_it_uses
+          - services::a_service_names_its_public_image
+          - services::a_service_that_waits_for_an_image_or_an_update_says_what_helps
           - service_panel::the_panel_shows_a_service_without_technical_words
           - service_panel::an_address_is_copied_with_one_click
           - service_panel::the_panel_closes_and_leads_to_the_screen_of_the_service
@@ -14510,6 +14512,35 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::remote_exit_evidence_and_no_executor_refusals_are_durable
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::remote_dispatch_stops_serving_rededicated_reservation
   - capabilities:
+      - feature:service-image-by-digest
+      - feature:service-environment-variables
+      - feature:service-inputs-wait-for-a-newer-host
+      - feature:service-image-resolution-failure-sentence
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_daemon_learns_the_features_of_the_executor_on_its_socket
+          - canaverald-bin::node_enrolment::executor::tests::an_intent_names_the_features_an_earlier_executor_lacks
+          - canaverald-bin::remote_placement::tests::a_registry_image_resolves_without_an_import_file
+          - canaverald-bin::remote_placement::tests::a_resolution_failure_names_the_image_and_fits_its_condition
+          - canaverald::host::tests::executor_features_come_from_the_executor_alone
+          - http::service_image_and_environment_are_checked_shown_and_edited
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_registry_image_launches_from_the_pull_under_its_key
+          - canaveral_container::launch::tests::a_service_variable_replaces_the_image_variable_of_the_same_name
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_failed_resolution_says_why_until_the_images_resolve
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_a_host_that_understands_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::an_earlier_host_can_read_the_cleanup_of_a_service_edited_past_it
+          - canaveral_domain_container::tests::a_registry_image_is_pinned_by_digest_on_a_public_dns_name
+          - canaveral_domain_container::tests::a_registry_image_keys_and_checks_its_own_pin
+          - canaveral_domain_container::tests::an_image_is_named_in_exactly_one_way
+          - canaveral_domain_container::tests::environment_variables_are_unique_and_bounded
+          - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
+          - canaveral_store::tests::old_readers::service_image_and_environment_edits_replay_the_rule_of_the_original_entry
+  - capabilities:
       - feature:daemon-mesh-prompt-revocation-read-back
     checks:
       - job: core/foundation
@@ -14650,7 +14681,13 @@ coverage:
       - job: core/container
         tests: [canaveral_container::registry::tests::exact_limits_and_oversized_manifest_config_layer_count_layer_and_total]
   - capabilities:
+      - registry-error:NotFound
+      - registry-error:RateLimited
       - registry-error:Status
+    checks:
+      - job: core/container
+        tests: [canaveral_container::registry::tests::a_registry_refusal_keeps_its_reason]
+  - capabilities:
       - registry-error:Platform
       - registry-error:MediaType
       - registry-error:InvalidDocument
