@@ -554,6 +554,7 @@ pub fn service_spec() -> Value {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
