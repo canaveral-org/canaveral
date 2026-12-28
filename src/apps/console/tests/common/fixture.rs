@@ -1434,6 +1434,11 @@ impl Fixture {
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
             }
+            // Its screen stays shut, so the walk goes on past it.
+            self.api.reply(
+                "openVmScreen",
+                FakeResponse::problem(409, "client_no_healthy_copy"),
+            );
         }
     }
 }

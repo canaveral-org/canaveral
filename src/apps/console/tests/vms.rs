@@ -547,6 +547,7 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// Waits until `done`, for what arrives without a request that ends.
+#[track_caller]
 fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> bool) {
     for _ in 0..5_000 {
         cx.run_until_parked();
@@ -562,7 +563,8 @@ fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> b
 fn machine(fixture: &Fixture) -> FakeNetworkStream {
     let machine = fixture.api.accept_vm_screen();
     machine.open();
-    machine.credit(1 << 20);
+    // The most that one message may grant.
+    machine.credit(32_768);
     let mut bytes = b"RFB 003.008\n\x01\x01\0\0\0\0\0\x04\0\x02".to_vec();
     bytes.extend([0; 20]);
     // One raw rectangle that covers the picture.
