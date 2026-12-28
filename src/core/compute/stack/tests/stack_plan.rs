@@ -694,6 +694,16 @@ fn an_exported_app_is_adopted_without_changes() {
         .iter()
         .all(|step| step.take_over && step.changes.is_empty()));
 
+    // The file would start a stopped service, so that is said.
+    live.services[0].spec.as_mut().unwrap().stopped = true;
+    let stopped = export("mine", &live);
+    assert_eq!(stopped.text, exported.text);
+    assert_eq!(
+        stopped.left_out,
+        ["service \"web\" is stopped, and a file describes an app that runs"]
+    );
+    live.services[0].spec.as_mut().unwrap().stopped = false;
+
     // What a file cannot say is named, also when the rest then misses it.
     live.volumes[0].spec = Err("a size that a file cannot hold".into());
     let exported = export("mine", &live);

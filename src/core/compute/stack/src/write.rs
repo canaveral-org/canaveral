@@ -14,8 +14,7 @@ use std::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Exported {
     pub text: String,
-    /// What the file cannot say, one sentence each. A resource named here is
-    /// not in the file.
+    /// What the file does not say, one sentence each.
     pub left_out: Vec<String>,
 }
 
@@ -29,6 +28,10 @@ pub fn export(name: &str, live: &Live) -> Exported {
         services: kept("service", &live.services, &mut left_out),
         routes: kept("route", &live.routes, &mut left_out),
     };
+    let stopped = stack.services.iter().filter(|(_, service)| service.stopped);
+    left_out.extend(stopped.map(|(name, _)| {
+        format!("service {name:?} is stopped, and a file describes an app that runs")
+    }));
     let text = write(&stack);
     // What the API accepts and a file refuses, such as two services on one
     // volume, is said here instead of when someone applies the file.

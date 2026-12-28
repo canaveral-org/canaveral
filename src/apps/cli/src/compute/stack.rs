@@ -3,8 +3,8 @@ use super::{
     Api, Failure,
 };
 use canaveral_sdk::stack::{
-    read, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done, File, Item, Kind,
-    Listener, Plan, State, Step,
+    export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
+    File, Item, Kind, Listener, Live, Manager, Plan, Resource, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
@@ -33,6 +33,18 @@ pub(super) enum Command {
         /// Do not ask. Needed for such a plan without a terminal.
         #[arg(long)]
         yes: bool,
+    },
+    /// Write a stack file for what already runs.
+    ///
+    /// The file goes to standard output and has the values of environment
+    /// variables and arguments in it. Without KIND/NAME it has everything
+    /// that this stack manages or that no stack manages.
+    Export {
+        /// The name of the stack.
+        name: String,
+        /// Only these resources, such as service/web.
+        #[arg(value_name = "KIND/NAME")]
+        items: Vec<Item>,
     },
 }
 
@@ -71,6 +83,22 @@ impl Command {
         let (options, apply, yes) = match self {
             Self::Plan(options) => (options, false, false),
             Self::Apply { options, yes } => (options, true, yes),
+            Self::Export { name, items } => {
+                let client = api.client.with_credentials(api.session()?);
+                let mut live = client.stack_project(organisation, project).await?.live;
+                let mut notes = choose(&mut live, stack_id(project, &name), &items)?;
+                let file = export(&name, &live);
+                notes.extend(file.left_out);
+                // A pipe is where the file goes, so only a request gives JSON.
+                if format == Format::Json {
+                    return Ok(Some(json!({"file": file.text, "notes": notes})));
+                }
+                print!("{}", file.text);
+                for note in notes {
+                    eprintln!("Note: {}.", safe(&note));
+                }
+                return Ok(None);
+            }
         };
         let shown = options.file.display().to_string();
         let file = read(&open(&options.file)?).map_err(|problems| Failure::StackFile {
@@ -166,6 +194,49 @@ fn agreed(question: &str) -> bool {
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
     ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
+}
+
+/// Keep what belongs in the file of `stack`. Returns a sentence for
+/// everything that somebody could miss in it.
+fn choose(live: &mut Live, stack: Uuid, items: &[Item]) -> Result<Vec<String>, Failure> {
+    fn keep<T>(
+        kind: Kind,
+        rows: &mut Vec<Resource<T>>,
+        stack: Uuid,
+        items: &[Item],
+        notes: &mut Vec<String>,
+    ) {
+        rows.retain(|row| {
+            let ours = [Manager::Direct, Manager::Stack(stack)].contains(&row.manager);
+            let named = |item: &Item| item.kind == kind && item.name == row.name;
+            let wanted = items.iter().any(named) || items.is_empty();
+            if wanted && !ours {
+                notes.push(format!(
+                    "{kind} {:?} is not in the file, because something else manages it",
+                    row.name
+                ));
+            } else if wanted && row.deleting {
+                notes.push(format!(
+                    "{kind} {:?} is not in the file, because it is being removed",
+                    row.name
+                ));
+            }
+            wanted && ours && !row.deleting
+        });
+    }
+    let has = |item: &Item| match item.kind {
+        Kind::Volume => live.volumes.iter().any(|row| row.name == item.name),
+        Kind::Service => live.services.iter().any(|row| row.name == item.name),
+        Kind::Route => live.routes.iter().any(|row| row.name == item.name),
+    };
+    if let Some(item) = items.iter().find(|item| !has(item)) {
+        return Err(Failure::StackMissing(title(item)));
+    }
+    let mut notes = Vec::new();
+    keep(Kind::Volume, &mut live.volumes, stack, items, &mut notes);
+    keep(Kind::Service, &mut live.services, stack, items, &mut notes);
+    keep(Kind::Route, &mut live.routes, stack, items, &mut notes);
+    Ok(notes)
 }
 
 fn open(path: &Path) -> Result<String, Failure> {
@@ -687,6 +758,56 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             text.ends_with("the same command again with --remove service/old to continue."),
             "{text}"
         );
+    }
+
+    fn exported(live: &mut Live, items: &[&str]) -> Result<(String, Vec<String>), Failure> {
+        let items: Vec<_> = items.iter().map(|item| item.parse().unwrap()).collect();
+        let notes = choose(live, stack_id(PROJECT, "shop"), &items)?;
+        Ok((export("shop", live).text, notes))
+    }
+
+    #[test]
+    fn an_export_has_what_is_free_or_its_own_and_names_the_rest() {
+        let live = || {
+            let mine = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
+            let other = json!({"kind": "stack", "id": Uuid::from_u128(77)});
+            let mut services = [
+                service("free", json!({"kind": "direct"}), 1),
+                service("gone", json!({"kind": "direct"}), 1),
+                service("mine", mine, 1),
+                service("taken", other, 1),
+            ];
+            services[1]["state"] = json!("deleting");
+            let mut live = Live::from_api(&[], &services, &[]).unwrap();
+            let web = read(&shop()).unwrap().stack.services["web"].clone();
+            for row in &mut live.services {
+                row.spec = Ok(web.clone());
+            }
+            live
+        };
+        let names = |text: &str| {
+            let rows = text.lines().filter_map(|line| line.strip_prefix("  "));
+            let rows = rows.filter(|line| !line.starts_with(' '));
+            rows.map(|line| line.trim_end_matches(':').to_owned())
+                .collect::<Vec<_>>()
+        };
+        let (text, notes) = exported(&mut live(), &[]).unwrap();
+        assert_eq!(names(&text), ["free", "mine"]);
+        assert_eq!(
+            notes,
+            [
+                "service \"gone\" is not in the file, because it is being removed",
+                "service \"taken\" is not in the file, because something else manages it",
+            ]
+        );
+
+        let (text, notes) = exported(&mut live(), &["service/free"]).unwrap();
+        assert_eq!(names(&text), ["free"]);
+        assert!(notes.is_empty());
+
+        let failure = exported(&mut live(), &["route/free"]).unwrap_err();
+        assert_eq!(failure.to_string(), "this project has no route free");
+        assert_eq!(failure.exit_code(), 4);
     }
 
     #[test]
