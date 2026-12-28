@@ -181,7 +181,7 @@ fn copies_that_ended_for_good_are_replaced_without_an_extra_copy() {
     let mut cluster = Cluster::new(&HOSTS, 2);
     edit_container(&mut cluster, "restartPolicy", json!("never"));
     cluster.settle(0);
-    assert!(cluster.finish(0) && cluster.finish(1));
+    assert!(cluster.end(0, 0) && cluster.end(1, 0));
     cluster.settle(0);
     let new = rename(&mut cluster, "renamed");
     assert_eq!(
