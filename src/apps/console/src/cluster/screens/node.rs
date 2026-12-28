@@ -19,14 +19,13 @@ use crate::{
         hue,
         mark::mark,
         meter::{gauge_bar, meter},
-        ring::HIGH,
         timeline::{timeline, Line},
     },
     model::{
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
-        look::Tone,
+        look::{Tone, ALMOST_FULL},
         map::{Condition, Gauge, Kind, Machine, Share, Tile},
         route::Route,
         text::{map, nodes as words},
@@ -535,7 +534,7 @@ impl NodeScreen {
             let parts = hour.lines(measure);
             let last = parts.last().and_then(|part| part.last());
             // As its ring, where it ends nearly full.
-            let full = last.is_some_and(|(_, used)| *used >= HIGH);
+            let full = last.is_some_and(|(_, used)| *used >= ALMOST_FULL);
             let color = if full { hue::full(cx) } else { color };
             let line = Line { parts, first: true };
             let name = map::hour(name, hour, measure);
