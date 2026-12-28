@@ -225,10 +225,16 @@ async fn ports_close_with_the_sign_in_that_opened_them(cx: &mut TestAppContext) 
     assert!(matches!(state(cx), Session::ConnectionLost(_)));
     assert!(matches!(port(cx), Some(LocalPortState::Open { .. })));
 
-    // Somebody signs in, maybe somebody else: nobody can tell yet.
-    fixture.api.reply("getMe", away());
+    // Somebody signs in, maybe somebody else. The port closes before the
+    // installation says who.
+    let answer = fixture.api.reply_later("getMe");
     fixture.save_session_for(fixture.api.client().origin());
-    poll(cx);
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    wait(cx, |state| state.is_none());
+    assert_eq!(state(cx), Session::Connecting);
+    answer.send(away());
+    settle(cx);
     assert!(matches!(state(cx), Session::ConnectionLost(_)));
     assert_eq!(port(cx), None);
     assert!(is_closed(address));
