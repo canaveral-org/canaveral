@@ -214,20 +214,29 @@ fn choose(disks: Vec<Disk>, id: &str, erase: bool, bytes: u64) -> Result<Disk, F
     Ok(disk)
 }
 
-/// Opens the disk so that nobody can mount it meanwhile, which also fails when
-/// somebody already did.
+/// Opens the disk for this program alone. The system refuses that for a disk
+/// that is mounted, and refuses to mount it until this program is done.
 fn open(disk: &Disk) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
     #[cfg(unix)]
     {
-        use rustix::fs::OFlags;
         use std::os::unix::fs::OpenOptionsExt;
+        // O_EXLOCK and O_NONBLOCK, which rustix does not name on macOS.
         #[cfg(target_os = "macos")]
-        let alone = OFlags::EXLOCK | OFlags::NONBLOCK;
+        let alone = 0x20 | 0x4;
         #[cfg(not(target_os = "macos"))]
-        let alone = OFlags::EXCL;
-        options.custom_flags(alone.bits() as i32);
+        let alone = rustix::fs::OFlags::EXCL.bits() as i32;
+        options.custom_flags(alone);
+    }
+    // The system itself looks at a disk for a moment when it appears.
+    for _ in 0..10 {
+        match options.open(&disk.device) {
+            Err(error) if error.kind() == ErrorKind::ResourceBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            opened => return opened,
+        }
     }
     options.open(&disk.device)
 }
@@ -271,6 +280,9 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
                          `sudo --preserve-env=HOME`",
                         device.display()
                     ),
+                    ErrorKind::ResourceBusy => {
+                        format!("{} is in use. Eject what is on it first", device.display())
+                    }
                     _ => format!("cannot open {}: {error}", device.display()),
                 })
             })?;
