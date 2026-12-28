@@ -5325,13 +5325,13 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         }
     };
     let own = read(path.clone(), f.auth("project_key").clone()).await;
-    assert_eq!(own.len(), 4);
+    assert_eq!(own.len(), 5);
     assert!(own
         .iter()
         .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
-    assert_eq!(seen.len(), 4);
+    assert_eq!(seen.len(), 5);
     for item in seen {
         assert_eq!(item["nodeId"], f.node.to_string());
         assert_eq!(item["work"]["organisationId"], f.org.to_string());
