@@ -4,7 +4,7 @@
 use super::{
     link::{find, networks, Link, PORT},
     medium::Record,
-    problem, Failure,
+    problem, recovery, Failure,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     net::{IpAddr, SocketAddr},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Serialize)]
@@ -29,9 +29,32 @@ struct Plan<'a> {
     machine: &'a str,
     disk: Target<'a>,
     release: &'a str,
-    name: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    join: Option<&'a str>,
+    data: PlanData<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum PlanData<'a> {
+    #[serde(rename_all = "camelCase")]
+    New {
+        name: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        join: Option<&'a str>,
+        track: Track,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        recovery_key: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Keep { recovery_keys: Vec<String> },
+}
+
+/// Which releases a machine installs.
+#[derive(Clone, Copy, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Track {
+    Dev,
+    Nightly,
+    Stable,
 }
 
 #[derive(Serialize)]
@@ -71,7 +94,14 @@ struct MachineDisk {
     bytes: u64,
     connection: String,
     contents: Contents,
+    /// It holds a Canaveral OS machine whose data can stay.
+    state: Option<State>,
     refused: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct State {
+    encrypted: bool,
 }
 
 #[derive(Deserialize)]
@@ -211,6 +241,9 @@ pub(super) fn list(directory: &Path, address: Option<IpAddr>) -> Result<Value, F
                     if !disk.contents.filesystem.is_empty() {
                         item["filesystem"] = json!(disk.contents.filesystem);
                     }
+                    if let Some(state) = &disk.state {
+                        item["keepable"] = json!({ "encrypted": state.encrypted });
+                    }
                     match &disk.refused {
                         Some(reason) => item["refused"] = json!(reason),
                         None => item["approval"] = json!(approval(about, disk)),
@@ -230,10 +263,22 @@ pub(super) fn list(directory: &Path, address: Option<IpAddr>) -> Result<Value, F
 
 pub(super) struct Order {
     pub approval: String,
-    pub name: String,
     pub erase: bool,
-    pub join: Option<String>,
+    pub data: Data,
     pub address: Option<IpAddr>,
+    /// The folder with the recovery keys that were made on this computer.
+    pub recovery_keys: PathBuf,
+}
+
+pub(super) enum Data {
+    New {
+        name: String,
+        join: Option<String>,
+        track: Track,
+    },
+    Keep {
+        recovery_key: Option<String>,
+    },
 }
 
 pub(super) fn install(directory: &Path, order: &Order) -> Result<Value, Failure> {
@@ -272,14 +317,61 @@ fn install_at(
     }
     let about = &seen.about;
     let disk = &about.disks[disk];
-    if !disk.contents.blank && !order.erase {
-        return Err(problem(format!(
-            "this erases everything on {} ({}, {} GB). Add --erase if that is right",
-            disk.name,
-            disk.model,
-            disk.bytes / 1_000_000_000
-        )));
-    }
+    let called = format!(
+        "{} ({}, {} GB)",
+        disk.name,
+        disk.model,
+        disk.bytes / 1_000_000_000
+    );
+    let mut key_file = None;
+    let (label, encrypted, data) = match &order.data {
+        Data::New { name, join, track } => {
+            if !disk.contents.blank && !order.erase {
+                return Err(problem(format!(
+                    "this erases everything on {called}. Add --erase if that is right"
+                )));
+            }
+            let encrypted = about.machine["tpm"] == true;
+            let recovery_key = if encrypted {
+                let (key, path) =
+                    recovery::create(&order.recovery_keys, &order.approval, name, &disk.id)?;
+                key_file = Some(path);
+                Some(key)
+            } else {
+                None
+            };
+            let data = PlanData::New {
+                name,
+                join: join.as_deref(),
+                track: *track,
+                recovery_key,
+            };
+            (name.as_str(), encrypted, data)
+        }
+        Data::Keep { recovery_key } => {
+            let Some(state) = &disk.state else {
+                return Err(problem(format!(
+                    "{called} does not hold a Canaveral OS machine, so there is nothing to keep"
+                )));
+            };
+            let recovery_keys = match recovery_key {
+                _ if !state.encrypted => Vec::new(),
+                Some(key) => vec![key.clone()],
+                None => recovery::for_disk(&order.recovery_keys, &disk.id),
+            };
+            if state.encrypted && recovery_keys.is_empty() {
+                return Err(problem(format!(
+                    "the data on {called} is encrypted, and this computer has no recovery key for \
+                     it. Give the key with --recovery-key-file"
+                )));
+            }
+            (
+                "the machine",
+                state.encrypted,
+                PlanData::Keep { recovery_keys },
+            )
+        }
+    };
     let plan = Plan {
         start: &about.start,
         machine: &about.identity,
@@ -290,8 +382,7 @@ fn install_at(
             erase: order.erase,
         },
         release: &about.release,
-        name: &order.name,
-        join: order.join.as_deref(),
+        data,
     };
     let away = |error: std::io::Error| {
         problem(format!(
@@ -308,7 +399,7 @@ fn install_at(
             Reply::Description(_) => continue,
         };
         if progress.stage != said {
-            eprintln!("{}: {}", order.name, progress.stage);
+            eprintln!("{label}: {}", progress.stage);
             said.clone_from(&progress.stage);
         }
         match (progress.stage.as_str(), progress.problem) {
@@ -320,9 +411,18 @@ fn install_at(
             }
             ("restarting", _) => {
                 let mut result = json!({
-                    "machine": seen.about.identity, "name": order.name, "stage": said,
-                    "joins": order.join.is_some(),
+                    "machine": seen.about.identity, "stage": said, "encrypted": encrypted,
                 });
+                match &order.data {
+                    Data::New { name, join, .. } => {
+                        result["name"] = json!(name);
+                        result["joins"] = json!(join.is_some());
+                    }
+                    Data::Keep { .. } => result["dataKept"] = json!(true),
+                }
+                if let Some(path) = key_file {
+                    result["recoveryKeyFile"] = json!(path);
+                }
                 if let Some(warning) = progress.warning {
                     result["warning"] = json!(warning);
                 }
@@ -357,11 +457,19 @@ mod tests {
     fn order(approval: &str, erase: bool) -> Order {
         Order {
             approval: approval.to_owned(),
-            name: "node-1".to_owned(),
             erase,
-            join: Some("cnv1.abc".to_owned()),
+            data: Data::New {
+                name: "node-1".to_owned(),
+                join: Some("cnv1.abc".to_owned()),
+                track: Track::Stable,
+            },
             address: None,
+            recovery_keys: PathBuf::from("/nowhere"),
         }
+    }
+
+    fn progress(stage: &str) -> Value {
+        json!({ "progress": { "stage": stage, "disk": "SN1" } })
     }
 
     fn approval_of(about: &Value) -> String {
@@ -386,7 +494,6 @@ mod tests {
     #[test]
     fn the_machine_gets_exactly_what_was_approved() {
         let seen = about("start-1", false);
-        let progress = |stage: &str| json!({ "progress": { "stage": stage, "disk": "SN1" } });
         let answers = vec![
             seen.clone(),
             progress("writing"),
@@ -394,18 +501,88 @@ mod tests {
             progress("restarting"),
         ];
         let (said, told) = run(answers, &order(&approval_of(&seen), true));
-        assert_eq!(said.unwrap()["stage"], "restarting");
+        let said = said.unwrap();
+        assert_eq!(said["stage"], "restarting");
+        assert_eq!(said["encrypted"], false);
         assert_eq!(
             told,
             [
                 json!({ "do": "describe" }),
                 json!({ "do": "install", "plan": {
-                    "start": "start-1", "machine": "machine-1", "release": "7", "name": "node-1",
-                    "join": "cnv1.abc",
+                    "start": "start-1", "machine": "machine-1", "release": "7",
+                    "data": { "new": { "name": "node-1", "join": "cnv1.abc", "track": "stable" } },
                     "disk": { "id": "SN1", "bytes": 64_000_000_000u64, "contents": "d1", "erase": true },
                 }}),
             ]
         );
+    }
+
+    #[test]
+    fn a_machine_with_a_chip_gets_a_key_that_was_saved_first() {
+        let keys = tempfile::tempdir().unwrap();
+        let mut seen = about("start-1", true);
+        seen["description"]["machine"]["tpm"] = json!(true);
+        let mut order = order(&approval_of(&seen), false);
+        order.recovery_keys = keys.path().to_owned();
+        let answers = vec![seen.clone(), progress("restarting")];
+        let (said, told) = run(answers, &order);
+        let said = said.unwrap();
+        assert_eq!(said["encrypted"], true);
+        let path = said["recoveryKeyFile"].as_str().unwrap();
+        let key = recovery::read(Path::new(path)).unwrap();
+        assert_eq!(told[1]["plan"]["data"]["new"]["recoveryKey"], json!(key));
+        assert!(!said.to_string().contains(&key));
+
+        // Without a place for the key, the machine gets no order.
+        order.recovery_keys = PathBuf::from(path).join("inside-a-file");
+        let (said, told) = run(vec![seen], &order);
+        assert!(said.unwrap_err().contains("cannot save the recovery key"));
+        assert_eq!(told.len(), 1);
+    }
+
+    #[test]
+    fn data_is_kept_with_the_keys_of_this_disk() {
+        let keys = tempfile::tempdir().unwrap();
+        let (key, _) = recovery::create(keys.path(), "1", "node-1", "SN1").unwrap();
+        recovery::create(keys.path(), "2", "node-2", "SN2").unwrap();
+        let mut seen = about("start-1", false);
+        let keep = |recovery_key| Order {
+            data: Data::Keep { recovery_key },
+            recovery_keys: keys.path().to_owned(),
+            ..order(&approval_of(&seen), false)
+        };
+        let (from_here, given) = (keep(None), keep(Some("given".to_owned())));
+
+        let (said, told) = run(vec![seen.clone()], &from_here);
+        assert!(said.unwrap_err().contains("there is nothing to keep"));
+        assert_eq!(told.len(), 1);
+
+        for (encrypted, order, sent) in [
+            (true, &from_here, json!([key])),
+            (true, &given, json!(["given"])),
+            (false, &from_here, json!([])),
+        ] {
+            seen["description"]["disks"][0]["state"] =
+                json!({ "partition": "sda6", "encrypted": encrypted });
+            let (said, told) = run(vec![seen.clone(), progress("restarting")], order);
+            let said = said.unwrap();
+            assert_eq!(
+                (&said["dataKept"], &said["encrypted"]),
+                (&json!(true), &json!(encrypted))
+            );
+            assert_eq!(
+                told[1]["plan"]["data"],
+                json!({ "keep": { "recoveryKeys": sent } })
+            );
+            assert_eq!(told[1]["plan"]["disk"]["erase"], false);
+        }
+
+        let mut elsewhere = keep(None);
+        elsewhere.recovery_keys = keys.path().join("missing");
+        seen["description"]["disks"][0]["state"]["encrypted"] = json!(true);
+        let (said, told) = run(vec![seen], &elsewhere);
+        assert!(said.unwrap_err().contains("--recovery-key-file"));
+        assert_eq!(told.len(), 1);
     }
 
     #[test]

@@ -4976,6 +4976,11 @@ coverage:
           - canaveral-bin::cli::os::machine::tests::a_refusal_of_the_machine_is_shown
           - canaveral-bin::cli::os::machine::tests::an_approval_fits_one_disk_in_one_state
           - canaveral-bin::cli::os::machine::tests::a_machine_with_another_key_is_not_seen
+          - canaveral-bin::cli::os::machine::tests::a_machine_with_a_chip_gets_a_key_that_was_saved_first
+          - canaveral-bin::cli::os::machine::tests::data_is_kept_with_the_keys_of_this_disk
+          - canaveral-bin::cli::os::recovery::tests::a_key_is_saved_for_its_user_only_and_stays_the_same_for_one_order
+          - canaveral-bin::cli::os::recovery::tests::a_disk_gets_only_its_own_keys_and_the_newest_first
+          - canaveral-bin::cli::os::recovery::tests::a_key_can_come_from_a_file_with_only_the_key
   - capabilities:
       - command:ReplaceNodeEnrolmentKey
     checks:

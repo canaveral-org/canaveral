@@ -6,7 +6,7 @@
 
 use super::{
     disks::{self, Disk},
-    hex, problem, Failure,
+    hex, problem, save_private, Failure,
 };
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -359,21 +359,7 @@ pub(super) fn create(image: &Path, target: Target, directory: &Path) -> Result<V
 /// Saves the record where only this user can read it.
 fn keep(directory: &Path, record: &Record) -> Result<PathBuf, Failure> {
     let path = directory.join(format!("{}.json", record.id));
-    let save = || -> io::Result<()> {
-        let mut folder = fs::DirBuilder::new();
-        folder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
-        folder.create(directory)?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(&path)?;
-        file.write_all(&serde_json::to_vec(record)?)?;
-        file.sync_all()
-    };
-    save().map_err(|error| {
+    save_private(&path, record).map_err(|error| {
         problem(format!(
             "cannot keep the key of the medium in {}: {error}",
             path.display()
