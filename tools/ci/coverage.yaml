@@ -13563,6 +13563,17 @@ coverage:
           - containerd_native::containerd_directory_loss_allows_only_owned_containment
           - canaveral_container::native::only_cleanup_may_use_an_exact_recorded_directory_spec
   - capabilities:
+      - feature:container-listens-on-low-ports-without-privilege
+      - feature:container-run-directory-in-bounded-memory
+      - feature:container-from-before-an-update-stays-owned
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::native::containers_of_an_earlier_release_stay_owned_after_an_upgrade
+          - canaveral_container::oci::tests::only_a_new_container_gets_low_ports_and_a_writable_run
+      - job: core/container-native
+        tests: [containerd_native::pinned_containerd_replica_lifecycle]
+  - capabilities:
       - registry-operation:PulledImage.process_for_mounts
       - feature:container-image-defaults-require-explicit-writable-mounts
     checks:
@@ -16631,10 +16642,10 @@ coverage:
       - job: core/container
         tests:
           - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
-          - canaveral_container::oci::tests::the_previous_profile_keeps_its_exact_bytes
+          - canaveral_container::oci::tests::every_rendering_keeps_its_exact_bytes
       - job: core/container-native
         tests:
-          - canaveral_container::native::containers_of_the_previous_release_stay_owned_after_an_upgrade
+          - canaveral_container::native::containers_of_an_earlier_release_stay_owned_after_an_upgrade
           - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
       - feature:container-seccomp-enosys-default

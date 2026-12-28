@@ -917,7 +917,7 @@ pub fn found_image(platforms: Value) -> Value {
     })
 }
 
-/// nginx:1.29 for two kinds of machine, which has what usually goes wrong.
+/// nginx:1.29 for two kinds of machine, which expects to run as root.
 pub fn nginx() -> Value {
     let version = |architecture: &str, bytes: u64| {
         json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
@@ -925,7 +925,6 @@ pub fn nginx() -> Value {
                 "ports": [80],
                 "problems": [
                     { "code": "runs_as_root", "blocking": false, "detail": "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts." },
-                    { "code": "privileged_port", "blocking": false, "detail": "This image listens on port 80. Canaveral only lets it listen on ports from 1024." },
                 ] })
     };
     found_image(json!([
