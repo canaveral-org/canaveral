@@ -76,6 +76,7 @@ fn only_the_kit_module_makes_something_clickable() {
 /// the generated wire types, which are plain data, never what sends.
 const OUTSIDE_THE_API: &[&str] = &[
     "ApiError",
+    "CertificateProblem",
     "ConfigError",
     "Error",
     "ErrorCode",

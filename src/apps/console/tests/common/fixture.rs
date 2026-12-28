@@ -73,12 +73,10 @@ impl Fixture {
     pub fn save_profile(&self, name: &str, origin: &str) -> ApiOrigin {
         let origin = ApiOrigin::new(origin.parse().unwrap()).unwrap();
         self.profiles
-            .save(&Profile {
-                name: ProfileName::new(name).unwrap(),
-                origin: origin.clone(),
-                account: None,
-                ca_certificate: None,
-            })
+            .save(&Profile::new(
+                ProfileName::new(name).unwrap(),
+                origin.clone(),
+            ))
             .unwrap();
         origin
     }

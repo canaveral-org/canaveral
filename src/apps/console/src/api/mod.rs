@@ -326,21 +326,11 @@ fn open_client(
     let origin = ApiOrigin::new(url).map_err(errors::config)?;
     let mut options = client_options(origin, Credentials::anonymous());
     if options.origin.is_https() {
-        options.ca_certificate = Some(match (ca_certificate, saved) {
-            (Some(path), _) => read_ca_certificate(&path).map_err(store_wording)?,
-            (
-                None,
-                Some(Profile {
-                    ca_certificate: Some(pem),
-                    ..
-                }),
-            ) => pem,
-            _ => {
-                return Err(errors::config(
-                    canaveral_sdk::ConfigError::CaCertificateRequired,
-                ))
-            }
-        });
+        // Without either the cluster has a certificate of a public authority.
+        options.ca_certificate = match ca_certificate {
+            Some(path) => Some(read_ca_certificate(&path).map_err(store_wording)?),
+            None => saved.and_then(|profile| profile.ca_certificate),
+        };
     }
     let trusted = options.ca_certificate.clone();
     let client = clients(options).map_err(errors::config)?;
