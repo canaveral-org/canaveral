@@ -1,4 +1,9 @@
-use super::{permanent, resources::Page, Api, Failure};
+use super::{
+    permanent,
+    render::{self, Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure,
+};
 use canaveral_sdk::{
     types::{VolumePlacement, VolumeSpec},
     Body,
@@ -54,7 +59,49 @@ pub(super) enum Command {
     },
 }
 
+static VOLUMES: Listing = Listing {
+    columns: &[
+        ("SIZE", |volume| {
+            Cell::new(render::bytes(&volume["spec"]["sizeBytes"]))
+        }),
+        ("PLACEMENT", |volume| {
+            Cell::of(&volume["spec"]["placement"]["kind"])
+        }),
+        ("STATE", state),
+        ("ID", |volume| Cell::of(&volume["id"])),
+    ],
+    empty: "No volumes in this project.",
+};
+
+fn state(volume: &Value) -> Cell {
+    let conditions = volume["conditions"].as_array();
+    let conditions: Vec<_> = conditions
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let broken = ["unavailable", "engine_refused", "stale_copy"];
+    if !conditions.is_empty() {
+        let tone = if conditions.iter().any(|name| broken.contains(name)) {
+            Tone::Bad
+        } else {
+            Tone::Waiting
+        };
+        Cell::toned(conditions.join(", ").replace('_', " "), tone)
+    } else if volume["state"] == "deleting" {
+        Cell::toned("deleting", Tone::Waiting)
+    } else if volume["observed"]["attached"] == true {
+        Cell::toned("in use", Tone::Good)
+    } else {
+        Cell::toned("ready", Tone::Good)
+    }
+}
+
 impl Command {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&VOLUMES)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
