@@ -41,6 +41,9 @@ pub struct ConnectionScreen {
     adding: bool,
     /// Whether the form for a new account is open.
     setting_up: bool,
+    /// The person agreed that signing in replaces the saved cluster whose
+    /// profile a setting points elsewhere.
+    replacing: bool,
     /// The profile whose removal waits for the person to confirm it.
     removing: Option<String>,
     /// The profile and the address that the forms were filled in for.
@@ -98,8 +101,12 @@ impl ConnectionScreen {
         subscriptions.push(
             cx.observe_in(&start, window, move |this, start, window, cx| {
                 let now = start.read(cx).page();
-                this.to_sign_in |= now == Page::ThisComputer && page != now;
-                page = now;
+                if page != now {
+                    // What a form refused says nothing about the next page.
+                    this.refused = None;
+                    this.to_sign_in |= now == Page::ThisComputer;
+                    page = now;
+                }
                 this.focus_sign_in(window, cx);
                 cx.notify();
             }),
@@ -121,6 +128,7 @@ impl ConnectionScreen {
             refused: None,
             adding: false,
             setting_up: false,
+            replacing: false,
             removing: None,
             used,
             to_sign_in: false,
@@ -173,7 +181,9 @@ impl ConnectionScreen {
             for field in self.sign_in_fields().iter().chain(&self.setup_fields()) {
                 field.clear(window, cx);
             }
+            self.refused = None;
             self.setting_up = false;
+            self.replacing = false;
             self.removing = None;
             self.to_sign_in = self.used.is_some();
             self.used = used;
@@ -266,7 +276,6 @@ impl ConnectionScreen {
                 } else {
                     text::SIGN_IN
                 },
-                None,
                 !sending,
                 cx.listener(|this, _, window, cx| this.sign_in(window, cx)),
             ));
@@ -310,6 +319,9 @@ impl ConnectionScreen {
                 true,
                 cx.listener(|this, _, window, cx| {
                     this.adding = true;
+                    this.removing = None;
+                    this.setting_up = false;
+                    this.removing = None;
                     this.profile_name.focus(window, cx);
                     cx.notify();
                 }),
@@ -361,7 +373,7 @@ impl ConnectionScreen {
         } else {
             content.extend(self.way_in(sending, cx));
         }
-        kit::card("place", name, None, content, cx).into_any_element()
+        kit::card("place", name, None, content).into_any_element()
     }
 
     /// What the card of the cluster in use holds while nobody is signed in to
@@ -379,7 +391,27 @@ impl ConnectionScreen {
             kit::paragraphs("connection", said, cx).into_any_element()
         };
         let mut content = vec![said];
-        if can_sign_in && self.setting_up {
+        let replaced = session
+            .replaced()
+            .filter(|_| can_sign_in && !self.replacing);
+        if let Some(replaced) = replaced {
+            let said = text::replaced(replaced);
+            content.push(kit::paragraphs("replaced", said, cx).into_any_element());
+            content.push(
+                kit::action(
+                    "replace-saved",
+                    text::REPLACE_SAVED,
+                    None,
+                    !sending,
+                    cx.listener(|this, _, window, cx| {
+                        this.replacing = true;
+                        this.account_id.focus(window, cx);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        } else if can_sign_in && self.setting_up {
             content.push(self.setup_form(sending, cx));
         } else if can_sign_in {
             content.push(self.sign_in_form(sending, cx));
@@ -393,6 +425,8 @@ impl ConnectionScreen {
                         !sending,
                         cx.listener(|this, _, window, cx| {
                             this.setting_up = true;
+                            this.adding = false;
+                            this.removing = None;
                             this.credential.focus(window, cx);
                             cx.notify();
                         }),
@@ -432,6 +466,9 @@ impl ConnectionScreen {
         let remove: kit::OnSelect = Rc::new(move |_, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.removing = Some(removing.clone());
+                // One question or form at a time, so there is one Cancel.
+                this.adding = false;
+                this.setting_up = false;
                 cx.notify();
             });
         });
@@ -469,10 +506,10 @@ impl ConnectionScreen {
         if !row.current && self.removing.as_ref() != Some(&row.name) {
             let name = row.name.clone();
             content.push(
-                kit::main_action(
+                kit::named_main_action(
                     ("use", index),
                     text::USE,
-                    Some(text::use_profile(row.title())),
+                    text::use_profile(row.title()),
                     !sending,
                     cx.listener(move |this, _, _, cx| {
                         this.removing = None;
@@ -483,14 +520,7 @@ impl ConnectionScreen {
                 .into_any_element(),
             );
         }
-        kit::card(
-            ("profile", index),
-            text::profile_row(row),
-            None,
-            content,
-            cx,
-        )
-        .into_any_element()
+        kit::card(("profile", index), text::profile_row(row), None, content).into_any_element()
     }
 
     /// The question before a cluster is removed, on its card.
@@ -593,7 +623,6 @@ impl ConnectionScreen {
                 text::start::INVITE_SECTION,
                 None,
                 content,
-                cx,
             ))
             .into_any_element()
     }
@@ -615,7 +644,6 @@ impl ConnectionScreen {
                     kit::main_action(
                         "set-up",
                         text::SET_UP,
-                        None,
                         !sending,
                         cx.listener(|this, _, window, cx| this.set_up(window, cx)),
                     )

@@ -12,8 +12,8 @@ use std::{
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use super::{
@@ -330,6 +330,7 @@ impl ProjectCanvas {
             | CanvasEvent::Drafted(_)
             | CanvasEvent::Removing(_)
             | CanvasEvent::Withdrawn
+            | CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }
@@ -510,7 +511,7 @@ impl ProjectCanvas {
     }
 
     /// The address of a route, to copy.
-    fn address(&self, thing: Thing, cx: &App) -> Option<AnyElement> {
+    fn address(&self, thing: Thing) -> Option<AnyElement> {
         let Thing::Route(id) = thing else {
             return None;
         };
@@ -527,7 +528,7 @@ impl ProjectCanvas {
                 copied: tcp.port.to_string(),
             },
         };
-        Some(details::address(address, cx))
+        Some(details::address(address))
     }
 
     /// The panel of a service. It stays as long as the service is selected,
@@ -601,7 +602,7 @@ impl ProjectCanvas {
         let open = self.open(thing, &shown.label);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            self.address(thing, cx),
+            self.address(thing),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),
@@ -624,14 +625,7 @@ impl Render for ProjectCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let frame = div().size_full().flex().flex_col().pt_4();
         let padded = |content: AnyElement| {
-            div()
-                .id("content-below")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_6()
-                .pb_6()
-                .child(content)
+            kit::scrolling("content-below", div().px_6().pb_6().child(content))
         };
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas() {
@@ -677,6 +671,8 @@ impl Render for ProjectCanvas {
             return frame.child(padded(self.rows(cx)));
         }
         let view = self.canvas(window, cx);
+        let focus = view.focus_handle(cx);
+        let view = kit::focus_frame(view, &focus, window, cx);
         let view = div()
             .size_full()
             .when(self.lost, |canvas| canvas.opacity(0.5))

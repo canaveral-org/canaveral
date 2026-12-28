@@ -840,27 +840,40 @@ pub fn databases() -> Value {
     json!({ "items": [orders(), cache()], "nextCursor": null, "watchCursor": "d1" })
 }
 
-/// A service of Example Website, as `listServices` lists it. The Databases
-/// screen reads only its state, ID and name, so the rest of its spec is left out.
+/// A service of Example Website, as `listServices` lists it. The Storage
+/// screen reads only its state, ID, name and volumes, so the rest of its spec is
+/// left out.
 pub fn service(id: &str, name: &str) -> Value {
     json!({ "id": id, "version": 1, "state": "desired", "spec": { "name": name, "schemaVersion": 1 } })
 }
 
-/// The services of Example Website, as `listServices` answers.
+/// The services of Example Website, as `listServices` answers. The API keeps
+/// its uploads on a volume.
 pub fn services() -> Value {
+    let mut api = service(SERVICE, "Example API");
+    api["spec"]["workload"] = json!({ "config": { "containers": [
+        { "name": "api", "volumes": [{ "id": UPLOADS, "destination": "/var/lib/uploads" }] },
+    ] } });
     json!({
-        "items": [service(SERVICE, "Example API"), service(WORKER, "Example Worker")],
+        "items": [api, service(WORKER, "Example Worker")],
         "nextCursor": null, "watchCursor": null,
     })
 }
 
 impl Fixture {
-    /// The projects of Example Lab, and the databases and services of
+    /// The volumes of Example Website, once.
+    pub fn answer_volumes(&self) {
+        self.api
+            .reply("listVolumes", FakeResponse::new(200, volumes()));
+    }
+
+    /// The projects of Example Lab, and the databases, volumes and services of
     /// Example Website, once each.
     pub fn answer_databases(&self) {
         self.answer_projects();
         self.api
             .reply("listDatabases", FakeResponse::new(200, databases()));
+        self.answer_volumes();
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
     }
@@ -869,6 +882,32 @@ impl Fixture {
 /// The ID of example-queue, a service of Example Website that no node can
 /// take.
 pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
+
+/// nginx:1.29 with these versions, as `lookupImage` answers.
+pub fn found_image(platforms: Value) -> Value {
+    json!({
+        "image": { "registry": "docker.io", "repository": "library/nginx", "tag": "1.29",
+                   "digest": format!("sha256:{}", "0123456789abcdef".repeat(4)) },
+        "platforms": platforms,
+    })
+}
+
+/// nginx:1.29 for two kinds of machine, which has what usually goes wrong.
+pub fn nginx() -> Value {
+    let version = |architecture: &str, bytes: u64| {
+        json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
+                "command": ["/docker-entrypoint.sh"], "args": ["nginx", "-g", "daemon off;"],
+                "ports": [80],
+                "problems": [
+                    { "code": "runs_as_root", "blocking": false, "detail": "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts." },
+                    { "code": "privileged_port", "blocking": false, "detail": "This image listens on port 80. Canaveral only lets it listen on ports from 1024." },
+                ] })
+    };
+    found_image(json!([
+        version("x86_64", 72_351_632),
+        version("aarch64", 69_206_016)
+    ]))
+}
 
 /// What a node reports of one copy of a service of generation 3.
 pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
@@ -967,7 +1006,7 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
     json!({
         "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
         "observed": observed, "project": scope(),
-        "spec": { "sizeBytes": bytes, "placement": { "kind": "scheduled" } },
+        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
     })
 }
 
@@ -1006,6 +1045,29 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api after someone stopped it, with a copy on a node that does not
+/// answer.
+pub fn stopping_service() -> Value {
+    let mut service = healthy_service();
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    service.as_object_mut().unwrap().remove("replicaSteps");
+    service["observed"] = json!([copy_report(0, "ready", 0, 0)]);
+    service["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+        "since": 1_765_756_800,
+        "message": "1 copy still has to stop. Waiting for contact with its node to confirm it." }]);
+    service
+}
+
+/// example-api after its last copy stopped.
+pub fn stopped_service() -> Value {
+    let mut service = stopping_service();
+    service["observed"] = json!([]);
+    service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+        "since": 1_765_756_800,
+        "message": "Stopped on request. Its settings and volumes are kept." }]);
+    service
 }
 
 /// example-api just after it was created.
@@ -1266,3 +1328,140 @@ impl Fixture {
         reply("listVolumes", page(volumes));
     }
 }
+
+impl Fixture {
+    /// Every read of every screen, `times` over, for Ada Example as an
+    /// operator who owns Example Lab. A test that goes through all the
+    /// screens needs no more than this.
+    pub fn answer_every_read(&self, times: usize) {
+        for _ in 0..times {
+            self.answer_operator();
+            self.answer_machines();
+            self.answer_joining(Value::Null);
+            self.answer_node();
+            self.answer_owner_reads();
+            // The map of the cluster reads each service of each project.
+            for _ in 0..8 {
+                self.api
+                    .reply("getService", FakeResponse::new(200, api_service_output()));
+            }
+            self.answer_project();
+            self.answer_vms();
+            self.answer_queue(true);
+            self.answer_routes();
+            for (operation, body) in [
+                ("getOrganisation", organisation()),
+                ("getSetupAudit", setup_audit()["items"][0].clone()),
+                ("getProjectKey", project_keys()["items"][0].clone()),
+                ("listDatabases", databases()),
+                ("listServices", service_resources()),
+                ("getServiceMetrics", healthy_use()),
+                ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getVm", builder()),
+                ("getRoute", web()),
+                ("getHostname", hostname()),
+                ("getIngressPublication", publication()),
+                ("getEphemeral", waiting_request()),
+                (
+                    "explainEphemeral",
+                    json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+            ] {
+                self.api.reply(operation, FakeResponse::new(200, body));
+            }
+        }
+    }
+}
+
+/// What `getServiceMetrics` answers about a service with no copy that was
+/// measured.
+pub fn no_use() -> Value {
+    json!({ "now": 1_798_412_345, "copies": [] })
+}
+
+/// What one copy used in the last minutes, a value for every ten seconds.
+/// Memory is in MiB. `None` is a moment that was not measured.
+fn copy_use(replica: u64, node: &str, points: &[Option<(u64, u64)>]) -> Value {
+    let processor: Vec<_> = points.iter().map(|one| one.map(|one| one.0)).collect();
+    let memory: Vec<_> = points
+        .iter()
+        .map(|one| one.map(|one| one.1 << 20))
+        .collect();
+    let nothing = vec![0; points.len()];
+    let last = points.len() - 1;
+    let end = 1_798_412_340;
+    json!({
+        "replica": replica, "nodeId": node, "state": "current",
+        "latest": { "at": end, "cpuMillicores": processor[last], "memoryBytes": memory[last],
+                    "networkReceiveBytesPerSecond": 0, "networkSendBytesPerSecond": 0 },
+        "points": { "start": end - last as u64 * 10, "stepSeconds": 10,
+                    "cpuMillicores": processor, "memoryBytes": memory,
+                    "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing },
+    })
+}
+
+/// A made-up curve of `count` points around `middle`, which ends there.
+fn curve(count: u64, middle: u64, swing: u64, seed: u64) -> Vec<u64> {
+    let wave = |index: u64| {
+        let back = (count - 1 - index) as f64;
+        let seed = seed as f64;
+        let long = (back / (17. + seed)).sin() * 0.7;
+        let short = (back / (3.1 + seed / 7.)).sin() * (back / 11.).sin() * 0.6;
+        (middle as f64 + swing as f64 * (long + short)).max(0.) as u64
+    };
+    (0..count).map(wave).collect()
+}
+
+fn both(processor: Vec<u64>, memory: Vec<u64>) -> Vec<Option<(u64, u64)>> {
+    processor.into_iter().zip(memory).map(Some).collect()
+}
+
+/// What the copies of [`healthy_service`] used. The numbers of copy 0 have a
+/// gap, and copy 2 started 20 minutes ago.
+pub fn healthy_use() -> Value {
+    let mut first = both(curve(360, 190, 60, 1), curve(360, 210, 12, 4));
+    first[200..215].fill(None);
+    let second = both(curve(360, 140, 50, 3), curve(360, 236, 9, 2));
+    let third = both(curve(120, 90, 40, 5), curve(120, 180, 8, 1));
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &first),
+        copy_use(1, NODE_TWO, &second),
+        copy_use(2, NODE_ONE, &third),
+    ] })
+}
+
+/// One copy that fills its memory, for a service with one copy or several.
+pub fn full_use() -> Value {
+    let memory = (0..360).map(|index| 190 + index * 7 / 9).collect();
+    let copy = both(curve(360, 210, 80, 2), memory);
+    json!({ "now": 1_798_412_345, "copies": [copy_use(0, NODE_ONE, &copy)] })
+}
+
+/// The copy of [`full_use`], which ended a few minutes ago.
+pub fn ended_use() -> Value {
+    let mut used = full_use();
+    used["now"] = json!(1_798_412_645);
+    let copy = &mut used["copies"][0];
+    copy["state"] = json!("outdated");
+    copy["reason"] = json!("not_running");
+    copy["message"] = json!(ENDED);
+    used
+}
+
+/// What the installation says of a copy that ended.
+pub const ENDED: &str =
+    "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
+
+/// A copy that started a minute ago, and one on a machine that does not
+/// measure.
+pub fn first_use() -> Value {
+    let copy = both(vec![480, 310, 120, 60, 45], vec![40, 96, 120, 124, 125]);
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &copy),
+        { "replica": 1, "nodeId": NODE_TWO, "state": "none", "reason": "not_measured", "message": NOT_MEASURED },
+    ] })
+}
+
+/// What the installation says of a machine that does not measure.
+pub const NOT_MEASURED: &str =
+    "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";

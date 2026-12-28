@@ -2,7 +2,7 @@ use crate::{
     Account, Actor, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy, EphemeralPreemption,
     EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken, KeyAction,
     LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy,
-    Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
+    Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
     PermanentManager, PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, Project,
     ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
     Session, SetupAudit, SetupGrant, Verifier,
@@ -32,6 +32,7 @@ pub enum Resource {
     ProjectRoleChange(ProjectRoleChange),
     ProjectKey(ProjectKey),
     SetupAudit(SetupAudit),
+    Operator(Operator),
     Account(Account),
 }
 
@@ -78,6 +79,7 @@ impl Resource {
             Self::ProjectRoleChange(_) => 1,
             Self::ProjectKey(value) => value.version,
             Self::SetupAudit(value) => value.version,
+            Self::Operator(value) => value.version,
             Self::Account(value) => value.version,
         }
     }
@@ -99,6 +101,7 @@ impl Resource {
             Self::ProjectRoleChange(_) => unreachable!("role changes are append-only"),
             Self::ProjectKey(value) => value.version = version,
             Self::SetupAudit(value) => value.version = version,
+            Self::Operator(value) => value.version = version,
             Self::Account(value) => value.version = version,
         }
     }
@@ -519,6 +522,23 @@ pub enum Mutation {
         setup: SetupGrant,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+    },
+    /// Invites an operator with a one-time setup credential.
+    InviteOperator {
+        operator_id: Uuid,
+        setup: SetupGrant,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Takes the operator role away, or cancels an open invitation.
+    RemoveOperator {
+        operator_id: Uuid,
+    },
+    /// Replaces the caller's password. A control voter checked the current
+    /// one against `checked_version` of the account.
+    ChangePassword {
+        checked_version: Version,
+        password: PasswordHash,
     },
     CreateProject {
         project: ProjectScope,

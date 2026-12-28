@@ -305,6 +305,24 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        window.click("add-profile", cx);
+        window.render_frame(cx);
+        assert_eq!(focus(window), text::PROFILE_NAME);
+        // Cancel takes the form away, with itself.
+        press(window, cx, &["tab", "tab", "tab", "tab"]);
+        assert_eq!(focus(window), text::CANCEL);
+        press(window, cx, &["enter"]);
+        window.render_frame(cx);
+        assert_eq!(focus(window), "content", "the nearest place left");
+        press(window, cx, &["secondary-2"]);
+        assert_ne!(shell.read(cx).route(), Route::Connection, "keys still work");
+    })
+    .await;
+}
+
+#[gpui_kit::test]
 async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
         press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);

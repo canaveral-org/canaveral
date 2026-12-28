@@ -10,6 +10,7 @@
 //! exclusive lock while it fills it.
 
 use crate::disk::{exclusive, full_sync, marker, try_exclusive, usage};
+use crate::local::snapshot::{restored, Restore};
 use crate::local::{Identity, MarkerState};
 use crate::{Error, Floors, LocalVolumes, Refusal};
 use rustix::fs::{self, FlockOperation, SeekFrom};
@@ -72,6 +73,7 @@ pub struct Copied {
 pub struct CopySource {
     file: File,
     marker: MarkerState,
+    restored: Option<Restore>,
     logical: u64,
     pass: Pass,
     block: usize,
@@ -114,6 +116,7 @@ impl LocalVolumes {
             uncached(&file)?;
         }
         Ok(Ok(CopySource {
+            restored: restored(&file)?,
             file,
             marker,
             logical,
@@ -142,6 +145,10 @@ impl LocalVolumes {
             pass,
             block: BLOCK_BYTES,
         };
+        // It holds a snapshot, and a repeated restore would report it done.
+        if restored(&target.file)?.is_some() {
+            return Ok(Err(Refusal::Existing));
+        }
         // An earlier attempt may have left pages that never reached the
         // disk. Compare with what is stored, not with what is cached.
         uncached(&target.file)?;
@@ -185,10 +192,11 @@ impl CopySource {
             }
             summary.add(&hash);
         }
-        // An attach since the open could have changed any block already read,
-        // and a grown volume has more of them.
+        // An attach or a restore since the open could have changed any block
+        // already read, and a grown volume has more of them.
         if self.pass == Pass::Final
             && (marker(&self.file)? != Some(self.marker)
+                || restored(&self.file)? != self.restored
                 || usage(&self.file)?.logical != self.logical)
         {
             return Err(Error::Busy);

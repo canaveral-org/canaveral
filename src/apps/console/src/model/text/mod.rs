@@ -16,6 +16,8 @@ pub mod installation;
 pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
+#[path = "../../compute/model/text/new_service.rs"]
+pub mod new_service;
 #[path = "../../cluster/model/text/nodes.rs"]
 pub mod nodes;
 #[path = "../../access/model/text/organisations.rs"]
@@ -34,6 +36,8 @@ pub mod services;
 pub mod start;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volumes.rs"]
+pub mod volumes;
 
 use canaveral_sdk::types::OrganisationRole;
 
@@ -171,6 +175,21 @@ pub fn connection(session: &Session, title: &str, profile: Option<&str>) -> Vec<
             wording_paragraphs(wording)
         }
     }
+}
+
+pub const REPLACE_SAVED: &str = "Replace it and sign in here";
+
+/// What signing in does to the saved cluster whose profile a setting points at
+/// another address, one paragraph each.
+pub fn replaced(row: &ProfileRow) -> Vec<String> {
+    vec![
+        format!(
+            "Signing in here replaces {} on this computer, which is at {}.",
+            in_sentence(row.title()),
+            row.address
+        ),
+        "Its address, certificate and sign-in are forgotten here. The cluster itself keeps running. To keep both, set CANAVERAL_CORE_PROFILE to a new name.".into(),
+    ]
 }
 
 /// The title of the sign-in form.
@@ -346,6 +365,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 

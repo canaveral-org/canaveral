@@ -713,6 +713,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::Operator(value) => ("Operator", object(Collection::Operators, value.id)),
             Resource::Database(value) => (
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
@@ -725,6 +726,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 let me = Me {
                     account: value.clone(),
                     memberships: vec![],
+                    password_change: Some(canaveral_domain::PasswordChange {
+                        changed_at: 1,
+                        session_id: value.id,
+                    }),
                 };
                 assert!(conforms(
                     &root,
@@ -776,7 +781,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "{schema}: {frame}"
             );
         } else {
-            assert_eq!(schema, "Account");
+            assert!(matches!(schema, "Account" | "Operator"), "{schema}");
         }
     }
     assert_eq!(
@@ -798,6 +803,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ProjectMember",
             "ProjectKey",
             "SetupAudit",
+            "Operator",
             "Account"
         ])
     );

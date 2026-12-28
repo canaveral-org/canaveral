@@ -302,6 +302,8 @@ struct TestGate {
     refuse_appends: AtomicBool,
     /// Refuses appends whose leader commit reaches this index; 0 is off.
     withhold_commit: std::sync::atomic::AtomicU64,
+    /// Stores the next final voter list, then withholds its commit.
+    withhold_stored_uniform: AtomicBool,
     saw_command: AtomicBool,
     empty_appends: std::sync::atomic::AtomicUsize,
     refuse_membership_appends: AtomicBool,
@@ -596,6 +598,7 @@ impl ConsensusGate for TestGate {
             Record::Session {
                 session,
                 revoked: false,
+                generation: 0,
             },
         )?;
         rows.put(
@@ -725,6 +728,14 @@ impl ConsensusGate for TestGate {
             }
             if entries.is_empty() {
                 self.empty_appends.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.withhold_stored_uniform.load(Ordering::Acquire) {
+                let mut uniform = entries
+                    .iter()
+                    .filter(|entry| entry.voter_sets.is_some_and(|sets| sets.len() == 1));
+                if let Some(index) = uniform.next_back().and_then(|entry| entry.index) {
+                    self.withhold_commit.store(index, Ordering::Release);
+                }
             }
             if entries.iter().any(|entry| entry.command.is_some()) {
                 self.saw_command.store(true, Ordering::Release);
@@ -6770,6 +6781,9 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
             old.committed_trust_evidence(fork).await,
             Err(MembershipError::EvidenceUnavailable)
         );
+        // Cut off, it still holds the last committed roster as applied.
+        let applied = old.applied_control_snapshot().await.unwrap().unwrap();
+        assert_eq!(applied.membership, revision);
         fork
     });
     assert_eq!(result, Err(MembershipError::Unavailable));
@@ -6787,6 +6801,46 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
     );
     assert_eq!(old.view().await.unwrap().committed.revision, Some(revision));
     assert!(!old.gate_faulted());
+
+    // The new leader commits the same change in place of the fork. Every node
+    // then has one checkpoint to sign for it, and still none for the fork.
+    let mut current = revision;
+    let joint = loop {
+        match group
+            .node(leader)
+            .apply_membership(intent.operation_id, current)
+            .await
+        {
+            Err(MembershipError::CheckpointRequired(position)) => {
+                let view = group.node(leader).view().await.unwrap();
+                current = view.committed.revision.unwrap();
+                if position == log_position(current) {
+                    break position;
+                }
+                archive_test_checkpoint(group.node(leader), position)
+                    .await
+                    .unwrap();
+            }
+            other => panic!("the joint membership needs a checkpoint: {other:?}"),
+        }
+    };
+    assert_ne!(joint, fork);
+    let mut checkpoints = Vec::new();
+    for index in 0..3 {
+        group.applied(index, joint.index).await;
+        let node = group.node(index);
+        let evidence = node.committed_trust_evidence(joint).await.unwrap();
+        checkpoints.push(
+            evidence
+                .checkpoint_bytes(evidence.predecessor_digest())
+                .unwrap(),
+        );
+        assert_eq!(
+            node.committed_trust_evidence(fork).await,
+            Err(MembershipError::EvidenceUnavailable)
+        );
+    }
+    assert!(checkpoints.iter().all(|bytes| bytes == &checkpoints[0]));
     group.close().await;
 }
 

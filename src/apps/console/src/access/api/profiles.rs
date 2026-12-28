@@ -170,6 +170,7 @@ impl Session {
             return;
         };
         let current = self.profile.clone();
+        let used = current.clone();
         let signing = self.signing.as_ref();
         let origin = signing.map(|signing| signing.client.origin().clone());
         let rows = bridge::run_blocking(cx, move || {
@@ -181,8 +182,11 @@ impl Session {
         cx.spawn(async move |this, cx| {
             let rows = rows.await;
             let _ = this.update(cx, |this, cx| {
-                this.rows = rows;
-                cx.notify();
+                // Another cluster is in use by now, and has its own list.
+                if this.profile == used {
+                    this.rows = rows;
+                    cx.notify();
+                }
             });
         })
         .detach();
