@@ -300,6 +300,7 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
     host.cluster.placement.draining = false;
     put_node(&mut tx, host);
     assert_eq!(to_note(&tx), None);
+    attest(&mut tx, HOST);
     reserve_replica(&mut tx, first, 0);
     assert_eq!(to_note(&tx), Some(vec![(second, 0)]));
 }

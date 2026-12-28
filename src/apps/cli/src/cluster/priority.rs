@@ -80,7 +80,7 @@ fn level_id(list: &Value, wanted: &str) -> Result<Value, Failure> {
         level["name"]
             .as_str()
             .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
-            || level["id"].to_string() == wanted
+            || wanted.parse().is_ok_and(|id: u64| level["id"] == id)
     });
     match (found.next(), found.next()) {
         (Some(level), None) => Ok(level["id"].clone()),
