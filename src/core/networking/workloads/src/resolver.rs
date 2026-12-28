@@ -122,7 +122,7 @@ fn local_name(labels: &[Vec<u8>]) -> bool {
         | [.., b"home", b"arpa"]
         | [.., b"ip6", b"arpa"] => true,
         [address @ .., b"in-addr", b"arpa"] => {
-            reverse_address(address).is_none_or(|address| !crate::policy::public(address))
+            reverse_address(address).is_none_or(|address| !crate::address::public(address))
         }
         _ => false,
     }

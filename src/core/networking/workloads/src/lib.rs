@@ -1,5 +1,6 @@
 //! Single-node project network authority and platform interfaces.
 
+mod address;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/dns_tcp.rs"]
 mod dns_tcp;
