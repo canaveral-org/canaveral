@@ -1671,6 +1671,10 @@ fn samples() -> Golden {
             spec: database_spec,
             service_id: Some(id),
             runtime: None,
+            data: Some(DatabaseData {
+                node_id: id,
+                deleting: true,
+            }),
             status: None,
         })),
         Resource::Volume(Box::new(Volume {

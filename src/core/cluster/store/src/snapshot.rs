@@ -3054,6 +3054,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             spec: spec.clone(),
             service_id,
             runtime: None,
+            data: None,
             status: None,
         }))
     };
