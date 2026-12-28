@@ -672,6 +672,20 @@ async fn only_who_is_signed_in_uses_the_key_of_a_simulator(cx: &mut TestAppConte
         .reply("getMe", FakeResponse::new(200, common::me()));
     connect(cx);
     assert_eq!(watch(cx), 1);
+    // Nor did they sign out when their session could not be read for a moment.
+    let session = std::fs::read(fixture.store.path()).unwrap();
+    std::fs::write(fixture.store.path(), "damaged").unwrap();
+    connect(cx);
+    assert!(matches!(
+        common::state(cx),
+        Session::SignedOut(session::SignedOut::Unusable(_))
+    ));
+    std::fs::write(fixture.store.path(), session).unwrap();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
+    connect(cx);
+    assert_eq!(watch(cx), 1);
     answer(someone_else);
     connect(cx);
     assert_eq!(watch(cx), 2);

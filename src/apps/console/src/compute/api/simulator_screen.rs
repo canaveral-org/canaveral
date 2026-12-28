@@ -27,7 +27,7 @@ use crate::{
     model::{
         errors::{self, Wording},
         screen_keys::Press,
-        session,
+        session::{Session as State, SignedOut},
         simulator_keys::code,
     },
 };
@@ -83,8 +83,12 @@ impl Global for Held {}
 fn forget(session: Entity<Session>, cx: &mut App) {
     let session = session.read(cx);
     let now = Borrower::of(session);
+    let signed_out = matches!(
+        session.state(),
+        State::SignedOut(SignedOut::NotSignedIn | SignedOut::OtherInstallation)
+    );
     // In every other state it is not known yet who goes on.
-    if now.is_none() && !matches!(session.state(), session::Session::SignedOut(_)) {
+    if now.is_none() && !signed_out {
         return;
     }
     let installation = session.address().to_owned();
