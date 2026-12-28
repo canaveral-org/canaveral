@@ -397,6 +397,9 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        /// Let an agent borrow environments, for example through `canaveral mcp`.
+        #[arg(long)]
+        ephemeral_use: bool,
     },
     List(Page),
     Show {
@@ -418,12 +421,14 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                ephemeral_use,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    ephemeral_use.then_some(KeyAction::EphemeralUse),
                 ]
                 .into_iter()
                 .flatten()

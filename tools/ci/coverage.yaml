@@ -17510,6 +17510,11 @@ coverage:
       - job: core/microvm-native
         tests: [microvm_host::a_person_runs_one_command_in_a_microvm]
   - capabilities:
+      - feature:linux-microvm-agent-files-and-commands
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
       - job: core/foundation-store
