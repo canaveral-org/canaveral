@@ -7973,6 +7973,9 @@ coverage:
           - canaveral_console::model::map::tests::a_machine_without_a_budget_is_not_too_full
           - canaveral_console::model::map::tests::copies_are_on_their_machines_and_the_rest_waits
           - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
+          - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
+          - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
+          - canaveral_console::model::map::tests::everything_is_healthy_only_when_each_thing_is
           - canaveral_console::model::map::tests::a_volume_is_on_a_machine_only_where_that_is_known
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
           - canaveral_console::model::map::tests::the_cards_fit_every_window
