@@ -12,7 +12,7 @@ use uuid::Uuid;
 #[test]
 fn declared_image_directories_require_each_exact_writable_destination() {
     use crate::{AttachmentId, VolumeMount};
-    use ImageProcessRefusal::{Healthcheck, Volumes};
+    use ImageProcessRefusal::Volumes;
 
     let mount = |id, path: &str, read_only| VolumeMount {
         attachment: AttachmentId(Uuid::from_u128(id).try_into().unwrap()),
@@ -27,7 +27,7 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         "Env":["HOME=/config"],"Volumes":{"/cache":{},"/config":{}}
     }});
     let parse = |image: &Value, mounts: &[VolumeMount]| {
-        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts, None)
+        document::image_process_with_mounts(&serde_json::to_vec(image).unwrap(), mounts)
     };
     let mounts = [config.clone(), cache.clone(), media];
     let process = parse(&image, &mounts).unwrap();
@@ -46,18 +46,8 @@ fn declared_image_directories_require_each_exact_writable_destination() {
         assert_eq!(parse(&image, &rejected), Err(Volumes));
     }
     image["config"]["Healthcheck"] = json!({"Test":["CMD","/check"]});
-    assert_eq!(parse(&image, &mounts), Err(Healthcheck));
-    let replace = |image: &Value, expected: &[&str]| {
-        document::image_process_with_mounts(
-            &serde_json::to_vec(image).unwrap(),
-            &mounts,
-            Some(expected),
-        )
-    };
-    assert_eq!(replace(&image, &["CMD", "/check"]), Ok(process));
-    assert_eq!(replace(&image, &["CMD-SHELL", "/check"]), Err(Healthcheck));
-    image["config"]["Healthcheck"] = Value::Null;
-    assert_eq!(replace(&image, &["CMD", "/check"]), Err(Healthcheck));
+    // The image's own check is never run, so it changes nothing.
+    assert_eq!(parse(&image, &mounts), Ok(process));
     image["config"]["Volumes"]["/config"] = json!({"source":"/untrusted"});
     assert_eq!(parse(&image, &mounts), Err(Volumes));
 }
@@ -319,13 +309,38 @@ fn process_projection_refuses_ambiguous_or_unsupported_defaults() {
             .unwrap(),
         ["/bin/app", ""]
     );
+    for (fields, command, directory) in [
+        (json!({"Cmd":["app"]}), vec!["app"], None),
+        (
+            json!({"Entrypoint":["nginx"],"Cmd":["-g"],"WorkingDir":"/"}),
+            vec!["nginx", "-g"],
+            None,
+        ),
+        (
+            json!({"Cmd":["./server"],"WorkingDir":"/srv/app/"}),
+            vec!["./server"],
+            Some("/srv/app"),
+        ),
+        (
+            json!({"Cmd":["/bin/app"],"WorkingDir":"/devices"}),
+            vec!["/bin/app"],
+            Some("/devices"),
+        ),
+    ] {
+        let bytes = serde_json::to_vec(&json!({"os":"linux","config":fields})).unwrap();
+        let process = document::image_process(&bytes).unwrap();
+        assert_eq!(process.command().unwrap(), command);
+        assert_eq!(process.working_directory.as_deref(), directory);
+    }
     // These defaults project, but the image's own process is not launchable.
     // A declared command can still replace the entrypoint.
     for fields in [
         json!({}),
-        json!({"Cmd":["app"]}),
         json!({"Cmd":["/foo/../app"]}),
-        json!({"Entrypoint":["nginx"],"Cmd":["-g"]}),
+        json!({"Cmd":["../app"]}),
+        json!({"Cmd":["bin/"]}),
+        json!({"Cmd":["."]}),
+        json!({"Cmd":[""]}),
         json!({"Cmd":vec!["x".repeat(4096); 4]}),
     ] {
         let bytes = serde_json::to_vec(&json!({"os":"linux","config":fields})).unwrap();
@@ -337,7 +352,10 @@ fn process_projection_refuses_ambiguous_or_unsupported_defaults() {
         json!({"Entrypoint":["/bin/app","nul\0arg"]}),
         json!({"Cmd":["/bin/app", "x".repeat(4097)]}),
         json!({"Entrypoint":vec!["/bin/app"; 65]}),
-        json!({"Cmd":["/bin/app"],"WorkingDir":"/app"}),
+        json!({"Cmd":["/bin/app"],"WorkingDir":"app"}),
+        json!({"Cmd":["/bin/app"],"WorkingDir":"/app/../etc"}),
+        json!({"Cmd":["/bin/app"],"WorkingDir":"/proc/self/fd/7"}),
+        json!({"Cmd":["/bin/app"],"WorkingDir":"/sys/"}),
         json!({"Cmd":["/bin/app"],"ArgsEscaped":"true"}),
         json!({"Cmd":["/bin/app"],"Env":["A=B","A=C"]}),
         json!({"Cmd":["/bin/app"],"Env":["A"]}),
@@ -418,26 +436,16 @@ fn nginx_unprivileged_linux_config_preserves_the_exact_argument_vector() {
     image["config"]["OnBuild"] = json!(["RUN false"]);
     image["config"]["Shell"] = json!(["/bin/false"]);
     image["config"]["Volumes"] = json!({});
-    image["config"]["Healthcheck"] = json!({"Test":["NONE"]});
+    image["config"]["Healthcheck"] = json!({"Test":["CMD","/check"]});
     let process = |image: &Value| document::image_process(&serde_json::to_vec(image).unwrap());
     assert_eq!(process(&image), Ok(expected));
     for (field, value, refusal) in [
         (
             "WorkingDir",
-            json!("/var/lib/nginx"),
+            json!("/dev/shm"),
             ImageProcessRefusal::WorkingDirectory,
         ),
         ("Volumes", json!({"/data":{}}), ImageProcessRefusal::Volumes),
-        (
-            "Healthcheck",
-            json!({"Test":["CMD","/check"]}),
-            ImageProcessRefusal::Healthcheck,
-        ),
-        (
-            "Healthcheck",
-            json!({"test":["CMD","/check"]}),
-            ImageProcessRefusal::Healthcheck,
-        ),
     ] {
         let mut modified = image.clone();
         modified["config"][field] = value;
@@ -537,6 +545,7 @@ fn inspection_describes_each_platform_without_a_layer() {
             let mut config: Value = serde_json::from_slice(&image.config).unwrap();
             config["config"] = json!({
                 "User": "root", "Entrypoint": ["/entry"], "Cmd": [name],
+                "Healthcheck": {"Test": ["CMD", "/check"], "Interval": 30},
                 "ExposedPorts": {"8080/tcp": {}, "80/tcp": {}, "53/udp": {}},
             });
             image.config = serde_json::to_vec(&config).unwrap();
@@ -568,8 +577,13 @@ fn inspection_describes_each_platform_without_a_layer() {
         assert_eq!(first.ports, [80, 8080]);
         assert_eq!(
             first.problems,
-            [ImageProblem::RunsAsRoot, ImageProblem::PrivilegedPort(80)]
+            [
+                ImageProblem::HealthCheck,
+                ImageProblem::RunsAsRoot,
+                ImageProblem::PrivilegedPort(80)
+            ]
         );
+        assert!(!first.problems.iter().any(ImageProblem::blocking));
         assert!(first.download_bytes > 0);
         let missing =
             RegistryReference::parse(&format!("{}/acme/app:none", registry.address)).unwrap();
@@ -618,20 +632,15 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
     };
     let plain = member(&|_| {});
     let everything = config(json!({
-        "User": "1000", "WorkingDir": "/srv", "Volumes": {"/data": {}, "/var/lib/app": {}},
-        "Healthcheck": {"Test": ["CMD", "/check"]}, "Cmd": ["app"],
+        "User": "1000", "WorkingDir": "/proc", "Volumes": {"/data": {}, "/var/lib/app": {}},
+        "Cmd": ["../app"],
     }));
     let (_, mut problems) = everything.problems().unwrap();
     problems.sort_by_key(ImageProblem::code);
     let codes: Vec<_> = problems.iter().map(ImageProblem::code).collect();
     assert_eq!(
         codes,
-        [
-            "health_check",
-            "image_volumes",
-            "start_command",
-            "working_directory"
-        ]
+        ["image_volumes", "start_command", "working_directory"]
     );
     assert!(problems.iter().all(ImageProblem::blocking));
     assert!(everything.launch_problem(&plain).is_some());
@@ -678,8 +687,8 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
         }
     }
 
-    // A command of the service replaces one that names no full path.
-    let relative = config(json!({"Cmd": ["app"]}));
+    // A command of the service replaces one that can't start.
+    let relative = config(json!({"Cmd": ["../app"]}));
     let started = member(&|member| member["command"] = json!(["/bin/app"]));
     assert_eq!(
         relative.launch_problem(&plain),
@@ -687,7 +696,10 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
     );
     assert_eq!(relative.launch_problem(&started), None);
 
-    let fine = config(json!({"User": "1000", "Entrypoint": ["/app"]}));
+    let fine = config(json!({
+        "User": "1000", "Entrypoint": ["app"], "WorkingDir": "/srv",
+        "Healthcheck": {"Test": ["CMD", "/check"]},
+    }));
     assert_eq!(fine.problems().unwrap().1, []);
     assert_eq!(fine.launch_problem(&plain), None);
 }

@@ -1769,6 +1769,18 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
+        "addModel" => {
+            ids.insert("modelId", model_actor_id(actor));
+            Some(model_body(f.node))
+        }
+        "setModelNodes" => {
+            ids.insert("modelId", model_actor_id(actor));
+            Some(json!({"nodes": [f.node]}))
+        }
+        "getModel" | "removeModel" => {
+            ids.insert("modelId", model_actor_id(actor));
+            None
+        }
         "createDatabase" => {
             let resource = volume_actor_id(actor);
             ids.insert("resourceId", resource);
@@ -1896,6 +1908,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "cancelEphemeral" | "releaseEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
+        "placeCanvasBlocks" => Some(json!({
+            "places": [{"kind": "service", "id": id(990), "x": 340, "y": -120}]
+        })),
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),
@@ -2438,6 +2453,22 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
+        if template.starts_with("/models/") && name != "addModel" {
+            for actor in ["operator", "operator_member"] {
+                proposal(
+                    &f.s,
+                    f.operator,
+                    Mutation::AddModel {
+                        id: model_actor_id(actor),
+                        spec: Box::new(model_spec()),
+                        nodes: vec![f.node],
+                    },
+                    None,
+                    time(),
+                )
+                .await;
+            }
+        }
         let databases = template.contains("/databases");
         if databases {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2659,7 +2690,7 @@ async fn tenant_matrix() {
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
-                        | "setNodeDefaults" => f.auth("operator"),
+                        | "setNodeDefaults" | "setModelNodes" | "removeModel" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_admin")
                         }
@@ -5202,6 +5233,39 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .await;
     queue.assert_status(200);
     assert_eq!(queue.json(), json!({"waiting": 0}));
+
+    // A key that may read apps but not environments is not told that
+    // environments run.
+    let path = format!("{}/work-queue", f.project_path());
+    let read = |path: String, auth: Auth| {
+        let server = &server;
+        async move {
+            let reply = server.send(Method::GET, &path, &auth, None, None).await;
+            reply.assert_status(200);
+            let value = reply.json();
+            check_schema(
+                "getWorkQueue/200".to_owned(),
+                &contract()["components"]["schemas"]["WorkQueue"],
+                &value,
+            );
+            value["running"].as_array().unwrap().clone()
+        }
+    };
+    let own = read(path.clone(), f.auth("project_key").clone()).await;
+    assert_eq!(own.len(), 4);
+    assert!(own
+        .iter()
+        .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
+    assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
+    assert_eq!(seen.len(), 4);
+    for item in seen {
+        assert_eq!(item["nodeId"], f.node.to_string());
+        assert_eq!(item["work"]["organisationId"], f.org.to_string());
+        for hidden in ["id", "projectId", "name"] {
+            assert!(item["work"].get(hidden).is_none(), "{hidden}");
+        }
+    }
     server.stop().await;
 }
 
@@ -6726,6 +6790,35 @@ mod reconcile_cases;
 mod reconcile_dispatch;
 
 #[tokio::test]
+async fn a_canvas_takes_the_places_of_a_thousand_blocks_at_once() {
+    let mut f = Fixture::build().await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/canvas", f.project_path());
+    let place = |id: Uuid| json!({"kind": "service", "id": id, "x": -999_999, "y": -999_999});
+    let mut places: Vec<_> = (1..1_000)
+        .map(|number| place(id(700_000 + number)))
+        .collect();
+    places.push(place(id(995)));
+    let put = |places: &[Value]| {
+        server.send(
+            Method::PUT,
+            &path,
+            owner,
+            Some(json!({ "places": places })),
+            None,
+        )
+    };
+    put(&places).await.assert_status(204);
+    let kept = server.send(Method::GET, &path, owner, None, None).await;
+    assert_eq!(kept.json(), json!({"places": [place(id(995))]}));
+    places.push(place(id(996)));
+    put(&places).await.code(ErrorCode::InvalidRequest);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -6797,6 +6890,159 @@ async fn database_http_replay_scope_and_binding_versions() {
 
 const MODEL_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
+fn model_actor_id(actor: &str) -> Uuid {
+    id(if actor == "operator_member" { 941 } else { 940 })
+}
+
+fn model_spec() -> ModelSpec {
+    ModelSpec {
+        repository: "example/tiny".into(),
+        revision: MODEL_COMMIT.into(),
+        license: Some("apache-2.0".into()),
+        files: vec![ModelFile {
+            path: "tiny-q4.gguf".into(),
+            size_bytes: 4096,
+            sha256: "ab".repeat(32),
+        }],
+    }
+}
+
+fn model_body(node: Uuid) -> Value {
+    let mut body = json!(model_spec());
+    body["nodes"] = json!([node]);
+    body
+}
+
+/// The whole life of a model as an operator sees it, with the node's reports
+/// in between.
+#[tokio::test]
+async fn model_cli_adds_follows_and_removes_a_model() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let model = id(940).to_string();
+    let node = f.node.to_string();
+    let added = cli(
+        &server,
+        &session,
+        &[
+            "model",
+            "add",
+            &model,
+            "example/tiny",
+            "--revision",
+            MODEL_COMMIT,
+            "--license",
+            "apache-2.0",
+            "--file",
+            "tiny-q4.gguf",
+            "--node",
+            &node,
+        ],
+    )
+    .await;
+    assert_eq!(added["spec"], json!(model_spec()));
+    assert_eq!(
+        added["copies"],
+        json!([{
+            "nodeId": f.node, "progress": {"status": "waiting"}, "inUse": false, "removing": false,
+        }])
+    );
+    assert_eq!(
+        cli(&server, &session, &["model", "show", &model]).await,
+        added
+    );
+
+    let report = async |report| {
+        let node = NodeActor {
+            node_id: f.node,
+            incarnation: 1,
+        };
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(node),
+            at: time(),
+            operation: None,
+            if_match: None,
+            mutation: Mutation::ReportModel {
+                node,
+                id: id(940),
+                report,
+            },
+        });
+        assert_eq!(f.s.propose(command).await.unwrap(), Applied::Empty.into());
+    };
+    report(ModelReport::Held {
+        progress: ModelProgress::Ready,
+        in_use: true,
+    })
+    .await;
+    let listed = cli(&server, &session, &["model", "list"]).await;
+    assert_eq!(
+        listed["items"][0]["copies"][0]["progress"]["status"],
+        "ready"
+    );
+    let path = format!("/models/{model}");
+    server
+        .send(Method::DELETE, &path, f.auth("operator"), None, Some(2))
+        .await
+        .code(ErrorCode::ModelInUse);
+
+    report(ModelReport::Held {
+        progress: ModelProgress::Ready,
+        in_use: false,
+    })
+    .await;
+    let kept = cli(
+        &server,
+        &session,
+        &[
+            "model",
+            "set-nodes",
+            &model,
+            "--version",
+            "3",
+            "--node",
+            &node,
+        ],
+    )
+    .await;
+    assert_eq!(kept["version"], 4);
+    cli(
+        &server,
+        &session,
+        &["model", "remove", &model, "--version", "4"],
+    )
+    .await;
+    let removing = cli(&server, &session, &["model", "show", &model]).await;
+    assert_eq!(removing["removing"], true);
+    report(ModelReport::Gone).await;
+    server
+        .send(Method::GET, &path, f.auth("operator"), None, None)
+        .await
+        .code(ErrorCode::NotFound);
+
+    let mut unstated = model_body(f.node);
+    unstated.as_object_mut().unwrap().remove("license");
+    server
+        .send(
+            Method::PUT,
+            &format!("/models/{}", id(942)),
+            f.auth("operator"),
+            Some(unstated),
+            None,
+        )
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
+}
+
 /// A publisher on this machine that offers one model without any file bytes.
 async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6858,6 +7104,7 @@ async fn a_model_is_looked_up_before_anything_is_downloaded() {
             "files": [
                 {"path": "tiny-q4.gguf", "sizeBytes": 4096, "sha256": "ab".repeat(32)},
             ],
+            "omittedFiles": 0,
         })
     );
     for (query, code) in [
@@ -7027,6 +7274,14 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
         .any(|item| item["id"] == request));
     assert!(run(&owner, env(&["explain", &request])).await.is_object());
     assert!(run(&operator, words(&["queue"])).await["waiting"].is_u64());
+    let mut own = words(&["work", "--organisation", &org, "--project", &project]);
+    let work = run(&owner, own.clone()).await;
+    assert_eq!(work["waiting"][0]["work"]["id"], request);
+    assert_eq!(work["waiting"][0]["position"], 1);
+    assert_eq!(work["waiting"][0]["reason"], "turn");
+    let everything = run(&operator, words(&["work"])).await;
+    assert_eq!(everything["waiting"].as_array().unwrap().len(), 1);
+    assert_eq!(everything["waiting"][0]["work"].get("id"), None);
     let cancelled = run(
         &owner,
         env(&["cancel", &request, "--generation", &generation]),
@@ -7106,6 +7361,9 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     let refused = |session: &std::path::Path, args: Vec<String>| {
         assert_eq!(offline(session, &args), Some(2), "{args:?}");
     };
+    // A project is named with its organisation, never alone.
+    own.truncate(3);
+    refused(&offline_session, own);
     // A valid spec does reach the transport and fails there.
     let sent = offline(
         &offline_session,

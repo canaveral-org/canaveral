@@ -296,7 +296,10 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             });
         }
-        ObserveHost { .. } | ReportInventory { .. } | ConfirmControlSet { .. } => {
+        ObserveHost { .. }
+        | ReportInventory { .. }
+        | ReportModel { .. }
+        | ConfirmControlSet { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -348,6 +351,13 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[],
         ),
+        AddModel { id, .. } => (route(OperationId::AddModel), Target::Installation, &[id]),
+        SetModelNodes { id, .. } => (
+            route(OperationId::SetModelNodes),
+            Target::Installation,
+            &[id],
+        ),
+        RemoveModel { id } => (route(OperationId::RemoveModel), Target::Installation, &[id]),
         CreateJoinToken { id, .. } => (
             route(OperationId::CreateJoinToken),
             Target::Installation,
@@ -416,6 +426,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 &[project.organisation_id, project.project_id],
             ),
         },
+        PlaceCanvasBlocks { project, .. } => (
+            route(OperationId::PlaceCanvasBlocks),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id],
+        ),
         SubmitEphemeral {
             project,
             request_id,
@@ -652,6 +667,10 @@ pub(super) fn prepare_under(
             *time,
             action,
         ),
+        Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
+        | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
@@ -807,6 +826,11 @@ pub(super) fn prepare_under(
         Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
             identity::operator::prepare(reader, identity, command)
         }
+        Mutation::PlaceCanvasBlocks { project, places } => {
+            identity::canvas::place(reader, *project, places, |place| {
+                Ok(object_resource(reader, block_object(*project, place))?.is_some())
+            })
+        }
         Mutation::CreateOrganisation { .. }
         | Mutation::EditOrganisation { .. }
         | Mutation::CreateOrganisationMember { .. }
@@ -879,6 +903,24 @@ pub(super) fn bumped(mut value: Resource) -> Decision<Resource> {
     let version = value.version().checked_add(1).ok_or(StoreError::Corrupt)?;
     value.set_version(version);
     Ok(value)
+}
+
+/// What a block on a project's canvas stands for.
+fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
+    let permanent = |resource_kind| Collection::Permanent {
+        project,
+        resource_kind,
+    };
+    Object {
+        collection: match place.kind {
+            CanvasKind::Service => permanent(PermanentKind::Service),
+            CanvasKind::Vm => permanent(PermanentKind::Vm),
+            CanvasKind::Route => permanent(PermanentKind::Route),
+            CanvasKind::Volume => Collection::Volumes { project },
+            CanvasKind::Database => Collection::Databases { project },
+        },
+        id: place.id,
+    }
 }
 
 /// Composition for Identity's tenant commands: other owners' facts go in,
