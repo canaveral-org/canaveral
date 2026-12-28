@@ -334,7 +334,7 @@ pub fn decision(decision: &PlacementDecision) -> String {
                 > 0
             {
                 text.push_str(&format!(
-                    ", borrowing {} from the room for permanent work",
+                    ", borrowing {} from the room kept for failover",
                     room(borrowed)
                 ));
             }

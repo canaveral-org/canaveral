@@ -169,10 +169,21 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
         .filter(|bytes| *bytes <= MAX_AMOUNT)
 }
 
-/// An amount in the units of the cluster map, where a GB is 1024 MB, such as
-/// "4 GB". [`parse_size`] reads it back.
+/// An amount in the units of the cluster map, where a GB is 1024 MB, to one
+/// digit after the point, such as "4 GB" or "1.5 GB".
 pub fn size(bytes: u64) -> String {
-    exact_bytes(bytes).replace("iB", "B")
+    let mut amount = bytes as f64;
+    let mut unit = "bytes";
+    for larger in ["KB", "MB", "GB", "TB"] {
+        // What would round to 1024 is one of the next unit.
+        if amount < 1023.95 {
+            break;
+        }
+        amount /= 1024.;
+        unit = larger;
+    }
+    let text = format!("{amount:.1}");
+    format!("{} {unit}", text.strip_suffix(".0").unwrap_or(&text))
 }
 
 /// A size as a person types it in the units of the map, or in those of
@@ -272,8 +283,12 @@ mod tests {
     #[test]
     fn a_size_is_read_and_written_in_the_units_of_the_map() {
         assert_eq!(size(4 << 30), "4 GB");
-        assert_eq!(size(3 << 29), "1536 MB");
-        for bytes in [0, 1, 5000, 512 << 20, 3 << 29, 2 << 40] {
+        assert_eq!(size(3 << 29), "1.5 GB");
+        assert_eq!(size(512 << 20), "512 MB");
+        assert_eq!(size(1_234_567 << 10), "1.2 GB");
+        assert_eq!(size((1 << 30) - 1), "1 GB");
+        assert_eq!(size(900), "900 bytes");
+        for bytes in [0, 512 << 20, 3 << 29, 4 << 30, 2 << 40] {
             assert_eq!(parse_size(&size(bytes)), Some(bytes));
         }
         assert_eq!(parse_size("1.5 gb"), Some(3 << 29));
