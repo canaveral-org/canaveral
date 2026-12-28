@@ -25,7 +25,7 @@ import { verifyRelease } from './package.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const TAG = /^v[0-9A-Za-z.-]+$/;
+const TAG = /^(?:v|console-)[0-9A-Za-z.-]+$/;
 
 /** Refuse a destination whose assets differ from `expected` in any name or digest. */
 export function checkAssets(assets, expected) {
@@ -108,13 +108,14 @@ export class DirectoryDestination {
 
 /**
  * GitHub releases through the REST API. `fetch` is the WHATWG fetch; the
- * token needs contents: write on the repository.
+ * token needs contents: write on the repository. With `latest: false` a release
+ * never becomes the repository's latest one, which is Canaveral's own.
  */
 export class GitHubDestination {
-  constructor({ repository, token, fetch = globalThis.fetch, api = 'https://api.github.com', uploads = 'https://uploads.github.com' }) {
+  constructor({ repository, token, latest = true, fetch = globalThis.fetch, api = 'https://api.github.com', uploads = 'https://uploads.github.com' }) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? '')) throw new Error(`Repository ${repository} is not owner/name.`);
     if (!token) throw new Error('A GitHub token is required.');
-    Object.assign(this, { repository, token, fetch, api, uploads });
+    Object.assign(this, { repository, token, latest, fetch, api, uploads });
   }
 
   async #request(method, url, { body, headers = {}, expect = [200] } = {}) {
@@ -196,12 +197,23 @@ export class GitHubDestination {
     return { uploaded: true };
   }
 
+  /** Every release, without its assets. */
+  async list() {
+    return (await this.#pages('/releases')).map(release => ({ state: release.draft ? 'draft' : 'published', id: release.id, tag: release.tag_name, published: Date.parse(release.published_at) }));
+  }
+
+  /** Deletes a release and its tag. */
+  async remove(release) {
+    await this.#json('DELETE', `/releases/${release.id}`, { expect: [204] });
+    await this.#json('DELETE', `/git/refs/tags/${encodeURIComponent(release.tag)}`, { expect: [204, 422] });
+  }
+
   async publish(release, expected) {
     const current = await this.#describe(await this.#json('GET', `/releases/${release.id}`));
     checkAssets(current.assets, expected);
     if (current.broken.length) throw new Error(`The release has unfinished uploads: ${current.broken.map(asset => asset.name).join(', ')}.`);
     if (current.state === 'published') return;
-    await this.#json('PATCH', `/releases/${release.id}`, { json: { draft: false } });
+    await this.#json('PATCH', `/releases/${release.id}`, { json: { draft: false, ...(this.latest ? {} : { make_latest: 'false' }) } });
   }
 }
 
