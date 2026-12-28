@@ -7104,28 +7104,74 @@ async fn system_images_show_which_vms_of_the_project_use_them() {
     }
     assert!(images.iter().all(|image| image["usedBy"] == json!([])));
 
-    let chosen = images[0]["id"].clone();
-    let mut vm = json!(permanent_spec(PermanentKind::Vm));
-    vm["workload"]["config"]["boot"] = json!({"platform": "linux", "image": {"id": chosen}});
-    server
-        .send(
-            Method::PUT,
-            &format!("{}/vms/{}", f.project_path(), id(496)),
-            f.auth("project_admin"),
-            Some(json!({"spec": vm})),
-            None,
-        )
-        .await
-        .assert_status(201);
-    let after = cli(&server, &session, &list).await;
-    for image in after["images"].as_array().unwrap() {
-        let users = if image["id"] == chosen {
-            json!([id(496)])
-        } else {
-            json!([])
+    // More Linux machines than one page of the store, then the other platforms.
+    let image = |index: usize| ImageRef {
+        id: images[index]["id"].as_str().unwrap().parse().unwrap(),
+    };
+    let linux = 0..u128::from(canaveral_domain::MAX_PAGE_SIZE) + 1;
+    let mut machines: Vec<_> = linux
+        .map(|index| (10_000 + index, VmBoot::Linux { image: image(0) }))
+        .collect();
+    machines.push((20_001, VmBoot::Macos { image: image(1) }));
+    machines.push((
+        20_002,
+        VmBoot::Windows {
+            install_media: image(2),
+            uefi: true,
+            vtpm: true,
+        },
+    ));
+    let unlisted = ImageRef { id: id(990) };
+    machines.push((20_003, VmBoot::Linux { image: unlisted }));
+    let mut expected = vec![BTreeSet::new(); images.len()];
+    for (index, boot) in machines {
+        let used = match &boot {
+            VmBoot::Linux { image } if *image == unlisted => None,
+            VmBoot::Linux { .. } => Some(0),
+            VmBoot::Macos { .. } => Some(1),
+            VmBoot::Windows { .. } => Some(2),
         };
-        assert_eq!(image["usedBy"], users);
+        if let Some(used) = used {
+            expected[used].insert(id(index));
+        }
+        let mut spec = permanent_spec(PermanentKind::Vm);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        if matches!(boot, VmBoot::Windows { .. }) {
+            vm.architecture = "x86_64".into();
+        }
+        vm.boot = boot;
+        proposal(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            Mutation::CreatePermanent {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: f.project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id: id(index),
+                },
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
     }
+    let after = cli(&server, &session, &list).await;
+    // The answer is also what the contract's own types accept.
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(after.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    let used: Vec<BTreeSet<Uuid>> = after["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
+        .collect();
+    assert_eq!(used, expected);
     server.stop().await;
 }
 

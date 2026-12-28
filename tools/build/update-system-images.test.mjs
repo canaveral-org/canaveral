@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checksumOf, idOf, merge } from './update-system-images.mjs';
+import { checksumOf, idOf, merge, newestBuild } from './update-system-images.mjs';
 
 const digest = 'ab'.repeat(32);
 
@@ -13,6 +13,13 @@ test('reads the checksum of exactly one file', () => {
   const named = `# disk.img: 12 bytes\nSHA256 (disk.img) = ${digest}\n`;
   assert.equal(checksumOf(named, 'disk.img', 'sha256'), `sha256:${digest}`);
   assert.throws(() => checksumOf(named, 'disk.img', 'sha512'));
+});
+
+test('takes the newest build by its numbers', () => {
+  assert.equal(newestBuild(['45-1.10', '45-1.4', '45-1.9']), '45-1.10');
+  assert.equal(newestBuild(['20261213', '20261213.1', '20261212']), '20261213.1');
+  assert.equal(newestBuild(['20261217-999', '20261217-2695']), '20261217-2695');
+  assert.equal(newestBuild([]), undefined);
 });
 
 test('makes the same valid UUID from the same checksum', () => {

@@ -9530,6 +9530,7 @@
       },
       "SystemImage": {
         "additionalProperties": false,
+        "description": "One exact image. A VM names it by its ID.",
         "properties": {
           "architecture": {
             "enum": [
@@ -9538,27 +9539,37 @@
             ]
           },
           "build": {
-            "description": "The publisher's own name for this build.",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The publisher's own name for this build, or null when it has none."
           },
           "checksum": {
             "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
             "type": "string"
           },
           "downloadBytes": {
-            "maximum": 9007199254740991,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "id": {
-            "allOf": [
+            "anyOf": [
               {
-                "$ref": "#/components/schemas/Id"
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
               }
             ],
-            "description": "A VM names its image by this ID."
+            "description": "The size of the download, or null when it is not known yet."
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
           },
           "name": {
             "maxLength": 128,
@@ -9566,10 +9577,17 @@
             "type": "string"
           },
           "source": {
-            "description": "Where a node downloads it from.",
-            "maxLength": 2048,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The address a node downloads it from, or null when it has none."
           },
           "superseded": {
             "description": "A newer build of the same system is listed.",
@@ -9581,16 +9599,24 @@
             "type": "string"
           },
           "usedBy": {
-            "description": "The VMs of this project that start from it.",
+            "description": "The VMs of this project that start from it. A VM whose image is not in the list appears nowhere here.",
             "items": {
               "$ref": "#/components/schemas/Id"
             },
             "type": "array"
           },
           "version": {
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version of the system, or null when it is not known."
           }
         },
         "required": [
@@ -9612,7 +9638,7 @@
         "additionalProperties": false,
         "properties": {
           "images": {
-            "description": "The newest build of each system first.",
+            "description": "The whole list, the newest build of each system first.",
             "items": {
               "$ref": "#/components/schemas/SystemImage"
             },

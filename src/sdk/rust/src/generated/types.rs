@@ -7503,17 +7503,17 @@ pub struct SystemImage {
     #[serde(rename = "architecture")]
     pub architecture: SystemImageArchitecture,
     #[serde(rename = "build")]
-    pub build: String,
+    pub build: Option<String>,
     #[serde(rename = "checksum")]
     pub checksum: String,
     #[serde(rename = "downloadBytes")]
-    pub download_bytes: u64,
+    pub download_bytes: Option<u64>,
     #[serde(rename = "id")]
-    pub id: SystemImageId,
+    pub id: Id,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "source")]
-    pub source: String,
+    pub source: Option<String>,
     #[serde(rename = "superseded")]
     pub superseded: bool,
     #[serde(rename = "system")]
@@ -7521,7 +7521,7 @@ pub struct SystemImage {
     #[serde(rename = "usedBy")]
     pub used_by: Vec<Id>,
     #[serde(rename = "version")]
-    pub version: String,
+    pub version: Option<String>,
 }
 
 impl Fits for SystemImage {
@@ -7545,16 +7545,6 @@ string_enum! {
     SystemImageArchitecture {
         Aarch64 => "aarch64",
         X8664 => "x86_64",
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SystemImageId {
-}
-
-impl Fits for SystemImageId {
-    fn fits(&self) -> bool {
-        true
     }
 }
 
@@ -9085,7 +9075,6 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
-        "SystemImageId" => again::<SystemImageId>(value),
         "SystemImageList" => again::<SystemImageList>(value),
         "TargetCapabilities" => again::<TargetCapabilities>(value),
         "TargetCapabilitiesAdvertisement" => again::<TargetCapabilitiesAdvertisement>(value),

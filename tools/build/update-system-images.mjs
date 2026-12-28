@@ -54,6 +54,11 @@ export function checksumOf(sums, file, algorithm) {
   return `${algorithm}:${found[0].sum}`;
 }
 
+/** The newest build. Its numbers count: 45-1.10 comes after 45-1.4. */
+export function newestBuild(builds) {
+  return [...builds].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+}
+
 /** A stable UUID (version 8) made from the checksum. */
 export function idOf(checksum) {
   const hex = checksum.split(':')[1].slice(0, 32).split('');
@@ -79,7 +84,7 @@ async function get(url, method = 'GET') {
 
 async function newest(system) {
   const page = await (await get(system.index)).text();
-  const build = [...page.matchAll(system.build)].map(match => match[1]).sort().at(-1);
+  const build = newestBuild([...page.matchAll(system.build)].map(match => match[1]));
   if (!build) throw new Error(`No dated build at ${system.index}`);
   return Promise.all(architectures.map(async arch => {
     const folder = new URL(system.folder(arch, build), system.index).href;

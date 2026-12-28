@@ -306,29 +306,45 @@ components:
       properties:
         images:
           type: array
-          description: The newest build of each system first.
+          description: The whole list, the newest build of each system first.
           items: {$ref: "#/components/schemas/SystemImage"}
     SystemImage:
       type: object
+      description: One exact image. A VM names it by its ID.
       additionalProperties: false
       required: [id, system, version, name, build, architecture, downloadBytes, source, checksum, superseded, usedBy]
       properties:
-        id:
-          description: A VM names its image by this ID.
-          allOf:
-            - {$ref: "#/components/schemas/Id"}
+        id: {$ref: "#/components/schemas/Id"}
         system: {type: string, minLength: 1, maxLength: 64}
-        version: {type: string, minLength: 1, maxLength: 64}
+        version:
+          description: The version of the system, or null when it is not known.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
         name: {type: string, minLength: 1, maxLength: 128}
-        build: {type: string, minLength: 1, maxLength: 64, description: The publisher's own name for this build.}
+        build:
+          description: The publisher's own name for this build, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
         architecture: {enum: [aarch64, x86_64]}
-        downloadBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
-        source: {type: string, minLength: 1, maxLength: 2048, description: Where a node downloads it from.}
+        downloadBytes:
+          description: The size of the download, or null when it is not known yet.
+          anyOf:
+            - {type: integer, minimum: 1, maximum: 9007199254740991}
+            - {type: "null"}
+        source:
+          description: The address a node downloads it from, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 2048}
+            - {type: "null"}
         checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
         superseded: {type: boolean, description: A newer build of the same system is listed.}
         usedBy:
           type: array
-          description: The VMs of this project that start from it.
+          description: >-
+            The VMs of this project that start from it. A VM whose image is not
+            in the list appears nowhere here.
           items: {$ref: "#/components/schemas/Id"}
     PermanentVmBoot:
       oneOf:

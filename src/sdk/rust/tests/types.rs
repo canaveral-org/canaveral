@@ -313,3 +313,32 @@ fn the_service_member_output_shape_is_generated() {
     assert!(decoded.stderr.truncated);
     assert_eq!(serde_json::to_value(&decoded).unwrap(), wire);
 }
+
+#[test]
+fn a_system_image_is_read_with_and_without_a_publisher() {
+    let listed = json!({
+        "id": "00000000-0000-0000-0000-000000000001",
+        "system": "debian",
+        "version": "13",
+        "name": "Debian 13",
+        "build": "20260101-1",
+        "architecture": "aarch64",
+        "downloadBytes": 4096,
+        "source": "https://images.example.com/debian.qcow2",
+        "checksum": format!("sha256:{}", "ab".repeat(32)),
+        "superseded": false,
+        "usedBy": ["00000000-0000-0000-0000-000000000002"],
+    });
+    let mut own = listed.clone();
+    for field in ["version", "build", "downloadBytes", "source"] {
+        own[field] = Value::Null;
+    }
+    let list = json!({"images": [listed, own]});
+    assert_round_trips("SystemImageList", &list, "system images");
+    let list: types::SystemImageList = serde_json::from_value(list).unwrap();
+    assert_eq!(
+        list.images[0].id.to_string(),
+        "00000000-0000-0000-0000-000000000001"
+    );
+    assert_eq!(list.images[1].source, None);
+}

@@ -11327,16 +11327,20 @@ impl Validate for SharedWebListeners {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SystemImage {
     pub architecture: SystemImageArchitecture,
-    pub build: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub build: Option<String>,
     pub checksum: String,
-    pub download_bytes: u64,
-    pub id: SystemImageId,
+    #[serde(deserialize_with = "validate::present")]
+    pub download_bytes: Option<u64>,
+    pub id: Id,
     pub name: String,
-    pub source: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub source: Option<String>,
     pub superseded: bool,
     pub system: String,
     pub used_by: Vec<Id>,
-    pub version: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub version: Option<String>,
 }
 
 impl Validate for SystemImage {
@@ -11384,17 +11388,6 @@ impl SystemImageArchitecture {
 }
 
 impl Validate for SystemImageArchitecture {
-    fn validate(&self) -> Result<(), Invalid> {
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SystemImageId {
-}
-
-impl Validate for SystemImageId {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }

@@ -12398,6 +12398,9 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::system_images_show_which_vms_of_the_project_use_them
+      - job: core/sdk
+        tests:
+          - types::a_system_image_is_read_with_and_without_a_publisher
   - capabilities:
       - api:lookUpModel
       - cli:model
