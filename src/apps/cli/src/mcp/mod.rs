@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 mod app;
 mod client;
+mod files;
 mod tools;
 mod video;
 

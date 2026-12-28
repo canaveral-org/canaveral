@@ -695,12 +695,16 @@ mod tests {
 
     fn volume(state: VolumeState) -> Volume {
         Volume {
+            managed_by: Default::default(),
+            drift: None,
+            usage: None,
             id: Uuid::from_u128(1),
             project: ProjectScope {
                 organisation_id: Uuid::from_u128(2),
                 project_id: Uuid::from_u128(3),
             },
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 8192,
                 placement: VolumePlacement::Scheduled,
             },

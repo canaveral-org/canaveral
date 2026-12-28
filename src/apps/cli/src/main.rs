@@ -9,8 +9,13 @@ use std::{
     process::ExitCode,
 };
 
+fn main() -> ExitCode {
+    cli::completion::answer();
+    start()
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn start() -> ExitCode {
     let mut args = Args::parse();
     if args.json {
         args.output = Output::Json;

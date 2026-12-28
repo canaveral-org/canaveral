@@ -17,7 +17,8 @@ pub struct ServiceName {
     /// It is being removed: it still holds what it uses, and nothing new can be
     /// connected to it.
     pub leaving: bool,
-    /// Someone stopped it, so nothing is expected of it.
+    /// Someone stopped it and no copy runs any more, so nothing is expected of
+    /// it.
     pub stopped: bool,
     /// The names of its ports, unless this version cannot read them all.
     pub ports: Option<Vec<String>>,
