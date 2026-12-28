@@ -3,12 +3,15 @@
 //! systemd starts one process for each connection, with the connection as its
 //! standard input, and ends it after a few seconds. The process takes one
 //! request from the fixed list, reads files with fixed names, and starts
-//! units with fixed names. Nothing that the caller sends reaches a path, a
-//! unit name or a command line.
+//! units with fixed names. Nothing that the caller sends reaches a path or the
+//! name of a unit that it starts. The one text that reaches a command line is
+//! the name of the service whose log is read, which can only be such a name.
 
 use super::{
-    Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, System, Track,
-    UpdateSettings, Updates, GO_BACK, REQUEST_BYTES, RESTART, SOCKET, UPDATE, UPDATE_SETTINGS,
+    details::{LogRequest, Service},
+    look, plain, Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, ServiceOrder,
+    System, Track, UpdateSettings, Updates, GO_BACK, HARDWARE, LOG, REQUEST_BYTES, RESTART,
+    RESTART_SERVICE, SERVICES, SHUT_DOWN, SOCKET, UPDATE, UPDATE_SETTINGS,
 };
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use serde::de::DeserializeOwned;
@@ -27,6 +30,30 @@ use uuid::Uuid;
 
 /// Restarts the machine after a moment, so that the answer still arrives.
 const RESTART_UNIT: &str = "canaveral-os-restart.timer";
+const SHUT_DOWN_UNIT: &str = "canaveral-os-shut-down.timer";
+/// The services that can be restarted, and what does that after a moment. The
+/// rest needs a restart of the machine, or does its work only once.
+const SERVICE_UNITS: &[(&str, &str)] = &[
+    (
+        "canaveral-core.service",
+        "canaveral-os-restart-service@canaveral-core.timer",
+    ),
+    (
+        "systemd-networkd.service",
+        "canaveral-os-restart-service@systemd-networkd.timer",
+    ),
+    (
+        "systemd-resolved.service",
+        "canaveral-os-restart-service@systemd-resolved.timer",
+    ),
+    (
+        "systemd-timesyncd.service",
+        "canaveral-os-restart-service@systemd-timesyncd.timer",
+    ),
+];
+/// Present in a version of the system that has those two.
+const SHUT_DOWN_FILE: &str = "usr/lib/systemd/system/canaveral-os-shut-down.timer";
+const SERVICE_FILE: &str = "usr/lib/systemd/system/canaveral-os-restart-service@.timer";
 /// Looks for a new version and installs it, whatever the install rule says.
 const UPDATE_UNIT: &str = "canaveral-os-update-now.service";
 /// Looks for a new version, and installs it when the settings allow.
@@ -71,6 +98,19 @@ pub fn serve() -> io::Result<()> {
                 .status()
                 .is_ok_and(|status| status.success())
         },
+        read: |program: &'static str, arguments: &[&str]| {
+            let output = Command::new(Path::new("/usr/bin").join(program))
+                .args(arguments)
+                .env_clear()
+                .env("LC_ALL", "C.UTF-8")
+                .stdin(std::process::Stdio::null())
+                .stderr(std::process::Stdio::inherit())
+                .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(format!("{program} failed")));
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        },
     };
     let answer = boundary.answer(request)?;
     stream.write_all(&serde_json::to_vec(&answer)?)
@@ -85,19 +125,53 @@ fn read_request(stream: impl Read) -> io::Result<Request> {
     Ok(serde_json::from_slice(&line)?)
 }
 
-struct Boundary<'a, Start> {
+struct Boundary<'a, Start, Read> {
     root: &'a Path,
     start: Start,
+    /// Runs a program that only looks, and returns what it says.
+    read: Read,
 }
 
-impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
+impl<Start, Read> Boundary<'_, Start, Read>
+where
+    Start: Fn(&'static str) -> bool,
+    Read: Fn(&'static str, &[&str]) -> io::Result<String>,
+{
     fn answer(&self, request: Request) -> io::Result<Answer> {
         Ok(match request {
             Request::Status {} => Answer::Status(Box::new(self.status()?)),
-            Request::Restart(order) => self.restart(order)?,
+            Request::Restart(order) => self.stop(order, RESTART_UNIT)?,
             Request::Update(order) => self.update(order)?,
             Request::UpdateSettings(settings) => self.update_settings(&settings)?,
             Request::GoBack(order) => self.go_back(&order)?,
+            Request::ShutDown(order) => self.stop(order, SHUT_DOWN_UNIT)?,
+            Request::RestartService(order) => self.restart_service(&order)?,
+            Request::Services {} => {
+                // The pattern leaves out a service that is stopped.
+                let mut names: Vec<_> = SERVICE_UNITS.iter().map(|(name, _)| *name).collect();
+                names.push("*.service");
+                Answer::Services(self.services(&names)?)
+            }
+            Request::Log(wanted) => self.log(&wanted)?,
+            Request::Hardware {} => {
+                // The rest matters most when the network service is the problem.
+                let networks = (self.read)("networkctl", &["--json=short", "list"])
+                    .and_then(|output| Ok(look::networks(&output)?))
+                    .unwrap_or_else(|error| {
+                        let _ = writeln!(
+                            io::stderr(),
+                            "canaverald: cannot read the network ports: {error}"
+                        );
+                        Vec::new()
+                    });
+                let space = nix::sys::statvfs::statvfs(&self.path("var"))?;
+                let bytes = |blocks: u64| blocks * space.fragment_size();
+                Answer::Hardware(Box::new(look::hardware(
+                    self.root,
+                    networks,
+                    (bytes(space.blocks()), bytes(space.blocks_available())),
+                )))
+            }
         })
     }
 
@@ -183,8 +257,10 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             boot_id: self.boot_id()?,
             health,
             restarting: self.restart_asked()?.is_some(),
-            actions: [RESTART]
+            actions: [RESTART, SERVICES, LOG, HARDWARE]
                 .into_iter()
+                .chain(self.path(SHUT_DOWN_FILE).exists().then_some(SHUT_DOWN))
+                .chain(self.path(SERVICE_FILE).exists().then_some(RESTART_SERVICE))
                 .chain(
                     updates
                         .iter()
@@ -209,7 +285,64 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
         self.text(RESTARTS).map(Some)
     }
 
-    fn restart(&self, order: Order) -> io::Result<Answer> {
+    /// Services by a fixed name or pattern.
+    fn services(&self, which: &[&'static str]) -> io::Result<Vec<Service>> {
+        const FIELDS: &str = "--property=Id,Description,LoadState,ActiveState,Result,ActiveEnterTimestamp,InvocationID";
+        let arguments = [&["show", "--timestamp=unix", FIELDS][..], which].concat();
+        let output = (self.read)("systemctl", &arguments)?;
+        Ok(look::services(&output, |name| {
+            self.path(SERVICE_FILE).exists()
+                && SERVICE_UNITS.iter().any(|(service, _)| *service == name)
+        }))
+    }
+
+    fn restart_service(&self, order: &ServiceOrder) -> io::Result<Answer> {
+        let known = SERVICE_UNITS
+            .iter()
+            .find(|(service, _)| *service == order.service);
+        let Some((service, unit)) = known.filter(|_| self.path(SERVICE_FILE).exists()) else {
+            return Ok(Answer::Unsupported);
+        };
+        let Some(present) = self.services(&[*service])?.pop() else {
+            return Ok(Answer::Unsupported);
+        };
+        if present.start_id != order.start_id {
+            return Ok(Answer::Changed);
+        }
+        if self.restart_asked()?.is_some() {
+            return Ok(Answer::Busy);
+        }
+        // Starting the timer while it runs does nothing.
+        Ok(if (self.start)(unit) {
+            Answer::Accepted
+        } else {
+            Answer::Refused
+        })
+    }
+
+    fn log(&self, wanted: &LogRequest) -> io::Result<Answer> {
+        if !wanted.valid() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let lines = format!("--lines={}", wanted.lines);
+        let unit = wanted.service.as_ref().map(|name| format!("--unit={name}"));
+        let mut arguments = vec![
+            "--boot",
+            "--quiet",
+            "--no-pager",
+            "--output=json",
+            "--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT",
+            &lines,
+        ];
+        arguments.extend(unit.as_deref());
+        Ok(Answer::Log(look::log(&(self.read)(
+            "journalctl",
+            &arguments,
+        )?)))
+    }
+
+    /// Restarts the machine or shuts it down.
+    fn stop(&self, order: Order, unit: &'static str) -> io::Result<Answer> {
         if order.boot_id != self.boot_id()? {
             return Ok(Answer::Changed);
         }
@@ -226,7 +359,7 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Answer::Busy),
             file => file?.write_all(operation.as_bytes())?,
         }
-        if (self.start)(RESTART_UNIT) {
+        if (self.start)(unit) {
             return Ok(Answer::Accepted);
         }
         fs::remove_file(self.path(RESTARTS))?;
@@ -361,14 +494,6 @@ fn hours_line(hours: Hours) -> String {
     format!("night={:02}-{:02}\n", hours.from, hours.to)
 }
 
-/// A text of at most `most` characters that a terminal shows as it is.
-fn plain(text: &str, most: usize) -> String {
-    text.chars()
-        .take(most)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +506,10 @@ mod tests {
             boot_id: boot,
             operation_id: Uuid::from_u128(operation),
         }
+    }
+
+    fn nothing_read(program: &'static str, _: &[&str]) -> io::Result<String> {
+        panic!("{program} is not needed for this")
     }
 
     fn machine() -> tempfile::TempDir {
@@ -417,6 +546,7 @@ mod tests {
         let root = machine();
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |_| panic!("a status starts nothing"),
         };
         let status = || match boundary.answer(Request::Status {}).unwrap() {
@@ -428,7 +558,7 @@ mod tests {
         assert_eq!((first.version.as_str(), first.boot_id), ("12", BOOT));
         assert_eq!(first.health.state, HealthState::Checking);
         assert_eq!((first.restarting, first.updates), (false, None));
-        assert_eq!(first.actions, [RESTART]);
+        assert_eq!(first.actions, [RESTART, SERVICES, LOG, HARDWARE]);
 
         let long = "x".repeat(600);
         fs::write(
@@ -444,7 +574,10 @@ mod tests {
         fs::write(root.path().join(SETTINGS), "night=03-05\nnight=22-04\n").unwrap();
         let second = status();
         assert!(second.valid());
-        assert_eq!(second.actions, [RESTART, UPDATE, UPDATE_SETTINGS, GO_BACK]);
+        assert_eq!(
+            second.actions[4..],
+            [UPDATE, UPDATE_SETTINGS, GO_BACK].map(String::from)
+        );
         assert_eq!(second.health.state, HealthState::Failed);
         let updates = second.updates.unwrap();
         assert_eq!(updates.pending_version.as_deref(), Some("13"));
@@ -465,6 +598,7 @@ mod tests {
         let started = RefCell::new(Vec::new());
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |unit| {
                 started.borrow_mut().push(unit);
                 true
@@ -507,6 +641,7 @@ mod tests {
         let works = RefCell::new(false);
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |_| *works.borrow(),
         };
         let ask = |request| boundary.answer(request).unwrap();
@@ -524,6 +659,7 @@ mod tests {
         let started = RefCell::new(Vec::new());
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |unit| {
                 started.borrow_mut().push(unit);
                 false
@@ -584,6 +720,7 @@ mod tests {
         let started = RefCell::new(Vec::new());
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |unit| {
                 started.borrow_mut().push(unit);
                 true
@@ -616,11 +753,161 @@ mod tests {
         let root = machine();
         let boundary = Boundary {
             root: root.path(),
+            read: nothing_read,
             start: |_| panic!("nothing may start"),
         };
         assert_eq!(
             boundary.answer(Request::Update(order(BOOT, 1))).unwrap(),
             Answer::Unsupported
         );
+    }
+
+    #[test]
+    fn the_list_has_a_stopped_service_that_can_be_started() {
+        let root = machine();
+        let file = root.path().join(SERVICE_FILE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+        let boundary = Boundary {
+            root: root.path(),
+            start: |_| false,
+            // As systemd does: a pattern finds only what is in memory, and
+            // something can be there twice.
+            read: |_: &'static str, arguments: &[&str]| {
+                let state = |name: &str, state: &str| {
+                    format!("Id={name}\nLoadState=loaded\nActiveState={state}\n\n")
+                };
+                let mut output = String::new();
+                for name in &arguments[3..] {
+                    output += &match *name {
+                        "*.service" => {
+                            state("dbus.service", "active")
+                                + &state("systemd-networkd.service", "active")
+                        }
+                        "systemd-networkd.service" => state(name, "active"),
+                        name => state(name, "inactive"),
+                    };
+                }
+                Ok(output)
+            },
+        };
+        let Answer::Services(found) = boundary.answer(Request::Services {}).unwrap() else {
+            panic!("no services");
+        };
+        let found: Vec<_> = found.iter().map(|s| (&*s.name, &*s.state)).collect();
+        assert_eq!(
+            found,
+            [
+                ("canaveral-core.service", "inactive"),
+                ("systemd-networkd.service", "active"),
+                ("systemd-resolved.service", "inactive"),
+                ("systemd-timesyncd.service", "inactive"),
+                ("dbus.service", "active"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_service_from_the_list_restarts_once_for_the_start_that_was_seen() {
+        let root = machine();
+        let started = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            start: |unit| {
+                started.borrow_mut().push(unit);
+                true
+            },
+            read: |program: &'static str, arguments: &[&str]| {
+                assert_eq!((program, arguments[0]), ("systemctl", "show"));
+                let name = arguments.last().unwrap();
+                Ok(format!(
+                    "Id={name}\nLoadState=loaded\nActiveState=active\nInvocationID=aa\n"
+                ))
+            },
+        };
+        let restart = |service: &str, start: &str| {
+            let order = ServiceOrder {
+                operation_id: Uuid::from_u128(1),
+                service: service.into(),
+                start_id: Some(start.into()),
+            };
+            boundary.answer(Request::RestartService(order)).unwrap()
+        };
+        let core = "canaveral-core.service";
+        assert_eq!(restart(core, "aa"), Answer::Unsupported);
+        let file = root.path().join(SERVICE_FILE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+        assert_eq!(restart("ssh.service", "aa"), Answer::Unsupported);
+        assert_eq!(restart(core, "bb"), Answer::Changed);
+        assert!(started.borrow().is_empty());
+        assert_eq!(restart(core, "aa"), Answer::Accepted);
+        assert_eq!(
+            *started.borrow(),
+            ["canaveral-os-restart-service@canaveral-core.timer"]
+        );
+        fs::write(root.path().join(RESTARTS), "").unwrap();
+        assert_eq!(restart(core, "aa"), Answer::Busy);
+    }
+
+    #[test]
+    fn a_log_and_the_hardware_come_from_fixed_programs() {
+        let root = machine();
+        let ran = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            start: |_| panic!("looking starts nothing"),
+            read: |program: &'static str, arguments: &[&str]| {
+                ran.borrow_mut()
+                    .push(format!("{program} {}", arguments.join(" ")));
+                Ok("{}".into())
+            },
+        };
+        let log = |service: Option<&str>| {
+            boundary.answer(Request::Log(LogRequest {
+                service: service.map(Into::into),
+                lines: 7,
+            }))
+        };
+        assert!(log(Some("--vacuum-size=1")).is_err());
+        assert!(ran.borrow().is_empty());
+        assert!(matches!(log(None).unwrap(), Answer::Log(_)));
+        assert!(matches!(log(Some("a.service")).unwrap(), Answer::Log(_)));
+        assert!(ran.borrow()[0].ends_with("--lines=7"));
+        assert!(ran.borrow()[1].ends_with("--lines=7 --unit=a.service"));
+        let Answer::Hardware(hardware) = boundary.answer(Request::Hardware {}).unwrap() else {
+            panic!("other than the hardware was read");
+        };
+        assert!(hardware.valid() && hardware.space_bytes > 0);
+        assert_eq!(ran.borrow()[2], "networkctl --json=short list");
+        let without_networks = Boundary {
+            root: root.path(),
+            start: |_| panic!("looking starts nothing"),
+            read: |_: &'static str, _: &[&str]| Err(io::ErrorKind::NotConnected.into()),
+        };
+        let Answer::Hardware(hardware) = without_networks.answer(Request::Hardware {}).unwrap()
+        else {
+            panic!("other than the hardware was read");
+        };
+        assert!(hardware.networks.is_empty() && hardware.space_bytes > 0);
+    }
+
+    #[test]
+    fn a_machine_that_shuts_down_takes_no_restart() {
+        let root = machine();
+        let started = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            start: |unit| {
+                started.borrow_mut().push(unit);
+                true
+            },
+            read: nothing_read,
+        };
+        let shut_down = Request::ShutDown(order(BOOT, 1));
+        assert_eq!(boundary.answer(shut_down).unwrap(), Answer::Accepted);
+        let restart = Request::Restart(order(BOOT, 2));
+        assert_eq!(boundary.answer(restart).unwrap(), Answer::Busy);
+        assert_eq!(*started.borrow(), [SHUT_DOWN_UNIT]);
     }
 }

@@ -366,8 +366,11 @@ impl MapView {
         let hidden = work.loaded().and_then(|work| words::hidden(work.hidden));
         // An app that is lit up says where it is, in the place of the key.
         let lit = self.light.on().and_then(|app| map.spread(app));
-        let lit = lit.map(|(tile, machines)| SharedString::from(words::spread(tile, machines)));
-        let key = lit.clone().unwrap_or_else(|| words::RINGS.into());
+        let lit = lit.map(|(tile, machines)| words::spread(tile, machines));
+        let said = lit.as_ref().map(|lit| SharedString::from(lit.join(" ")));
+        let key = said.clone().unwrap_or_else(|| words::RINGS.into());
+        // A long name gives way to where the app is.
+        let [name, place] = lit.unwrap_or_else(|| [String::new(), words::RINGS.into()]);
         div()
             .flex()
             .flex_wrap()
@@ -394,17 +397,23 @@ impl MapView {
                 // from the pointer when an app is lit up.
                 div()
                     .w(kit::points(width.min(KEY)))
-                    .truncate()
-                    .when(width >= LEAST + 16. + KEY, |this| this.text_right())
+                    .flex()
+                    .gap_1()
+                    .when(width >= LEAST + 16. + KEY, |this| this.justify_end())
                     .text_size(kit::points(12.))
                     .text_color(kit::colors(cx).quiet)
                     .id("ring-key")
                     .role(Role::Label)
-                    .aria_label(key.clone())
-                    .child(key),
+                    .aria_label(key)
+                    .map(|this| match name.is_empty() {
+                        true => this.child(div().min_w_0().truncate().child(place)),
+                        false => this
+                            .child(div().min_w_0().truncate().child(name))
+                            .child(div().flex_none().child(place)),
+                    }),
             )
             // Only the app is read out, and not the key each time it is back.
-            .child(kit::announcement("lit-app", lit.unwrap_or_default()))
+            .child(kit::announcement("lit-app", said.unwrap_or_default()))
     }
 
     fn card(

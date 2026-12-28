@@ -4751,7 +4751,11 @@ coverage:
           - canaverald-bin::state_backup::tests::keeps_the_newest_and_the_last_of_each_day
           - canaverald-bin::state_backup::tests::removes_only_old_backups_of_this_installation
           - canaverald-bin::state_backup::tests::copies_only_into_a_folder_that_is_there
+          - canaverald-bin::state_backup::tests::a_backup_never_fills_the_disk
           - canaverald-bin::state_backup::tests::a_backup_is_named_after_its_time
+          - canaverald-bin::state_backup::copies::tests::a_machine_keeps_a_whole_copy_and_says_so
+          - canaverald-bin::state_backup::copies::tests::an_unfinished_or_wrong_copy_is_not_kept
+          - canaverald-bin::node_enrolment::control::tests::only_a_machine_of_the_cluster_gets_a_backup
           - canaverald-bin::state_backup::tests::a_start_removes_what_a_crash_left_of_a_backup
           - canaverald-bin::state_backup::sealed::tests::opens_with_its_key_at_every_length_around_a_chunk
           - canaverald-bin::state_backup::sealed::tests::a_changed_cut_or_reordered_file_does_not_open
@@ -8336,6 +8340,7 @@ coverage:
           - accessibility::a_screen_reader_can_start_with_a_block_selected
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - app_menu::the_menus_lead_to_every_place_with_only_a_keyboard
+          - app_menu::escape_leads_back_from_the_menus
           - app_menu::back_and_forward_are_offered_only_where_they_lead_somewhere
           - app_menu::a_screen_below_the_menus_works_with_only_a_keyboard
           - announcements::a_failed_read_is_said_with_what_to_do
@@ -8603,6 +8608,7 @@ coverage:
           - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
           - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
           - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
+          - canaveral_console::model::map::tests::a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
@@ -12417,12 +12423,23 @@ coverage:
       - api:updateNodeSystem
       - api:setNodeUpdateSettings
       - api:goBackNodeSystem
+      - api:shutDownNode
+      - api:listNodeServices
+      - api:restartNodeService
+      - api:readNodeLog
+      - api:getNodeHardware
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
       - cli:node update-system
       - cli:node update-settings
       - cli:node go-back
+      - cli:node shut-down
+      - cli:node services
+      - cli:node restart-service
+      - cli:node log
+      - cli:node hardware
+      - cli:node report
     checks:
       - job: core/foundation
         tests:
@@ -12445,6 +12462,14 @@ coverage:
           - canaverald::node_system::boundary::tests::a_system_without_an_updater_refuses_an_update
           - canaverald::node_system::boundary::tests::new_settings_replace_the_old_ones_and_nothing_else
           - canaverald::node_system::boundary::tests::going_back_names_the_version_that_was_seen
+          - canaverald::node_system::boundary::tests::a_service_from_the_list_restarts_once_for_the_start_that_was_seen
+          - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
+          - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
+          - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
+          - canaverald::node_system::details::tests::only_one_service_can_be_named
+          - canaverald::node_system::look::tests::services_are_read_from_systemctl
+          - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
+          - canaverald::node_system::look::tests::hardware_is_read_from_the_kernel_and_the_network_service
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12455,6 +12480,9 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_machine_without_a_current_report_is_not_restarted_by_guess
           - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
           - canaveral-bin::cli::cluster::tests::update_settings_and_the_way_back_send_only_what_was_chosen
+          - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
+          - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
+          - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
@@ -14916,10 +14944,12 @@ coverage:
       - feature:internet-link-stops-when-the-way-out-changes
       - feature:internet-link-restores-host-settings
       - feature:internet-link-keeps-the-order-of-vpn-routing-rules
+      - feature:internet-link-takes-answers-where-the-way-back-is-checked
     checks:
       - job: core/project-network
         tests:
           - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
+          - canaveral_network::internet_rules::tests::the_machine_takes_only_ipv4_and_only_with_our_table
           - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
@@ -18055,6 +18085,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::ingress::tests::ingress_wire_binds_version_nonce_controller_and_exact_recipient
           - canaverald-bin::node_enrolment::ingress::tests::ingress_wire_reports_the_failed_reply_stage
+          - canaverald-bin::node_enrolment::ingress::tests::ingress_raises_a_low_descriptor_limit_as_far_as_it_may
           - canaverald-bin::node_enrolment::control::renewal_tests::ingress_snapshot_uses_authenticated_ingress_node_over_mtls
       - job: core/foundation-store
         tests:
@@ -18248,6 +18279,27 @@ coverage:
           - canaverald::ingress::https::worker::tests::https_holds_a_request_while_a_refresh_is_late
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  # From the claim to the withdrawal through real daemons, containers, DNS and
+  # an ACME authority on the same machine.
+  - capabilities:
+      - feature:ingress-https-end-to-end
+      - feature:lab-acme-authority
+    checks:
+      - job: core/linux-https-wire
+        tests:
+          - https_linux_wire::a_verified_hostname_serves_https_from_claim_to_withdrawal
+  - capabilities:
+      - feature:ingress-hostname-status-in-words
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::ingress_client::hostname::tests::hostname_status_says_what_it_waits_for_and_what_to_do
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_name_without_its_dns_record_has_no_failed_certificate
   - capabilities:
       - feature:ingress-hostname-backend-access
       - feature:ingress-hostname-node-reasons

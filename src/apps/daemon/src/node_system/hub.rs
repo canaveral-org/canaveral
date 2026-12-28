@@ -12,7 +12,7 @@ use tokio::sync::{oneshot, Notify, Semaphore};
 use uuid::Uuid;
 
 /// How long a call of a machine waits for a request.
-const COLLECT_WAIT: Duration = Duration::from_secs(3);
+pub(super) const COLLECT_WAIT: Duration = Duration::from_secs(2);
 /// How long a request waits for its machine, and then for the answer. Both
 /// together stay below the time limit of an API request.
 const DELIVERY_WAIT: Duration = Duration::from_secs(8);
