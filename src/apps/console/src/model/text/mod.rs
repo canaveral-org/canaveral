@@ -262,6 +262,11 @@ pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
 }
 
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
+}
+
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
     let mut text = vec![format!("Remove the profile {}?", row.name)];

@@ -7879,6 +7879,14 @@ coverage:
           - window::a_screen_reader_gets_every_screen
           - window::the_profile_and_setup_forms_work_from_the_keyboard
           - window::a_screen_reader_gets_every_control_of_the_connection_screen
+          - window::the_focus_moves_on_when_its_control_goes_away
+          - accessibility::the_walk_visits_every_screen_of_the_navigation
+          - accessibility::every_screen_works_with_only_a_keyboard
+          - accessibility::every_signed_out_screen_works_with_only_a_keyboard
+          - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
+          - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
+          - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
+          - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
       - feature:console-theme
     checks:
