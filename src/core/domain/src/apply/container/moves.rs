@@ -38,12 +38,25 @@ pub(in crate::apply) fn standin_slots(
     Ok(moves(reader, object)?.standins.into_keys().collect())
 }
 
-/// Whether nothing needs this extra copy any more.
-pub(in crate::apply) fn over(value: &PermanentResource, standin: &StandIn) -> bool {
+/// Whether nothing needs this extra copy any more. For a drain it runs what
+/// its home slot runs, for a change always the current settings.
+pub(in crate::apply) fn over(
+    value: &PermanentResource,
+    rollout: &ServiceRollout,
+    standin: &StandIn,
+) -> bool {
+    let needed = match standin.reason {
+        MoveReason::Drain => rollout
+            .kept
+            .get(&standin.home)
+            .copied()
+            .unwrap_or(value.generation),
+        MoveReason::Change => value.generation,
+    };
     standin.retiring
         || value.state != PermanentState::Desired
         || standin.home >= value.spec.replica_count()
-        || standin.generation != value.generation
+        || standin.generation != needed
 }
 
 fn held(reader: &dyn Reader, object: Object, slot: u16) -> StorageResult<Option<WithdrawnSlot>> {
@@ -67,7 +80,7 @@ pub(in crate::apply) fn slot(
     if let Some(standin) = moves.standins.get(&replica) {
         return Ok(SlotMove {
             standin: true,
-            withdrawn: over(value, standin),
+            withdrawn: over(value, &super::rollout::rollout(reader, object)?, standin),
         });
     }
     let withdrawn = match moves.withdrawn.get(&replica) {
@@ -105,7 +118,9 @@ pub(in crate::apply) fn moving(
     if ServiceView::of(object).is_none() || value.state != PermanentState::Desired {
         return Ok(false);
     }
-    if !moves(reader, object)?.standins.is_empty() {
+    if !moves(reader, object)?.standins.is_empty()
+        || !super::rollout::rollout(reader, object)?.kept.is_empty()
+    {
         return Ok(true);
     }
     for replica in 0..value.spec.replica_count() {
@@ -209,11 +224,12 @@ pub(in crate::apply) fn end_unneeded(
     reader: &impl Reader,
     object: Object,
     value: &PermanentResource,
+    rollout: &ServiceRollout,
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
     let mut changed = false;
     for copy in moves.standins.values_mut() {
-        if !copy.retiring && over(value, copy) {
+        if !copy.retiring && over(value, rollout, copy) {
             copy.retiring = true;
             changed = true;
         }

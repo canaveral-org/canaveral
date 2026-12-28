@@ -606,13 +606,15 @@ impl PlacementReconciler {
             ServiceMove::Cover { home } => ("cover", home),
             ServiceMove::Vacate { replica } => ("vacate", replica),
             ServiceMove::Retire { slot } => ("retire", slot),
+            ServiceMove::StartNew { home } => ("start_new", home),
+            ServiceMove::Replace { replica } => ("replace", replica),
         };
         tracing::info!(
             condition = SERVICE_MOVED,
             service = %object.id,
             replica,
             step,
-            "moving a service off a draining host"
+            "moving the copies of a service"
         );
         Ok(())
     }

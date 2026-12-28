@@ -151,6 +151,8 @@ pub enum RecordKey {
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
     ServiceMoves(Object),
+    ServiceRollout(Object),
+    ServiceHistory(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -398,6 +400,8 @@ pub enum Record {
         count: u32,
     },
     ServiceMoves(ServiceMoves),
+    ServiceRollout(ServiceRollout),
+    ServiceHistory(ServiceHistory),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,

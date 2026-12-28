@@ -1,0 +1,158 @@
+//! Replacing the copies of a service one by one after a change.
+//!
+//! An extra copy with the new settings starts first. Once it is healthy, the
+//! old copies are replaced in turn, and each new copy has to become healthy
+//! before the next old one stops. So as many copies serve as before the
+//! change. New settings that never become healthy stop at the first copy.
+//!
+//! [`due`] decides from facts alone. Control and the apply step both ask it,
+//! so a restart of any process finds the same next step.
+
+/// One desired copy of the service.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct Copy {
+    pub slot: u16,
+    /// It runs earlier settings and has to be replaced.
+    pub old: bool,
+    pub healthy: bool,
+}
+
+/// The extra copy that serves while the others are replaced.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct Extra {
+    pub slot: u16,
+    pub healthy: bool,
+    /// It runs the new settings and has not been told to stop.
+    pub usable: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) enum Due {
+    /// Every copy runs the new settings.
+    Finish,
+    /// Start an extra copy, for the slot `home`.
+    Cover { home: u16 },
+    /// Stop the old copy in this slot and start a new one in its place.
+    Replace { slot: u16 },
+    /// Nothing until the copy in this slot is healthy.
+    AwaitHealthy { slot: u16 },
+    /// Nothing until the extra copy in this slot is gone.
+    AwaitGone { slot: u16 },
+}
+
+/// The next step of a change. `copies` are the desired copies in slot order.
+pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
+    let old = || copies.iter().filter(|copy| copy.old);
+    // An old copy that serves nobody goes first, so it costs no capacity.
+    let next = old().find(|copy| !copy.healthy).or_else(|| old().next());
+    if let Some(copy) = copies.iter().find(|copy| !copy.old && !copy.healthy) {
+        return Due::AwaitHealthy { slot: copy.slot };
+    }
+    let Some(next) = next else {
+        return Due::Finish;
+    };
+    match extra {
+        None => Due::Cover { home: next.slot },
+        Some(extra) if !extra.usable => Due::AwaitGone { slot: extra.slot },
+        Some(extra) if !extra.healthy => Due::AwaitHealthy { slot: extra.slot },
+        Some(_) => Due::Replace { slot: next.slot },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXTRA: u16 = 31;
+
+    fn copies(old: &[bool]) -> Vec<Copy> {
+        (0..)
+            .zip(old)
+            .map(|(slot, &old)| Copy {
+                slot,
+                old,
+                healthy: true,
+            })
+            .collect()
+    }
+
+    fn extra(healthy: bool) -> Option<Extra> {
+        Some(Extra {
+            slot: EXTRA,
+            healthy,
+            usable: true,
+        })
+    }
+
+    /// Runs a change to its end. A replaced copy is down until a later step,
+    /// so the number that serves is lowest right after each replacement.
+    #[test]
+    fn as_many_copies_serve_at_every_step_as_before_the_change() {
+        for count in 1..=5 {
+            let mut now = copies(&vec![true; count]);
+            let mut spare: Option<Extra> = None;
+            let mut replaced = Vec::new();
+            loop {
+                match due(&now, spare) {
+                    Due::Finish => break,
+                    Due::Cover { .. } => spare = extra(false),
+                    Due::AwaitHealthy { slot: EXTRA } => spare = extra(true),
+                    Due::AwaitHealthy { slot } => now[usize::from(slot)].healthy = true,
+                    Due::Replace { slot } => {
+                        let copy = &mut now[usize::from(slot)];
+                        assert!(copy.old, "a new copy is not replaced again");
+                        (copy.old, copy.healthy) = (false, false);
+                        replaced.push(slot);
+                    }
+                    Due::AwaitGone { .. } => panic!("the extra copy stays usable"),
+                }
+                let serving = now.iter().filter(|copy| copy.healthy).count()
+                    + usize::from(spare.is_some_and(|extra| extra.healthy));
+                assert!(serving >= count, "{serving} of {count} serve");
+            }
+            assert_eq!(replaced, (0..).take(count).collect::<Vec<u16>>());
+            assert!(now.iter().all(|copy| !copy.old && copy.healthy));
+        }
+    }
+
+    #[test]
+    fn new_settings_that_never_become_healthy_stop_no_old_copy() {
+        assert_eq!(
+            due(&copies(&[true, true, true]), extra(false)),
+            Due::AwaitHealthy { slot: EXTRA }
+        );
+    }
+
+    #[test]
+    fn a_new_copy_that_is_not_healthy_holds_the_next_replacement() {
+        let mut now = copies(&[false, true, true]);
+        now[0].healthy = false;
+        assert_eq!(due(&now, extra(true)), Due::AwaitHealthy { slot: 0 });
+    }
+
+    #[test]
+    fn an_old_copy_that_serves_nobody_is_replaced_first() {
+        let mut now = copies(&[true, true, true]);
+        now[2].healthy = false;
+        assert_eq!(due(&now, None), Due::Cover { home: 2 });
+        assert_eq!(due(&now, extra(true)), Due::Replace { slot: 2 });
+    }
+
+    #[test]
+    fn an_extra_copy_of_an_overtaken_change_goes_before_another_starts() {
+        let overtaken = Some(Extra {
+            slot: EXTRA,
+            healthy: true,
+            usable: false,
+        });
+        assert_eq!(
+            due(&copies(&[true, true]), overtaken),
+            Due::AwaitGone { slot: EXTRA }
+        );
+    }
+
+    #[test]
+    fn a_change_that_is_undone_needs_no_extra_copy() {
+        assert_eq!(due(&copies(&[false, false]), None), Due::Finish);
+    }
+}

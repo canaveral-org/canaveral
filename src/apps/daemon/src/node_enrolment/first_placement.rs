@@ -833,6 +833,7 @@ mod tests {
             runs: vec![],
             restart_blocked: false,
             restart_reserved: false,
+            resolves_images: true,
             refresh_service_readiness: false,
             retiring_replica: None,
             standin: false,

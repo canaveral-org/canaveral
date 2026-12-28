@@ -83,7 +83,8 @@ fn place(
     time: PlacementTime,
 ) -> Decision<PlacementDecision> {
     let blocked = PlacementDecision::blocked;
-    let value = &*permanent::slot_resource(reader, object, value, replica)?;
+    let service = value;
+    let value = &*permanent::slot_resource(reader, object, service, replica)?;
     if value.state != PermanentState::Desired
         || permanent::protection(reader, object)? != PermanentProtection::Local
         || permanent::restart_blocked(reader, object, replica, value.generation)?
@@ -99,7 +100,7 @@ fn place(
     if let Some(reason) = volume_block {
         return Ok(blocked(reason));
     }
-    let held = replicas_by_node(reader, object, value, replica)?;
+    let held = replicas_by_node(reader, object, service, replica)?;
     let mut candidates = Vec::new();
     for node in nodes(reader)? {
         let gate = Gate::Controller { controller, time };
@@ -524,7 +525,10 @@ fn project_volume_wait(
         return Ok(());
     };
     let replica = step.replica;
-    let volumes = value.spec.volume_ids();
+    let slot = permanent::slot_resource(reader, object, value, replica)?;
+    let generation = slot.generation;
+    let volumes = slot.spec.volume_ids();
+    drop(slot);
     if volumes.is_empty() && step.remote_placement != RemotePlacementStep::Pending {
         return Ok(());
     }
@@ -532,7 +536,7 @@ fn project_volume_wait(
         return Ok(());
     };
     let permit = permanent::report_permit(reader, object, replica)?;
-    if held.generation != value.generation {
+    if held.generation != generation {
         // The edit may also change the volumes. Attribute this wait only to
         // an outstanding writer or a volume still pinned to the same host.
         let writer = match permit {
@@ -571,7 +575,7 @@ fn project_volume_wait(
         replica,
         permit,
     };
-    if permit.generation != value.generation
+    if permit.generation != generation
         || permit.node != held.node
         || !storage::has_grants(reader, permit)?
         || storage::consumer_stopped(reader, work)?
@@ -637,6 +641,11 @@ fn due_move(
     }
     let clock = maintenance::clock(reader)?.at;
     let moves = moves::moves(reader, object)?;
+    let rollout = rollout::rollout(reader, object)?;
+    let generation = |slot: u16| match moves.standins.get(&slot) {
+        Some(copy) => copy.generation,
+        None => rollout.kept.get(&slot).copied().unwrap_or(value.generation),
+    };
     let fits = |slot| -> Decision<bool> {
         Ok(matches!(
             place(reader, holds, controller, object, slot, value, time)?,
@@ -658,11 +667,61 @@ fn due_move(
         value
             .observed
             .iter()
-            .find(|report| report.replica == slot && report.generation == value.generation)
+            .find(|report| report.replica == slot && report.generation == generation(slot))
             .map(|report| report.state)
     };
+    // A change waits while an extra copy covers for a drain. Otherwise it goes
+    // first: the copies it replaces leave a draining host by themselves.
+    let draining = moves
+        .standins
+        .values()
+        .any(|copy| copy.reason == MoveReason::Drain);
+    if !draining {
+        let healthy = |slot| -> Decision<bool> {
+            Ok(readiness::ready(reader, object, slot, clock)?
+                .is_some_and(|copy| copy.host_eligible))
+        };
+        let extra = match moves.standins.iter().next() {
+            Some((&slot, copy)) => Some(change::Extra {
+                slot,
+                healthy: healthy(slot)?,
+                usable: !moves::over(value, &rollout, copy),
+            }),
+            None => None,
+        };
+        let mut copies = Vec::new();
+        for slot in 0..value.spec.replica_count() {
+            copies.push(change::Copy {
+                slot,
+                old: rollout::outdated(reader, object, value, &rollout, slot)?,
+                healthy: healthy(slot)?,
+            });
+        }
+        let changing = copies.iter().any(|copy| copy.old);
+        if changing || extra.is_some() {
+            match change::due(&copies, extra) {
+                change::Due::Finish => {
+                    if let Some(extra) = extra.filter(|extra| extra.usable) {
+                        return Ok(Some(ServiceMove::Retire { slot: extra.slot }));
+                    }
+                }
+                change::Due::Cover { home } => {
+                    if let Some(slot) = moves::free_slot(reader, object, value)? {
+                        if fits(slot)? {
+                            return Ok(Some(ServiceMove::StartNew { home }));
+                        }
+                    }
+                }
+                change::Due::Replace { slot } => {
+                    return Ok(Some(ServiceMove::Replace { replica: slot }));
+                }
+                change::Due::AwaitHealthy { .. } | change::Due::AwaitGone { .. } => {}
+            }
+            return Ok(None);
+        }
+    }
     for (&slot, copy) in &moves.standins {
-        if moves::over(value, copy) || copy.reason != MoveReason::Drain {
+        if moves::over(value, &rollout, copy) || copy.reason != MoveReason::Drain {
             continue;
         }
         // An extra copy whose own host drains now leaves again while the home
@@ -687,7 +746,7 @@ fn due_move(
         let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
             continue;
         };
-        if held.generation != value.generation
+        if held.generation != generation(replica)
             || !moves::draining(reader, held.node)?
             || moves::slot(reader, object, value, replica)?.withdrawn
         {
@@ -697,7 +756,7 @@ fn due_move(
             .standins
             .iter()
             .find(|(_, copy)| copy.home == replica)
-            .map(|(&slot, copy)| (slot, moves::over(value, copy)));
+            .map(|(&slot, copy)| (slot, moves::over(value, &rollout, copy)));
         let vacate = if !value.spec.volume_ids().is_empty() {
             !holds_movable_service(reader, held.node)?
         } else if let Some((slot, over)) = cover {
@@ -1513,9 +1572,26 @@ pub(in crate::apply) fn prepare(
                         object,
                         &value,
                         home,
-                        value.generation,
+                        permanent::slot_resource(reader, object, &value, home)?.generation,
                         MoveReason::Drain,
                     )?;
+                }
+                ServiceMove::StartNew { home } => {
+                    moves::cover(
+                        &mut plan,
+                        reader,
+                        object,
+                        &value,
+                        home,
+                        value.generation,
+                        MoveReason::Change,
+                    )?;
+                }
+                ServiceMove::Replace { replica } => {
+                    rollout::replace(&mut plan, reader, object, replica)?;
+                    // The copy no longer serves endpoints.
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
                 }
                 ServiceMove::Vacate { replica } => {
                     moves::vacate(&mut plan, reader, object, replica)?;

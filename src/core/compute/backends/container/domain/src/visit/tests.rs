@@ -36,6 +36,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         runs: Vec::new(),
         restart_blocked: false,
         restart_reserved: false,
+        resolves_images: true,
     }
 }
 
@@ -157,8 +158,8 @@ fn an_unused_reservation_is_released() {
 }
 
 #[test]
-fn unpinned_images_are_resolved_by_replica_zero_only() {
-    let view = view();
+fn unpinned_images_are_resolved_by_the_chosen_slot_only() {
+    let mut view = view();
     assert_eq!(plan_visit(&view, None, 0), VisitAction::ReadPlacement);
     let unpinned = placement(false, place());
     assert_eq!(
@@ -167,6 +168,7 @@ fn unpinned_images_are_resolved_by_replica_zero_only() {
             registry_allowed: true
         }
     );
+    view.resolves_images = false;
     assert_eq!(plan_visit(&view, Some(&unpinned), 1), VisitAction::Done);
 }
 

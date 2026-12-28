@@ -12,11 +12,15 @@ pub(in crate::apply) fn pinned_images(
     object: Object,
     generation: Version,
 ) -> StorageResult<Option<ServiceImages>> {
-    Ok(view(reader)
+    let current = view(reader)
         .get(&PinsKey(object))?
         .flatten()
-        .filter(|pins| pins.generation == generation)
-        .map(|pins| pins.images))
+        .filter(|pins| pins.generation == generation);
+    match current {
+        Some(pins) => Ok(Some(pins.images)),
+        // A copy of an earlier version keeps the images it started with.
+        None => container::rollout::images(reader, object, generation),
+    }
 }
 
 /// Pins `images` for `generation` of `object`.

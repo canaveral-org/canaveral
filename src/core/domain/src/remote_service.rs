@@ -2,7 +2,7 @@ use crate::permanent::PermanentSpec;
 use canaveral_domain_cluster::{NodeActor, PermanentWork};
 use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
-use canaveral_domain_foundation::{Object, ProjectScope, Version};
+use canaveral_domain_foundation::{Object, ProjectScope, Timestamp, Version};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -73,6 +73,8 @@ pub struct StandIn {
 pub enum MoveReason {
     /// The home slot's host is draining.
     Drain,
+    /// The service's copies are replaced one by one after a change.
+    Change,
 }
 
 /// The reservation a withdrawn slot holds. Revisions belong to one node's
@@ -82,6 +84,46 @@ pub enum MoveReason {
 pub struct WithdrawnSlot {
     pub node: NodeActor,
     pub revision: Version,
+}
+
+/// How many earlier versions of a service's settings are kept, besides those
+/// that a copy still runs.
+pub const MAX_SERVICE_VERSIONS: usize = 10;
+
+/// Which copies of a service still run earlier settings, while a change
+/// replaces them one by one.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceRollout {
+    /// Desired slots that stay on an earlier generation, with that
+    /// generation. A slot that is not named runs the current settings.
+    pub kept: BTreeMap<u16, Version>,
+    /// A restart asked for new copies from this generation on. An earlier
+    /// copy has to go even when its settings are the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart_from: Option<Version>,
+}
+
+/// Settings a service had before the current ones.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceVersion {
+    pub generation: Version,
+    pub spec: PermanentSpec,
+    /// The images this version ran, when they had been resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<ServiceImages>,
+    /// When these settings were made. Unknown for a service from before
+    /// versions were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_at: Option<Timestamp>,
+}
+
+/// The earlier settings of a service, by generation.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceHistory {
+    pub versions: BTreeMap<Version, ServiceVersion>,
 }
 
 /// The next step that moves a service off a draining host.
@@ -94,6 +136,11 @@ pub enum ServiceMove {
     Vacate { replica: u16 },
     /// The home slot serves again: stop the extra copy in `slot`.
     Retire { slot: u16 },
+    /// After a change, start an extra copy with the new settings.
+    StartNew { home: u16 },
+    /// Stop the copy in `replica`, which runs earlier settings, and start one
+    /// with the new settings in its slot.
+    Replace { replica: u16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

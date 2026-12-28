@@ -5118,6 +5118,9 @@ mod lane_failures;
 #[path = "remote_service_tests/moves.rs"]
 mod moves;
 
+#[path = "remote_service_tests/rollout.rs"]
+mod rollout;
+
 #[test]
 fn image_architectures_are_those_of_the_projects_own_hosts() {
     let (mut tx, object, owner, _) = fixture_with_service();

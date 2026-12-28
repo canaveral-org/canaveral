@@ -344,6 +344,8 @@ pub struct PermanentExecution {
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
+    /// This slot looks up the images of its generation for all others.
+    pub resolves_images: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
     /// This slot is an extra copy, outside the desired slots.

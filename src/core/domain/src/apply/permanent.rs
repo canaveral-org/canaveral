@@ -166,13 +166,23 @@ pub(super) fn row(reader: &impl Reader, object: Object) -> Decision<PermanentRes
 /// The service or VM as one replica slot has to run it: its settings, its
 /// generation and how many slots are wanted. Every check of a single slot
 /// reads this. The stored row stays the only value to publish.
-pub(crate) fn slot_resource<'a, R: Reader + ?Sized>(
-    _reader: &R,
-    _object: Object,
+pub(crate) fn slot_resource<'a>(
+    reader: &dyn Reader,
+    object: Object,
     value: &'a PermanentResource,
-    _replica: u16,
+    replica: u16,
 ) -> StorageResult<Cow<'a, PermanentResource>> {
-    Ok(Cow::Borrowed(value))
+    Ok(
+        match container::rollout::kept_version(reader, object, value, replica)? {
+            Some(version) => {
+                let mut slot = value.clone();
+                slot.generation = version.generation;
+                slot.spec = version.spec;
+                Cow::Owned(slot)
+            }
+            None => Cow::Borrowed(value),
+        },
+    )
 }
 
 pub(super) fn report_permit(
@@ -2194,8 +2204,10 @@ pub(super) fn execution(
         Some(exit) => in_place_restart_due(exit, maintenance::clock(reader)?.at),
         None => false,
     };
+    let resolves_images = container::rollout::resolves_images(reader, object, replica)?;
     Ok(PermanentExecution {
         restart_due,
+        resolves_images,
         granted_volumes: match permit {
             Some(permit)
                 if permit.node == actor && resource.spec.kind() == PermanentKind::Service =>
@@ -2227,7 +2239,8 @@ pub(super) fn execution(
             permit,
             &visible_runs,
         )?,
-        retiring_replica: retiring_replica(reader, object, &resource)?,
+        // The stored row, because a slot on earlier settings has another count.
+        retiring_replica: retiring_replica(reader, object, &row(reader, object)?)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
         resource,
@@ -2809,6 +2822,7 @@ pub(super) fn prepare_under(
                 if standins.iter().any(|slot| *slot < next_count) {
                     return Err(ErrorCode::PermanentBusy.into());
                 }
+                let earlier = value.clone();
                 let mut held = span;
                 if count_only && !(retiring && next_count > previous_count) {
                     if next_count > previous_count {
@@ -2878,7 +2892,9 @@ pub(super) fn prepare_under(
                 if kind == PermanentKind::Service {
                     let span = (held > next_count).then_some(held);
                     project_retiring(&mut plan, reader, object, &mut value, span, &standins)?;
-                    container::moves::end_unneeded(&mut plan, reader, object, &value)?;
+                    let rollout =
+                        container::rollout::begin(&mut plan, reader, object, &earlier, &value)?;
+                    container::moves::end_unneeded(&mut plan, reader, object, &value, &rollout)?;
                 }
                 if *manager != value.managed_by {
                     value.drift = Some(*manager);
@@ -3113,6 +3129,8 @@ pub(super) fn prepare_under(
                 Some(&value.spec.with_replica_count(remaining)),
             )?;
             value.observed.retain(|report| report.replica != *replica);
+            // A later scale-up starts this slot with the current settings.
+            container::rollout::release(&mut plan, reader, object, *replica)?;
         }
         ConfirmPermanentRemoval { .. } => {
             let span = replica_span(reader, object, &value)?;
@@ -3154,6 +3172,7 @@ pub(super) fn prepare_under(
             plan.put(reconcile_key(object), Record::Pruned);
             put_protection(&mut plan, object, None);
             storage::forget_images(&mut plan, object);
+            container::rollout::forget(&mut plan, object);
             plan.delete(object, value.version)?;
             return Ok(plan);
         }

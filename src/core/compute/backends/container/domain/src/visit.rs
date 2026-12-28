@@ -31,6 +31,8 @@ pub struct ServiceSlot<R> {
     pub runs: R,
     pub restart_blocked: bool,
     pub restart_reserved: bool,
+    /// This slot looks up the images of its generation for all others.
+    pub resolves_images: bool,
 }
 
 /// The placement facts for a slot that may need a new execution.
@@ -56,7 +58,7 @@ pub enum VisitAction {
     },
     /// The next decision needs the slot's placement facts.
     ReadPlacement,
-    /// Resolve and pin the service's images; replica 0 does this for all.
+    /// Resolve and pin the service's images for every slot of a generation.
     ResolveImages {
         registry_allowed: bool,
     },
@@ -193,7 +195,7 @@ pub fn plan_visit(
     let generation = view.generation;
     if !placement.images_pinned {
         // Other replicas use the same committed pin.
-        if replica == 0 {
+        if view.resolves_images {
             return VisitAction::ResolveImages {
                 registry_allowed: placement.registry_allowed,
             };

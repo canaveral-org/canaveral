@@ -17,6 +17,7 @@ fn slot(view: &PermanentExecution) -> ServiceSlot<&[PermanentRun]> {
         runs: &view.runs,
         restart_blocked: view.restart_blocked,
         restart_reserved: view.restart_reserved,
+        resolves_images: view.resolves_images,
     }
 }
 

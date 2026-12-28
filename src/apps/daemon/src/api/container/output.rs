@@ -354,6 +354,7 @@ mod tests {
                         runs: Vec::new(),
                         restart_blocked: true,
                         restart_reserved: true,
+                        resolves_images: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
                         standin: false,

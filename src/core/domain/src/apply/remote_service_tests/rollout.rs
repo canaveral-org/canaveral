@@ -1,0 +1,149 @@
+//! Changing the settings of a service with several copies, driven the way
+//! the daemon drives it. `settle` checks after every step how many serve.
+
+use super::moves::Cluster;
+use super::*;
+use serde_json::json;
+
+const HOSTS: [NodeActor; 3] = [HOST, SECOND, THIRD];
+
+fn edit(cluster: &mut Cluster, patch: serde_json::Value) -> Version {
+    let applied = cluster.edit(patch);
+    assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    let object = cluster.service();
+    permanent::row(&cluster.tx, object).ok().unwrap().generation
+}
+
+fn rename(cluster: &mut Cluster, name: &str) -> Version {
+    edit(cluster, json!({ "name": name }))
+}
+
+fn scale(cluster: &mut Cluster, replicas: u16) {
+    edit(
+        cluster,
+        json!({"workload": {"config": {"replicas": replicas}}}),
+    );
+}
+
+/// The generation and permit of the copy in each slot.
+fn copies(cluster: &Cluster, replicas: u16) -> Vec<(Version, Version)> {
+    (0..replicas)
+        .map(|slot| {
+            let view = cluster.view(cluster.service(), slot);
+            (view.resource.generation, view.permit.expect("a copy").id)
+        })
+        .collect()
+}
+
+fn generations(cluster: &Cluster, replicas: u16) -> Vec<Version> {
+    copies(cluster, replicas)
+        .into_iter()
+        .map(|(generation, _)| generation)
+        .collect()
+}
+
+#[test]
+fn a_change_replaces_every_copy_while_as_many_keep_serving() {
+    for replicas in [2, 3, 5] {
+        let mut cluster = Cluster::new(&HOSTS, replicas);
+        let service = cluster.service();
+        let before = cluster.serving(service);
+        let new = rename(&mut cluster, "renamed");
+        assert_eq!(cluster.serving(service), before, "the edit stops nothing");
+        cluster.settle(replicas);
+        assert_eq!(generations(&cluster, replicas), vec![new; replicas.into()]);
+        assert_eq!(cluster.serving(service).len(), usize::from(replicas));
+        assert_eq!(cluster.moves(), ServiceMoves::default(), "no extra copy");
+    }
+}
+
+#[test]
+fn a_change_that_never_becomes_healthy_leaves_the_old_copies_and_can_be_undone() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let before = copies(&cluster, 3);
+    let name = permanent::row(&cluster.tx, service).ok().unwrap().spec.name;
+    cluster.broken_from = before[0].0 + 1;
+    let broken = rename(&mut cluster, "broken");
+    cluster.settle(3);
+    assert_eq!(copies(&cluster, 3), before, "no old copy stopped");
+    let standins = cluster.moves().standins;
+    assert_eq!(standins.len(), 1, "one new copy was tried");
+    assert!(standins.values().all(|copy| copy.generation == broken));
+
+    cluster.broken_from = Version::MAX;
+    rename(&mut cluster, &name);
+    cluster.settle(3);
+    assert_eq!(
+        copies(&cluster, 3),
+        before,
+        "the old copies never restarted"
+    );
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn a_second_change_overtakes_one_that_is_stuck() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let first = copies(&cluster, 3)[0].0;
+    cluster.broken_from = first + 1;
+    rename(&mut cluster, "broken");
+    cluster.settle(3);
+    cluster.broken_from = Version::MAX;
+    let fixed = rename(&mut cluster, "fixed");
+    cluster.settle(3);
+    assert_eq!(generations(&cluster, 3), [fixed; 3]);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn a_service_with_one_copy_stops_it_first() {
+    let mut cluster = Cluster::new(&HOSTS, 1);
+    let new = rename(&mut cluster, "renamed");
+    let service = cluster.service();
+    assert!(cluster.serving(service).is_empty());
+    cluster.settle(0);
+    assert_eq!(generations(&cluster, 1), [new]);
+    assert_eq!(cluster.serving(service).len(), 1);
+}
+
+#[test]
+fn a_service_can_shrink_and_grow_during_a_change() {
+    let mut cluster = Cluster::new(&HOSTS, 5);
+    let service = cluster.service();
+    let old = copies(&cluster, 5)[0].0;
+    cluster.broken_from = old + 1;
+    rename(&mut cluster, "broken");
+    cluster.settle(5);
+    scale(&mut cluster, 3);
+    // The stored span still counts the two slots that have to stop.
+    for slot in 0..5 {
+        let view = cluster.view(service, slot);
+        assert_eq!(view.retiring_replica, Some(4), "slot {slot}");
+    }
+    cluster.settle(3);
+    assert_eq!(generations(&cluster, 3), [old; 3]);
+    cluster.broken_from = Version::MAX;
+    let fixed = rename(&mut cluster, "fixed");
+    scale(&mut cluster, 4);
+    cluster.settle(3);
+    assert_eq!(generations(&cluster, 4), [fixed; 4]);
+    assert_eq!(cluster.serving(service).len(), 4);
+}
+
+#[test]
+fn a_stop_ends_a_change_and_the_next_start_uses_only_the_new_settings() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    let new = rename(&mut cluster, "renamed");
+    cluster.control();
+    let stopped = |value: bool| json!({"workload": {"config": {"stopped": value}}});
+    edit(&mut cluster, stopped(true));
+    assert!(cluster.serving(service).is_empty());
+    cluster.settle(0);
+    edit(&mut cluster, stopped(false));
+    cluster.settle(0);
+    assert_eq!(cluster.serving(service).len(), 3);
+    assert!(generations(&cluster, 3).iter().all(|copy| *copy >= new));
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}

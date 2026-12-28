@@ -7,16 +7,18 @@
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 
-struct Cluster {
-    tx: MemoryTransaction,
+pub(super) struct Cluster {
+    pub(super) tx: MemoryTransaction,
     hosts: Vec<NodeActor>,
     owner: Actor,
     services: Vec<Object>,
     seq: u64,
+    /// Copies from this generation on start but never become healthy.
+    pub(super) broken_from: Version,
 }
 
 impl Cluster {
-    fn new(hosts: &[NodeActor], replicas: u16) -> Self {
+    pub(super) fn new(hosts: &[NodeActor], replicas: u16) -> Self {
         let (tx, service, owner) = status_fixture(hosts, replicas);
         let mut cluster = Self {
             tx,
@@ -24,16 +26,22 @@ impl Cluster {
             owner,
             services: vec![service],
             seq: 100,
+            broken_from: Version::MAX,
         };
         cluster.settle(0);
         cluster
     }
 
-    fn service(&self) -> Object {
+    pub(super) fn service(&self) -> Object {
         self.services[0]
     }
 
-    fn command(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+    pub(super) fn command(
+        &mut self,
+        actor: Actor,
+        version: Option<Version>,
+        mutation: Mutation,
+    ) -> Applied {
         self.seq += 1;
         let mut command = command(actor, self.seq, version, mutation);
         command.at = maintenance::clock(&self.tx).unwrap().at;
@@ -53,13 +61,13 @@ impl Cluster {
         );
     }
 
-    fn edit(&mut self, patch: serde_json::Value) -> Applied {
+    pub(super) fn edit(&mut self, patch: serde_json::Value) -> Applied {
         let object = self.service();
         let version = permanent::row(&self.tx, object).ok().unwrap().version;
         self.command(self.owner, Some(version), patch_spec(object, patch))
     }
 
-    fn view(&self, object: Object, replica: u16) -> PermanentExecution {
+    pub(super) fn view(&self, object: Object, replica: u16) -> PermanentExecution {
         let View::PermanentExecution(view) = read_as(
             &self.tx,
             Actor::Node(CONTROL),
@@ -99,7 +107,7 @@ impl Cluster {
     }
 
     /// One controller pass over every service, as `PlacementReconciler`.
-    fn control(&mut self) {
+    pub(super) fn control(&mut self) {
         let View::PermanentReconcile { items, .. } = read_as(
             &self.tx,
             Actor::Node(CONTROL),
@@ -220,6 +228,11 @@ impl Cluster {
                     let result = match last {
                         _ if work.images.is_empty() || deleting => RemoteResult::Absent,
                         None => RemoteResult::Accepted,
+                        Some(RemoteResult::Accepted)
+                            if work.work.generation() >= self.broken_from =>
+                        {
+                            RemoteResult::Accepted
+                        }
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
                             RemoteResult::Started
                         }
@@ -266,7 +279,7 @@ impl Cluster {
         });
     }
 
-    fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
+    pub(super) fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
         let clock = maintenance::clock(&self.tx).unwrap().at;
         let value = permanent::row(&self.tx, object).ok().unwrap();
         container::readiness::ready_set(&self.tx, object, &value, clock)
@@ -281,7 +294,7 @@ impl Cluster {
     /// Passes until nothing changes any more. A started copy serves one pass
     /// before control acts on it, so one quiet pass is not the end.
     /// At least `least` copies of the first service serve after every step.
-    fn settle(&mut self, least: u16) {
+    pub(super) fn settle(&mut self, least: u16) {
         let mut quiet = 0;
         for _ in 0..40 {
             let before = self.tx.rows().clone();
@@ -324,7 +337,7 @@ impl Cluster {
         placed(before) == placed(self.tx.rows())
     }
 
-    fn moves(&self) -> ServiceMoves {
+    pub(super) fn moves(&self) -> ServiceMoves {
         container::moves::moves(&self.tx, self.service()).unwrap()
     }
 
