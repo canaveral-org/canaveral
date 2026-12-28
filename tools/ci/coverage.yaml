@@ -12707,6 +12707,7 @@ coverage:
           - canaveral-bin::cli::cluster::tests::new_network_settings_stay_only_after_an_answer_over_them
           - canaveral-bin::cli::cluster::tests::network_settings_that_cannot_be_meant_are_not_sent
           - canaveral-bin::cli::cluster::tests::a_machine_that_moved_is_asked_at_its_new_address
+          - canaveral-bin::cli::cluster::tests::the_way_to_a_new_address_names_the_machine_and_never_its_node
           - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
           - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
           - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing

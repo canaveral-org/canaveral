@@ -309,6 +309,23 @@ async fn port(api: &Api, node: Uuid, name: &str) -> Result<String, Failure> {
         ))
 }
 
+/// How to keep new network settings at an address that this computer does not
+/// try. A cluster does not know the id that the machine got when it was installed.
+fn elsewhere(machine: Option<Uuid>, change: Uuid) -> String {
+    let (machine, which) = match machine {
+        Some(machine) => (machine.to_string(), ""),
+        None => (
+            "MACHINE-ID".into(),
+            "\nMACHINE-ID is the id from its installation, not the id of the node.",
+        ),
+    };
+    format!(
+        "The machine tries the new settings. This command keeps them when it still reaches the machine.\n\
+         If the machine then has another address and this computer has its keys, keep them within two minutes:\n  \
+         canaveral node --direct ADDRESS network-keep {machine} --change-id {change}{which}"
+    )
+}
+
 /// Keeps new network settings once the machine answers with them. This request
 /// takes the way that they may have broken, so nothing else can keep them.
 ///
@@ -816,11 +833,7 @@ impl Node {
                 let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
                 let call = client.set_node_network(node, Body::raw(body));
                 once_as(api, id, call, Start::Machine(boot_id)).await?;
-                eprintln!(
-                    "The machine tries the new settings. This command keeps them when it still reaches the machine.\n\
-                     If the machine then has another address and this computer has its keys, keep them within two minutes:\n  \
-                     canaveral node --direct ADDRESS network-keep {node} --change-id {id}"
-                );
+                eprintln!("{}", elsewhere(api.direct.then_some(node), id));
                 return keep_network(api, moved, node, id).await;
             }
             Self::NetworkKeep { node_id, change_id } => {
@@ -1438,6 +1451,16 @@ mod tests {
         assert_eq!(reply.ok().unwrap()["network"]["change"]["state"], "kept");
         assert_eq!(new.requests().len(), 3);
         assert_eq!(old.requests().len(), 2);
+    }
+
+    #[test]
+    fn the_way_to_a_new_address_names_the_machine_and_never_its_node() {
+        let change = Uuid::from_u128(7);
+        let known = elsewhere(Some(NODE), change);
+        assert!(known.ends_with(&format!("network-keep {NODE} --change-id {change}")));
+        let cluster = elsewhere(None, change);
+        assert!(cluster.contains(&format!("network-keep MACHINE-ID --change-id {change}")));
+        assert!(cluster.ends_with("not the id of the node."));
     }
 
     #[tokio::test]
