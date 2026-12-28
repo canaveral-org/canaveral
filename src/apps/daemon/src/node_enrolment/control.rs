@@ -3300,7 +3300,7 @@ pub(super) mod renewal_tests;
 mod renewal_replication_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
@@ -5699,7 +5699,10 @@ mod tests {
         (store, endpoint, stop, transport)
     }
 
-    pub(super) async fn fixture(directory: &Path, db: &Path) -> (Arc<SqliteStore>, Actor) {
+    pub(in crate::node_enrolment) async fn fixture(
+        directory: &Path,
+        db: &Path,
+    ) -> (Arc<SqliteStore>, Actor) {
         let store = Arc::new(
             SqliteStore::create(db, canaveral_store::OpenOptions::default())
                 .await

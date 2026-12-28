@@ -271,6 +271,7 @@ pub(super) async fn stage_join(resolved: ResolvedServe) -> Result<(), Failure> {
     let _state_lock = node_enrolment::lock_state(&state)?;
     let member = installed_member(&state, control, replication_bind)?;
     if control {
+        node_enrolment::simulators::refuse_control(&state)?;
         node_enrolment::BootstrapReplica::prepare_learner(
             &state,
             &local_status::store_path(&state)?,
@@ -466,6 +467,7 @@ pub(super) async fn compose(
     let monitor = Monitor::start(&state, &runtime, installed_join)?;
     let database = local_status::store_path(&state)?;
     let mut replica = if let Some(member) = learner {
+        node_enrolment::simulators::refuse_control(&state)?;
         Some(
             node_enrolment::BootstrapReplica::prepare_learner(
                 &state,

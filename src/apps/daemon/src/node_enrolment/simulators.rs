@@ -31,9 +31,11 @@ const MAX_ARCHITECTURE: usize = 32;
 /// How often the worker asks for its leases, and how often while one changes.
 const IDLE: Duration = Duration::from_secs(2);
 const BUSY: Duration = Duration::from_millis(500);
-/// How long a listing of the installed devices is trusted. A start checks its
-/// own device again.
+/// How often the worker lists the installed devices. A start checks its own
+/// device again.
 const LISTING: Duration = Duration::from_secs(60);
+/// How long the last listing counts while newer ones fail.
+const LISTED: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -116,49 +118,86 @@ pub(super) async fn drive(state_dir: &Path, subject: SubjectId) {
     if !cfg!(target_os = "macos") {
         return std::future::pending().await;
     }
-    let mut worker = Worker {
-        state_dir,
-        subject,
-        host: None,
-        listed: None,
-        steps: JoinSet::new(),
-        busy: BTreeSet::new(),
-        reports: BTreeMap::new(),
-        failing: None,
-    };
+    let mut worker = Worker::new(state_dir, subject.actor());
     loop {
-        if let Err(error) = worker.turn().await {
+        let control = |request| async move {
+            let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
+            exchange(Ok((state, subject)), request).await
+        };
+        if let Err(error) = worker.turn(control).await {
             worker.failing(&error.to_string());
             tokio::time::sleep(IDLE).await;
         }
     }
 }
 
+/// Refuses the control role to a Mac that lends simulators: their apps could read
+/// the keys that it is about to get.
+pub(crate) fn refuse_control(state_dir: &Path) -> Result<(), Failure> {
+    let Some(settings) = Settings::read(state_dir)? else {
+        return Ok(());
+    };
+    if settings.enabled || !Host::native(state_dir, &settings)?.withdraw().is_empty() {
+        return Err(local(
+            "this Mac lends simulators, and their apps could read the keys of a control node; run `canaverald simulators disable` first",
+        ));
+    }
+    Ok(())
+}
+
 /// One step of one lease, and what to report about it.
 type Step = (Uuid, Option<Report>);
-/// The devices this Mac lends, or none and the reason.
-type Listing = (BTreeSet<String>, Option<String>);
 
 struct Worker<'a> {
     state_dir: &'a Path,
-    subject: SubjectId,
+    node: NodeActor,
     host: Option<(Settings, Arc<Host>)>,
-    listed: Option<(Instant, Listing)>,
+    /// The devices this Mac lends, when they were listed last.
+    listed: Option<(Instant, BTreeSet<String>)>,
+    listing: JoinSet<Result<BTreeSet<String>, Failure>>,
+    list_at: Instant,
+    /// Why the newest listing failed.
+    unlisted: Option<String>,
     steps: JoinSet<Step>,
     busy: BTreeSet<Uuid>,
     reports: BTreeMap<Uuid, Report>,
     failing: Option<String>,
 }
 
-impl Worker<'_> {
-    async fn turn(&mut self) -> Result<(), Failure> {
+impl<'a> Worker<'a> {
+    fn new(state_dir: &'a Path, node: NodeActor) -> Self {
+        Self {
+            state_dir,
+            node,
+            host: None,
+            listed: None,
+            listing: JoinSet::new(),
+            list_at: Instant::now(),
+            unlisted: None,
+            steps: JoinSet::new(),
+            busy: BTreeSet::new(),
+            reports: BTreeMap::new(),
+            failing: None,
+        }
+    }
+
+    async fn turn<F>(&mut self, control: impl FnOnce(Request) -> F) -> Result<(), Failure>
+    where
+        F: std::future::Future<Output = Result<Leases, Failure>>,
+    {
         // Read each time, so that turning simulators off works at once.
         let Some(settings) = Settings::read(self.state_dir)? else {
             tokio::time::sleep(IDLE).await;
             return Ok(());
         };
+        let lends = settings.enabled;
         let host = self.host(settings)?;
-        let (devices, problem) = self.devices(&host).await?;
+        if !lends {
+            // The owner's word is enough, also while control does not answer.
+            let host = Arc::clone(&host);
+            blocking(move || host.withdraw()).await?;
+        }
+        let devices = self.devices(&host)?;
         let measured = Arc::clone(&host);
         let memory_mib = blocking(move || measured.free_memory()).await?;
         let reports: Vec<_> = self.reports.values().take(MAX_REPORTS).copied().collect();
@@ -170,13 +209,11 @@ impl Worker<'_> {
         };
         // The deadlines in the answer count from this sample.
         let sampled = host::continuous();
-        let request = Request::SimulatorsV1 { poll };
-        let state = MemberState::read(self.state_dir)?.ok_or_else(crypto_error)?;
-        let member = Ok((state, self.subject));
-        let answer = tokio::time::timeout(DEADLINE, exchange(member, request))
+        let answer = control(Request::SimulatorsV1 { poll });
+        let answer = tokio::time::timeout(DEADLINE, answer)
             .await
             .unwrap_or(Err(Failure::Network))?;
-        if let Some(problem) = problem {
+        if let Some(problem) = self.unlisted.clone() {
             self.failing(&problem);
         } else if self.failing.take().is_some() {
             tracing::info!(
@@ -219,35 +256,39 @@ impl Worker<'_> {
                 return Ok(Arc::clone(host));
             }
         }
-        let host = Arc::new(Host::native(
-            self.state_dir,
-            self.subject.actor(),
-            &settings,
-        )?);
+        let host = Arc::new(Host::native(self.state_dir, &settings)?);
         self.listed = None;
+        // Without the answer of one that still runs for the last settings.
+        self.listing = JoinSet::new();
+        self.list_at = Instant::now();
         self.host = Some((settings, Arc::clone(&host)));
         Ok(host)
     }
 
-    /// What this Mac lends now. A listing that fails lends nothing, and the
-    /// polls go on: leases that end still have to be cleaned up.
-    async fn devices(&mut self, host: &Arc<Host>) -> Result<Listing, Failure> {
-        if let Some((at, listing)) = &self.listed {
-            if at.elapsed() < LISTING {
-                return Ok(listing.clone());
+    /// What this Mac lends, as it was listed last. While a simulator starts, Xcode
+    /// can take longer for a listing than an offer lasts, or fail, so the polls
+    /// do not wait for it.
+    fn devices(&mut self, host: &Arc<Host>) -> Result<BTreeSet<String>, Failure> {
+        match self.listing.try_join_next().transpose().map_err(stopped)? {
+            Some(Ok(devices)) => {
+                self.listed = Some((Instant::now(), devices));
+                self.unlisted = None;
             }
+            Some(Err(error)) => self.unlisted = Some(error.to_string()),
+            None => {}
         }
-        let host = Arc::clone(host);
-        let listing = match blocking(move || host.devices()).await? {
-            Ok(devices) => (devices, None),
-            Err(error) => (BTreeSet::new(), Some(error.to_string())),
-        };
-        self.listed = Some((Instant::now(), listing.clone()));
-        Ok(listing)
+        if self.listing.is_empty() && self.list_at <= Instant::now() {
+            self.list_at = Instant::now() + LISTING;
+            let host = Arc::clone(host);
+            self.listing.spawn_blocking(move || host.devices());
+        }
+        let listed = self.listed.iter().filter(|(at, _)| at.elapsed() < LISTED);
+        Ok(listed.flat_map(|(_, devices)| devices).cloned().collect())
     }
 
     fn start_steps(&mut self, host: &Arc<Host>, answer: Leases, sampled: Duration) {
         let Leases { at, leases } = answer;
+        let node = self.node;
         let held: BTreeSet<_> = leases
             .iter()
             .filter_map(|request| Some(request.lease?.id))
@@ -268,7 +309,7 @@ impl Worker<'_> {
             if self.busy.insert(lease.id) {
                 let host = Arc::clone(host);
                 self.steps.spawn_blocking(move || {
-                    let outcome = host.step(&request, at, sampled);
+                    let outcome = host.step(node, &request, at, sampled);
                     let report = outcome.map(|outcome| Report {
                         project: request.project,
                         request_id: request.id,

@@ -6,6 +6,9 @@ use clap::Subcommand;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+/// How long `disable` waits until everything is gone.
+const REMOVAL: Duration = Duration::from_secs(90);
+
 const WARNING: &str = "\
 Nothing was changed. Read this first:
 
@@ -29,7 +32,8 @@ pub(crate) struct Command {
 enum Action {
     /// Lend this Mac's simulators. Off until you do this.
     Enable(Enable),
-    /// Stop lending. Borrowed simulators end and are removed within seconds.
+    /// Stop lending. Ends and removes what is borrowed, also while the daemon or
+    /// the control node is down.
     Disable,
     /// Show whether this Mac lends simulators, and which it has.
     Status,
@@ -60,15 +64,18 @@ impl Command {
         if !cfg!(target_os = "macos") {
             return Err(local("simulators need a Mac with Xcode"));
         }
-        let node = joined(&state)?;
+        // Whoever withdraws needs no cluster for it.
+        if !matches!(self.action, Action::Disable) {
+            joined(&state)?;
+        }
         let known = Settings::read(&state)?;
         match self.action {
-            Action::Enable(_) if rustix::process::geteuid().is_root() => Err(local(
-                "run this in the account that uses Xcode on this Mac, not as root",
-            )),
+            Action::Enable(_) | Action::Disable if rustix::process::geteuid().is_root() => Err(
+                local("run this in the account that uses Xcode on this Mac, not as root"),
+            ),
             Action::Enable(enable) if !enable.accept_risk => Err(local(WARNING)),
             Action::Enable(enable) => {
-                let settings = enable.settings(&state, node, known)?;
+                let settings = enable.settings(&state, known)?;
                 settings.write(&state)?;
                 tracing::warn!(
                     condition = "simulators_enabled",
@@ -78,16 +85,17 @@ impl Command {
                 Ok(json!({"enabled": true, "devices": settings.devices}))
             }
             Action::Disable => {
-                // Kept, because leases that run still need its paths.
                 if let Some(mut settings) = known {
+                    // Kept, because the removal needs its paths.
                     settings.enabled = false;
                     settings.write(&state)?;
+                    gone(&Host::native(&state, &settings)?, REMOVAL)?;
                 }
                 Ok(json!({"enabled": false}))
             }
             Action::Status => {
                 let settings = known.map_or_else(Settings::unset, Ok)?;
-                let host = Host::native(&state, node, &settings)?;
+                let host = Host::native(&state, &settings)?;
                 let lent = settings.devices.iter().filter(|_| settings.enabled);
                 Ok(json!({
                     "enabled": settings.enabled,
@@ -100,15 +108,37 @@ impl Command {
     }
 }
 
-/// This Mac as a worker. A control node is refused: its keys to the cluster lie
-/// in the files that an app in a simulator can read.
-fn joined(state: &Path) -> Result<NodeActor, Failure> {
+/// Whether this Mac is a worker. A control node is refused: its keys to the
+/// cluster lie in the files that an app in a simulator can read.
+fn joined(state: &Path) -> Result<(), Failure> {
     let worker =
         !BootstrapReplica::is_first_voter(state)? && !BootstrapReplica::has_provision(state)?;
-    let member = MemberState::read(state)?.filter(|_| worker).ok_or_else(|| {
-        local("this Mac has to join a cluster as a worker first; a control node cannot lend simulators")
-    })?;
-    Ok(member.local_identity()?.0.actor())
+    if !worker || MemberState::read(state)?.is_none() {
+        return Err(local("this Mac has to join a cluster as a worker first; a control node cannot lend simulators"));
+    }
+    Ok(())
+}
+
+/// Removes every borrowed simulator, or says which may still run.
+fn gone(host: &Host, patience: Duration) -> Result<(), Failure> {
+    let end = Instant::now() + patience;
+    loop {
+        let left = host.withdraw();
+        if left.is_empty() {
+            return Ok(());
+        }
+        if Instant::now() >= end {
+            let left: Vec<_> = left
+                .iter()
+                .map(|(lease, reason)| format!("\n- {lease}: {reason}"))
+                .collect();
+            return Err(Failure::Startup(format!(
+                "This Mac lends nothing new, but these simulators are not proven gone. Run this again, or restart the Mac to end them:{}",
+                left.concat()
+            )));
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 impl Settings {
@@ -131,12 +161,7 @@ fn default_storage() -> Result<PathBuf, Failure> {
 }
 
 impl Enable {
-    fn settings(
-        self,
-        state: &Path,
-        node: NodeActor,
-        known: Option<Settings>,
-    ) -> Result<Settings, Failure> {
+    fn settings(self, state: &Path, known: Option<Settings>) -> Result<Settings, Failure> {
         let storage = match self.storage {
             Some(path) => std::path::absolute(path).map_err(|_| local("invalid storage path"))?,
             None => match &known {
@@ -151,7 +176,7 @@ impl Enable {
             idb_companion: tool("idb_companion", self.idb_companion)?,
             devices: BTreeSet::new(),
         };
-        let host = Host::native(state, node, &settings)?;
+        let host = Host::native(state, &settings)?;
         if known.is_some_and(|known| known.storage != settings.storage) && !host.leases().is_empty()
         {
             return Err(local(
