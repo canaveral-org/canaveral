@@ -231,7 +231,7 @@ impl ConnectionScreen {
                             kit::action(
                                 "confirm-remove",
                                 text::REMOVE,
-                                Some(text::remove_profile(&row.name)),
+                                Some(text::remove_profile_now(&row.name)),
                                 !sending,
                                 cx.listener(move |this, _, _, cx| {
                                     this.removing = None;
@@ -296,6 +296,7 @@ impl ConnectionScreen {
                 true,
                 cx.listener(|this, _, window, cx| {
                     this.adding = true;
+                    this.removing = None;
                     this.profile_name.focus(window, cx);
                     cx.notify();
                 }),
@@ -346,6 +347,7 @@ impl ConnectionScreen {
                 !sending,
                 cx.listener(move |this, _, _, cx| {
                     this.removing = Some(name.clone());
+                    this.adding = false;
                     cx.notify();
                 }),
             )

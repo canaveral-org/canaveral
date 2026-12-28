@@ -34,6 +34,8 @@ pub mod routes;
 pub mod services;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volumes.rs"]
+pub mod volumes;
 
 use canaveral_sdk::types::OrganisationRole;
 
@@ -260,6 +262,11 @@ pub fn use_profile(name: &str) -> String {
 /// The name of the button that removes a profile.
 pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
+}
+
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
 }
 
 /// The question before a profile is removed, one paragraph each.

@@ -17,15 +17,13 @@ pin() {
   sed -n "s/^const $1: &str = \"sha256:\([0-9a-f]\{64\}\)\";\$/\1/p" "$recipe"
 }
 case $(uname -m) in aarch64) image=$(pin ARM64) ;; x86_64) image=$(pin AMD64) ;; esac
-hub=https://registry-1.docker.io/v2/library/postgres
-token=$(curl --fail --silent --show-error --retry 2 --max-time 60 \
-  'https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/postgres:pull' | jq -er .token)
+# A mirror, because Docker Hub counts what one address downloads.
+mirror=https://mirror.gcr.io/v2/library/postgres
 mkdir -- "$downloads/postgresql"
 fetch_image() {
   curl --fail --silent --show-error --location --retry 2 --max-time 300 \
-    --header "Authorization: Bearer $token" \
     --header 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json' \
-    --output "$downloads/postgresql/$1-$3" "$hub/$2/sha256:$3"
+    --output "$downloads/postgresql/$1-$3" "$mirror/$2/sha256:$3"
   printf '%s  %s\n' "$3" "$downloads/postgresql/$1-$3" | sha256sum --check --quiet
 }
 fetch_image index manifests "$(pin INDEX)"

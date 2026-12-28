@@ -1193,6 +1193,14 @@ pub(super) fn prepare(
                 copy,
                 VolumeRecoveryAction::Discard,
             )?;
+            // Nobody can delete a database's volume directly, so the last copy
+            // of a deleted one takes the volume and the database with it.
+            if database::deleting(reader, project, object.id)?
+                && !referenced(reader, project, object.id)?
+            {
+                finish_delete(&mut plan, reader, object, &value)?;
+                return Ok(plan);
+            }
             stage(&mut plan, CopyIdentityKey::new(copy.id), CopyOwner::Retired);
             stage(&mut plan, VolumeCopyKey::new(object), None);
             write_floor(&mut plan, object, copy, true);

@@ -1,5 +1,19 @@
 //! What the Account screen and its dialogs say.
 
+pub const OPERATES: &str = "Operator of this installation";
+/// The button that leads to the Connection screen.
+pub const CONNECTION: &str = "Change connection";
+
+/// What is known of an account besides its name.
+pub fn about(operator: bool, created: &str) -> String {
+    let made = format!("Account made on {created}");
+    if operator {
+        format!("{OPERATES}. {made}")
+    } else {
+        made
+    }
+}
+
 pub const CHANGE_NAME: &str = "Change name";
 pub const CHANGE_NAME_TITLE: &str = "Change your name";
 pub const CHANGE_NAME_INTRO: &str = "Others see this name in the organisations you belong to.";
