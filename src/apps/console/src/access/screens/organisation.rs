@@ -488,19 +488,14 @@ impl OrganisationScreen {
             },
             cx,
         );
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::action(
-                "add-member",
-                words::ADD,
-                None,
-                true,
-                cx.listener(|this, _, window, cx| this.add_member(window, cx)),
-            ))
-            .child(list);
-        kit::wide_section("members-section", words::SECTION, content, cx).into_any_element()
+        let add = kit::action(
+            "add-member",
+            words::ADD,
+            None,
+            true,
+            cx.listener(|this, _, window, cx| this.add_member(window, cx)),
+        );
+        kit::section_with("members-section", words::SECTION, add, list, cx).into_any_element()
     }
 
     fn audit_section(&self, owner: &Owner, cx: &mut Context<Self>) -> gpui_kit::AnyElement {

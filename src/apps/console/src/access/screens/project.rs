@@ -616,8 +616,7 @@ impl ProjectScreen {
             },
             cx,
         );
-        let content = div().flex().flex_col().gap_3().child(grant).child(list);
-        kit::wide_section("access", words::GRANTS_SECTION, content, cx).into_any_element()
+        kit::section_with("access", words::GRANTS_SECTION, grant, list, cx).into_any_element()
     }
 
     fn role_history(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
@@ -672,19 +671,14 @@ impl ProjectScreen {
             },
             cx,
         );
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::action(
-                "new-key",
-                words::NEW_KEY,
-                None,
-                true,
-                cx.listener(|this, _, window, cx| this.new_key(window, cx)),
-            ))
-            .child(list);
-        kit::wide_section("keys-section", words::KEYS_SECTION, content, cx).into_any_element()
+        let new = kit::action(
+            "new-key",
+            words::NEW_KEY,
+            None,
+            true,
+            cx.listener(|this, _, window, cx| this.new_key(window, cx)),
+        );
+        kit::section_with("keys-section", words::KEYS_SECTION, new, list, cx).into_any_element()
     }
 
     /// The card of one key: what it may do, and its details once they are asked
