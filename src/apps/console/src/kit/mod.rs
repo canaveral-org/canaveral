@@ -2,6 +2,7 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod app_menu;
 mod bars;
 pub mod card;
 mod cards;
@@ -35,14 +36,14 @@ use gpui_kit::{
         label::Label,
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Toggled, Window,
+    px, AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Toggled, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
@@ -50,7 +51,7 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
-    side_panel, small_cards, spoken, technical, uneven_cards,
+    side_panel, side_panel_of, small_cards, spoken, technical, uneven_cards,
 };
 pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -67,13 +68,6 @@ pub fn init(cx: &mut App) {
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
-}
-
-/// The top of the window, with its title and buttons, where the desktop leaves
-/// that to the application, as GNOME does on Wayland. It also moves the window.
-pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
-    matches!(window.window_decorations(), Decorations::Client { .. })
-        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -831,9 +825,13 @@ pub fn open_dialog_while(
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
-            // Enter is for what has the focus. From a choice, which does
-            // nothing with it, it would close the dialog without an answer.
-            .on_ok(|_, _, _| false)
+            // Enter is for what has the focus, so it goes on to a button.
+            // From a choice, which does nothing with it, it would close the
+            // dialog without an answer.
+            .on_ok(|_, _, cx| {
+                cx.propagate();
+                false
+            })
             .child(content.clone())
     });
 }
