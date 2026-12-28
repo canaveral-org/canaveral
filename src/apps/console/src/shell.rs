@@ -15,9 +15,12 @@ use crate::{
     model::{
         history::History,
         route::{Route, SECTIONS},
+        session::Session as State,
         text,
     },
-    screens::{account::AccountScreen, connection::ConnectionScreen, Screens},
+    screens::{
+        account::AccountScreen, connection::ConnectionScreen, scope::ProjectChoice, Screens,
+    },
 };
 
 gpui_kit::actions!(console, [GoBack, GoForward, Quit]);
@@ -76,18 +79,33 @@ pub struct Shell {
     back: FocusHandle,
     forward: FocusHandle,
     content: FocusHandle,
+    /// Whether the next sign-in leads from the Connection screen to where the
+    /// person works. A connection that comes back does not move them.
+    leads_home: bool,
     _appearance: Subscription,
     _session: Subscription,
 }
 
 impl Shell {
+    /// The window as the application opens it: on the Connection screen until
+    /// someone is signed in, then where they work.
     pub fn build(window: &mut Window, cx: &mut App) -> Entity<Self> {
-        cx.new(|cx| Self::new(window, cx))
+        cx.new(|cx| Self::new(true, window, cx))
     }
 
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// The window on the Connection screen, which a sign-in does not leave.
+    pub fn build_on_connection(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self::new(false, window, cx))
+    }
+
+    fn new(home: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let observing = cx.observe(&session, |_, _, cx| cx.notify());
+        let observing = cx.observe_in(&session, window, move |shell, _, window, cx| {
+            if home {
+                shell.follow_sign_in(window, cx);
+            }
+            cx.notify();
+        });
         let content = cx.focus_handle();
         // Keys reach the window's actions only while something has focus.
         window.focus(&content, cx);
@@ -102,8 +120,31 @@ impl Shell {
             back: cx.focus_handle(),
             forward: cx.focus_handle(),
             content,
+            leads_home: home,
             _appearance: kit::theme::follow_system(window, cx),
             _session: observing,
+        }
+    }
+
+    /// Goes from the Connection screen to where the person works, once each
+    /// time they sign in. Someone who went elsewhere meanwhile stays there.
+    fn follow_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let home = match session.state() {
+            State::SignedIn(me) => Route::home(me),
+            State::SignedOut(_) | State::Expired => {
+                self.leads_home = true;
+                return;
+            }
+            State::Connecting | State::ConnectionLost(_) => return,
+        };
+        // The Connection screen shows the ID of an account just set up, which
+        // the person needs to sign in again.
+        let stays = session.new_account().is_some();
+        if std::mem::take(&mut self.leads_home) && !stays && self.route() == Route::Connection {
+            // Back does not lead to a form that is no longer there.
+            self.history = History::new(home);
+            window.focus(&self.content, cx);
         }
     }
 
@@ -145,6 +186,14 @@ impl Shell {
         if !moved {
             return;
         }
+        // The workload screens open on the project someone came from, each
+        // time they come from it.
+        if let Route::Project(organisation, project) = self.route() {
+            ProjectChoice::shared(cx).update(cx, |choice, cx| {
+                choice.choose_organisation(organisation, cx);
+                choice.choose_project(project, cx);
+            });
+        }
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {
@@ -157,14 +206,20 @@ impl Shell {
 
     fn navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = cx.entity();
+        let current = self.route().parent();
+        let me = self.session.read(cx).state().me().cloned();
         let groups = SECTIONS.iter().map(|section| {
-            let items = section.routes.iter().map(|&route| {
+            let offered = section.routes.iter().copied().filter(|&route| {
+                // The current screen keeps its row, so it is clear where one is.
+                route == current || route.is_offered(me.as_ref())
+            });
+            let items = offered.map(|route| {
                 let shell = shell.clone();
                 NavigationItem {
                     title: route.title(),
                     icon: icon(route),
                     // A screen of one thing highlights its list.
-                    current: route == self.route().parent(),
+                    current: route == current,
                     on_select: Rc::new(move |window, cx| {
                         shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
                     }),
