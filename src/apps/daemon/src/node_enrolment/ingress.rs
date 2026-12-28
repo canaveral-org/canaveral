@@ -13,7 +13,7 @@ pub(super) enum Request {
         observations: IngressObservations,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         challenge_ack: Option<Version>,
-        /// This node serves HTTPS. A controller from before schema 62
+        /// This node serves HTTPS. A controller from before schema 64
         /// refuses a request that says so.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         serves_https: bool,

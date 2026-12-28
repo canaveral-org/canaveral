@@ -1576,9 +1576,13 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 62 recognizes a redirect choice in raw route patches.
+    // Schema 64 recognizes a redirect choice in raw route patches.
     RouteRedirects {
         route_redirects: RuleCommand,
+    },
+    // Schema 62 recognizes a stopped service in raw service patches.
+    ServiceStop {
+        service_stop: RuleCommand,
     },
     // Schema 61 recognizes registry images and environment variables in raw
     // service patches.
@@ -1643,6 +1647,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::ServiceStop { service_stop } => Self::Command {
+                command: Box::new(service_stop.command),
+                forwarded_by: service_stop.forwarded_by,
+                rules: CommandRules::ServiceStop,
             },
             EncodedCommand::ServiceInputs { service_inputs } => Self::Command {
                 command: Box::new(service_inputs.command),
@@ -1723,6 +1732,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceStop,
+            } => Self::ServiceStop {
+                service_stop: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
