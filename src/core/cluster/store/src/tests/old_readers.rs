@@ -249,7 +249,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
     copy_closed(&source, &replay);
 
     let object = database_object(project, Uuid::from_u128(860));
-    // The encoding of schema 62, written out.
+    // The encoding of schema 63, written out.
     let mut entry =
         serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
     entry["command"]["mutation"] = serde_json::json!({

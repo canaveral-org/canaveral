@@ -60,10 +60,11 @@ pub use canaveral_domain_environment::{
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Organisation, OrganisationMember, OrganisationProjection, OrganisationRole,
-    OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey, ProjectMember,
-    ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier, Visibility,
-    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
+    KeyAction, Operator, OperatorState, Organisation, OrganisationMember, OrganisationProjection,
+    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey,
+    ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier,
+    Visibility, MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME,
+    OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,
@@ -142,9 +143,9 @@ pub use remote_service::{
 pub use store::LocalVolumeCursor;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
-    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
-    StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
-    DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,
+    ReadResult, Scope, StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant,
+    WatchScope, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]
