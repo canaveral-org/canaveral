@@ -9,9 +9,9 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, Window,
+    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
@@ -127,40 +127,64 @@ pub fn side_panel(
     children: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    let name = name.into();
-    let on_close = Rc::new(on_close);
-    let escape = on_close.clone();
+    let (name, on_close) = (name.into(), Rc::new(on_close));
     let content = div()
         .flex()
         .flex_col()
         .gap_6()
         .p_4()
+        .child(panel_head(name.clone(), on_close.clone()))
+        .children(children);
+    let content = super::scrolling("panel-content", content);
+    panel(id, name, on_close, cx).child(content)
+}
+
+/// The same, for content that fills the panel and scrolls by itself, such as a
+/// form that keeps its buttons in sight.
+pub fn side_panel_of(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let (name, on_close) = (name.into(), Rc::new(on_close));
+    let head = panel_head(name.clone(), on_close.clone());
+    panel(id, name, on_close, cx)
+        .child(div().flex_none().px_4().pt_4().child(head))
+        .child(div().flex_1().min_h_0().child(content))
+}
+
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The name of a panel and the button that closes it.
+fn panel_head(name: SharedString, on_close: Close) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .id("panel-title")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(name.clone())
-                        .min_w_0()
-                        .truncate()
-                        .font_semibold()
-                        .child(name.clone()),
-                )
-                .child(
-                    Button::new("close-panel")
-                        .ghost()
-                        .icon(IconName::Close)
-                        .tooltip(text::CLOSE)
-                        .on_click(move |_, window, cx| on_close(window, cx)),
-                ),
+                .id("panel-title")
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(name.clone())
+                .min_w_0()
+                .truncate()
+                .font_semibold()
+                .child(name),
         )
-        .children(children);
+        .child(
+            Button::new("close-panel")
+                .ghost()
+                .icon(IconName::Close)
+                .tooltip(text::CLOSE)
+                .on_click(move |_, window, cx| on_close(window, cx)),
+        )
+}
+
+fn panel(id: &'static str, name: SharedString, on_close: Close, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .test_support()
@@ -169,7 +193,7 @@ pub fn side_panel(
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
-                escape(window, cx);
+                on_close(window, cx);
             }
         })
         .flex()
@@ -178,7 +202,6 @@ pub fn side_panel(
         .w(px(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
-        .child(super::scrolling("panel-content", content))
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is

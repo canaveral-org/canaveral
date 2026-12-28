@@ -29,8 +29,8 @@ use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
-    ScrollEvent, Styled as _, Window, WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, Styled as _,
+    Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -234,9 +234,29 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            fixture
-                .api
-                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
+            if matches!(
+                snapshot.route,
+                Route::NewService(..) | Route::ProjectCanvas(..)
+            ) {
+                // One machine of each kind that the image is for.
+                let mut nodes = fixture::nodes();
+                nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
+                let nodes = FakeResponse::new(200, nodes);
+                fixture.api.reply("listNodes", nodes);
+            }
+            // The healthy one is an image with nothing in its way, and the
+            // broken one is not there.
+            let mut image = fixture::nginx();
+            let version = &mut image["platforms"][0];
+            version["problems"] = serde_json::json!([]);
+            version["ports"] = serde_json::json!([8080]);
+            let ready = serde_json::json!([version.clone()]);
+            let answer = match snapshot.service {
+                FakeService::Healthy => FakeResponse::new(200, fixture::found_image(ready)),
+                FakeService::Broken => FakeResponse::problem(404, "image_not_found"),
+                _ => FakeResponse::new(200, fixture::nginx()),
+            };
+            fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_databases();
@@ -397,18 +417,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => {
-            // The button is at the end of the form, which scrolls.
-            let size = window.viewport_size();
-            let wheel = ScrollEvent {
-                position: point(size.width - px(180.), size.height / 2.),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
-                ..Default::default()
-            };
-            window.dispatch_event(wheel.to_platform_input(), cx);
-            window.render_frame(cx);
-            take(&Step::Click(words::CREATE.into()), window, cx);
-        }
+        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()

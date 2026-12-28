@@ -102,8 +102,8 @@ fn positions(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Vec<Blo
     cx.update(|cx| {
         let view = screen.read(cx).view().expect("the canvas is drawn");
         let canvas = view.read(cx).canvas();
-        (0..)
-            .map_while(|block| canvas.block_position(BlockId(block)))
+        (0..100)
+            .filter_map(|block| canvas.block_position(BlockId(block)))
             .collect()
     })
 }

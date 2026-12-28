@@ -314,7 +314,13 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         });
         pen.colors = if takes_part { &colors } else { &faded };
         let area = node.area.moved(moved(node.id));
-        pen.layer(|pen| pen.node(view, node, area));
+        let touch = Touch {
+            selected: view.selection.contains(&node.id),
+            current: view.current == Some(node.id),
+            hovered: view.hovered == Some(node.id),
+            focused: view.focused,
+        };
+        pen.layer(|pen| pen.node(touch, node, area));
         // The ports sit on the edge, over it. One without a line only shows
         // when it can be of use, which keeps a canvas at rest calm.
         let wanted = connecting.is_some()
@@ -356,6 +362,41 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     if let Some(tip) = view.named_port() {
         pen.layer(|pen| pen.port_name(scene, tip));
     }
+}
+
+/// Draws one block at its natural size, as it is on a canvas at rest.
+pub(super) fn paint_alone(
+    node: &Node,
+    appearance: Appearance,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &App,
+) {
+    let colors = Colors::new(appearance, 0.);
+    let mut pen = Pen {
+        scale: window.scale_factor(),
+        window,
+        cx,
+        bounds,
+        camera: Camera {
+            origin: Place::default(),
+            zoom: 1.,
+        },
+        colors: &colors,
+    };
+    pen.layer(|pen| pen.node(Touch::default(), node, node.area));
+}
+
+/// What a person does with a block right now.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    selected: bool,
+    /// The keys go on from this block, also when it was taken out of the
+    /// selection.
+    current: bool,
+    hovered: bool,
+    /// The canvas has the focus.
+    focused: bool,
 }
 
 struct Pen<'a> {
@@ -679,7 +720,7 @@ impl Pen<'_> {
             .paint_svg(bounds, path.into(), None, transformation, color, cx);
     }
 
-    fn node(&mut self, view: &CanvasView, node: &Node, area: Rect) {
+    fn node(&mut self, touch: Touch, node: &Node, area: Rect) {
         let zoom = self.camera.zoom;
         let colors = self.colors;
         let area = {
@@ -692,15 +733,13 @@ impl Pen<'_> {
             }
         };
         let radius = RADIUS * zoom;
-        let selected = view.selection.contains(&node.id);
+        let selected = touch.selected;
         let state = node.visual.state.as_ref();
         let small = zoom < OVERVIEW;
 
-        // The keys go on from this block, also when it was taken out of the
-        // selection.
-        let current = view.focused && view.current == Some(node.id);
+        let current = touch.focused && touch.current;
         if selected || current {
-            let strong = view.focused && selected;
+            let strong = touch.focused && selected;
             let ring = colors.ink.opacity(if strong { 0.16 } else { 0.08 });
             self.fill(area.grown(4.), radius + 4., ring);
         }
@@ -711,7 +750,7 @@ impl Pen<'_> {
             (1.5, colors.ink)
         } else if let Some(state) = alarm {
             (1.5, colors.tone(state.tone))
-        } else if current || view.hovered == Some(node.id) || node.visual.draft {
+        } else if current || touch.hovered || node.visual.draft {
             (1., colors.strong)
         } else {
             (1., colors.edge)

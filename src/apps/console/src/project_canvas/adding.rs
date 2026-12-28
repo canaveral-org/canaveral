@@ -1,30 +1,28 @@
-//! The form for a new service, beside the canvas. It is kept once it was
-//! opened, so closing the panel loses nothing that was typed.
+//! A service that is being made here: its form beside the canvas, and its
+//! block on the canvas until the project has the service itself. The form is
+//! kept once it was opened, so closing the panel loses nothing that was typed.
 
 use canaveral_sdk::types::Id;
 use gpui_kit::{AnyElement, App, AppContext as _, Entity, IntoElement as _, Window};
 
 use super::text as words;
 use crate::{
-    canvas::BlockPosition,
+    canvas::{BlockPosition, BlockVisual},
     kit,
     screens::{new_service::NewServiceScreen, Navigate},
 };
-
-/// A service that was made here and is not on the canvas yet.
-#[derive(Clone, Copy, Debug)]
-pub struct Made {
-    pub service: Id,
-    /// The spot that was chosen for it.
-    pub at: Option<BlockPosition>,
-}
 
 #[derive(Default)]
 pub struct Adding {
     form: Option<Entity<NewServiceScreen>>,
     open: bool,
-    at: Option<BlockPosition>,
-    pub made: Option<Made>,
+    /// The block of the service, from when the form opens until the project
+    /// has the service.
+    block: Option<BlockVisual>,
+    /// The spot that was chosen for it, until it is drawn there.
+    pub at: Option<BlockPosition>,
+    /// The service was made, and the project was not read since.
+    made: Option<Id>,
 }
 
 impl Adding {
@@ -36,35 +34,71 @@ impl Adding {
         self.form.as_ref()
     }
 
-    /// Opens the form for a service of `project`, whose block goes to `at`.
-    /// The form leaves through `navigate`.
+    pub fn block(&self) -> Option<&BlockVisual> {
+        self.block.as_ref()
+    }
+
+    pub fn made(&self) -> Option<Id> {
+        self.made
+    }
+
+    /// Opens the form for a service of `project`. It leaves through
+    /// `navigate`.
     pub fn open(
         &mut self,
         project: (Id, Id),
-        at: Option<BlockPosition>,
         navigate: Navigate,
         window: &mut Window,
         cx: &mut App,
     ) {
-        (self.open, self.at) = (true, at);
+        (self.open, self.made) = (true, None);
         if let Some(form) = &self.form {
             let image = form.read(cx).image().clone();
             image.focus(window, cx);
         } else {
-            let form = cx.new(|cx| NewServiceScreen::new(project, navigate, window, cx));
+            let form =
+                cx.new(|cx| NewServiceScreen::new(project, navigate, window, cx).beside_canvas());
             self.form = Some(form);
         }
+        self.follow(cx);
     }
 
-    /// The service was made. It goes to the spot that the form was opened for.
-    pub fn made(&mut self, service: Id, cx: &mut App) {
-        let at = self.at;
+    /// Makes the block say what the form says now, and answers whether that is
+    /// something else than before.
+    pub fn follow(&mut self, cx: &App) -> bool {
+        let form = self.form.as_ref().filter(|_| self.open);
+        // An empty form after its service was made says nothing of that one.
+        let Some(block) = form.and_then(|form| form.read(cx).block(cx)) else {
+            return false;
+        };
+        let block = Some(block);
+        let changed = self.block != block;
+        self.block = block;
+        changed
+    }
+
+    /// The service was made, and its block waits for the project to have it.
+    pub fn finish(&mut self, service: Id, cx: &mut App) {
+        self.made = Some(service);
+        if let Some(block) = &mut self.block {
+            block.draft = false;
+            block.state = Some(words::just_made());
+        }
         self.close(cx);
-        self.made = Some(Made { service, at });
+    }
+
+    /// The project was read after the service was made.
+    pub fn settle(&mut self) {
+        if self.made.take().is_some() {
+            self.block = None;
+        }
     }
 
     pub fn close(&mut self, cx: &mut App) {
         (self.open, self.at) = (false, None);
+        if self.made.is_none() {
+            self.block = None;
+        }
         self.leave(cx);
     }
 
@@ -82,8 +116,7 @@ impl Adding {
         cx: &App,
     ) -> Option<AnyElement> {
         let form = self.form.clone().filter(|_| self.open)?;
-        let form = vec![form.into_any_element()];
-        let panel = kit::side_panel("add-service-panel", words::NEW_SERVICE, close, form, cx);
+        let panel = kit::side_panel_of("add-service-panel", words::NEW_SERVICE, close, form, cx);
         Some(panel.into_any_element())
     }
 }

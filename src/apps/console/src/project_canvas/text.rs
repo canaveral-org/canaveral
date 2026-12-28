@@ -10,7 +10,7 @@ use canaveral_sdk::types::{
 
 use super::map::Thing;
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::{BlockState, BlockVisual, Tone},
     model::{
         format,
         services::{self, Copy, CopyState, Rest},
@@ -25,6 +25,7 @@ pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
 pub const MANAGED_BY: &str = "Managed by";
+pub const SERVICE: &str = "Service";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
@@ -118,9 +119,26 @@ pub fn removing() -> BlockState {
     state(Tone::Busy, "Being removed")
 }
 
+/// A service that someone is about to make. A block draws only so many
+/// copies, so the words count them when there are more.
+pub fn not_made(copies: usize) -> BlockState {
+    let text = match copies > BlockVisual::MOST_COPIES {
+        true => format!("Not created yet, {copies} copies"),
+        false => "Not created yet".into(),
+    };
+    state(Tone::Idle, text)
+}
+
+/// A service that was made a moment ago, and was not read since.
+pub fn just_made() -> BlockState {
+    state(Tone::Idle, NOT_REPORTED)
+}
+
 fn stopping() -> BlockState {
     state(Tone::Busy, "Stopping")
 }
+
+const NOT_REPORTED: &str = "Not reported yet";
 
 /// How a service does. The worst of its copies decides, and how many are
 /// healthy comes first when there are several.
@@ -165,7 +183,7 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
         CopyState::Healthy => (0, state(Tone::Active, "Healthy")),
         CopyState::Removing => (0, removing()),
         CopyState::Stopping => (0, stopping()),
-        CopyState::Unreported => (1, state(Tone::Idle, "Not reported yet")),
+        CopyState::Unreported => (1, state(Tone::Idle, NOT_REPORTED)),
         CopyState::Other(other) => (1, state(Tone::Idle, format!("Other state ({other})"))),
         CopyState::Starting => (2, state(Tone::Busy, "Starting")),
         CopyState::Waiting => (2, state(Tone::Busy, "Choosing a machine")),
@@ -192,7 +210,7 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
         (Some(seen), _) if seen.attached => state(Tone::Active, "In use"),
         (Some(_), true) => state(Tone::Idle, "Waiting for its service"),
         (Some(_), false) => state(Tone::Idle, "Not used by a service"),
-        (None, _) => state(Tone::Idle, "Not reported yet"),
+        (None, _) => state(Tone::Idle, NOT_REPORTED),
     }
 }
 
@@ -349,7 +367,7 @@ pub fn copy_address(address: &str) -> String {
 pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
-        Thing::Service(_) => "Service",
+        Thing::Service(_) | Thing::New => SERVICE,
         Thing::Volume(_) => VOLUME,
     }
 }
