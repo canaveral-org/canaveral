@@ -124,7 +124,7 @@ impl PlacementReconciler {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use canaveral_store::replication::{
         MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock,
@@ -207,7 +207,9 @@ mod tests {
     }
 
     /// A control node, an operator session and a route in a project.
-    async fn fixture(directory: &std::path::Path) -> (SqliteStore, Actor, NodeActor, Object) {
+    pub(in crate::remote_placement) async fn fixture(
+        directory: &std::path::Path,
+    ) -> (SqliteStore, Actor, NodeActor, Object) {
         let store = SqliteStore::create(
             &directory.join("store"),
             canaveral_store::OpenOptions::default(),
@@ -219,7 +221,7 @@ mod tests {
 
     /// The same fixture on a one-voter replicated store with ordinary
     /// renewal enabled, as a control-only node runs it.
-    async fn replicated_fixture(
+    pub(in crate::remote_placement) async fn replicated_fixture(
         directory: &std::path::Path,
     ) -> (SqliteStore, Actor, NodeActor, Object) {
         let identity = PeerIdentity {
