@@ -117,6 +117,11 @@ impl KernelGate {
         if stat.f_type as u64 != 0xcafe4a11 {
             return Err(io::Error::other("mesh pin directory is not on bpffs"));
         }
+        Self::probe(index)
+    }
+
+    /// Whether the kernel loads, runs and attaches the gate on this link.
+    pub fn probe(index: u32) -> io::Result<()> {
         for attach_type in [program::INGRESS, program::EGRESS] {
             context(
                 load(&program::deny(), attach_type),
