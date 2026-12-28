@@ -11,6 +11,13 @@ on:
       - src/sdk/rust/**
       - tools/build/console-app/**
       - tools/release/console-app.mjs
+      - tools/release/assets.mjs
+      - tools/release/cargo.mjs
+      - tools/release/licenses.mjs
+      - tools/release/package.mjs
+      - tools/release/signing.mjs
+      - tools/release/toolchain.mjs
+      - tools/release/version.mjs
       - tools/release/console-deb.mjs
   workflow_dispatch:
 permissions: {}

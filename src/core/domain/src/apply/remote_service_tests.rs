@@ -5119,6 +5119,9 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
 
+#[path = "remote_service_tests/work_queue.rs"]
+mod work_queue;
+
 #[test]
 fn image_architectures_are_those_of_the_projects_own_hosts() {
     let (mut tx, object, owner, _) = fixture_with_service();
