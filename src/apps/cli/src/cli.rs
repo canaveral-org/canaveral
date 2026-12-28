@@ -8,12 +8,13 @@ use canaveral_sdk::{
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
-use context::{ContextFile, Place, Reference};
+use context::{ContextFile, Led, Place, Reference};
 use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
@@ -457,6 +458,8 @@ pub enum Failure {
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
         named: Option<Uuid>,
+        /// Where it was, when the command gave no ID for that.
+        led: Led,
     },
     /// Mistakes in a stack file: each line, and the message with its place.
     StackFile {
@@ -485,6 +488,14 @@ impl Failure {
     fn of(mut self, resource: Option<Uuid>) -> Self {
         if let Self::Uncertain { named, .. } = &mut self {
             *named = resource;
+        }
+        self
+    }
+
+    /// The same failure of a change in the place that names led to.
+    fn within(mut self, place: Led) -> Self {
+        if let Self::Uncertain { led, .. } = &mut self {
+            *led = place;
         }
         self
     }
@@ -546,6 +557,7 @@ impl Failure {
                 status,
                 refusal,
                 named,
+                led,
             } => {
                 let mut problem = json!({
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
@@ -553,6 +565,12 @@ impl Failure {
                 });
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
+                }
+                if let Some(id) = led.organisation {
+                    problem["organisationId"] = json!(id);
+                }
+                if let Some(id) = led.project {
+                    problem["projectId"] = json!(id);
                 }
                 problem
             }
@@ -680,6 +698,7 @@ impl fmt::Display for Failure {
                 status,
                 refusal,
                 named,
+                led,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -696,7 +715,16 @@ impl fmt::Display for Failure {
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (None, _) => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => return out.write_str("Read the current state before you repeat it."),
+                }?;
+                match (led.organisation, led.project) {
+                    (Some(organisation), Some(project)) => write!(
+                        out,
+                        " In that command, give the organisation as {organisation} and the project as {project}."
+                    ),
+                    (Some(id), None) => write!(out, " In that command, give the organisation as {id}."),
+                    (None, Some(id)) => write!(out, " In that command, give the project as {id}."),
+                    (None, None) => Ok(()),
                 }
             }
         }
@@ -786,6 +814,7 @@ impl From<Error> for Failure {
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
+                    led: Led::default(),
                 };
             }
         }
@@ -835,6 +864,8 @@ struct Api {
     /// Where the profile keeps the chosen organisation and project. A single
     /// session file has none.
     context: Option<ContextFile>,
+    /// Where names and that choice led this command.
+    led: Arc<Mutex<Led>>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
 }
@@ -893,6 +924,7 @@ impl Api {
             store,
             operation_id,
             context: None,
+            led: Arc::default(),
             person: false,
         })
     }
@@ -914,7 +946,9 @@ impl Api {
             Some(id) => call.operation_id(id),
             None => call,
         };
-        let response = call.await?;
+        let response = call
+            .await
+            .map_err(|error| Failure::from(error).within(self.led()))?;
         let mut value = match response.data {
             Value::Null if response.status == 204 => return Ok(json!({})),
             Value::Null => return Err(Failure::Network),
@@ -1278,6 +1312,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
         context: None,
+        led: Arc::default(),
         person: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
