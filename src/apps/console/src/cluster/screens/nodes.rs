@@ -377,7 +377,8 @@ impl NodesScreen {
     }
 
     /// Opens the dialog that revokes a join token.
-    pub fn revoke(&mut self, id: Id, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn revoke(&mut self, token: &JoinToken, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, version) = (token.id, token.version);
         let Some(tokens) = self.tokens().cloned() else {
             return;
         };
@@ -392,6 +393,7 @@ impl NodesScreen {
             outcome: None,
         };
         self.open(change, window, cx);
+        change_dialog::takes_away(&self.dialog, cluster::token_name(token), cx);
     }
 
     /// Opens the dialog of a step of a control membership change.
@@ -527,7 +529,7 @@ impl NodesScreen {
                 let rows = cluster::tokens_in_order(items)
                     .into_iter()
                     .map(|token| {
-                        let (id, version) = (token.id, token.version);
+                        let (id, revoked) = (token.id, token.clone());
                         let actions = if token.state == JoinTokenState::Available {
                             vec![kit::action(
                                 ElementId::Name(format!("revoke-{id}").into()),
@@ -535,7 +537,7 @@ impl NodesScreen {
                                 Some(cluster::revoke(token)),
                                 true,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.revoke(id, version, window, cx)
+                                    this.revoke(&revoked, window, cx)
                                 }),
                             )
                             .into_any_element()]

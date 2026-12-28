@@ -90,6 +90,8 @@ mod refused_changes;
 mod secret_cases;
 #[path = "http/stack.rs"]
 mod stack_cases;
+#[path = "http/unknown_callers.rs"]
+mod unknown_callers;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";

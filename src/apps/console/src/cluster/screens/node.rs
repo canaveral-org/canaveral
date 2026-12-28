@@ -332,6 +332,7 @@ impl NodeScreen {
             outcome: None,
         };
         self.open(change, about, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 }
 

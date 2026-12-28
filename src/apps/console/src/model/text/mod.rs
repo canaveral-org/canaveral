@@ -7,6 +7,8 @@
 pub mod account;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
+#[path = "../../update/model/text/compatibility.rs"]
+pub mod compatibility;
 #[path = "../../storage/model/text/databases.rs"]
 pub mod databases;
 pub mod dialogs;
@@ -61,6 +63,8 @@ pub const SMALLER_TEXT: &str = "Smaller text";
 pub const USUAL_TEXT: &str = "Usual text size";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// On a screen that needs someone signed in.
+pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";
 

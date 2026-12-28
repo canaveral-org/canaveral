@@ -98,6 +98,8 @@ pub struct ProjectCanvas {
     /// Why the last save failed, and whether it may work by itself later.
     unsaved: Option<(Wording, bool)>,
     navigate: Navigate,
+    /// Hears of a service that was made while its form was out of sight.
+    form_changed: Option<Subscription>,
     _observing: [Subscription; 7],
 }
 
@@ -151,6 +153,7 @@ impl ProjectCanvas {
             pause: None,
             unsaved: None,
             navigate,
+            form_changed: None,
         };
         this.follow(cx);
         // Another screen may have read them already.
@@ -242,25 +245,41 @@ impl ProjectCanvas {
     /// Opens the form for a service, whose block goes to `at` or else to a
     /// free place. It stays open while blocks are selected.
     fn add(&mut self, at: Option<BlockPosition>, window: &mut Window, cx: &mut Context<Self>) {
+        // The block of the last one still holds its spot.
+        if self.adding.made().is_some() {
+            return;
+        }
         let canvas = cx.weak_entity();
         let elsewhere = self.navigate.clone();
         let navigate: Navigate = Rc::new(move |to, window, cx| match to {
             // Where the form goes when it is given up.
             Route::Services => Self::close_form(&canvas, window, cx),
             Route::Service(_, _, service) => {
-                let _ = canvas.update(cx, |canvas, cx| {
-                    canvas.adding.finish(service, cx);
-                    canvas.things.update(cx, |things, cx| things.reload(cx));
-                });
+                let _ = canvas.update(cx, |canvas, cx| canvas.finish(service, true, cx));
                 Self::close_form(&canvas, window, cx);
             }
             to => elsewhere(to, window, cx),
         });
         self.adding.open(self.place, navigate, window, cx);
+        if let Some(form) = self.adding.form().filter(|_| self.form_changed.is_none()) {
+            let changed = cx.observe(form, |canvas, form, cx| {
+                if let Some(service) = form.update(cx, |form, _| form.take_unseen()) {
+                    canvas.finish(service, false, cx);
+                    canvas.draw(cx);
+                }
+            });
+            self.form_changed = Some(changed);
+        }
         let (map, shown) = (self.map(), self.shown(cx));
         self.adding.at = at.filter(|at| !covers(&map, &shown, Thing::New, *at));
         self.draw(cx);
         self.select(Thing::New, cx);
+    }
+
+    /// The service of the form was made, so the project is read again for it.
+    fn finish(&mut self, service: Id, awaited: bool, cx: &mut Context<Self>) {
+        self.adding.finish(service, awaited, cx);
+        self.things.update(cx, |things, cx| things.reload(cx));
     }
 
     /// Closes the form. The keyboard goes on at what the form was beside.
@@ -281,7 +300,8 @@ impl ProjectCanvas {
 
     fn add_button(&self, cx: &Context<Self>) -> AnyElement {
         let add = cx.listener(|this, _, window, cx| this.add(None, window, cx));
-        kit::action(ADD, words::NEW_SERVICE, None, !self.lost, add).into_any_element()
+        let ready = !self.lost && self.adding.made().is_none();
+        kit::action(ADD, words::NEW_SERVICE, None, ready, add).into_any_element()
     }
 
     /// Forgets what is in the project, and everything made from it.
@@ -530,11 +550,16 @@ impl ProjectCanvas {
         }
         if let Some(drawn) = &mut self.drawn {
             drawn.blocks.set_stale(self.lost);
-            let stale = self.lost.then(|| Refusal::new(words::STALE));
+            let refusal = if self.lost {
+                Some(words::STALE)
+            } else {
+                let arriving = self.adding.made().filter(|_| made.is_none());
+                arriving.map(|_| words::ARRIVING)
+            };
             let add = Command {
                 name: ADD,
                 label: words::NEW_SERVICE.into(),
-                answer: stale.map_or(Ok(()), Err),
+                answer: refusal.map_or(Ok(()), |why| Err(Refusal::new(why))),
             };
             let view = &drawn.view;
             view.update(cx, |view, _| view.set_commands(vec![add]));
@@ -550,8 +575,11 @@ impl ProjectCanvas {
             }
         }
         if let Some(made) = made {
+            let awaited = self.adding.awaited();
             self.adding.settle();
-            self.select(made, cx);
+            if awaited {
+                self.select(made, cx);
+            }
         }
         cx.notify();
     }
