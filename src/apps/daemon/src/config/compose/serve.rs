@@ -869,6 +869,11 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             service_secrets_key_file,
         ));
         enrolment.set_secrets(Arc::clone(&custody));
+        let secrets_key = {
+            let custody = Arc::clone(&custody);
+            async move { custody.share().await }
+        };
+        let shared_key = Arc::clone(&custody);
         let microvms = Arc::clone(&enrolment.microvms);
         let lines = Arc::clone(&enrolment.lines);
         let agents = Arc::clone(&microvms);
@@ -944,11 +949,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     diagnostics =
                         diagnostics.with_replication(Arc::new(move |store, id, request| {
                             let directory = directory.clone();
+                            let shared_key = Arc::clone(&shared_key);
                             Box::pin(async move {
                                 canaverald::control_membership::execute(
                                     store,
                                     id,
                                     request,
+                                    Some(&*shared_key),
                                     async |position| {
                                         node_enrolment::BootstrapReplica::collect_checkpoint(
                                             store, &directory, position,
@@ -1081,6 +1088,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
+                () = secrets_key => Err(local("sharing the secrets key stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),

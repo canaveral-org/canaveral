@@ -46,6 +46,9 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/44";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/44-vm-dispatch";
+/// One question to another control node and its answer. Nothing of the log
+/// travels over it, so it does not change with the numbers above.
+pub(crate) const QUESTIONS_ALPN: &[u8] = b"canaveral-control-questions/1";
 
 #[cfg(test)]
 pub(crate) mod before_secrets {

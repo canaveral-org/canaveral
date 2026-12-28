@@ -14,8 +14,10 @@ use canaveral_store::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -105,17 +107,31 @@ fn membership_error(error: MembershipError) -> MembershipRefusal {
     .into()
 }
 
+pub type Allowing<'a> = Pin<Box<dyn Future<Output = Result<(), ErrorCode>> + Send + 'a>>;
+
+/// The key of the installation's secrets, which every voter has to hold.
+pub trait SharedKey: Send + Sync {
+    /// Refuse a change from the voters `before` to those `after` that would
+    /// leave the secrets to control nodes without the key.
+    fn allows_voters<'a>(
+        &'a self,
+        before: &'a BTreeSet<Uuid>,
+        after: &'a BTreeSet<Uuid>,
+    ) -> Allowing<'a>;
+}
+
 pub async fn execute(
     store: &SqliteStore,
     id: Uuid,
     request: ControlMembershipRequest,
+    secrets: Option<&dyn SharedKey>,
     collect: impl AsyncFnOnce(
         LogPosition,
     )
         -> Result<std::collections::BTreeMap<Uuid, Vec<u8>>, MembershipRefusal>,
 ) -> Result<Value, MembershipRefusal> {
     local_membership_authority(store.identity().node_id, store.leader_barrier().await)?;
-    execute_local(store, id, request, collect).await
+    execute_local(store, id, request, secrets, collect).await
 }
 
 fn local_membership_authority(
@@ -142,6 +158,7 @@ async fn execute_local(
     store: &SqliteStore,
     id: Uuid,
     request: ControlMembershipRequest,
+    secrets: Option<&dyn SharedKey>,
     collect: impl AsyncFnOnce(
         LogPosition,
     )
@@ -173,6 +190,7 @@ async fn execute_local(
                 keep_services_running(store, &view.committed, &change).await?;
                 keep_one_voter(&view.committed, &change)?;
                 refuse_slow_voter(store, &view.progress, &change).await?;
+                keep_secrets_readable(secrets, &view.committed, &change).await?;
             }
             let position = store
                 .prepare_membership(MembershipIntent {
@@ -194,6 +212,7 @@ async fn execute_local(
             {
                 keep_services_running(store, &view.committed, &pending.intent.change).await?;
                 keep_one_voter(&view.committed, &pending.intent.change)?;
+                keep_secrets_readable(secrets, &view.committed, &pending.intent.change).await?;
             }
             let receipt = store
                 .apply_membership(id, expected_revision)
@@ -337,6 +356,21 @@ async fn refuse_slow_voter(
         })),
         ..ErrorCode::OperationConflict.into()
     })
+}
+
+/// Refuses a vote for a node without the key of the installation's secrets, and
+/// a change that takes the last node with the key away. The key reaches a new
+/// control node by itself, usually within a minute.
+async fn keep_secrets_readable(
+    secrets: Option<&dyn SharedKey>,
+    committed: &Configuration,
+    change: &MembershipChange,
+) -> Result<(), MembershipRefusal> {
+    let (Some(secrets), MembershipChange::Transition { voters, .. }) = (secrets, change) else {
+        return Ok(());
+    };
+    let before = committed.voter_sets.iter().flatten().copied().collect();
+    Ok(secrets.allows_voters(&before, voters).await?)
 }
 
 /// Refuses a change after which no current voter stays one. Until a change is

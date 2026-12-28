@@ -193,12 +193,9 @@ impl ConsensusGate for ControlRenewalGate {
     }
 
     fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
-        // Only the control node that made the secrets key has it.
         matches!(
             body.mutation,
-            Mutation::AdvanceClock { .. }
-                | Mutation::RemotePlacement { .. }
-                | Mutation::RegisterSecretsKey { .. }
+            Mutation::AdvanceClock { .. } | Mutation::RemotePlacement { .. }
         )
     }
 
@@ -222,6 +219,9 @@ impl ConsensusGate for ControlRenewalGate {
             || matches!(
                 body.mutation,
                 Mutation::RemotePlacement { .. }
+                    // The voters that were asked to keep the key are the ones
+                    // that this leader still has when it commits.
+                    | Mutation::RegisterSecretsKey { .. }
                     | Mutation::CheckHostnameWrappingKey { .. }
                     | Mutation::SetCertificateClock { .. }
                     | Mutation::UpdateHostnameAcmeAccount { .. }
@@ -848,9 +848,9 @@ mod tests {
     }
 
     #[test]
-    fn the_secrets_key_needs_a_sole_voter_and_its_leader() {
+    fn the_secrets_key_needs_its_leader_and_not_a_sole_voter() {
         let gate = ControlRenewalGate::new(OrdinaryRenewal::Disabled, AuthorityEpoch::BOOTSTRAP);
-        assert!(gate.requires_single_voter(&Command::V2(CommandV2 {
+        let register = Command::V2(CommandV2 {
             actor: Actor::Internal,
             at: 0,
             mutation: Mutation::RegisterSecretsKey {
@@ -858,7 +858,9 @@ mod tests {
             },
             operation: None,
             if_match: None,
-        })));
+        });
+        assert!(gate.requires_leader_proof(&register));
+        assert!(!gate.requires_single_voter(&register));
     }
 
     #[test]

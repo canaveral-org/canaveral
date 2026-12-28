@@ -21,7 +21,7 @@ use tokio::{
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use x509_parser::{extensions::GeneralName, parse_x509_certificate};
 
-use crate::format::{ALPN, VM_DISPATCH_ALPN};
+use crate::format::{ALPN, QUESTIONS_ALPN, VM_DISPATCH_ALPN};
 const IDENTITY_PREFIX: &str = "urn:canaveral:store:";
 
 /// Mutual TLS 1.3. In addition to trust chains and key possession, the lane
@@ -49,6 +49,7 @@ pub type EnrolledPeers = HashMap<PeerIdentity, Vec<u8>>;
 
 struct Credentials {
     client: TlsConnector,
+    questions: TlsConnector,
     server: TlsAcceptor,
     leaf: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
@@ -370,11 +371,18 @@ impl Credentials {
             .map_err(|_| refused())?;
         client.alpn_protocols = vec![VM_DISPATCH_ALPN.to_vec(), ALPN.to_vec()];
         client.resumption = rustls::client::Resumption::disabled();
-        server.alpn_protocols = vec![VM_DISPATCH_ALPN.to_vec(), ALPN.to_vec()];
+        let mut questions = client.clone();
+        questions.alpn_protocols = vec![QUESTIONS_ALPN.to_vec()];
+        server.alpn_protocols = vec![
+            VM_DISPATCH_ALPN.to_vec(),
+            ALPN.to_vec(),
+            QUESTIONS_ALPN.to_vec(),
+        ];
         server.send_tls13_tickets = 0;
         let expires = certificate_expiry(&leaf)?;
         Ok(Self {
             client: TlsConnector::from(Arc::new(client)),
+            questions: TlsConnector::from(Arc::new(questions)),
             server: TlsAcceptor::from(Arc::new(server)),
             leaf,
             key,
@@ -440,63 +448,11 @@ impl Transport for TlsTransport {
     }
 
     fn open<'a>(&'a self, peer: &'a Peer) -> Task<'a, io::Result<Channel>> {
-        Box::pin(async move {
-            self.identity.refuse_old_epoch(peer.identity)?;
-            if !self.identity.same_group(peer.identity) || !peer.identity.valid() {
-                return Err(refused());
-            }
-            let name = ServerName::try_from(peer.identity.certificate_dns_name())
-                .map_err(|_| refused())?;
-            let (client, enrolled, applied, revision, own_expiry) = {
-                let credentials = self.credentials.lock().unwrap();
-                (
-                    credentials.client.clone(),
-                    credentials.enrolled.clone(),
-                    credentials.applied.clone(),
-                    self.trust_revision.subscribe(),
-                    credentials.expires,
-                )
-            };
-            if enrolled
-                .as_ref()
-                .is_some_and(|peers| !peers.contains_key(&peer.identity))
-            {
-                return Err(refused());
-            }
-            for address in &peer.addresses {
-                let Ok(socket) = TcpStream::connect(address).await else {
-                    continue;
-                };
-                socket.set_nodelay(true)?;
-                let stream = client
-                    .connect(name.clone(), socket)
-                    .await
-                    .map_err(handshake_error)?;
-                let (_, tls) = stream.get_ref();
-                let vm_dispatch = tls.alpn_protocol() == Some(VM_DISPATCH_ALPN);
-                let identity = tls_identity(
-                    self.identity,
-                    tls.peer_certificates(),
-                    tls.alpn_protocol(),
-                    enrolled.as_deref(),
-                    applied.as_deref(),
-                )?;
-                if identity != peer.identity {
-                    return Err(refused());
-                }
-                verify_issuer(
-                    identity,
-                    tls.peer_certificates(),
-                    applied.as_deref(),
-                    Some(&name),
-                )?;
-                let expires = own_expiry.min(certificate_expiry(
-                    &tls.peer_certificates().ok_or_else(refused)?[0],
-                )?);
-                return channel(identity, stream, revision, expires, vm_dispatch);
-            }
-            Err(unavailable())
-        })
+        self.connect(peer, false)
+    }
+
+    fn open_question<'a>(&'a self, peer: &'a Peer) -> Task<'a, io::Result<Channel>> {
+        self.connect(peer, true)
     }
 
     fn accept(&self) -> Task<'_, io::Result<Channel>> {
@@ -536,11 +492,10 @@ impl Transport for TlsTransport {
                 })?;
 
             let (_, tls) = stream.get_ref();
-            let vm_dispatch = tls.alpn_protocol() == Some(VM_DISPATCH_ALPN);
+            let protocol = Protocol::negotiated(tls.alpn_protocol())?;
             let identity = tls_identity(
                 self.identity,
                 tls.peer_certificates(),
-                tls.alpn_protocol(),
                 enrolled.as_deref(),
                 applied.as_deref(),
             )?;
@@ -551,7 +506,75 @@ impl Transport for TlsTransport {
             let expires = own_expiry.min(certificate_expiry(
                 &tls.peer_certificates().ok_or_else(refused)?[0],
             )?);
-            channel(identity, stream, revision, expires, vm_dispatch)
+            channel(identity, stream, revision, expires, protocol)
+        })
+    }
+}
+
+impl TlsTransport {
+    fn connect<'a>(&'a self, peer: &'a Peer, question: bool) -> Task<'a, io::Result<Channel>> {
+        Box::pin(async move {
+            self.identity.refuse_old_epoch(peer.identity)?;
+            if !self.identity.same_group(peer.identity) || !peer.identity.valid() {
+                return Err(refused());
+            }
+            let name = ServerName::try_from(peer.identity.certificate_dns_name())
+                .map_err(|_| refused())?;
+            let (client, enrolled, applied, revision, own_expiry) = {
+                let credentials = self.credentials.lock().unwrap();
+                (
+                    if question {
+                        credentials.questions.clone()
+                    } else {
+                        credentials.client.clone()
+                    },
+                    credentials.enrolled.clone(),
+                    credentials.applied.clone(),
+                    self.trust_revision.subscribe(),
+                    credentials.expires,
+                )
+            };
+            if enrolled
+                .as_ref()
+                .is_some_and(|peers| !peers.contains_key(&peer.identity))
+            {
+                return Err(refused());
+            }
+            for address in &peer.addresses {
+                let Ok(socket) = TcpStream::connect(address).await else {
+                    continue;
+                };
+                socket.set_nodelay(true)?;
+                let stream = client
+                    .connect(name.clone(), socket)
+                    .await
+                    .map_err(handshake_error)?;
+                let (_, tls) = stream.get_ref();
+                let protocol = Protocol::negotiated(tls.alpn_protocol())?;
+                if (protocol == Protocol::Question) != question {
+                    return Err(protocol_mismatch());
+                }
+                let identity = tls_identity(
+                    self.identity,
+                    tls.peer_certificates(),
+                    enrolled.as_deref(),
+                    applied.as_deref(),
+                )?;
+                if identity != peer.identity {
+                    return Err(refused());
+                }
+                verify_issuer(
+                    identity,
+                    tls.peer_certificates(),
+                    applied.as_deref(),
+                    Some(&name),
+                )?;
+                let expires = own_expiry.min(certificate_expiry(
+                    &tls.peer_certificates().ok_or_else(refused)?[0],
+                )?);
+                return channel(identity, stream, revision, expires, protocol);
+            }
+            Err(unavailable())
         })
     }
 }
@@ -623,6 +646,24 @@ fn verify_issuer(
     Ok(())
 }
 
+/// What the two ends agreed to use an authenticated channel for.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Protocol {
+    Replication { vm_dispatch: bool },
+    Question,
+}
+
+impl Protocol {
+    fn negotiated(alpn: Option<&[u8]>) -> io::Result<Self> {
+        match alpn {
+            Some(ALPN) => Ok(Self::Replication { vm_dispatch: false }),
+            Some(VM_DISPATCH_ALPN) => Ok(Self::Replication { vm_dispatch: true }),
+            Some(QUESTIONS_ALPN) => Ok(Self::Question),
+            _ => Err(protocol_mismatch()),
+        }
+    }
+}
+
 fn protocol_mismatch() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
@@ -646,13 +687,9 @@ fn handshake_error(error: io::Error) -> io::Error {
 fn tls_identity(
     local: PeerIdentity,
     certificates: Option<&[CertificateDer<'_>]>,
-    alpn: Option<&[u8]>,
     enrolled: Option<&EnrolledPeers>,
     trust: Option<&AppliedTrust>,
 ) -> io::Result<PeerIdentity> {
-    if alpn != Some(ALPN) && alpn != Some(VM_DISPATCH_ALPN) {
-        return Err(protocol_mismatch());
-    }
     let [leaf] = certificates.ok_or_else(refused)? else {
         return Err(refused());
     };
@@ -731,13 +768,13 @@ fn channel(
     stream: impl AsyncRead + AsyncWrite + Send + 'static,
     revision: tokio::sync::watch::Receiver<u64>,
     expires: SystemTime,
-    vm_dispatch: bool,
+    protocol: Protocol,
 ) -> io::Result<Channel> {
     let lifetime = Lifetime::new(revision, expires)?;
     let (receive, send) = tokio::io::split(stream);
     Ok(Channel {
         peer: identity,
-        send: Box::new(TlsSend(send, lifetime.clone(), vm_dispatch)),
+        send: Box::new(TlsSend(send, lifetime.clone(), protocol)),
         receive: Box::new(TlsReceive(receive, lifetime)),
     })
 }
@@ -788,11 +825,15 @@ impl Lifetime {
     }
 }
 
-struct TlsSend<W>(W, Lifetime, bool);
+struct TlsSend<W>(W, Lifetime, Protocol);
 
 impl<W: AsyncWrite + Send + Unpin> SendFrames for TlsSend<W> {
     fn supports_vm_dispatch(&self) -> bool {
-        self.2
+        self.2 == Protocol::Replication { vm_dispatch: true }
+    }
+
+    fn carries_question(&self) -> bool {
+        self.2 == Protocol::Question
     }
 
     fn send(&mut self, frame: Vec<u8>) -> Task<'_, io::Result<()>> {

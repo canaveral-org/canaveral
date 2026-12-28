@@ -129,6 +129,8 @@ pub use renewal::{
     RenewalCommitEvidence, RenewalCutoff, RenewalError, RenewalInstant, RenewalRosterPin,
     MAX_ACTIVE_RENEWAL_CONFIRMATIONS,
 };
+mod questions;
+pub use questions::AnswerPeers;
 mod session;
 mod tls;
 mod transport;
@@ -605,6 +607,8 @@ pub(crate) struct Replication {
     manual_loss_release: AtomicBool,
     has_history: AtomicBool,
     vouched: StateLock<Vouched>,
+    answers: OnceLock<std::sync::Weak<dyn AnswerPeers>>,
+    answering: tokio::sync::Semaphore,
     /// Set when this node refused a peer of its group that its own
     /// configurations do not list; the vouching worker then asks its voters.
     refused_peer: AtomicBool,
@@ -696,6 +700,8 @@ impl Replication {
             renewal_peer_losses: StateLock::default(),
             has_history: AtomicBool::new(false),
             vouched: StateLock::default(),
+            answers: OnceLock::new(),
+            answering: tokio::sync::Semaphore::new(questions::ANSWERING),
             refused_peer: AtomicBool::new(false),
             #[cfg(test)]
             pause_install: StateLock::default(),
@@ -791,7 +797,9 @@ impl Replication {
         loop {
             let channel = self.options.transport.accept().await;
             if let Ok(channel) = channel {
-                if deadline(self.clock(), RPC_TIMEOUT, self.authorize(channel.peer))
+                if channel.send.carries_question() {
+                    let _ = self.answer(channel).await;
+                } else if deadline(self.clock(), RPC_TIMEOUT, self.authorize(channel.peer))
                     .await
                     .is_ok()
                 {
