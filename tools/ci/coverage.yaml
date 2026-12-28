@@ -12944,7 +12944,9 @@ coverage:
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated]
+        tests:
+          - canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated
+          - canaveral_container::runtime::tests::a_stop_refused_over_ownership_is_asked_again_and_foreign_objects_stay_refused
   - capabilities:
       - feature:container-cvl-object-names-keep-journaled-cnv-replicas
       - feature:container-object-name-ambiguity-and-collision-refusal

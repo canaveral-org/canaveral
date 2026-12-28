@@ -918,6 +918,76 @@ fn ownership_substitutions_and_foreign_objects_are_never_mutated() {
 }
 
 #[test]
+fn a_stop_refused_over_ownership_is_asked_again_and_foreign_objects_stay_refused() {
+    let refused = Outcome::Refused(Refusal::Ownership);
+    let id = req(1)
+        .execution
+        .object(ObjectPrefix::CURRENT, &replica().containers[0].name);
+    let own = |fake: &Fake, root| {
+        fake.0.lock().unwrap().objects.get_mut(&id).unwrap().root = root;
+    };
+    for (effect, before) in [(Effect::Stop, 2), (Effect::Destroy, 3)] {
+        let (dir, fake, mut driver) = fixture();
+        advance(&mut driver, before);
+        let root = driver.root;
+        own(&fake, Uuid::nil());
+        // What the version before this one left in the journal.
+        driver
+            .record(req(9), Operation::Mutate(effect), refused.clone())
+            .unwrap();
+        for _ in 0..2 {
+            drop(driver);
+            driver = reopen(&dir, &fake);
+            // Somebody else's object, however often the stop is asked for.
+            for operation in [9, 9, 10, 10] {
+                assert_eq!(run(&mut driver, effect, req(operation)).unwrap(), refused);
+            }
+        }
+        {
+            let fixture = fake.0.lock().unwrap();
+            assert_eq!(fixture.calls, EFFECTS[..before]);
+            assert!(fixture.objects.contains_key(&id));
+        }
+        // Another request under the same operation still conflicts.
+        let mut other = req(9);
+        other.execution.workload = other.execution.permit;
+        driver
+            .record(req(9), Operation::Mutate(effect), refused.clone())
+            .unwrap();
+        assert_eq!(
+            run(&mut driver, effect, other).unwrap(),
+            Outcome::Refused(Refusal::OperationConflict)
+        );
+
+        own(&fake, root);
+        assert_eq!(
+            run(&mut driver, effect, req(9)).unwrap(),
+            Outcome::Applied(effect)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..=before]);
+        // The answer that followed an effect is final again.
+        drop(driver);
+        assert_eq!(
+            run(&mut reopen(&dir, &fake), effect, req(9)).unwrap(),
+            Outcome::Applied(effect)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..=before]);
+    }
+
+    // A refused start stays refused: it would bring something up.
+    let (dir, fake, mut driver) = fixture();
+    advance(&mut driver, 1);
+    let root = driver.root;
+    own(&fake, Uuid::nil());
+    assert_eq!(run(&mut driver, Effect::Start, req(9)).unwrap(), refused);
+    drop(driver);
+    own(&fake, root);
+    let mut driver = reopen(&dir, &fake);
+    assert_eq!(run(&mut driver, Effect::Start, req(9)).unwrap(), refused);
+    assert_eq!(fake.0.lock().unwrap().calls, [Effect::Create]);
+}
+
+#[test]
 fn restart_evidence_is_monotonic_and_readiness_only_reports() {
     let (dir, fake, mut driver) = fixture();
     assert_eq!(
