@@ -498,8 +498,14 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     expect(&tree, &["Stopping", "Copy 0: stopping.", why]);
     assert!(!tree.contains("not healthy"), "{tree}");
 
+    // A node out of contact may still run it, so nobody knows that none runs.
     let mut stopped = stopping.clone();
     stopped["observed"] = json!([]);
+    read_again(cx, &fixture, &shell, stopped.clone());
+    let tree = spoken(cx, window);
+    expect(&tree, &["Stopping", words::NO_COPY_REPORTED, why]);
+    assert!(!tree.contains(words::NO_COPY), "{tree}");
+
     let said = "Stopped on request. Its settings and volumes are kept.";
     stopped["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
                                      "since": 1_765_756_800, "message": said }]);
@@ -508,6 +514,16 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     let since = "Stopped since 15 December 2025, 00:00 UTC";
     expect(&tree, &[since, words::NO_COPY, said]);
     assert!(!tree.contains("healthy"), "{tree}");
+
+    // What is changed now waits for the start.
+    for (action, intro) in [
+        ("change-copies", words::COPIES_LATER_INTRO),
+        ("change-container", words::CONTAINER_LATER_INTRO),
+    ] {
+        click(cx, window, action);
+        expect(&spoken(cx, window), &[intro]);
+        click(cx, window, "cancel");
+    }
 
     // A start that the project has no room for says so, and can be sent again.
     click(cx, window, "start");

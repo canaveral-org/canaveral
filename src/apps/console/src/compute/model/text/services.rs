@@ -37,11 +37,13 @@ pub const NONE: &str = "None";
 
 pub const CHANGE_COPIES: &str = "Change copies";
 pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
+pub const COPIES_LATER_INTRO: &str = "The service gets this many copies when it starts again.";
 pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
 pub const CHANGE_CONTAINER: &str = "Change container";
 pub const CONTAINERS: &str = "Containers";
 pub const CHANGE: &str = "Change";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
+pub const CONTAINER_LATER_INTRO: &str = "The service has the new settings when it starts again. What this form does not show is kept as it is.";
 pub const RESOURCES_FIELD: &str =
     "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
@@ -61,6 +63,8 @@ pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start service";
 pub const START_INTRO: &str = "It starts with the settings it has now.";
 pub const NO_COPY: &str = "No copy runs.";
+/// A node out of contact may still run one.
+pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";

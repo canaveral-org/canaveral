@@ -18,7 +18,7 @@ use crate::{
         errors,
         route::Route,
         service_forms::{self, ContainerForm},
-        services::{self, Copy, CopyState},
+        services::{self, Copy, CopyState, Rest},
         text::{permanent as shared, services as words},
     },
 };
@@ -170,9 +170,13 @@ impl ServiceScreen {
             ..Form::default()
         };
         let copies = resource.spec.workload.config.replicas.to_string();
+        let intro = match services::rest(&resource) {
+            None => words::COPIES_INTRO,
+            Some(_) => words::COPIES_LATER_INTRO,
+        };
         let change = Change::new(
             words::CHANGE_COPIES,
-            words::COPIES_INTRO,
+            intro,
             vec![field("service-copies", words::COPIES_FIELD, copies)],
             shared::SAVE,
             Box::new(move |values, cx| {
@@ -202,9 +206,13 @@ impl ServiceScreen {
         };
         note.extend(words::managed(&resource));
         let (place, reload) = (self.place, self.reload());
+        let intro = match services::rest(&resource) {
+            None => words::CONTAINER_INTRO,
+            Some(_) => words::CONTAINER_LATER_INTRO,
+        };
         let change = Change::new(
             words::CHANGE_CONTAINER,
-            words::CONTAINER_INTRO,
+            intro,
             vec![
                 field("service-resources", words::RESOURCES_FIELD, fill.resources),
                 field("service-ports", words::PORTS_FIELD, fill.ports),
@@ -424,6 +432,11 @@ impl ServiceScreen {
             })
             .collect();
         let blocked = (!blocked.is_empty()).then(|| kit::note("blocked", blocked, cx));
+        let rest = services::rest(service).filter(|_| copies.is_empty());
+        let none = rest.map(|rest| match rest {
+            Rest::Stopping => words::NO_COPY_REPORTED,
+            Rest::Stopped(_) => words::NO_COPY,
+        });
         kit::section(
             "copies",
             words::COPIES_SECTION,
@@ -432,12 +445,11 @@ impl ServiceScreen {
                 .flex_col()
                 .gap_3()
                 .children(blocked)
-                .child(match copies {
-                    [] if services::rest(service).is_some() => {
-                        kit::paragraphs("no-copy", vec![words::NO_COPY.into()], cx)
-                            .into_any_element()
+                .child(match none {
+                    Some(none) => {
+                        kit::paragraphs("no-copy", vec![none.into()], cx).into_any_element()
                     }
-                    _ => kit::rows("copy-rows", words::COPIES_LIST, rows, cx).into_any_element(),
+                    None => kit::rows("copy-rows", words::COPIES_LIST, rows, cx).into_any_element(),
                 }),
             cx,
         )
