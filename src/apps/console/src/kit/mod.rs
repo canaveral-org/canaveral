@@ -31,11 +31,11 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, StyledExt as _, TitleBar, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity, FocusHandle,
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
     Window,
@@ -57,6 +57,13 @@ pub fn init(cx: &mut App) {
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
+}
+
+/// The top of the window, with its title and buttons, where the desktop leaves
+/// that to the application, as GNOME does on Wayland. It also moves the window.
+pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;

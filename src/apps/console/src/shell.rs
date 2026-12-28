@@ -456,6 +456,7 @@ impl Render for Shell {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .key_context(CONTEXT)
             .on_action(cx.listener(|shell, GoTo(route), window, cx| {
                 // The key of a place opens it where its button does, and does
@@ -481,8 +482,15 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .child(self.navigation(window, cx))
-            .child(self.screen(window, cx))
+            .children(kit::title_bar(text::APP_NAME, window))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation(window, cx))
+                    .child(self.screen(window, cx)),
+            )
     }
 }
 
