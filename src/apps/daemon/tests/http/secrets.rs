@@ -9,13 +9,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
 
-/// How often this thread's server asked for a value to be sealed.
+/// How often this thread's server asked for a value to be sealed, and the
+/// values, which are synthetic.
 #[derive(Default)]
-pub(super) struct FixtureCustody(AtomicUsize);
+pub(super) struct FixtureCustody(AtomicUsize, std::sync::Mutex<Vec<String>>);
 
 impl SecretCustody for FixtureCustody {
     fn seal<'a>(&'a self, intent: SecretIntent<'a>) -> Sealing<'a> {
         self.0.fetch_add(1, Ordering::Relaxed);
+        if let Ok(value) = std::str::from_utf8(intent.value) {
+            self.1.lock().unwrap().push(value.to_owned());
+        }
         let mut bytes = vec![0; SealedSecret::HEADER_BYTES + SealedSecret::TAG_BYTES];
         bytes.resize(bytes.len() + SECRET_PADDING_BYTES, 0);
         bytes[0] = SealedSecret::FORMAT;
@@ -287,25 +291,31 @@ async fn a_secret_value_goes_in_once_and_never_comes_back() {
     assert_absent("the log", &logs, &values);
 }
 
-#[tokio::test]
-async fn only_a_caller_who_may_write_secrets_reaches_the_key() {
-    let mut f = Fixture::build().await;
-    seed_matrix(&mut f, true).await;
-    let custody = Arc::new(FixtureCustody::default());
+async fn bind() -> BoundListener {
+    let config = ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    };
+    BoundListener::bind(config).await.unwrap()
+}
+
+/// A server that seals with `custody`, which the test keeps in view.
+async fn serve_with(f: &Fixture, custody: Arc<FixtureCustody>) -> Server {
     let mut diagnostics = Server::fixture_diagnostics::<_, false>(
         f.s.as_ref(),
         Arc::new(hostname_cases::TxtFixture::default()),
     )
     .await;
-    diagnostics.secrets = Some(custody.clone());
-    let bind = || async {
-        let config = ListenConfig {
-            bind: ([127, 0, 0, 1], 0).into(),
-            ..ListenConfig::default()
-        };
-        BoundListener::bind(config).await.unwrap()
-    };
-    let server = Server::launch(bind().await, f.s.clone(), Some(diagnostics));
+    diagnostics.secrets = Some(custody);
+    Server::launch(bind().await, f.s.clone(), Some(diagnostics))
+}
+
+#[tokio::test]
+async fn only_a_caller_who_may_write_secrets_reaches_the_key() {
+    let mut f = Fixture::build().await;
+    seed_matrix(&mut f, true).await;
+    let custody = Arc::new(FixtureCustody::default());
+    let server = serve_with(&f, custody.clone()).await;
     let base = format!("{}/secrets", f.project_path());
     let path = format!("{base}/{}", id(6000));
     for actor in ["member", "viewer", "secret_use_key", "foreign_project_key"] {
@@ -406,5 +416,131 @@ async fn a_service_names_only_secrets_of_its_project_and_holds_them() {
         )
         .await
         .assert_status(204);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn connecting_an_application_gives_it_a_password_that_nobody_is_shown() {
+    let mut f = Fixture::build().await;
+    seed_matrix(&mut f, true).await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    seed_database_host(&f).await;
+    let custody = Arc::new(FixtureCustody::default());
+    let server = serve_with(&f, custody.clone()).await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/databases/{}", f.project_path(), id(6080));
+    let application = format!("{}/services/{}", f.project_path(), id(995));
+    let secrets = format!("{}/secrets", f.project_path());
+    let create = json!({"name": "orders", "engine": "postgresql"});
+    server
+        .send(Method::PUT, &path, owner, Some(create), None)
+        .await
+        .assert_status(201);
+
+    let to = json!({"serviceId": id(995)});
+    let connect = |auth, version, operation| {
+        let body = Some(to.clone());
+        server.send_id(Method::PATCH, &path, auth, body, Some(version), operation)
+    };
+    // Who may only look, or not even that, does not reach the key.
+    for (caller, code) in [
+        ("viewer", ErrorCode::Forbidden),
+        ("secret_use_key", ErrorCode::NotFound),
+    ] {
+        let refused = connect(f.auth(caller), 1, id(6081)).await;
+        refused.code(code);
+    }
+    assert_eq!(custody.0.load(Ordering::Relaxed), 0);
+
+    let connected = connect(owner, 1, id(6082)).await;
+    connected.assert_status(200);
+    let login = connected.json()["login"].clone();
+    assert_eq!(login["user"], "app");
+    assert_eq!(login["database"], "app");
+    let again = connect(owner, 1, id(6082)).await;
+    assert_eq!(again.bytes, connected.bytes);
+    assert_eq!(custody.0.load(Ordering::Relaxed), 2);
+    let first = custody.1.lock().unwrap().clone();
+    let (password, url) = (&first[0], &first[1]);
+    assert_eq!(
+        *url,
+        format!("postgresql://app:{password}@orders-db.cvl:5432/app")
+    );
+
+    let get = |path: &str| {
+        let path = path.to_owned();
+        let server = &server;
+        async move { server.send(Method::GET, &path, owner, None, None).await }
+    };
+    let service = get(&application).await;
+    let given = |reply: &Reply| {
+        let service = reply.json();
+        service["spec"]["workload"]["config"]["containers"][0]["secrets"].clone()
+    };
+    let names = [&login["passwordSecretId"], &login["urlSecretId"]];
+    for id in names {
+        assert!(given(&service)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|secret| secret["id"] == *id));
+    }
+    let held = get(&secrets).await;
+    let listed: Vec<_> = held.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|secret| secret["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed.len(), 2);
+    for name in ["orders-db-password", "orders-db-url"] {
+        assert!(listed.iter().any(|listed| listed == name), "{listed:?}");
+    }
+    // The login belongs to the connection. Nobody changes half of it.
+    let half = format!("{secrets}/{}", login["passwordSecretId"].as_str().unwrap());
+    let changed = server
+        .send(
+            Method::PATCH,
+            &half,
+            owner,
+            Some(json!({"valueBase64": STANDARD.encode("half a login")})),
+            Some(1),
+        )
+        .await;
+    changed.code(ErrorCode::PermanentManagementConflict);
+
+    let database = get(&path).await;
+    let version = database.json()["version"].as_u64().unwrap();
+    let nobody = Some(json!({"serviceId": null}));
+    let disconnected = server
+        .send(Method::PATCH, &path, owner, nobody, Some(version))
+        .await;
+    disconnected.assert_status(200);
+    assert_eq!(disconnected.json()["login"], Value::Null);
+    let after = get(&application).await;
+    assert!(given(&after).as_array().is_none_or(Vec::is_empty));
+    let left = get(&secrets).await;
+    assert_eq!(left.json()["items"], json!([]));
+
+    // Connecting again makes another password.
+    let version = disconnected.json()["version"].as_u64().unwrap();
+    let returned = connect(owner, version, id(6083)).await;
+    returned.assert_status(200);
+    let values = custody.1.lock().unwrap().clone();
+    assert!(!values[2..].contains(password));
+    for reply in [
+        connected,
+        again,
+        service,
+        held,
+        changed,
+        database,
+        disconnected,
+        after,
+        left,
+        returned,
+    ] {
+        assert_absent("a response", &reply.bytes, &values);
+    }
     server.stop().await;
 }

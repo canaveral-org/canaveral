@@ -12378,6 +12378,9 @@ coverage:
           - http::tenant_matrix
           - http::database_http_creates_starts_stops_and_deletes_a_server
           - http::database_http_replay_scope_and_binding_versions
+          - http::secret_cases::connecting_an_application_gives_it_a_password_that_nobody_is_shown
+          - canaverald::api::storage::login::tests::the_verifier_is_the_one_postgresql_expects
+          - canaverald::api::storage::login::tests::a_password_is_new_every_time
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint
