@@ -693,8 +693,11 @@ mod tests {
             assert!(kept.reservation.is_some());
             assert!(cluster.leased(lease).await);
             cluster.report(live, 3, RemoteResult::Absent).await.unwrap();
-            cluster.pass(100_001).await;
-            cluster.pass(100_002).await;
+            // One step in each pass: hand the permit back, release the room,
+            // remove the service.
+            for seconds in 100_001..=100_003 {
+                cluster.pass(seconds).await;
+            }
             assert!(cluster.service().await.is_none(), "lost replica {lost}");
             cluster.store.shutdown().await.unwrap();
         }
