@@ -44,7 +44,7 @@ fn code(error: &Error) -> ErrorCode {
     let Error::Api(error) = error else {
         panic!("expected the API's reason, got {error:?}");
     };
-    error.problem.code
+    error.problem.code.clone()
 }
 
 #[tokio::test]
