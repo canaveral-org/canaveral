@@ -1532,6 +1532,46 @@ async fn assert_startup_refused(command: &mut Command, diagnostic: &str) {
     assert!(stderr.contains(diagnostic), "{stderr}");
 }
 
+/// A log collector can stop at any time. The daemon loses its log then, not
+/// its life: it serves and stops as usual.
+#[tokio::test]
+async fn a_daemon_outlives_the_readers_of_its_output() {
+    let work = WorkingDirectory::new();
+    let address = replication_address();
+    let mut process = Daemon::command(&work, address.port()).spawn().unwrap();
+    drop(process.stdout.take());
+    drop(process.stderr.take());
+    let client = Client::new();
+    timeout(TIMEOUT, async {
+        loop {
+            if let Some(ended) = process.try_wait().unwrap() {
+                panic!("the daemon ended without its log: {ended}");
+            }
+            // Any answer will do: the listener opens last.
+            if client
+                .get(format!("http://{address}/"))
+                .send()
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the daemon did not serve");
+    let pid = process.id().unwrap().to_string();
+    let signalled = Command::new("/bin/kill")
+        .args(["-TERM", &pid])
+        .status()
+        .await
+        .unwrap();
+    assert!(signalled.success());
+    let ended = timeout(TIMEOUT, process.wait()).await.unwrap().unwrap();
+    assert!(ended.success(), "{ended}");
+}
+
 #[tokio::test]
 async fn fresh_daemon_is_standalone_and_expires_setup_credentials() {
     let work = WorkingDirectory::new();

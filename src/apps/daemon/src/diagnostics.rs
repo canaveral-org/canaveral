@@ -44,6 +44,8 @@ pub struct Diagnostics<S> {
     pub output: Option<Arc<crate::container_output::Relay>>,
     /// Without it, an image lookup is unavailable.
     pub images: Option<Arc<dyn crate::ImageRegistry>>,
+    /// Where models are looked up. Without it, a look-up is unavailable.
+    pub models: Option<canaveral_image_cache::models::hub::Hub>,
 }
 
 impl Diagnostics<SqliteStore> {
@@ -67,6 +69,7 @@ impl Diagnostics<SqliteStore> {
             membership: None,
             output: None,
             images: None,
+            models: None,
         }
     }
 

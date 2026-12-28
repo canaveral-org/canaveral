@@ -7,9 +7,6 @@ use canaveral_sdk::types::{
 
 use crate::model::format;
 
-pub const ORGANISATION: &str = "Organisation";
-pub const NO_ORGANISATION: &str =
-    "You are not a member of any organisation, so there is no project to show.";
 pub const LIST: &str = "Projects";
 pub const LOADING: &str = "Loading projects…";
 pub const EMPTY: &str = "This organisation has no project that you can see.";

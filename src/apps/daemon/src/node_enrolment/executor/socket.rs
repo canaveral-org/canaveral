@@ -1,0 +1,413 @@
+//! The local socket between the unprivileged daemon and the host executor.
+//! It carries the three placement calls and nothing else. The executor
+//! keeps its queue to itself, so the daemon can ask for a launch but never
+//! edit one, and names no path, account or command. The executor treats a
+//! call as a request from a stranger: control still has to authorise the
+//! exact launch before anything runs.
+use super::*;
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use tokio::net::{UnixListener, UnixStream};
+
+/// A launch must also fit in a queue file of this size.
+const FRAME_LIMIT: usize = REPLY_LIMIT * 2;
+/// How long a caller may take to send its call or to read the answer.
+const FRAME_BOUND: Duration = Duration::from_secs(3);
+/// Shorter than the placement deadline, so the caller names the failure.
+const EXCHANGE_BOUND: Duration = Duration::from_secs(6);
+/// The placement loop waits for this one call, so it is kept short.
+const ACKNOWLEDGE_BOUND: Duration = Duration::from_secs(1);
+/// Launches kept at once, running or waiting for their acknowledgement.
+/// Eight can run, so only a daemon that misbehaves reaches this.
+const KEPT_LAUNCHES: usize = 64;
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "call", rename_all = "snake_case", deny_unknown_fields)]
+enum Call {
+    StartV1 { dispatch: Box<RemoteDispatch> },
+    ObserveV1 { dispatch: Box<RemoteDispatch> },
+    AcknowledgeTerminalV1 { progress: RemoteProgress },
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "snake_case", deny_unknown_fields)]
+enum Answer {
+    Result {
+        result: RemoteResult,
+    },
+    Acknowledged,
+    /// The executor did not take the call. The caller may repeat it.
+    Held,
+}
+
+/// Where the executor listens, and for whom.
+pub(super) struct Served {
+    pub(super) socket: PathBuf,
+    pub(super) account: u32,
+    pub(super) group: u32,
+}
+
+impl Served {
+    #[cfg(target_os = "linux")]
+    pub(super) fn new(socket: PathBuf, account: &str) -> Result<Self, Failure> {
+        let user = daemon_account(account)?;
+        Ok(Self {
+            socket,
+            account: user.uid.as_raw(),
+            group: user.gid.as_raw(),
+        })
+    }
+
+    /// Bind in a directory that only this account can change, then let the
+    /// daemon's group connect. The caller's account is checked per call.
+    fn bind(&self) -> std::io::Result<UnixListener> {
+        use std::io::{Error, ErrorKind};
+        let own = rustix::process::geteuid().as_raw();
+        let parent = self
+            .socket
+            .parent()
+            .filter(|_| self.socket.is_absolute())
+            .ok_or(ErrorKind::InvalidInput)?;
+        let directory = std::fs::symlink_metadata(parent)?;
+        if !directory.is_dir() || directory.uid() != own || directory.mode() & 0o022 != 0 {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "the executor socket directory must be writable by the executor only",
+            ));
+        }
+        match std::fs::symlink_metadata(&self.socket) {
+            Ok(old) if old.file_type().is_socket() && old.uid() == own => {
+                std::fs::remove_file(&self.socket)?;
+            }
+            Ok(_) => return Err(ErrorKind::AlreadyExists.into()),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let listener = UnixListener::bind(&self.socket)?;
+        std::os::unix::fs::chown(&self.socket, None, Some(self.group))?;
+        std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
+        self.publish_features(parent)?;
+        Ok(listener)
+    }
+
+    /// Tell the daemon which spec features this executor carries out. The
+    /// file gets the socket's time, which ties it to this run: an older
+    /// executor leaves the file, but opens a socket with another time.
+    fn publish_features(&self, directory: &Path) -> std::io::Result<()> {
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(&mut file, &SERVICE_FEATURES)?;
+        let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
+        file.as_file().set_modified(opened)?;
+        std::os::unix::fs::fchown(file.as_file(), None, Some(self.group))?;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o640))?;
+        file.persist(directory.join(canaverald::EXECUTOR_FEATURES_FILE))?;
+        Ok(())
+    }
+
+    /// Answer the daemon until the returned door is dropped.
+    pub(super) fn open(self, io: &tokio::runtime::Runtime, queue: Queue) -> Result<Door, Failure> {
+        let _io = io.enter();
+        let listener = self.bind().map_err(|error| {
+            tracing::error!(condition = "host_executor_socket_unavailable", %error,
+                "executor socket could not open");
+            local("host_executor_socket_unavailable")
+        })?;
+        Ok(Door(io.spawn(serve(listener, self.account, queue))))
+    }
+}
+
+/// The account of a daemon that is neither root nor the executor.
+#[cfg(target_os = "linux")]
+pub(super) fn daemon_account(name: &str) -> Result<nix::unistd::User, Failure> {
+    nix::unistd::User::from_name(name)
+        .ok()
+        .flatten()
+        .filter(|user| {
+            !user.uid.is_root() && user.uid != nix::unistd::geteuid() && user.gid.as_raw() != 0
+        })
+        .ok_or_else(|| local("host_executor_daemon_account_invalid"))
+}
+
+/// Dropping this stops answering. Running containers are unaffected.
+pub(super) struct Door(tokio::task::JoinHandle<()>);
+
+impl Drop for Door {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// One call at a time and in order: a later call sees every earlier launch,
+/// and a slow or silent caller delays only the daemon itself.
+async fn serve(listener: UnixListener, account: u32, queue: Queue) {
+    loop {
+        match listener.accept().await {
+            Ok((connection, _)) => {
+                // A task of its own, so a panic ends one call only.
+                let call = tokio::spawn(answer(connection, account, queue.clone()));
+                let error = match call.await {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(error)) => error.to_string(),
+                    Err(error) => error.to_string(),
+                };
+                tracing::warn!(condition = "host_executor_call_refused", %error,
+                    "executor refused a local call");
+            }
+            Err(error) => {
+                tracing::warn!(condition = "host_executor_socket_accept_failed", %error,
+                    "executor socket could not accept a call");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+async fn answer(mut connection: UnixStream, account: u32, queue: Queue) -> Result<(), Failure> {
+    let caller = connection.peer_cred().map_err(|_| Failure::Network)?.uid();
+    if caller != account {
+        return Err(local("host_executor_caller_refused"));
+    }
+    let call = tokio::time::timeout(FRAME_BOUND, read_frame(&mut connection, FRAME_LIMIT))
+        .await
+        .map_err(|_| Failure::Network)??;
+    let answer = perform(&queue, call).await;
+    tokio::time::timeout(
+        FRAME_BOUND,
+        write_frame(&mut connection, &answer, FRAME_LIMIT),
+    )
+    .await
+    .map_err(|_| Failure::Network)?
+}
+
+async fn perform(queue: &Queue, call: Call) -> Answer {
+    use placement::Executor as _;
+    match call {
+        Call::StartV1 { dispatch } => {
+            let (kept, permit) = (queue.clone(), dispatch.work.permit.id);
+            let room = tokio::task::spawn_blocking(move || kept.has_room(permit)).await;
+            if !matches!(room, Ok(true)) {
+                tracing::warn!(
+                    condition = "host_executor_queue_full",
+                    permit,
+                    "executor keeps too many launches to take another"
+                );
+                return Answer::Held;
+            }
+            Answer::Result {
+                result: queue.start(&dispatch).await,
+            }
+        }
+        Call::ObserveV1 { dispatch } => Answer::Result {
+            result: queue.observe(&dispatch).await,
+        },
+        Call::AcknowledgeTerminalV1 { progress } => {
+            let queue = queue.clone();
+            match tokio::task::spawn_blocking(move || queue.acknowledge_terminal(progress)).await {
+                Ok(Ok(())) => Answer::Acknowledged,
+                _ => Answer::Held,
+            }
+        }
+    }
+}
+
+impl Queue {
+    fn has_room(&self, permit: u64) -> bool {
+        let own = format!("{permit}-intent.json");
+        std::fs::read_dir(&self.root).is_ok_and(|rows| {
+            let mut kept = 0;
+            for row in rows.flatten() {
+                let name = row.file_name();
+                if name.to_str() == Some(own.as_str()) {
+                    return true;
+                }
+                kept += usize::from(
+                    name.to_str()
+                        .is_some_and(|name| name.ends_with("-intent.json")),
+                );
+            }
+            kept < KEPT_LAUNCHES
+        })
+    }
+}
+
+/// The daemon's side: an executor behind the socket.
+pub(super) struct Client {
+    socket: PathBuf,
+    /// The account the executor runs as.
+    executor: u32,
+    /// Launches the executor has not confirmed. Only a repeated start can
+    /// hand them over. The executor keeps one launch per permit and control
+    /// admits one execution per permit, so a repeat never runs twice.
+    unconfirmed: Mutex<BTreeMap<u64, RemoteDispatch>>,
+    unreachable: AtomicBool,
+}
+
+impl Client {
+    pub(super) fn new(socket: PathBuf, executor: u32) -> Self {
+        Self {
+            socket,
+            executor,
+            unconfirmed: Mutex::default(),
+            unreachable: AtomicBool::new(false),
+        }
+    }
+
+    async fn exchange(&self, call: Call) -> Option<Answer> {
+        let exchanged = tokio::time::timeout(EXCHANGE_BOUND, async {
+            let mut connection = UnixStream::connect(&self.socket)
+                .await
+                .map_err(|_| Failure::Network)?;
+            let server = connection.peer_cred().map_err(|_| Failure::Network)?.uid();
+            if server != self.executor {
+                return Err(local("host_executor_socket_owner_unexpected"));
+            }
+            write_frame(&mut connection, &call, FRAME_LIMIT).await?;
+            read_frame(&mut connection, FRAME_LIMIT).await
+        })
+        .await
+        .unwrap_or(Err(Failure::Network));
+        self.reached(exchanged)
+    }
+
+    /// The acknowledgement call of the placement loop cannot await.
+    fn exchange_blocking(&self, call: &Call) -> Option<Answer> {
+        let network = |_| Failure::Network;
+        let exchanged = (|| {
+            let bytes = serde_json::to_vec(call).map_err(|_| crypto_error())?;
+            let mut connection =
+                std::os::unix::net::UnixStream::connect(&self.socket).map_err(network)?;
+            // Only root can bind in the executor's directory, and this call
+            // carries nothing private, so the server's account is not read.
+            let bound = Some(ACKNOWLEDGE_BOUND);
+            connection.set_read_timeout(bound).map_err(network)?;
+            connection.set_write_timeout(bound).map_err(network)?;
+            connection
+                .write_all(&(bytes.len() as u32).to_be_bytes())
+                .and_then(|()| connection.write_all(&bytes))
+                .map_err(network)?;
+            let mut length = [0; 4];
+            connection.read_exact(&mut length).map_err(network)?;
+            let length = u32::from_be_bytes(length) as usize;
+            if length > REQUEST_LIMIT {
+                return Err(local("invalid node protocol message size"));
+            }
+            let mut answer = vec![0; length];
+            connection.read_exact(&mut answer).map_err(network)?;
+            serde_json::from_slice(&answer).map_err(|_| local("invalid node protocol message"))
+        })();
+        self.reached(exchanged)
+    }
+
+    fn reached(&self, exchanged: Result<Answer, Failure>) -> Option<Answer> {
+        match exchanged {
+            Ok(answer) => {
+                if self.unreachable.swap(false, Ordering::Relaxed) {
+                    tracing::info!(
+                        condition = "host_executor_reachable",
+                        "the container executor answers again"
+                    );
+                }
+                Some(answer)
+            }
+            Err(error) => {
+                if !self.unreachable.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(condition = "host_executor_unreachable", %error,
+                        "the container executor does not answer; running containers are unaffected");
+                }
+                None
+            }
+        }
+    }
+
+    fn unconfirmed(&self) -> std::sync::MutexGuard<'_, BTreeMap<u64, RemoteDispatch>> {
+        self.unconfirmed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    async fn hand_over(&self, dispatch: RemoteDispatch) -> RemoteResult {
+        let permit = dispatch.work.permit.id;
+        // Kept first: the caller may give up on this call at any point.
+        self.unconfirmed().insert(permit, dispatch.clone());
+        let call = Call::StartV1 {
+            dispatch: Box::new(dispatch),
+        };
+        match self.exchange(call).await {
+            Some(Answer::Result { result }) => {
+                self.unconfirmed().remove(&permit);
+                result
+            }
+            _ => RemoteResult::Unknown,
+        }
+    }
+}
+
+impl placement::Executor for Client {
+    fn start<'a>(
+        &'a self,
+        dispatch: &'a RemoteDispatch,
+    ) -> Pin<Box<dyn Future<Output = RemoteResult> + Send + 'a>> {
+        Box::pin(self.hand_over(dispatch.clone()))
+    }
+
+    fn observe<'a>(
+        &'a self,
+        dispatch: &'a RemoteDispatch,
+    ) -> Pin<Box<dyn Future<Output = RemoteResult> + Send + 'a>> {
+        Box::pin(async move {
+            let waiting = self
+                .unconfirmed()
+                .get(&dispatch.work.permit.id)
+                .filter(|waiting| waiting.work == dispatch.work)
+                .cloned();
+            if let Some(waiting) = waiting {
+                return self.hand_over(waiting).await;
+            }
+            let call = Call::ObserveV1 {
+                dispatch: Box::new(dispatch.clone()),
+            };
+            match self.exchange(call).await {
+                Some(Answer::Result { result }) => result,
+                _ => RemoteResult::Unknown,
+            }
+        })
+    }
+
+    fn acknowledge_terminal(&self, progress: RemoteProgress) -> Result<(), Failure> {
+        self.unconfirmed().remove(&progress.work.permit.id);
+        match self.exchange_blocking(&Call::AcknowledgeTerminalV1 { progress }) {
+            Some(Answer::Acknowledged) => Ok(()),
+            _ => Err(local("host_executor_unreachable")),
+        }
+    }
+}
+
+/// How this daemon reaches the host executor: through the executor's
+/// socket, or through a shared queue directory when both run as one account.
+#[cfg(target_os = "linux")]
+pub(in crate::node_enrolment) fn configured(
+    subject: SubjectId,
+) -> Option<Box<dyn placement::Executor>> {
+    let opened = match (std::env::var_os(QUEUE), std::env::var_os(SOCKET)) {
+        (None, None) => return None,
+        (Some(_), Some(_)) => Err(local("host_executor_queue_and_socket_both_set")),
+        (Some(queue), None) => {
+            Queue::open(queue.into(), subject).map(|queue| Box::new(queue) as Box<_>)
+        }
+        (None, Some(socket)) if Path::new(&socket).is_absolute() => {
+            Ok(Box::new(Client::new(socket.into(), 0)) as Box<_>)
+        }
+        (None, Some(_)) => Err(local("host_executor_socket_unavailable")),
+    };
+    opened
+        .inspect_err(|error| tracing::error!(%error, "host executor unavailable"))
+        .ok()
+}
+
+#[cfg(test)]
+mod tests;
