@@ -11,6 +11,7 @@ pub mod hue;
 mod look;
 pub mod machine;
 pub mod mark;
+pub mod menu;
 pub mod meter;
 mod miniature;
 mod paint;
@@ -30,21 +31,23 @@ use gpui_kit::{
         live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
-        ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
+        WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, large_cards, person, quiet, side_panel, spoken,
-    technical,
+    card, card_head, card_title, cards, empty, large_cards, person, quiet, quiet_name, side_panel,
+    spoken, technical,
 };
 pub use charts::{chip, copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -57,6 +60,13 @@ pub use colors::colors;
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
     theme::init(cx);
+}
+
+/// The top of the window, with its title and buttons, where the desktop leaves
+/// that to the application, as GNOME does on Wayland. It also moves the window.
+pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -257,6 +267,36 @@ pub fn choice(
         .child(group)
 }
 
+/// Ways to look at the same thing, side by side, of which one is in use.
+pub fn views<const N: usize>(
+    id: &'static str,
+    name: &'static str,
+    labels: [&'static str; N],
+    chosen: usize,
+    on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let on_change = Rc::new(on_change);
+    let buttons = labels.into_iter().enumerate().map(|(index, label)| {
+        let on_change = on_change.clone();
+        let button = Button::new(label).label(label);
+        let button = if index == chosen {
+            button
+                .selected(true)
+                .accessibility_label(format!("{label}, shown now"))
+        } else {
+            button.ghost()
+        };
+        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+    });
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(name)
+        .flex()
+        .gap_1()
+        .children(buttons)
+}
+
 /// One thing to choose in a [`pick`].
 pub struct Pick {
     pub label: String,
@@ -393,6 +433,18 @@ pub fn wide_section(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(content)
+}
+
+/// The work, with its details at the right of it when there are any.
+pub fn beside(work: impl IntoElement, details: Option<AnyElement>, cx: &App) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(div().flex_1().min_w_0().h_full().child(work))
+        .children(details)
 }
 
 /// Names and their values, one pair to a row.

@@ -17,7 +17,11 @@ pub enum Route {
     /// Where a request would be placed.
     Placement,
     Projects,
-    /// One project: its organisation and itself, below [`Route::Projects`].
+    /// Everything in one project, on a canvas or in a list: its organisation
+    /// and itself, below [`Route::Projects`].
+    ProjectCanvas(Id, Id),
+    /// The name, access and keys of one project: its organisation and itself,
+    /// below [`Route::Projects`].
     Project(Id, Id),
     /// The services of a project: the containers that run on the cluster.
     Services,
@@ -143,7 +147,9 @@ impl Route {
             memberships.any(|membership| membership.organisation_id == of)
         };
         match self {
-            Route::Project(organisation, _) => is_member(organisation),
+            Route::ProjectCanvas(organisation, _) | Route::Project(organisation, _) => {
+                is_member(organisation)
+            }
             route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
             Route::Databases => !me.memberships.is_empty(),
             route => route.is_offered(Some(me)),
@@ -155,7 +161,7 @@ impl Route {
     /// screens of the account are no place to start.
     pub fn keep(self) -> Option<&'static str> {
         match self {
-            Route::Project(..) => Some(self.title()),
+            Route::ProjectCanvas(..) => Some(self.title()),
             route if route.area().main() == Route::Account => None,
             route => Some(route.parent().title()),
         }
@@ -164,7 +170,7 @@ impl Route {
     /// The screen that `name` keeps, if this version has it. `project` is the
     /// one chosen last, after its organisation.
     pub fn kept(name: &str, project: Option<(Id, Id)>) -> Option<Route> {
-        let project = project.map(|(organisation, id)| Route::Project(organisation, id));
+        let project = project.map(|(organisation, id)| Route::ProjectCanvas(organisation, id));
         Route::all()
             .chain(project)
             .find(|route| route.keep() == Some(name))
@@ -193,7 +199,8 @@ impl Route {
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
-            Route::Project(..) => "Project",
+            Route::ProjectCanvas(..) => "Project",
+            Route::Project(..) => "Project settings",
             Route::Services => "Services",
             Route::Service(..) => "Service",
             Route::VirtualMachines => "Virtual machines",
@@ -211,7 +218,7 @@ impl Route {
         match self {
             Route::Organisation(_) => Route::Organisations,
             Route::Node(_) => Route::Nodes,
-            Route::Project(..) => Route::Projects,
+            Route::ProjectCanvas(..) | Route::Project(..) => Route::Projects,
             Route::Service(..) => Route::Services,
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
@@ -277,13 +284,13 @@ mod tests {
             (&member, Some(Route::Databases), Route::Databases),
             (
                 &member,
-                Some(Route::Project(lab, project)),
-                Route::Project(lab, project),
+                Some(Route::ProjectCanvas(lab, project)),
+                Route::ProjectCanvas(lab, project),
             ),
             // They left that organisation, or someone else signed in.
             (
                 &member,
-                Some(Route::Project(other, project)),
+                Some(Route::ProjectCanvas(other, project)),
                 Route::Projects,
             ),
             // They are no longer an operator.
@@ -305,7 +312,7 @@ mod tests {
             let kept = route.keep().and_then(|name| Route::kept(name, None));
             assert_eq!(kept, (!account).then_some(route), "{route:?}");
         }
-        let project = Route::Project(ids.0, ids.1);
+        let project = Route::ProjectCanvas(ids.0, ids.1);
         let name = project.keep().unwrap();
         assert_eq!(Route::kept(name, Some(ids)), Some(project));
         assert_eq!(Route::kept(name, None), None);
@@ -370,13 +377,14 @@ mod tests {
         let mut titles: Vec<_> = Route::all().map(Route::title).collect();
         titles.push(Route::Organisation(LAB.parse().unwrap()).title());
         titles.push(Route::Node(LAB.parse().unwrap()).title());
+        titles.push(Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         titles.push(Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         for detail in details() {
             titles.push(detail.title());
         }
         titles.sort_unstable();
         titles.dedup();
-        assert_eq!(titles.len(), Route::all().count() + 7);
+        assert_eq!(titles.len(), Route::all().count() + 8);
     }
 
     #[test]
@@ -394,9 +402,14 @@ mod tests {
         let other = Route::Organisation("7e000000-0000-4000-8000-000000000002".parse().unwrap());
         assert_ne!(lab, other);
 
-        let project = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
-        assert_eq!(project.parent(), Route::Projects);
-        assert!(!Route::all().any(|route| route == project));
+        let (organisation, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        for project in [
+            Route::ProjectCanvas(organisation, project),
+            Route::Project(organisation, project),
+        ] {
+            assert_eq!(project.parent(), Route::Projects);
+            assert!(!Route::all().any(|route| route == project));
+        }
 
         let parents = [
             Route::Services,

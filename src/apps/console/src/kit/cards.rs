@@ -192,6 +192,17 @@ pub fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .child(text.into())
 }
 
+/// A name of less weight, which is cut off where there is no room for it.
+pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .max_w_64()
+        .truncate()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(name.into())
+}
+
 /// Words that a screen reader reads on their own. Inside a card that opens as a
 /// whole they are part of its name instead.
 pub fn spoken(
@@ -201,6 +212,7 @@ pub fn spoken(
 ) -> impl IntoElement {
     div()
         .id(id)
+        .test_support()
         .role(Role::Label)
         .aria_label(words)
         .min_w_0()

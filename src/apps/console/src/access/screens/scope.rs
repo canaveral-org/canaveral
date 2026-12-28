@@ -232,7 +232,7 @@ impl ProjectChoice {
         let items = self.projects()?.read(cx).state().loaded()?;
         if let [only] = items.as_slice() {
             // Nothing to choose, but it says whose things these are.
-            let name = kit::quiet(only.name.clone(), cx);
+            let name = kit::quiet_name(only.name.clone(), cx);
             let spoken = format!("{}, {}", words::PROJECT, only.name);
             return Some(kit::spoken("project", spoken, name).into_any_element());
         }

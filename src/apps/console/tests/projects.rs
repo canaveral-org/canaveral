@@ -43,8 +43,7 @@ async fn on_website(
 ) -> (AnyWindowHandle, Entity<Shell>) {
     let (window, shell) = on_projects(cx, fixture).await;
     fixture.answer_project();
-    click(cx, window, format!("open-{PROJECT}"));
-    settle(cx);
+    visit(cx, window, &shell, website());
     (window, shell)
 }
 
@@ -181,8 +180,10 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     assert!(tree.contains(&unread), "{tree}");
     // The project itself opens all the same.
     fixture.answer_project();
+    fixture.answer_empty_projects();
     click(cx, window, format!("open-{PROJECT}"));
-    assert_eq!(route(cx, &shell), website());
+    let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    assert_eq!(route(cx, &shell), canvas);
 }
 
 /// Every project has a card, but not more than a dozen are looked into.
@@ -278,7 +279,7 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     assert_eq!(route(cx, &shell), website());
     let tree = spoken(cx, window);
     for expected in [
-        r#""label": "Project""#,
+        r#""label": "Project settings""#,
         "Example Website",
         PROJECT,
         "Ada Example, Admin",
@@ -687,8 +688,14 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_me();
     let (window, shell) = on_projects(cx, &fixture).await;
     fixture.answer_project();
-    click(cx, window, format!("open-{DOCS}"));
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
+    // A project opens on its canvas, which reads all that is in it.
+    for operation in ["listRoutes", "listServices", "listVolumes"] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, empty.clone()));
+    }
+    click(cx, window, format!("open-{DOCS}"));
     for (route, operation) in [
         (Route::VirtualMachines, "listVms"),
         (Route::Routes, "listRoutes"),
@@ -723,6 +730,8 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     visit(cx, window, &shell, Route::VirtualMachines);
     common::choose(cx, window, "project-choice", "Example Website");
     assert!(spoken(cx, window).contains("Project, Example Website"));
+    // The cards read both projects again, and then the canvas reads one.
+    fixture.answer_empty_projects();
     fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     click(cx, window, format!("open-{DOCS}"));

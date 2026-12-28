@@ -33,6 +33,7 @@ impl Outline {
             services: &things.services,
             volumes: &things.volumes,
             routes: &things.routes,
+            hostnames: None,
             nodes: &[],
         });
         let places = arrange(&map, &BTreeMap::new());

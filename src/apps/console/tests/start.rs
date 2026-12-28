@@ -246,11 +246,12 @@ async fn the_project_that_was_open_last_opens_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     fixture.answer_project();
+    fixture.answer_empty_projects();
     std::fs::write(kept(&fixture, "console-place"), "Project").unwrap();
     let ids = format!("{LAB} {PROJECT}");
     std::fs::write(kept(&fixture, "console-project"), ids).unwrap();
     let (window, shell) = launch(cx, fixture.connection()).await;
-    let website = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    let website = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     assert_eq!(route(cx, &shell), website);
     // All projects are one step back, and nothing is before them.
     fixture.answer_projects();

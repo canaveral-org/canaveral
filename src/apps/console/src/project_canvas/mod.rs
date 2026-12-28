@@ -4,11 +4,14 @@
 //! [`map`] turns the answers of the API into blocks and lines, [`layout`]
 //! gives each block a place, and [`provider`] plugs both into the canvas.
 //! [`outline`] tells in short what is in a project, for its card.
+//! [`screen`] shows it.
 
+mod details;
 pub mod layout;
 pub mod map;
 pub mod outline;
 pub mod provider;
+pub mod screen;
 mod text;
 
 #[cfg(test)]

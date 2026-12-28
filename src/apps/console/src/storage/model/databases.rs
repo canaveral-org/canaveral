@@ -14,6 +14,9 @@ use crate::model::{
 pub struct ServiceName {
     pub id: Id,
     pub name: String,
+    /// It is being removed: it still holds what it uses, and nothing new can be
+    /// connected to it.
+    pub leaving: bool,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -25,6 +28,21 @@ pub struct UsedVolume {
 }
 
 impl ServiceName {
+    /// The same service once it is being removed, which its name says too.
+    pub fn leave(self) -> Self {
+        Self {
+            name: format!("{} (being removed)", self.name),
+            leaving: true,
+            ..self
+        }
+    }
+
+    /// The services that a database can be connected to.
+    pub fn offered(services: &[Self]) -> Vec<Self> {
+        let staying = services.iter().filter(|service| !service.leaving);
+        staying.cloned().collect()
+    }
+
     pub fn disambiguate(services: &mut [Self]) {
         let mut counts = std::collections::HashMap::new();
         for service in services.iter() {
@@ -145,11 +163,13 @@ mod tests {
             ServiceName {
                 id: api,
                 name: "Example API".into(),
+                leaving: false,
                 volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
+                leaving: false,
                 volumes: Vec::new(),
             },
         ];
@@ -161,5 +181,18 @@ mod tests {
         );
         assert_eq!(binding(None, &services, None), Err(errors::SERVICE_MISSING));
         assert_eq!(binding(Some(0), &[], None), Err(errors::SERVICE_MISSING));
+    }
+
+    #[test]
+    fn a_service_that_is_being_removed_is_not_offered() {
+        let service = |name: &str| ServiceName {
+            id: "2c000000-0000-4000-8000-000000000001".parse().unwrap(),
+            name: name.into(),
+            leaving: false,
+            volumes: Vec::new(),
+        };
+        let services = [service("api"), service("worker").leave()];
+        assert_eq!(services[1].name, "worker (being removed)");
+        assert_eq!(ServiceName::offered(&services), [service("api")]);
     }
 }

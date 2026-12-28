@@ -202,7 +202,7 @@ impl ProjectsScreen {
         name.extend(health.clone());
         name.extend(counts.iter().map(|(.., words)| words.clone()));
         let navigate = self.navigate.clone();
-        let route = Route::Project(organisation, project.id);
+        let route = Route::ProjectCanvas(organisation, project.id);
         let id = |part: &str| ElementId::Name(format!("{part}-{}", project.id).into());
         let counts = counts
             .into_iter()

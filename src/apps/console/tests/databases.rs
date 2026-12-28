@@ -188,6 +188,109 @@ async fn the_bar_above_stays_on_one_line_in_a_small_window(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn the_long_name_of_the_only_project_is_cut_off_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        let mut only = common::projects()["items"][0].clone();
+        only["name"] = json!("Example ".repeat(12).trim());
+        fixture.api.reply(
+            "listProjects",
+            FakeResponse::new(
+                200,
+                json!({ "items": [only], "nextCursor": null, "watchCursor": null }),
+            ),
+        );
+        answer_reload(fixture, common::databases());
+        fixture.answer_volumes();
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+    })
+    .await;
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let (title, name) = (
+            window.find("screen-title").bounds(),
+            window.find("project").bounds(),
+        );
+        // It keeps to one line of small text, beside a title that does too.
+        assert!(name.size.height < px(24.), "{name:?}");
+        assert!(name.size.width > px(24.), "{name:?}");
+        assert!(title.size.height < px(40.), "{title:?}");
+        let action = window.find("new-database").bounds();
+        assert!(action.right() <= px(720.), "{action:?}");
+    });
+}
+
+/// Example Website with its databases and volumes, and these services.
+fn answer_services(fixture: &Fixture, services: &[Value]) {
+    fixture.answer_projects();
+    answer_reload(fixture, common::databases());
+    fixture.answer_volumes();
+    fixture.api.reply(
+        "listServices",
+        FakeResponse::new(
+            200,
+            json!({ "items": services, "nextCursor": null, "watchCursor": null }),
+        ),
+    );
+}
+
+#[gpui_kit::test]
+async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let mut leaving = common::services()["items"][0].clone();
+    leaving["state"] = json!("deleting");
+    // One that cannot be read does not hide the rest.
+    let unreadable = json!({ "id": "?", "state": "deleting" });
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        answer_services(
+            fixture,
+            &[
+                leaving,
+                unreadable,
+                common::service(WORKER, "Example Worker"),
+            ],
+        );
+    })
+    .await;
+    let tree = spoken(cx, window);
+    for expected in [
+        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API (being removed)",
+        "orders, PostgreSQL, Connected to Example API (being removed)",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    click(cx, window, format!("connect-{CACHE}"));
+    let form = spoken(cx, window);
+    assert!(form.contains("Example Worker"), "{form}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("service-{WORKER}")).is_some());
+        assert!(window.try_find(format!("service-{SERVICE}")).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_no_service_holds_may_belong_to_a_virtual_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        answer_services(fixture, &[common::service(WORKER, "Example Worker")]);
+    })
+    .await;
+    let tree = spoken(cx, window);
+    let held = "volume of 10 GiB, Attached, a virtual machine may use it";
+    assert!(tree.contains(held), "{tree}");
+    // The service of this database is not in the list either.
+    assert!(tree.contains("which this project does not list"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn volumes_show_without_a_database_and_when_the_services_are_refused(
     cx: &mut TestAppContext,
 ) {
@@ -210,6 +313,16 @@ async fn volumes_show_without_a_database_and_when_the_services_are_refused(
     // Who uses it is not known, so nothing says that nobody does.
     assert!(!tree.contains(volume_words::UNUSED), "{tree}");
     assert!(!tree.contains(words::EMPTY), "{tree}");
+    // It says why, and reads them again when asked.
+    let denied = errors::code(&ErrorCode::PermissionDenied);
+    assert!(tree.contains(denied.what.as_ref()), "{tree}");
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, common::services()));
+    click(cx, window, "reload");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("In use, used by Example API"), "{tree}");
+    assert!(!tree.contains(denied.what.as_ref()), "{tree}");
 }
 
 #[gpui_kit::test]

@@ -15,6 +15,8 @@ pub struct VolumeRow {
     pub state: String,
     /// The services that use it, by name, or `None` while they are not known.
     pub services: Option<Vec<String>>,
+    /// Whether a node holds it for something that runs there.
+    pub attached: bool,
     /// The machine it was put on, when its name is known.
     pub node: Option<String>,
 }
@@ -61,6 +63,7 @@ pub fn volume_rows(
                 tone,
                 state: state.into(),
                 services,
+                attached: volume.observed.as_ref().is_some_and(|seen| seen.attached),
                 node: node.map(|node| node.name.clone()),
             }
         })
@@ -94,6 +97,7 @@ mod tests {
         ServiceName {
             id: NODE.parse().unwrap(),
             name: name.into(),
+            leaving: false,
             volumes: vec![UsedVolume {
                 id: volume.parse().unwrap(),
                 folder: Some("/var/lib/uploads".into()),
@@ -137,12 +141,29 @@ mod tests {
         );
         let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
         assert_eq!(state(idle), (Tone::Idle, "Not attached".into()));
-        // No service uses it, though its node still has it attached.
-        assert_eq!(state(json!({})), (Tone::Idle, "Still attached".into()));
         assert_eq!(
             state(json!({ "observed": null })),
             (Tone::Idle, "Not reported yet".into())
         );
+    }
+
+    #[test]
+    fn a_volume_that_something_else_holds_is_not_called_unused() {
+        // A virtual machine can hold it, and only the services are known here.
+        let held = row(json!({}), Some(&[]));
+        assert_eq!((held.tone, held.state.as_str()), (Tone::Idle, "Attached"));
+        assert_eq!(words::nobody(&held), words::MAYBE_MACHINE);
+        assert!(!words::row_name(&held).contains("not used"));
+
+        // A service that is being removed holds it until it is gone.
+        let leaving = [service("web", UPLOADS).leave()];
+        let held = row(json!({}), Some(&leaving));
+        assert_eq!(held.name, "/var/lib/uploads");
+        assert_eq!(held.state, "In use");
+        assert_eq!(words::users(&held).as_deref(), Some("web (being removed)"));
+
+        let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
+        assert_eq!(words::nobody(&row(idle, Some(&[]))), words::UNUSED);
     }
 
     #[test]
