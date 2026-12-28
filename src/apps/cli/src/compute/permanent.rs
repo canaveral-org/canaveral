@@ -12,12 +12,13 @@ use canaveral_sdk::{
     Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
-use futures_util::{stream, StreamExt, TryStreamExt};
+use futures_util::{stream, StreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
 use uuid::Uuid;
@@ -118,8 +119,8 @@ pub(super) static SERVICES: Listing = Listing {
         ("READY", |service| {
             let (ready, wanted) = copies(service);
             let tone = match ready {
+                _ if wanted == 0 => Tone::Plain,
                 _ if ready == wanted => Tone::Good,
-                _ if status(service) == Cell::new("stopped") => Tone::Plain,
                 0 => Tone::Bad,
                 _ => Tone::Waiting,
             };
@@ -217,10 +218,18 @@ fn lost(resource: &Value, copy: u64, permit: u64) -> bool {
         .any(|(of, run)| of == copy && permit <= run)
 }
 
+/// None while the resource is stopped on request.
 fn wanted(resource: &Value) -> u64 {
+    if stopped(resource) {
+        return 0;
+    }
     resource["spec"]["workload"]["config"]["replicas"]
         .as_u64()
         .unwrap_or(1)
+}
+
+fn stopped(resource: &Value) -> bool {
+    resource["spec"]["workload"]["config"]["stopped"] == true
 }
 
 /// How many copies of a service are ready, and how many it wants.
@@ -241,7 +250,18 @@ pub(super) fn status(resource: &Value) -> Cell {
     if resource["state"] == "deleting" {
         return Cell::toned("deleting", Tone::Waiting);
     }
+    if resource[UNREAD] == true {
+        return Cell::toned("could not be read", Tone::Waiting);
+    }
     let conditions = resource["conditions"].as_array();
+    if stopped(resource) {
+        let mut conditions = conditions.into_iter().flatten();
+        let ended = conditions.any(|condition| condition["type"] == "stopped");
+        return match ended {
+            true => Cell::new("stopped"),
+            false => Cell::toned("stopping", Tone::Waiting),
+        };
+    }
     let blocked = conditions
         .into_iter()
         .flatten()
@@ -249,11 +269,6 @@ pub(super) fn status(resource: &Value) -> Cell {
     if let Some(blocked) = blocked {
         let why = why_blocked(blocked["reason"].as_str().unwrap_or("unknown"));
         return Cell::toned(format!("waits: {why}"), Tone::Bad);
-    }
-    // Someone asked for this, so it is no fault and nothing waits.
-    let mut kinds = conditions.into_iter().flatten().map(|it| &it["type"]);
-    if kinds.any(|kind| kind == "stopped") {
-        return Cell::new("stopped");
     }
     if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
         return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
@@ -282,6 +297,7 @@ fn why_blocked(reason: &str) -> String {
         TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
         PlatformUnsupported => "no node runs its platform",
         RoleMissing => "no node has the host role it needs",
+        HostOutdated => "the node runs an earlier version that cannot run it",
         HostJoining => "the node is still joining",
         HostRemoved => "the node was removed",
         HostFenced => "the node is fenced",
@@ -472,10 +488,15 @@ impl Command {
     }
 }
 
+/// Marks a row whose own read failed, so what the page says may be too little.
+const UNREAD: &str = "unread";
+
 /// Reads the resources of a page again that are not settled. A page carries
 /// stored records only, and just a single read says where a route is served
 /// or why nothing can be placed. The rows are for a person: a script gets the
-/// page as the API sent it.
+/// page as the API sent it. A read that fails costs its own row only, and the
+/// first one without an answer ends the reads that have not started, so that
+/// they do not all wait for the same silent server.
 pub(super) async fn explain(
     api: &Api,
     page: &mut Value,
@@ -484,28 +505,38 @@ pub(super) async fn explain(
     kind: Kind,
 ) -> Result<(), Failure> {
     let items = page["items"].as_array_mut().ok_or(Failure::Network)?;
-    let read = std::mem::take(items).into_iter().map(|item| async move {
-        let settled = !matches!(kind, Kind::Route) && status(&item) == ready_cell();
-        let id = item["id"].as_str().and_then(|id| id.parse().ok());
-        let (false, Some(id)) = (settled, id) else {
-            return Ok(Some(item));
-        };
-        let client = &api.client;
-        let call = match kind {
-            Kind::Vm => client.get_vm(org, project, id).untyped(),
-            Kind::Service => client
-                .get_service(org, project, id, GetServiceOptions { output: None })
-                .untyped(),
-            Kind::Route => client.get_route(org, project, id).untyped(),
-        };
-        match api.send(call).await {
-            Ok(item) => validate_resource(&item, kind.name()).map(|()| Some(item)),
-            // It was removed after the page was read.
-            Err(Failure::Api(refusal)) if refusal.status == 404 => Ok(None),
-            Err(error) => Err(error),
-        }
-    });
-    let read: Vec<_> = stream::iter(read).buffered(8).try_collect().await?;
+    let silent = &AtomicBool::new(false);
+    let read = std::mem::take(items)
+        .into_iter()
+        .map(|mut item| async move {
+            let settled = !matches!(kind, Kind::Route) && status(&item) == ready_cell();
+            let id = item["id"].as_str().and_then(|id| id.parse().ok());
+            let (false, Some(id)) = (settled, id) else {
+                return Some(item);
+            };
+            if silent.load(Relaxed) {
+                item[UNREAD] = json!(true);
+                return Some(item);
+            }
+            let client = &api.client;
+            let call = match kind {
+                Kind::Vm => client.get_vm(org, project, id).untyped(),
+                Kind::Service => client
+                    .get_service(org, project, id, GetServiceOptions { output: None })
+                    .untyped(),
+                Kind::Route => client.get_route(org, project, id).untyped(),
+            };
+            match api.send(call).await {
+                Ok(read) if validate_resource(&read, kind.name()).is_ok() => return Some(read),
+                // It was removed after the page was read.
+                Err(Failure::Api(refusal)) if refusal.status == 404 => return None,
+                Ok(_) | Err(Failure::Api(_)) => {}
+                Err(_) => silent.store(true, Relaxed),
+            }
+            item[UNREAD] = json!(true);
+            Some(item)
+        });
+    let read: Vec<_> = stream::iter(read).buffered(8).collect().await;
     items.extend(read.into_iter().flatten());
     Ok(())
 }
@@ -702,6 +733,12 @@ mod tests {
         };
         assert_eq!(row(&lost(5)), ("1/2".into(), waiting("host uncertain")));
         assert_eq!(row(&lost(4)).0, "2/2");
+        // Stopped on request: it wants no copies, and that is no fault.
+        let mut stopped = listed(json!([copy(0, 2, 3, "ready")]), json!([]));
+        stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
+        assert_eq!(row(&stopped), ("0/0".into(), waiting("stopping")));
+        stopped["conditions"] = json!([{"type":"stopped","reason":"stopped_on_request"}]);
+        assert_eq!(row(&stopped), ("0/0".into(), Cell::new("stopped")));
     }
 
     #[tokio::test]
@@ -763,6 +800,44 @@ mod tests {
         fake.reply("getRoute", FakeResponse::problem(404, "not_found"));
         let shown = list(&api, Kind::Route).await.unwrap();
         assert_eq!(shown["items"], json!([]));
+        // A read that fails, or that says what this version does not know,
+        // costs its own row only.
+        let mut strange = stored.clone();
+        strange["spec"]["workload"]["kind"] = json!("later");
+        let mut good = stored.clone();
+        good["conditions"] = json!([{"type":"placement_blocked","reason":"host_outdated"}]);
+        for bad in [
+            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::new(200, strange),
+        ] {
+            let both = json!({"items":[stored, stored],"nextCursor":null,"watchCursor":"0"});
+            fake.reply("listServices", FakeResponse::new(200, both));
+            fake.reply("getService", bad);
+            fake.reply("getService", FakeResponse::new(200, good.clone()));
+            let shown = list(&api, Kind::Service).await.unwrap();
+            let states: Vec<_> = shown["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(status)
+                .collect();
+            let why = "waits: the node runs an earlier version that cannot run it";
+            assert_eq!(
+                states,
+                [
+                    Cell::toned("could not be read", Tone::Waiting),
+                    Cell::toned(why, Tone::Bad)
+                ]
+            );
+        }
+        // Without any answer the page is still shown.
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        fake.disconnect("getService");
+        let shown = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(
+            status(&shown["items"][0]),
+            Cell::toned("could not be read", Tone::Waiting)
+        );
     }
 
     #[test]

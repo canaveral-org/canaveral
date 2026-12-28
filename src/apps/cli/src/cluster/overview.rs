@@ -170,7 +170,7 @@ fn show_services(projects: &Value, style: Style) -> String {
         out += ".\n";
     }
     if hidden > 0 {
-        let _ = writeln!(out, "{hidden} projects can't be read with this account.");
+        let _ = writeln!(out, "Projects that this account can't read: {hidden}.");
     }
     out
 }
@@ -207,6 +207,8 @@ mod tests {
     fn status_shows_ready_copies_and_why_the_rest_waits() {
         let blocked = json!([{"type": "placement_blocked", "reason": "insufficient_budget"}]);
         let stopped = json!([{"type": "stopped", "reason": "stopped_on_request"}]);
+        let mut old = service("old", 1, json!([]), stopped);
+        old["spec"]["workload"]["config"]["stopped"] = json!(true);
         let status = json!({
             "installation": {"name": "home"}, "diagnostics": {"daemonVersion": "1.2.3"},
             "nodes": [{"id": id(1), "name": "node-a", "cluster": {"state": "active",
@@ -217,7 +219,7 @@ mod tests {
                 {"organisation": "Acme", "project": "Shop", "services": [
                     service("web", 2, json!([ready(0), ready(1)]), json!([])),
                     service("mail", 1, json!([]), blocked),
-                    service("old", 1, json!([]), stopped)]},
+                    old]},
                 {"organisation": "Acme", "project": "Closed", "services": null}]
         });
         let text = show(&status, Style::default());
@@ -236,9 +238,9 @@ mod tests {
         assert_eq!(lines[6], ["Acme/Shop", "web", "2/2", "ready"]);
         let why = "waits: no node has enough of its budget free";
         assert_eq!(lines[7], ["Acme/Shop", "mail", "0/1", why]);
-        assert_eq!(lines[8], ["Acme/Shop", "old", "0/1", "stopped"]);
+        assert_eq!(lines[8], ["Acme/Shop", "old", "0/0", "stopped"]);
         assert_eq!(lines[10], ["1 of 3 services ready, 1 stopped on request."]);
-        assert_eq!(lines[11], ["1 projects can't be read with this account."]);
+        assert_eq!(lines[11], ["Projects that this account can't read: 1."]);
         // The rows hold no ID: `status` is for looking around.
         assert!(!text.contains(&id(9).to_string()) && !text.contains(&id(1).to_string()));
     }
