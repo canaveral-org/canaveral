@@ -78,7 +78,7 @@ pub(crate) struct Checks {
     reading: tokio::sync::Mutex<()>,
     /// Serializes imports. A preparer unpacking outside the runtime lock and
     /// a create importing under it never unpack at once.
-    imports: tokio::sync::Mutex<()>,
+    pub(super) imports: tokio::sync::Mutex<()>,
     holds: tokio::sync::Mutex<Holds>,
 }
 
@@ -92,6 +92,15 @@ impl Holds {
         let hold = self.0.get(&(store.namespace().into(), image.into()));
         hold.is_some_and(|hold| Arc::strong_count(hold) > 1)
     }
+}
+
+/// Who asks for an image to be imported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Importer {
+    /// Works outside the lock of the runtime, and has time to unpack.
+    Preparer,
+    /// Comes after a preparer and holds that lock.
+    Create,
 }
 
 #[derive(Default)]
@@ -111,11 +120,12 @@ struct Condition {
 
 impl Condition {
     fn intact(&self) -> bool {
-        self.registered
-            && self.documents
-            && !self.missing
-            && self.unknown.is_empty()
-            && self.damaged.is_empty()
+        self.complete() && self.unknown.is_empty()
+    }
+
+    /// Everything is there and nothing is known to be wrong with it.
+    fn complete(&self) -> bool {
+        self.registered && self.documents && !self.missing && self.damaged.is_empty()
     }
 }
 
@@ -155,6 +165,7 @@ pub(crate) async fn import<S: Store>(
     store: &S,
     checks: &Checks,
     image: &PulledImage,
+    importer: Importer,
 ) -> Result<(), Error> {
     let name = image.image.as_str();
     if image.hold.get().is_none() {
@@ -170,6 +181,12 @@ pub(crate) async fn import<S: Store>(
         // nothing to repair it with, so the next start fetches it.
         return found.intact().then_some(()).ok_or(Error::NoEffect);
     };
+    // The preparer replaced every layer without a digest that it could. Nobody
+    // looks after the containers while create holds the lock of the runtime, so
+    // it neither waits for another image nor unpacks this one for the rest.
+    if importer == Importer::Create && found.complete() && !found.intact() {
+        return Ok(());
+    }
     let _import;
     if !found.intact() {
         _import = checks.imports.lock().await;
@@ -192,7 +209,7 @@ pub(crate) async fn import<S: Store>(
             store.unpack(archive).await?;
             checks.seal(store, &image.layers, &kept).await;
             found = checks.condition(store, image).await?;
-            if !found.registered || !found.documents || found.missing || !found.damaged.is_empty() {
+            if !found.complete() {
                 return Err(Error::EngineUnavailable);
             }
         }

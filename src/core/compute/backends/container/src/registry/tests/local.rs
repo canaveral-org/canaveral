@@ -1,7 +1,7 @@
 //! Starts from the image a machine already has, against a registry that
 //! counts what it is asked and an engine that keeps its layers in a folder.
 use super::*;
-use crate::registry::local::{find, import, Checks, Layer, Registered, Store};
+use crate::registry::local::{find, import, Checks, Importer, Layer, Registered, Store};
 use crate::Error;
 use std::collections::BTreeSet;
 use std::fs;
@@ -317,10 +317,24 @@ impl Machine {
                 client.pull(pin).await?
             }
         };
-        import(&self.engine, &self.checks, &image).await.unwrap();
         // Create imports once more, under the lock of the runtime.
-        import(&self.engine, &self.checks, &image).await.unwrap();
+        for importer in [Importer::Preparer, Importer::Create] {
+            self.import(&image, importer).await.unwrap();
+        }
         Ok(image)
+    }
+
+    async fn import(&self, image: &PulledImage, importer: Importer) -> Result<(), Error> {
+        import(&self.engine, &self.checks, image, importer).await
+    }
+
+    /// Creates a container while another image is being unpacked. It holds the
+    /// lock of the runtime, so it does not wait for that.
+    async fn create_beside_another_import(&self, image: &PulledImage) {
+        let _other = self.checks.imports.lock().await;
+        let created = self.import(image, Importer::Create);
+        let created = tokio::time::timeout(Duration::from_secs(2), created).await;
+        created.expect("create waited for another image").unwrap();
     }
 
     async fn find(&self, project: u128, pin: &ResolvedImage) -> LocalImage {
@@ -540,7 +554,7 @@ fn repairing_a_shared_layer_leaves_other_images_and_running_containers_alone() {
         let fetched = client(1, &machine.staging, PullLimits::default());
         let fetched = fetched.pull(&one).await.unwrap();
         let unpacked = machine.engine.kept(|kept| kept.unpacked);
-        let refused = import(&machine.engine, &machine.checks, &fetched).await;
+        let refused = machine.import(&fetched, Importer::Preparer).await;
         assert!(matches!(refused, Err(Error::EngineUnavailable)));
         assert_eq!(machine.engine.kept(|kept| kept.unpacked), unpacked);
         machine
@@ -586,18 +600,26 @@ fn a_layer_from_before_its_digest_was_kept_runs_while_it_is_in_use() {
             let before = unpacked();
             let fetched = client(1, &machine.staging, PullLimits::default());
             let fetched = fetched.pull(pin).await.unwrap();
-            for _ in 0..2 {
-                let imported = import(&machine.engine, &machine.checks, &fetched).await;
-                imported.unwrap();
-            }
+            let prepared = machine.import(&fetched, Importer::Preparer).await;
+            prepared.unwrap();
+            machine.create_beside_another_import(&fetched).await;
             assert_eq!(unpacked() - before, times);
             // Nothing says what its files should be, so it is not reused.
             assert!(matches!(machine.find(1, pin).await, LocalImage::Absent));
         }
         assert!(Path::new(&machine.engine.layer(&image, 1)).exists());
 
-        // Once that container is gone, the image is replaced and then reused.
+        // That container may also stop between the preparer and create.
+        let before = unpacked();
+        let fetched = client(1, &machine.staging, PullLimits::default());
+        let fetched = fetched.pull(&one).await.unwrap();
+        let prepared = machine.import(&fetched, Importer::Preparer).await;
+        prepared.unwrap();
         machine.engine.kept(|kept| kept.running.clear());
+        machine.create_beside_another_import(&fetched).await;
+        assert_eq!(unpacked(), before);
+
+        // The next start replaces the image, and the one after it reuses it.
         machine.start(1, &one).await.unwrap();
         machine.asked();
         machine.start(1, &one).await.unwrap();

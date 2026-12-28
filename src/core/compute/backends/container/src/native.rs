@@ -6,7 +6,7 @@ mod images;
 use crate::attached_volumes::DirectoryBindings;
 use crate::attached_volumes::DirectoryMount;
 use crate::oci;
-use crate::registry::local::{self, Checks};
+use crate::registry::local::{self, Checks, Importer};
 use crate::registry::unused;
 use crate::registry::{Archive, LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use canaveral_domain::ProjectImage;
@@ -1197,7 +1197,7 @@ impl Native {
                     })
                     .ok_or(Error::NoEffect)?;
                 let chain = self
-                    .import(target.root, &org, image)
+                    .import(target.root, &org, image, Importer::Create)
                     .await
                     .map_err(|error| {
                         #[cfg(feature = "native-fixture")]
@@ -1314,6 +1314,7 @@ impl Shared {
         root: uuid::Uuid,
         org: &str,
         verified: &PulledImage,
+        importer: Importer,
     ) -> Result<String, Error> {
         self.config.ctr.verify()?;
         if let Some(archive) = &verified.archive {
@@ -1326,7 +1327,7 @@ impl Shared {
         }
         // A create under the runtime lock finds here what a preparer already
         // unpacked outside it, and does not unpack it again.
-        local::import(&self.images(root, org), &self.checks, verified).await?;
+        local::import(&self.images(root, org), &self.checks, verified, importer).await?;
         verified.layers.last().cloned().ok_or(Error::NoEffect)
     }
 
@@ -1881,7 +1882,7 @@ impl PrepareImages for Shared {
                 return Err(Error::EngineUnavailable);
             }
             for image in images {
-                self.import(root, &org, image).await?;
+                self.import(root, &org, image, Importer::Preparer).await?;
             }
             Ok(())
         })
