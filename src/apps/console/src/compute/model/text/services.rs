@@ -207,6 +207,11 @@ pub fn standing_with(
 
 const NOT_YET: &str = "Not healthy yet";
 
+/// How a copy does, as the whole service does by its worst one.
+pub fn copy_tone(copy: &CopyState) -> Tone {
+    copy_standing(copy).1
+}
+
 /// How bad a state of a copy is next to the others, and what it is.
 fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
     let (rank, tone, words) = match copy {

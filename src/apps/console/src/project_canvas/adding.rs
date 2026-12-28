@@ -127,10 +127,12 @@ impl Adding {
     pub fn panel(
         &self,
         close: impl Fn(&mut Window, &mut App) + 'static,
+        low: bool,
         cx: &App,
     ) -> Option<AnyElement> {
         let form = self.form.clone().filter(|_| self.open)?;
-        let panel = kit::side_panel_of("add-service-panel", words::NEW_SERVICE, close, form, cx);
+        let name = words::NEW_SERVICE;
+        let panel = kit::side_panel_of("add-service-panel", name, close, form, low, cx);
         Some(panel.into_any_element())
     }
 }

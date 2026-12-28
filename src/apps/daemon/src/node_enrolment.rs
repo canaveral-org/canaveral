@@ -47,11 +47,14 @@ mod renewal;
 pub(crate) mod simulators;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
-pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
+pub(crate) mod system;
+pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
 pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
-pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
+pub(crate) use member::{
+    join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
+};
 pub(crate) use mesh::Advertise as MeshAdvertise;
 
 /// Private state refuses group-writable parents, including a scratch
@@ -77,7 +80,7 @@ impl From<Failure> for HostEnrolmentFailure {
     }
 }
 
-const FILE: &str = "node-enrolment.json";
+pub(crate) const MEMBER_FILE: &str = "node-enrolment.json";
 const SERVER_NAME: &str = "canaveral-enrolment";
 const EXPORTER: &[u8] = b"EXPORTER-Canaveral-Node-Enrolment-v1";
 const REQUEST_LIMIT: usize = 16 * 1024;
@@ -297,6 +300,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    SystemV1 {
+        system: Box<canaverald::node_system::System>,
+    },
     MicroVmV1 {
         poll: microvm::Poll,
     },
@@ -309,6 +315,11 @@ enum Request {
     },
     SimulatorsV1 {
         poll: simulators::Poll,
+    },
+    /// Holds this connection open for what the borrower of one simulator asks.
+    SimulatorLineV1 {
+        lease: Uuid,
+        offer: canaveral_capability::Advertisement,
     },
 }
 
@@ -329,8 +340,10 @@ impl Request {
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
             | Self::SimulatorsV1 { .. }
+            | Self::SimulatorLineV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
+            | Self::SystemV1 { .. }
             | Self::ModelsV1 { .. } => Err(crypto_error()),
         }
     }
@@ -417,6 +430,9 @@ enum Reply {
         /// And call again after this long.
         seconds: u64,
     },
+    SystemOfferV1 {
+        request: Option<canaverald::node_system::Request>,
+    },
     MicroVmV1 {
         leases: microvm::Leases,
     },
@@ -427,6 +443,7 @@ enum Reply {
     SimulatorsV1 {
         leases: microvm::Leases,
     },
+    SimulatorLineV1,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -1148,6 +1148,18 @@ impl IosDriver {
         })
     }
 
+    /// Whether the lease still has its simulator. Unlike [`Self::target`] this does not
+    /// ask CoreSimulator again which device it is.
+    pub fn lent(&self, machine: &Machine) -> Result<()> {
+        self.require_offered(machine)?;
+        let binding = self.binding(machine);
+        let lease = self.lease(machine, &binding);
+        let Stored::Present(storage) = self.layout.find(&binding)? else {
+            return lease::ended("The simulator does not exist.");
+        };
+        lease.require_access(&storage, lease::launch(&storage)?.as_ref())
+    }
+
     fn readiness(
         &self,
         machine: &Machine,

@@ -192,6 +192,15 @@ impl MemberState {
         state
     }
 
+    /// This member while it knows one voter only.
+    #[cfg(test)]
+    pub(super) fn only_at(&self, endpoint: SocketAddr) -> Self {
+        Self {
+            endpoints: vec![endpoint],
+            ..self.clone()
+        }
+    }
+
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
     fn for_each_voter(&self) -> Vec<Self> {
@@ -256,7 +265,7 @@ impl MemberState {
 
     /// Read the state that `account` keeps in `directory`.
     pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
-        let state: Option<Self> = load_from(&directory.join(FILE), account)?;
+        let state: Option<Self> = load_from(&directory.join(MEMBER_FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
                 || state
@@ -269,6 +278,10 @@ impl MemberState {
             ));
         }
         Ok(state)
+    }
+
+    pub(super) fn endpoints(&self) -> &[SocketAddr] {
+        &self.endpoints
     }
 
     /// The node enrolled in `directory`, as the files of `account` say it.
@@ -295,7 +308,7 @@ impl MemberState {
     }
 
     fn write(&self, directory: &Path, replace: bool) -> Result<(), Failure> {
-        save(&directory.join(FILE), self, replace)
+        save(&directory.join(MEMBER_FILE), self, replace)
     }
 
     fn finish_enrolment(
@@ -438,6 +451,13 @@ impl MemberState {
 }
 
 pub(crate) fn lock_state(directory: &Path) -> Result<std::fs::File, Failure> {
+    let lock = lock_directory(directory)?;
+    crate::state_backup::refuse_unfinished(directory)?;
+    Ok(lock)
+}
+
+/// Lock a state directory that a restore may still have to complete.
+pub(crate) fn lock_directory(directory: &Path) -> Result<std::fs::File, Failure> {
     private_file::private_state_dir(directory).map_err(|_| {
         local("state directory must be private and use trusted, non-symlink parents")
     })?;
@@ -963,8 +983,14 @@ async fn contact(
     key: &KeyPair,
     renew_before: u64,
 ) -> Result<TrustView, Failure> {
-    let inventory = canaverald::inventory(directory, true);
-    contact_with(state, directory, key, renew_before, inventory).await
+    contact_with(
+        state,
+        directory,
+        key,
+        renew_before,
+        canaverald::host_inventory(directory, false),
+    )
+    .await
 }
 
 async fn contact_with(
@@ -1051,6 +1077,9 @@ async fn contact_with(
 
 #[derive(Default)]
 pub(crate) struct MemberServices {
+    /// This control node leaves its volumes to its host executor. A host
+    /// without a control role always does.
+    pub executor_volumes: bool,
     pub protected_execution: Option<HostHeartbeats>,
     pub ingress: Option<Arc<dyn canaverald::ingress::Platform>>,
 }
@@ -1124,9 +1153,10 @@ pub(crate) async fn run_member(
     #[cfg(not(target_os = "linux"))]
     let executor = None;
     let key = &key;
+    let executor_volumes = services.executor_volumes;
     tokio::select! {
         _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
+        _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
@@ -1268,6 +1298,7 @@ async fn report_inventory(
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
+    executor_volumes: bool,
     observed: tokio::sync::watch::Sender<MemberState>,
     soon: tokio::sync::watch::Receiver<()>,
 ) {
@@ -1277,7 +1308,8 @@ async fn report_inventory(
     let mut refused = false;
     loop {
         turns.next().await;
-        let result = contact(state, directory, key, renew_before).await;
+        let inventory = canaverald::host_inventory(directory, executor_volumes);
+        let result = contact_with(state, directory, key, renew_before, inventory).await;
         let success = result.is_ok();
         match result {
             Err(error) if !failed => {
@@ -2066,11 +2098,13 @@ pub(super) async fn exchange(
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
             | Reply::SimulatorsV1 { .. }
+            | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
-            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
+            | Reply::MetricsOfferV1 { .. }
+            | Reply::SystemOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
@@ -2093,36 +2127,41 @@ pub(super) async fn contact_ingress(
     };
 
     let anchor = state.checkpoint.as_ref().ok_or_else(crypto_error)?;
-    tokio::time::timeout(canaverald::ingress::MAX_SNAPSHOT_AGE, async {
-        let mut stream = connect(
-            &state.endpoints,
-            &state.authorities,
-            Some((key, certificate)),
-        )
-        .await?;
-        let serving = placement_server(
-            &stream,
-            state.installation_id,
-            &state.authorities,
-            Some(anchor),
-        )?;
-        match ingress::exchange(&mut stream, request).await? {
-            Reply::Rejected { code } => Err(Failure::Api(code)),
-            Reply::IngressV1 { reply }
-                if certificate_listener.map_or_else(
-                    || reply.matches(nonce, certificate.subject, serving, snapshot),
-                    |listener| {
-                        reply.matches_certificate(nonce, certificate.subject, serving, listener)
-                    },
-                ) =>
-            {
-                Ok(reply)
+    let voters = state.for_each_voter();
+    let exchange = first_voter(&voters, NEXT_VOTER, |voter| {
+        let request = request.clone();
+        async move {
+            let mut stream = connect(
+                &voter.endpoints,
+                &voter.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            let serving = pinned_voter(
+                &stream,
+                voter.installation_id,
+                &voter.authorities,
+                Some(anchor),
+            )?;
+            match ingress::exchange(&mut stream, request).await? {
+                Reply::Rejected { code } => Err(Failure::Api(code)),
+                Reply::IngressV1 { reply }
+                    if certificate_listener.map_or_else(
+                        || reply.matches(nonce, certificate.subject, serving, snapshot),
+                        |listener| {
+                            reply.matches_certificate(nonce, certificate.subject, serving, listener)
+                        },
+                    ) =>
+                {
+                    Ok(reply)
+                }
+                _ => Err(local("unexpected ingress reply or mismatched authority")),
             }
-            _ => Err(local("unexpected ingress reply or mismatched authority")),
         }
-    })
-    .await
-    .map_err(|_| local("ingress exchange timed out"))?
+    });
+    tokio::time::timeout(canaverald::ingress::MAX_SNAPSHOT_AGE, exchange)
+        .await
+        .map_err(|_| local("ingress exchange timed out"))?
 }
 
 /// Requests of the protected cluster VM lane. Each control applies the same
@@ -2150,33 +2189,7 @@ fn fixture_vm_request(request: &placement::Request) -> bool {
     }
 }
 
-/// Reads for a host's containers. Each voter asks a quorum before it answers
-/// one, so the host may ask any of them, also while the voters change.
-fn voter_read(request: &placement::Request) -> bool {
-    matches!(
-        request,
-        placement::Request::FenceFloor { .. }
-            | placement::Request::NetworkSync { change: None, .. }
-            | placement::Request::ProjectEndpoints { .. }
-            | placement::Request::ProjectEndpointsV2 { .. }
-    )
-}
-
-pub(super) fn placement_server(
-    stream: &Connection,
-    installation: Uuid,
-    authorities: &[PublicControlCa],
-    checkpoint: Option<&Checkpoint>,
-) -> Result<NodeActor, Failure> {
-    if checkpoint.is_some_and(
-        |checkpoint| !matches!(checkpoint.voter_sets.as_slice(), [sole] if sole.len() == 1),
-    ) {
-        return Err(Failure::Api(ErrorCode::Unavailable));
-    }
-    placement_voter(stream, installation, authorities, checkpoint)
-}
-
-fn placement_voter(
+pub(super) fn placement_voter(
     stream: &Connection,
     installation: Uuid,
     authorities: &[PublicControlCa],
@@ -2358,6 +2371,34 @@ pub(super) async fn send_metrics(
         .min()
 }
 
+/// Reports the operating system of this machine to one control node, and
+/// carries out what an operator asked there. Answers whether it took the report.
+pub(super) async fn report_system(
+    state: &MemberState,
+    endpoint: SocketAddr,
+    machine: &super::system::Machine<'_>,
+    system: &canaverald::node_system::System,
+) -> bool {
+    let Ok((_, key)) = state.local_identity() else {
+        return false;
+    };
+    let Phase::Active { certificate } = &state.phase else {
+        return false;
+    };
+    let call = async {
+        let mut stream =
+            connect(&[endpoint], &state.authorities, Some((&key, certificate))).await?;
+        pinned_voter(
+            &stream,
+            state.installation_id,
+            &state.authorities,
+            state.checkpoint.as_ref(),
+        )?;
+        super::system::exchange(&mut stream, machine, system).await
+    };
+    matches!(tokio::time::timeout(DEADLINE, call).await, Ok(Ok(())))
+}
+
 /// Connect to control with this node's certificate, for work beside the
 /// daemon's own that reads the enrolment from disk.
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
@@ -2378,7 +2419,7 @@ pub(super) async fn connect_as(
         Some((&key, certificate)),
     )
     .await?;
-    placement_server(
+    pinned_voter(
         &stream,
         state.installation_id,
         &state.authorities,
@@ -2516,7 +2557,7 @@ pub(super) async fn poll_client(
         Some((key, certificate)),
     )
     .await?;
-    placement_server(
+    pinned_voter(
         &stream,
         state.installation_id,
         &state.authorities,
@@ -2583,13 +2624,16 @@ pub(super) async fn contact_placement(
             {
                 exchange_vm_placement(state, key, request, probe).await
             }
-            read if voter_read(read) => {
+            // Only the leader changes what a host's containers may do, and a
+            // voter asks a quorum before it answers a read. Each of the others
+            // says that it is unavailable, so the host may ask any of them,
+            // also while the voters change.
+            _ => {
                 first_voter(&state.for_each_voter(), NEXT_VOTER, |voter| {
-                    exchange_placement(voter, key, read.clone(), probe.clone())
+                    exchange_placement(voter, key, request.clone(), probe.clone())
                 })
                 .await
             }
-            _ => exchange_placement(state, key, request, probe).await,
         };
     };
     let current = || {
@@ -2717,13 +2761,7 @@ async fn exchange_placement(
             _ => None,
         };
         let vm = cluster_vm_request(&request) || fixture_vm_request(&request);
-        let verify_voter = if voter_read(&request) {
-            pinned_voter
-        } else if vm {
-            placement_voter
-        } else {
-            placement_server
-        };
+        let verify_voter = if vm { placement_voter } else { pinned_voter };
         let serving = verify_voter(
             &stream,
             state.installation_id,
@@ -2770,6 +2808,10 @@ async fn exchange_placement(
         };
         let pinned_images = match &request {
             placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
+            _ => None,
+        };
+        let tenancy = match &request {
+            placement::Request::Tenancy { nonce } => Some(*nonce),
             _ => None,
         };
         let settled = match &request {
@@ -3033,6 +3075,20 @@ async fn exchange_placement(
                     recipient,
                     pinned,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::Tenancy {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if tenancy == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:
@@ -3655,6 +3711,20 @@ mod tests {
                 "member enrolment does not match this control node"
             )))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_control_node_says_when_its_executor_serves_its_volumes() {
+        let directory = tempfile::tempdir().unwrap();
+        for executor in [true, false] {
+            let inventory = canaverald::host_inventory(directory.path(), executor)
+                .await
+                .unwrap();
+            assert_eq!(
+                inventory.features.contains(EXECUTOR_VOLUMES_FEATURE),
+                executor
+            );
+        }
     }
 
     #[tokio::test]
