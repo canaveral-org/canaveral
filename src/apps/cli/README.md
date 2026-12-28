@@ -121,6 +121,9 @@ canaveral environment --organisation ID --project ID pause REQUEST
 canaveral environment --organisation ID --project ID resume REQUEST
 ```
 
+With `"pauseAtEnd": true` in the request, it pauses by itself when its time runs
+out, instead of being wiped. The list shows when paused files are wiped.
+
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted

@@ -491,6 +491,8 @@ pub(in crate::apply) fn prepare(
             {
                 // It never started again, so its files are still there.
                 value.state = EphemeralState::Pausing;
+            } else if !cancel && pauses_now(reader, &value, at)? {
+                value.state = EphemeralState::Pausing;
             } else if !cancel
                 && (value.state.running() || value.state.paused())
                 && lease_lapsed(&value, at)?
@@ -894,6 +896,16 @@ pub(super) fn lease_lapsed(value: &EphemeralRequest, at: Timestamp) -> Decision<
 
 fn pausing_or_paused(value: &EphemeralRequest) -> bool {
     value.state == EphemeralState::Pausing || value.state.paused()
+}
+
+/// Whether `value` is paused now because its time runs out. Without room for
+/// its disk it runs on until its deadline and is then wiped.
+pub(super) fn pauses_now(
+    reader: &impl Reader,
+    value: &EphemeralRequest,
+    at: Timestamp,
+) -> Decision<bool> {
+    Ok(value.pause_due(at) && pause_fits(reader, value)?)
 }
 
 /// Whether the disk of `value` fits in the share of its node's disk that all

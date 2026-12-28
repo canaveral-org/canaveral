@@ -71,6 +71,7 @@ input!(EphemeralSubmit {
     access: std::collections::BTreeSet<NetworkAccess>,
     priority: u8,
     preemptible: bool,
+    pause_at_end: Option<bool>,
     queue_ttl_seconds: Option<u32>,
 });
 
@@ -190,6 +191,7 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         access: input.access,
                         priority: input.priority,
                         preemptible: input.preemptible,
+                        pause_at_end: input.pause_at_end.unwrap_or_default(),
                         queue_deadline: 0,
                     },
                 },

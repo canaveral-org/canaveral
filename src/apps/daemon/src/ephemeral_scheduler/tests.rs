@@ -219,6 +219,7 @@ impl<S: Store> Fixture<S> {
                         access: Default::default(),
                         priority: 1,
                         preemptible: true,
+                        pause_at_end: false,
                         queue_deadline: START + 100,
                     },
                 },

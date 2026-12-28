@@ -175,6 +175,7 @@ impl Fixture {
                     access: Default::default(),
                     priority: 1,
                     preemptible: true,
+                    pause_at_end: false,
                     queue_deadline: 100,
                 },
                 created_at: 1,
@@ -777,4 +778,35 @@ fn a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one() {
     let failed = apply(&runtime, &fx.request, 20);
     assert!(matches!(failed, Ok(LeaseProgress::Failed)), "{failed:?}");
     assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk() {
+    for ended in [false, true] {
+        let mut fx = Fixture::new();
+        fx.request.spec.pause_at_end = true;
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Ready, |_| ());
+        let instance = fx.instance();
+        // Its deadline passes while control is away.
+        fx.provider.engine.advance(Duration::from_secs(60));
+        for _ in 0..2 {
+            let waits = apply(&fx.runtime(), &fx.request, 70);
+            assert!(matches!(waits, Ok(LeaseProgress::Pending)), "{waits:?}");
+        }
+        assert_eq!(fx.instance(), instance);
+        assert_eq!(fx.observe().state, VmState::Stopped);
+        if ended {
+            fx.change(EphemeralState::Expired, |_| ());
+            let removed = apply(&fx.runtime(), &fx.request, 71);
+            assert!(matches!(removed, Ok(LeaseProgress::Removed)), "{removed:?}");
+            assert!(fx.provider.engine.list().unwrap().is_empty());
+        } else {
+            fx.change(EphemeralState::Pausing, |_| ());
+            let kept = apply(&fx.runtime(), &fx.request, 71);
+            assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+            assert_eq!(fx.instance(), instance);
+        }
+    }
 }

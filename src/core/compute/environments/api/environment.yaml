@@ -697,6 +697,7 @@ components:
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
         priority: {type: integer, minimum: 0, maximum: 7}
         preemptible: {type: boolean}
+        pauseAtEnd: {type: boolean, description: Present and true when it is paused instead of wiped when its time runs out.}
         queueDeadline: {$ref: '#/components/schemas/Timestamp'}
     EphemeralSubmit:
       type: object
@@ -713,6 +714,7 @@ components:
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
         priority: {type: integer, minimum: 0, maximum: 7}
         preemptible: {type: boolean}
+        pauseAtEnd: {type: boolean, description: 'Pause it instead of wiping it when its time runs out, up to 30 seconds before its deadline. Only for a Linux sandbox. Without room for one more paused disk on its node it is wiped. Defaults to false.'}
         queueTtlSeconds: {type: integer, minimum: 1, maximum: 86400, description: Defaults to the effective queue lifetime limit.}
     EphemeralImageSource:
       enum: [installation, registry]

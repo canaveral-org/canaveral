@@ -255,6 +255,14 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     details
 }
 
+/// What happens to the files of a paused request.
+pub fn wipe(lease: &EphemeralLease) -> Option<String> {
+    let until = format::moment(lease.kept_until?);
+    Some(format!(
+        "Its programs are stopped. Its files are wiped on {until}, unless it is resumed before."
+    ))
+}
+
 /// What holds a request back, as `explainEphemeral` says.
 pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
     let text = match &placement.reason {

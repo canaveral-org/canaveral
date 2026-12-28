@@ -1,4 +1,5 @@
 use super::client::{Client, Problem, Target};
+use crate::cli::render;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{Body, ListOptions};
 use serde_json::{json, Map, Value};
@@ -131,6 +132,7 @@ fn build_list() -> Vec<Value> {
                 ),
                 ("priority", integer(0, 7), true),
                 ("preemptible", boolean(), true),
+                ("pauseAtEnd", boolean(), false),
                 ("queueTtlSeconds", integer(1, 86_400), false),
             ],
         ),
@@ -161,7 +163,7 @@ fn build_list() -> Vec<Value> {
         ),
         tool(
             "environment_pause",
-            "Stop an environment and keep its files. Its lease key ends.",
+            "Stop an environment and keep its files until lease.keptUntil. Its lease key ends.",
             &[request_id(), operation(), generation()],
         ),
         tool(
@@ -400,6 +402,14 @@ fn take_id(args: &mut Map<String, Value>, key: &str) -> Option<Uuid> {
         .and_then(|value| Uuid::parse_str(value.as_str()?).ok())
 }
 
+/// Says in the answer that the files of a paused environment are wiped soon.
+fn warned(mut request: Value) -> Value {
+    if let Some((wiped, true)) = render::wipe(&request) {
+        request["warning"] = format!("Its files are {wiped}. Resume it to keep them.").into();
+    }
+    request
+}
+
 async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) -> ToolValue {
     let (api, organisation, project) = (&client.api, client.organisation, client.project);
     if name == "environment_list" {
@@ -417,7 +427,7 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
     let request = take_id(&mut args, "requestId").expect("validated request ID");
     let operation = take_id(&mut args, "operationId");
     match name {
-        "environment_status" => client.status(request).await,
+        "environment_status" => client.status(request).await.map(warned),
         "environment_wait" => {
             let time = Duration::from_millis(args["timeoutMs"].as_u64().unwrap());
             timeout(time, async {
@@ -425,7 +435,7 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
                     let state = client.status(request).await?;
                     match state["state"].as_str() {
                         Some("waiting" | "admitted" | "pausing" | "resuming") => sleep(POLL).await,
-                        Some(_) => return Ok(state),
+                        Some(_) => return Ok(warned(state)),
                         None => return Err(Problem::local("invalid_api_response")),
                     }
                 }

@@ -3469,6 +3469,10 @@
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
           },
+          "pauseAtEnd": {
+            "description": "Present and true when it is paused instead of wiped when its time runs out.",
+            "type": "boolean"
+          },
           "preemptible": {
             "type": "boolean"
           },
@@ -3550,6 +3554,10 @@
           },
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
+          },
+          "pauseAtEnd": {
+            "description": "Pause it instead of wiping it when its time runs out, up to 30 seconds before its deadline. Only for a Linux sandbox. Without room for one more paused disk on its node it is wiped. Defaults to false.",
+            "type": "boolean"
           },
           "preemptible": {
             "type": "boolean"

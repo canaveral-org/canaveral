@@ -27,6 +27,7 @@ fn spec(cpu_count: u64) -> EphemeralSpec {
         access: BTreeSet::new(),
         priority: 1,
         preemptible: false,
+        pause_at_end: false,
         queue_deadline: 500,
     }
 }
@@ -1122,6 +1123,7 @@ fn run_generated(seed: u64, turns: u64) {
                             duration_seconds: 4 + rng.next(9) as u32,
                             priority: rng.next(8) as u8,
                             preemptible: rng.next(2) == 1,
+                            pause_at_end: false,
                             queue_deadline: at + 3 + rng.next(25),
                             ..spec(100 + rng.next(601))
                         },

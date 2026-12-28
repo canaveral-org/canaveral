@@ -47,6 +47,9 @@ pub struct EphemeralSpec {
     pub access: BTreeSet<NetworkAccess>,
     pub priority: u8,
     pub preemptible: bool,
+    /// When its time runs out, pause it instead of wiping it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pause_at_end: bool,
     pub queue_deadline: Timestamp,
 }
 
@@ -85,6 +88,9 @@ impl EphemeralSpec {
             || self.priority > 7
         {
             return Err(ErrorCode::InvalidRequest);
+        }
+        if self.pause_at_end && self.kind != EphemeralKind::LinuxSandbox {
+            return Err(ErrorCode::EphemeralPauseUnsupported);
         }
         Ok(())
     }
@@ -329,7 +335,21 @@ pub struct EphemeralRequest {
     pub lease: Option<EphemeralLease>,
 }
 
+/// How long before its deadline an environment is paused, at most. Its node
+/// stops it hard at the deadline, and its programs need time to save their work.
+const PAUSE_LEAD_SECONDS: u64 = 30;
+
 impl EphemeralRequest {
+    /// Whether its time is nearly over and it asked to be paused then.
+    pub fn pause_due(&self, at: Timestamp) -> bool {
+        let lead = PAUSE_LEAD_SECONDS.min(u64::from(self.spec.duration_seconds) / 4);
+        self.state == EphemeralState::Ready
+            && self.spec.pause_at_end
+            && self
+                .lease
+                .is_some_and(|lease| at >= lease.deadline.saturating_sub(lead))
+    }
+
     /// What the lease of this request holds on its node and of its quota.
     pub fn held(&self) -> Resources {
         if self.lease.is_some_and(|lease| lease.kept_until.is_some()) {

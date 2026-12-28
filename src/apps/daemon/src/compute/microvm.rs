@@ -531,11 +531,19 @@ impl LinuxMicroVm {
         }
         record.version = request.version;
         if cleanup || matches!(record.phase, Phase::Removing { .. } | Phase::Removed) {
-            if !ending {
-                return self.give_up(&path, &mut record);
+            if ending {
+                self.remove(&path, &mut record)?;
+                return Ok(LeaseProgress::Removed);
             }
-            self.remove(&path, &mut record)?;
-            return Ok(LeaseProgress::Removed);
+            if request.state == EphemeralState::Ready && request.spec.pause_at_end {
+                // Control pauses it before its deadline, but was away. It says
+                // next whether the disk stays.
+                return Ok(match self.keep(&path, &mut record)? {
+                    LeaseProgress::Kept => LeaseProgress::Pending,
+                    progress => progress,
+                });
+            }
+            return self.give_up(&path, &mut record);
         }
 
         // A saved launch plan must still satisfy the current lease network policy.

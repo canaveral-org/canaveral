@@ -1495,6 +1495,7 @@ fn ephemeral_spec() -> EphemeralSpec {
         access: BTreeSet::new(),
         priority: 1,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: time() + 1800,
     }
 }

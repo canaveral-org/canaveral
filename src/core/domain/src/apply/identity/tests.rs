@@ -181,6 +181,7 @@ fn sandbox() -> EphemeralSpec {
         access: BTreeSet::new(),
         priority: 1,
         preemptible: false,
+        pause_at_end: false,
         queue_deadline: AT + 500,
     }
 }

@@ -54,9 +54,14 @@ impl World {
 
     /// Submits a request and runs it until its guest answers.
     fn ready(&mut self, request: u128, resources: Resources) {
+        self.ready_as(request, resources, false);
+    }
+
+    fn ready_as(&mut self, request: u128, resources: Resources, pause_at_end: bool) {
         let at = now(&self.tx);
         let spec = EphemeralSpec {
             resources,
+            pause_at_end,
             queue_deadline: at + 500,
             ..spec(1)
         };
@@ -203,8 +208,7 @@ impl World {
         )
     }
 
-    /// The paused environments that can start now.
-    fn resuming(&self) -> Vec<Uuid> {
+    fn scan(&self) -> EphemeralExpiryPage {
         let scan = QueryKind::ScanEphemeralExpiry(Default::default());
         let at = now(&self.tx);
         let query = Query {
@@ -218,10 +222,19 @@ impl World {
             panic!("expected a page of expiry work")
         };
         assert!(page.resuming.iter().all(|(_, node)| *node == HOST));
-        page.resuming
-            .into_iter()
-            .map(|(target, _)| target.request_id)
-            .collect()
+        page
+    }
+
+    /// The paused environments that can start now.
+    fn resuming(&self) -> Vec<Uuid> {
+        let resuming = self.scan().resuming.into_iter();
+        resuming.map(|(target, _)| target.request_id).collect()
+    }
+
+    /// The environments whose time runs out now.
+    fn due(&self) -> Vec<Uuid> {
+        let due = self.scan().due.into_iter();
+        due.map(|target| target.request_id).collect()
     }
 
     fn explain(&self, request: u128) -> Option<ErrorCode> {
@@ -380,4 +393,74 @@ fn a_paused_environment_ends_when_its_time_is_over_or_when_it_is_released() {
     world.removed(2);
     assert_eq!(world.held(1), (Resources::default(), None));
     assert_eq!(charged(&world.tx).1, 0);
+}
+
+#[test]
+fn an_environment_that_asked_for_it_is_paused_shortly_before_its_deadline() {
+    let mut world = World::new();
+    world.ready_as(1, size(100, 100), true);
+    world.ready(2, size(100, 100));
+    let early = Applied::Rejected(ErrorCode::EphemeralTransition);
+    let lead = u64::from(world.request(1).spec.duration_seconds / 4).min(30);
+    let deadline = world.lease(1).deadline;
+    tick_until(&mut world.tx, deadline - lead - 1);
+    assert!(world.due().is_empty());
+    assert_eq!(world.expire(1), early);
+    // A renewal says that it is still used.
+    let renew = Mutation::RenewEphemeral {
+        project: PROJECT,
+        request_id: id(1),
+        generation: LIVE,
+        deadline: deadline + 20,
+    };
+    state(world.send(world.owner, renew), EphemeralState::Ready);
+    tick_until(&mut world.tx, deadline);
+    assert_eq!(world.due(), [id(2)]);
+    state(world.expire(2), EphemeralState::Expired);
+    tick_until(&mut world.tx, deadline + 20 - lead);
+    assert_eq!(world.due(), [id(1)]);
+    state(world.expire(1), EphemeralState::Pausing);
+    state(world.stopped(1), EphemeralState::Paused);
+    // It asks for the same after every resume.
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.answer(1);
+    let deadline = world.lease(1).deadline;
+    // Control was away when its time ran out. Its node kept the disk.
+    tick_until(&mut world.tx, deadline + 5);
+    state(world.expire(1), EphemeralState::Pausing);
+}
+
+#[test]
+fn an_environment_without_room_for_its_disk_runs_on_and_is_wiped_at_its_deadline() {
+    let mut world = World::new();
+    world.ready(1, size(100, 300));
+    world.ready_as(2, size(100, 100), true);
+    world.paused(1);
+    let deadline = world.lease(2).deadline;
+    tick_until(&mut world.tx, deadline - 1);
+    assert!(world.due().is_empty());
+    assert_eq!(
+        world.expire(2),
+        Applied::Rejected(ErrorCode::EphemeralTransition)
+    );
+    tick_until(&mut world.tx, deadline);
+    assert_eq!(world.due(), [id(2)]);
+    state(world.expire(2), EphemeralState::Expired);
+}
+
+#[test]
+fn only_a_sandbox_can_ask_to_be_paused_at_its_end() {
+    let desktop = EphemeralSpec {
+        kind: EphemeralKind::Desktop,
+        pause_at_end: true,
+        ..spec(1)
+    };
+    let refused = Err(ErrorCode::EphemeralPauseUnsupported);
+    assert_eq!(desktop.validate(PROJECT), refused);
+    let sandbox = EphemeralSpec {
+        kind: EphemeralKind::LinuxSandbox,
+        ..desktop
+    };
+    assert_eq!(sandbox.validate(PROJECT), Ok(()));
 }

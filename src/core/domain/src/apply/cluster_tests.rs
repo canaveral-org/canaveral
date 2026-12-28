@@ -6142,6 +6142,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     access: BTreeSet::new(),
                     priority: 1,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },

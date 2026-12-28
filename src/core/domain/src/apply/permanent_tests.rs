@@ -1459,6 +1459,7 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     access: BTreeSet::new(),
                     priority: 1,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },
