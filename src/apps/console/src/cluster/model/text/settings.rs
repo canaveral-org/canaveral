@@ -87,9 +87,9 @@ pub fn unknown(count: usize) -> String {
 }
 
 /// A value in words, such as "14 days".
-pub fn value(value: &SettingValue, unit: SettingUnit) -> String {
+pub fn value(value: &SettingValue, unit: &SettingUnit) -> String {
     match value {
-        SettingValue::Variant1(number) => match (unit, *number.get()) {
+        SettingValue::Variant1(number) => match (unit, *number) {
             (SettingUnit::Days, 1) => "1 day".into(),
             (SettingUnit::Days, number) => format!("{number} days"),
             (SettingUnit::Percent, number) => format!("{number}%"),
@@ -105,7 +105,7 @@ pub fn value(value: &SettingValue, unit: SettingUnit) -> String {
     }
 }
 
-fn limits(limits: &SettingLimits, unit: SettingUnit) -> Option<String> {
+fn limits(limits: &SettingLimits, unit: &SettingUnit) -> Option<String> {
     let number = |number: u64| match unit {
         SettingUnit::Percent => format!("{number}%"),
         SettingUnit::Days if number == 1 => "1 day".into(),
@@ -122,32 +122,33 @@ fn limits(limits: &SettingLimits, unit: SettingUnit) -> Option<String> {
 
 /// What a person reads about a setting, besides its name and explanation.
 pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, String)> {
-    let source = match setting.source {
+    let source = match &setting.source {
         SettingSource::Default => "Our default",
         SettingSource::Cluster if place == SettingsPlace::Cluster => "Chosen here",
         SettingSource::Cluster => "The cluster",
         SettingSource::Project | SettingSource::Machine => "Chosen here",
+        other => other.as_str(),
     };
     let mut fields = vec![
-        ("In use", value(&setting.value, setting.unit)),
+        ("In use", value(&setting.value, &setting.unit)),
         ("Comes from", source.into()),
     ];
     if setting.source != SettingSource::Default {
-        fields.push(("Our default", value(&setting.default, setting.unit)));
+        fields.push(("Our default", value(&setting.default, &setting.unit)));
     }
     if let (true, Some(chosen)) = (setting.limited, &setting.chosen) {
         fields.push((
             "Chosen",
             format!(
                 "{}, which the cluster does not allow now",
-                value(chosen, setting.unit)
+                value(chosen, &setting.unit)
             ),
         ));
     }
     fields.push((ALLOWED, setting.allowed.clone()));
     if place == SettingsPlace::Cluster {
         let limits = setting.limits.as_ref();
-        if let Some(limits) = limits.and_then(|limits| self::limits(limits, setting.unit)) {
+        if let Some(limits) = limits.and_then(|limits| self::limits(limits, &setting.unit)) {
             let name = if setting.levels.contains(&SettingLevel::Project) {
                 "For projects"
             } else {
@@ -156,16 +157,17 @@ pub fn fields(setting: &Setting, place: SettingsPlace) -> Vec<(&'static str, Str
             fields.push((name, limits));
         }
     }
-    fields.push((
-        "Works",
-        match setting.takes_effect {
-            SettingTakesEffect::NewJoins => "For machines that join after a change",
-            SettingTakesEffect::NotUsedYet => {
-                "Later: this version of Canaveral does not use it yet"
-            }
+    let works = match setting.takes_effect {
+        SettingTakesEffect::NewJoins => Some("For machines that join after a change"),
+        SettingTakesEffect::NotUsedYet => {
+            Some("Later: this version of Canaveral does not use it yet")
         }
-        .into(),
-    ));
+        // A moment that this version does not know.
+        _ => None,
+    };
+    if let Some(works) = works {
+        fields.push(("Works", works.into()));
+    }
     fields
 }
 
@@ -175,7 +177,7 @@ pub fn action(label: &str, setting: &Setting) -> String {
     format!("{label}: {}", setting.name)
 }
 
-fn choice(choice: &SettingChoice, unit: SettingUnit, cluster: bool) -> String {
+fn choice(choice: &SettingChoice, unit: &SettingUnit, cluster: bool) -> String {
     let value = choice.value.as_ref().map_or_else(
         || {
             if cluster {
@@ -198,8 +200,8 @@ fn choice(choice: &SettingChoice, unit: SettingUnit, cluster: bool) -> String {
 /// which name it; a machine's setting is one of the cluster's too.
 pub fn change(change: &SettingChange, known: &[Setting]) -> String {
     let setting = known.iter().find(|setting| setting.key == change.key);
-    let name = setting.map_or(change.key.get().as_str(), |setting| &setting.name);
-    let unit = setting.map_or(SettingUnit::None, |setting| setting.unit);
+    let name = setting.map_or(change.key.as_str(), |setting| &setting.name);
+    let unit = setting.map_or(&SettingUnit::None, |setting| &setting.unit);
     let cluster = change.level == SettingLevel::Cluster;
     let place = match change.node_id {
         Some(node) => format!(" on machine {node}"),
@@ -207,7 +209,7 @@ pub fn change(change: &SettingChange, known: &[Setting]) -> String {
     };
     format!(
         "{} changed {name}{place} from {} to {}",
-        change.changed_by.display_name.get(),
+        change.changed_by.display_name,
         choice(&change.from, unit, cluster),
         choice(&change.to, unit, cluster),
     )

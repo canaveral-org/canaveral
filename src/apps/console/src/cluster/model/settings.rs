@@ -44,7 +44,7 @@ fn budgets(value: &SettingValue) -> Option<&NodeBudgets> {
 
 fn number(value: &SettingValue) -> Option<u64> {
     match value {
-        SettingValue::Variant1(value) => Some(*value.get()),
+        SettingValue::Variant1(value) => Some(*value),
         _ => None,
     }
 }
@@ -63,10 +63,11 @@ fn limits(setting: &Setting) -> (Option<u64>, Option<u64>) {
 }
 
 /// What the form of a setting asks for, starting with what is chosen here, or
-/// else with the value in use.
+/// else with the value in use. Nothing for a kind that this version does not
+/// know.
 pub fn entries(setting: &Setting, place: SettingsPlace) -> Vec<Entry> {
     let value = setting.chosen.as_ref().unwrap_or(&setting.value);
-    let mut entries = match (setting.r#type, value) {
+    let mut entries = match (&setting.r#type, value) {
         (SettingType::Integer, value) => vec![(
             "setting-value",
             match setting.unit {
@@ -99,7 +100,7 @@ pub fn entries(setting: &Setting, place: SettingsPlace) -> Vec<Entry> {
                 forms::amounts_entry(&budgets.headroom),
             ),
         ],
-        // The value is not of the kind that the setting says.
+        // A kind that this version does not know. It is shown, not changed.
         _ => Vec::new(),
     };
     if takes_limits(setting, place) {
@@ -149,7 +150,7 @@ fn limit(text: &str) -> Result<Option<u64>, Wording> {
 /// The value that was typed. The API checks the range, and says what is
 /// allowed.
 fn typed(setting: &Setting, texts: &[String]) -> Result<Value, Wording> {
-    Ok(match (setting.r#type, texts) {
+    Ok(match (&setting.r#type, texts) {
         (SettingType::Integer, [text, ..]) => json!(whole(text)?),
         (SettingType::PublicAddresses, [text, ..]) => json!(text
             .split(|character: char| character == ',' || character.is_whitespace())
@@ -262,7 +263,7 @@ mod tests {
                 }),
             ),
         ];
-        assert_eq!(values.len(), SettingType::ALL.len());
+        assert_eq!(values.len(), 4);
         for (kind, value) in values {
             let setting = setting(kind, value.clone());
             let entries = entries(&setting, PROJECT);

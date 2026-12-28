@@ -117,7 +117,8 @@ mod tests {
             "limited": false, "chosen": null, "limits": null,
         });
         let mut newer = days.clone();
-        newer["type"] = json!("colour");
+        newer["type"] = json!("switch");
+        newer["value"] = json!(true);
         let read = decode(json!({ "version": 4, "items": [newer, days] })).unwrap();
         assert_eq!((read.version, read.items.len(), read.unknown), (4, 1, 1));
         assert!(decode(json!({ "items": [] })).is_none());

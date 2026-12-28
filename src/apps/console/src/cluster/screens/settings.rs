@@ -189,9 +189,9 @@ impl SettingsScreen {
     }
 
     fn card(&self, setting: &Setting, can_change: bool, cx: &mut Context<Self>) -> AnyElement {
-        let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key.get()).into());
+        let id = |part: &str| ElementId::Name(format!("{part}-{}", setting.key).into());
         let mut actions = Vec::new();
-        if can_change {
+        if can_change && !settings::entries(setting, self.place).is_empty() {
             let about = setting.clone();
             actions.push(
                 kit::action(
