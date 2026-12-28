@@ -301,7 +301,8 @@ fn ready_replica(
     Ok(until.map(|until| (work, until)))
 }
 
-/// One ready replica of a service or a virtual machine, as Container publishes it to its readers.
+/// One ready replica of a service or a virtual machine, as Container publishes
+/// it to its readers.
 ///
 /// `host_eligible` says whether the replica's host may still serve the
 /// service's project, so readers need not judge the host themselves.
