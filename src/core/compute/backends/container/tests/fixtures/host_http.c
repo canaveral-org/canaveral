@@ -269,6 +269,8 @@ static int fail_with_output(void) {
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps the volume busy until it is killed. */
 static int persist(int hold) {
+    const char *greeting = getenv("FIXTURE_GREETING");
+    if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;

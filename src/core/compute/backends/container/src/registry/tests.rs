@@ -528,6 +528,171 @@ fn moved_tag_and_index_remain_pinned_to_native_linux_bytes() {
 }
 
 #[test]
+fn inspection_describes_each_platform_without_a_layer() {
+    run(async {
+        let mut routes = Routes::new();
+        let mut manifests = Vec::new();
+        for (platform, name) in [(Platform::Arm64, "arm64"), (Platform::Amd64, "amd64")] {
+            let mut image = Image::for_platform(name.as_bytes(), false, platform);
+            let mut config: Value = serde_json::from_slice(&image.config).unwrap();
+            config["config"] = json!({
+                "User": "root", "Entrypoint": ["/entry"], "Cmd": [name],
+                "ExposedPorts": {"8080/tcp": {}, "80/tcp": {}, "53/udp": {}},
+            });
+            image.config = serde_json::to_vec(&config).unwrap();
+            image.leaf["config"] = descriptor(CONFIG, &image.config);
+            let leaf = serde_json::to_vec(&image.leaf).unwrap();
+            let mut described = descriptor(MANIFEST, &leaf);
+            described["platform"] = json!({"os":"linux","architecture":name});
+            manifests.push(described);
+            routes.extend(image.routes());
+            routes.remove(&blob_path(&digest(&image.layer)));
+        }
+        let media = document::OCI_INDEX;
+        let root = serde_json::to_vec(&json!({
+            "schemaVersion":2,"mediaType":media,"manifests":manifests,
+        }))
+        .unwrap();
+        let root_digest = digest(&root);
+        routes.insert(TAG.into(), (media, root));
+        let registry = serve(routes);
+        let dir = stage();
+        let client = client(1, &dir, PullLimits::default());
+        let found = client.inspect(&reference(&registry)).await.unwrap();
+        assert_eq!(found.digest, root_digest);
+        let architectures: Vec<_> = found.platforms.iter().map(|p| p.architecture).collect();
+        assert_eq!(architectures, ["x86_64", "aarch64"]);
+        let first = &found.platforms[0];
+        assert_eq!(first.entrypoint, ["/entry"]);
+        assert_eq!(first.cmd, ["amd64"]);
+        assert_eq!(first.ports, [80, 8080]);
+        assert_eq!(
+            first.problems,
+            [ImageProblem::RunsAsRoot, ImageProblem::PrivilegedPort(80)]
+        );
+        assert!(first.download_bytes > 0);
+        let missing =
+            RegistryReference::parse(&format!("{}/acme/app:none", registry.address)).unwrap();
+        error(client.inspect(&missing).await, PullError::NotFound);
+    });
+}
+
+/// What a person can do differs: fix the name, make the image public, wait, or
+/// try again later.
+#[test]
+fn a_registry_refusal_keeps_its_reason() {
+    run(async {
+        for (status, expected) in [
+            (404, PullError::NotFound),
+            (403, PullError::Authentication),
+            (429, PullError::RateLimited),
+            (500, PullError::Status),
+        ] {
+            let registry = fixture::Registry::spawn(move |mut stream| {
+                if fixture::request(&mut stream).is_some() {
+                    let _ = fixture::reply(&mut stream, status, &[], &[]);
+                }
+            });
+            let dir = stage();
+            let client = client(1, &dir, PullLimits::default());
+            let reference = reference(&registry);
+            error(client.resolve(&reference).await, expected.clone());
+            error(client.inspect(&reference).await, expected);
+        }
+    });
+}
+
+#[test]
+fn every_problem_is_listed_and_the_launch_rule_agrees() {
+    let member = |change: &dyn Fn(&mut Value)| {
+        let mut member = json!({
+            "name": "web", "image": {"id": Uuid::from_u128(1)},
+            "resources": {"cpuMillicores": 0, "memoryBytes": 0, "diskBytes": 0, "gpuMemoryBytes": 0},
+            "ports": [], "healthCheck": null, "restartPolicy": "always", "volumes": [], "secrets": [],
+        });
+        change(&mut member);
+        serde_json::from_value::<canaveral_domain::ServiceContainer>(member).unwrap()
+    };
+    let config = |config: Value| {
+        ImageConfig(serde_json::to_vec(&json!({"os": "linux", "config": config})).unwrap())
+    };
+    let plain = member(&|_| {});
+    let everything = config(json!({
+        "User": "1000", "WorkingDir": "/srv", "Volumes": {"/data": {}, "/var/lib/app": {}},
+        "Healthcheck": {"Test": ["CMD", "/check"]}, "Cmd": ["app"],
+    }));
+    let (_, mut problems) = everything.problems().unwrap();
+    problems.sort_by_key(ImageProblem::code);
+    let codes: Vec<_> = problems.iter().map(ImageProblem::code).collect();
+    assert_eq!(
+        codes,
+        [
+            "health_check",
+            "image_volumes",
+            "start_command",
+            "working_directory"
+        ]
+    );
+    assert!(problems.iter().all(ImageProblem::blocking));
+    assert!(everything.launch_problem(&plain).is_some());
+
+    // A volume at the image's directory solves it, one elsewhere does not.
+    let stateful = config(json!({"Entrypoint": ["/app"], "Volumes": {"/data": {}}}));
+    let mounted = |path: &'static str| {
+        member(&move |member| {
+            member["volumes"] = json!([{"id": Uuid::from_u128(7), "destination": path}]);
+        })
+    };
+    let missing = ImageProblem::ImageVolumes(ImageVolumes::new(["/data".into()]));
+    assert!(missing.detail().contains("Add a volume there"));
+    let missing = Some(missing);
+    assert_eq!(stateful.launch_problem(&plain), missing);
+    assert_eq!(stateful.launch_problem(&mounted("/other")), missing);
+    assert_eq!(stateful.launch_problem(&mounted("/data")), None);
+
+    // An image can list as many directories as fit in its configuration. The
+    // answer, which is kept in memory, stays small.
+    let volumes: serde_json::Map<_, _> =
+        (0..50_000).map(|n| (format!("/v{n}"), json!({}))).collect();
+    let long = config(
+        json!({"Entrypoint": ["/app"], "Volumes": {("/".to_owned() + &"d".repeat(900_000)): {}}}),
+    );
+    for (image, more, unusable) in [
+        (
+            config(json!({"Entrypoint": ["/app"], "Volumes": volumes})),
+            true,
+            false,
+        ),
+        (long, false, true),
+    ] {
+        for problem in [
+            image.problems().unwrap().1.remove(0),
+            image.launch_problem(&plain).unwrap(),
+        ] {
+            assert!(problem.detail().len() < 1_000, "{}", problem.detail().len());
+            let ImageProblem::ImageVolumes(volumes) = problem else {
+                panic!("{problem:?}")
+            };
+            assert!(volumes.paths.len() <= 8);
+            assert_eq!((volumes.more, volumes.unusable), (more, unusable));
+        }
+    }
+
+    // A command of the service replaces one that names no full path.
+    let relative = config(json!({"Cmd": ["app"]}));
+    let started = member(&|member| member["command"] = json!(["/bin/app"]));
+    assert_eq!(
+        relative.launch_problem(&plain),
+        Some(ImageProblem::StartCommand)
+    );
+    assert_eq!(relative.launch_problem(&started), None);
+
+    let fine = config(json!({"User": "1000", "Entrypoint": ["/app"]}));
+    assert_eq!(fine.problems().unwrap().1, []);
+    assert_eq!(fine.launch_problem(&plain), None);
+}
+
+#[test]
 fn resolves_digest_for_requested_remote_linux_architecture() {
     run(async {
         let amd = Image::for_platform(b"amd", false, Platform::Amd64);
@@ -554,7 +719,7 @@ fn resolves_digest_for_requested_remote_linux_architecture() {
         let dir = stage();
         let client = client(1, &dir, PullLimits::default());
         for (architecture, manifest) in [("aarch64", arm_manifest), ("x86_64", amd_manifest)] {
-            let pin = client
+            let (pin, _) = client
                 .resolve_for_architecture(&source, architecture)
                 .await
                 .unwrap();
@@ -751,7 +916,7 @@ fn rejects_bad_media_documents_platforms_external_data_and_digests() {
         let registry = serve(good.routes());
         let mut reference = reference(&registry);
         reference.selector = digest(b"does not exist");
-        error(client.resolve(&reference).await, PullError::Status);
+        error(client.resolve(&reference).await, PullError::NotFound);
         let mut digest_alias = good.routes();
         digest_alias.insert(manifest_path(&reference.selector), (MANIFEST, bytes));
         let fake = serve(digest_alias);
