@@ -7944,7 +7944,9 @@ coverage:
           - organisations::the_organisations_are_listed
           - organisations::an_empty_list_says_so
           - organisations::a_refused_list_says_why
-          - organisations::an_operator_creates_an_organisation
+          - organisations::an_operator_creates_an_organisation_for_someone_else
+          - organisations::an_operator_creates_an_organisation_of_their_own
+          - organisations::installed::a_new_organisation_belongs_to_who_redeems_its_credential
           - organisations::an_organisation_opens_and_back_and_forward_work
           - organisations::a_missing_organisation_says_so
           - canaveral_console::model::route::tests::a_detail_screen_belongs_to_its_list
@@ -12324,6 +12326,39 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::crash_at_each_publication_boundary]
+  - capabilities:
+      - volume-operation:read_copy
+      - volume-operation:fill_copy
+      - volume-pass:Live
+      - volume-pass:Final
+      - feature:volume-copy-sends-only-differences
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::transfer::tests::a_second_pass_sends_only_what_changed_since_the_first
+  - capabilities:
+      - feature:volume-copy-survives-interruption
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::transfer::tests::an_exchange_cut_at_any_byte_is_no_copy_and_can_be_continued
+          - canaveral_volume::transfer::tests::a_stopped_exchange_ends_without_a_copy
+  - capabilities:
+      - feature:volume-copy-never-touches-a-writer
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::transfer::tests::a_copy_that_had_a_writer_is_never_filled
+          - canaveral_volume::transfer::tests::no_writer_slips_in_before_the_data_is_locked
+          - canaveral_volume::transfer::tests::a_final_pass_needs_a_volume_that_is_and_stays_detached
+          - canaveral_volume::transfer::tests::a_live_copy_is_never_taken_for_a_final_one
+          - canaveral_volume::transfer::tests::a_stale_or_unknown_copy_is_not_transferred
+  - capabilities:
+      - feature:volume-copy-checks-what-is-stored
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::transfer::tests::a_damaged_or_different_source_is_refused
   - capabilities:
       - feature:local-volume-flush-before-effect
     checks:
