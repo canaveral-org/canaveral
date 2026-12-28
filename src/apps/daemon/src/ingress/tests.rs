@@ -360,9 +360,9 @@ async fn ingress_tcp_freshness_stops_new_connections_and_preserves_a_granted_str
 
 #[test]
 fn ingress_descriptor_budget_counts_both_stream_ends_and_listeners() {
-    assert!(!descriptor_budget_allows(Some(1127), 2, 10));
-    assert!(descriptor_budget_allows(Some(1128), 2, 10));
-    assert!(!descriptor_budget_allows(Some(1128), 3, 10));
+    assert!(!descriptor_budget_allows(Some(1383), 2, 10));
+    assert!(descriptor_budget_allows(Some(1384), 2, 10));
+    assert!(!descriptor_budget_allows(Some(1384), 3, 10));
     assert!(descriptor_budget_allows(None, 512, u16::MAX));
 }
 
