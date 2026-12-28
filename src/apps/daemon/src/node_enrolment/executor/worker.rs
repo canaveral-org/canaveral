@@ -1942,6 +1942,8 @@ impl Host {
             execution: settled::execution(work, intent.dispatch.assignment_id)?,
             clock: BootClock::open().ok_or_else(crypto_error)?,
             runtime: Arc::clone(&self.runtime),
+            writers: self.writers.clone(),
+            work,
             owner: record.supervisor_token,
             watchdog: Mutex::new(Some(guard)),
             kept: self.kept(intent),
