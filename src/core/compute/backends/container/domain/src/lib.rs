@@ -442,8 +442,15 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can host a remote service.
+/// Whether an enrolled dedicated Linux node can take a new service copy.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
+    serves(node, project) && !node.cluster.placement.draining
+}
+
+/// Whether the node may keep running, starting again and reporting the
+/// service copies it already holds. A draining node may: each copy leaves
+/// only once control withdraws it.
+pub fn serves(node: &Node, project: ProjectScope) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
@@ -452,7 +459,6 @@ pub fn eligible(node: &Node, project: ProjectScope) -> bool {
         && node.cluster.roles.host.contains(&HostRole::Container)
         && node.cluster.state == NodeState::Active
         && node.cluster.identity.enrolment_public_key.is_some()
-        && !node.cluster.placement.draining
         && !node.cluster.placement.fenced
 }
 

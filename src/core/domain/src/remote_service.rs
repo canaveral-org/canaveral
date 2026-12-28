@@ -4,6 +4,7 @@ use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Version};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -41,6 +42,58 @@ pub enum RemoteVolumeWork {
         work: PermanentWork,
         copies: Vec<ServiceVolumeCopy>,
     },
+}
+
+/// The extra copies of one service and the reservations it was told to give
+/// up, while its copies move to other hosts.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceMoves {
+    /// Extra copies by their own slot number, above the desired slots.
+    pub standins: BTreeMap<u16, StandIn>,
+    /// Slots whose copy must stop, with the exact reservation it holds.
+    pub withdrawn: BTreeMap<u16, WithdrawnSlot>,
+}
+
+/// An extra copy that serves next to a desired slot, so that slot can stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandIn {
+    /// The desired slot this copy covers.
+    pub home: u16,
+    /// The generation this copy runs.
+    pub generation: Version,
+    pub reason: MoveReason,
+    /// The home slot serves again: stop this copy and forget it.
+    pub retiring: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveReason {
+    /// The home slot's host is draining.
+    Drain,
+}
+
+/// The reservation a withdrawn slot holds. Revisions belong to one node's
+/// ledger, so the node is part of the name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WithdrawnSlot {
+    pub node: NodeActor,
+    pub revision: Version,
+}
+
+/// The next step that moves a service off a draining host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "move", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ServiceMove {
+    /// Add an extra copy for the slot `home`.
+    Cover { home: u16 },
+    /// Tell the copy in `replica` to stop and give up its reservation.
+    Vacate { replica: u16 },
+    /// The home slot serves again: stop the extra copy in `slot`.
+    Retire { slot: u16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -82,7 +135,11 @@ pub enum RemotePlacement {
     /// or one the restart policy leaves unused at this generation. For the highest
     /// retiring slot, finish scale-down once it is unbound. For a deleting
     /// service, the last desired slot then confirms removal.
+    /// A withdrawn slot's reservation and a retired extra copy go the same way.
     Release { object: Object, replica: u16 },
+    /// Take the next step in moving a service off a draining host. Refused
+    /// unless it still is the next step for the committed state.
+    Move { object: Object, next: ServiceMove },
     /// Acknowledge installation of the local routing and containment policy.
     ActivateNetwork {
         project: ProjectScope,

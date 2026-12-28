@@ -277,11 +277,16 @@ impl PlacementBlockReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
+    /// The slots of a service's extra copies.
+    pub standins: Vec<u16>,
+    /// A copy may have to move: the service has extra copies, or one of its
+    /// copies is on a draining host.
+    pub moving: bool,
 }
 
 /// The permanent replica slot a placement is for. A permanent `Assign` names
@@ -318,6 +323,10 @@ pub struct PermanentExecution {
     pub restart_reserved: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
+    /// This slot is an extra copy, outside the desired slots.
+    pub standin: bool,
+    /// Control told this slot's copy to stop and give up its reservation.
+    pub withdrawn: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.

@@ -1,8 +1,9 @@
+use crate::apply::container::{moves, readiness};
 use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::eligible;
+use canaveral_domain_container::{eligible, serves};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -65,13 +66,25 @@ fn choose(
     value: &PermanentResource,
     time: PlacementTime,
 ) -> Decision<PlacementDecision> {
-    let blocked = |reason| PlacementDecision::Blocked {
-        reason,
-        preemption: None,
-    };
+    if !moves::wanted(reader, object, value, replica)? {
+        return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+    }
+    place(reader, holds, controller, object, replica, value, time)
+}
+
+/// Places the slot `replica`, whether or not the service wants it yet.
+fn place(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    controller: NodeActor,
+    object: Object,
+    replica: u16,
+    value: &PermanentResource,
+    time: PlacementTime,
+) -> Decision<PlacementDecision> {
+    let blocked = PlacementDecision::blocked;
     let value = &*permanent::slot_resource(reader, object, value, replica)?;
     if value.state != PermanentState::Desired
-        || replica >= value.spec.replica_count()
         || permanent::protection(reader, object)? != PermanentProtection::Local
         || permanent::restart_blocked(reader, object, replica, value.generation)?
     {
@@ -341,6 +354,9 @@ fn host_step(
                     | HostProjectNetworkLimit
                     | ProjectNetworkCleanupPending
                     | CapacityHeld => fits_when_empty(value, node)?,
+                    // Only the host that holds the volumes counts, so its
+                    // own reason is shown over every other host's mismatch.
+                    VolumeHostMismatch => false,
                     _ => !never_eligible(reason),
                 };
                 (possible, reason)
@@ -457,7 +473,7 @@ fn project_volume_wait(
         Err(error) => return Err(error),
     };
     // A local reconciler maintains its own conditions.
-    if host.cluster.roles.control || !eligible(&host, value.project) {
+    if host.cluster.roles.control || !serves(&host, value.project) {
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
@@ -519,6 +535,158 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
     }
 }
 
+/// The next step that moves this service off its draining hosts, if one is
+/// due. A pure function of committed state and the controller's own admission
+/// clock, so a restart of control or of a host changes nothing.
+///
+/// A started copy first gets an extra copy elsewhere, and stops once that one
+/// is ready. A slot where nothing runs just moves. Without room elsewhere a
+/// copy stays where it is and the drain waits. A service with volumes stays with
+/// them: it stops once no service that can move is left on the host, and
+/// comes back when the host does.
+fn due_move(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    controller: NodeActor,
+    object: Object,
+    value: &PermanentResource,
+    time: PlacementTime,
+) -> Decision<Option<ServiceMove>> {
+    if value.state != PermanentState::Desired
+        || permanent::protection(reader, object)? != PermanentProtection::Local
+    {
+        return Ok(None);
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let moves = moves::moves(reader, object)?;
+    let fits = |slot| -> Decision<bool> {
+        Ok(matches!(
+            place(reader, holds, controller, object, slot, value, time)?,
+            PlacementDecision::Place { .. }
+        ))
+    };
+    // The copy in `slot` serves from a host that is not draining.
+    let settled = |slot| -> Decision<bool> {
+        Ok(
+            match readiness::ready(reader, object, slot, clock)?.filter(|copy| copy.host_eligible) {
+                Some(copy) => !moves::draining(reader, copy.work.node())?,
+                None => false,
+            },
+        )
+    };
+    // The committed report, which stays when a restart of control only makes
+    // the readiness look old.
+    let reported = |slot| {
+        value
+            .observed
+            .iter()
+            .find(|report| report.replica == slot && report.generation == value.generation)
+            .map(|report| report.state)
+    };
+    for (&slot, copy) in &moves.standins {
+        if moves::over(value, copy) || copy.reason != MoveReason::Drain {
+            continue;
+        }
+        // An extra copy whose own host drains now leaves again while the home
+        // slot still serves, so another host can take its place.
+        let displaced = || -> Decision<bool> {
+            Ok(
+                match value_reservation(reader, permanent_assignment(object, slot))? {
+                    Some(held) => {
+                        moves::draining(reader, held.node)?
+                            && reported(copy.home) == Some(ReplicaState::Ready)
+                            && !moves::slot(reader, object, value, copy.home)?.withdrawn
+                    }
+                    None => false,
+                },
+            )
+        };
+        if settled(copy.home)? || displaced()? {
+            return Ok(Some(ServiceMove::Retire { slot }));
+        }
+    }
+    for replica in 0..value.spec.replica_count() {
+        let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
+            continue;
+        };
+        if held.generation != value.generation
+            || !moves::draining(reader, held.node)?
+            || moves::slot(reader, object, value, replica)?.withdrawn
+        {
+            continue;
+        }
+        let cover = moves
+            .standins
+            .iter()
+            .find(|(_, copy)| copy.home == replica)
+            .map(|(&slot, copy)| (slot, moves::over(value, copy)));
+        let vacate = if !value.spec.volume_ids().is_empty() {
+            !holds_movable_service(reader, held.node)?
+        } else if let Some((slot, over)) = cover {
+            // A copy that is up but unhealthy gains nothing from waiting for
+            // an extra copy that is up and unhealthy too.
+            !over
+                && (settled(slot)?
+                    || (reported(slot).is_some() && reported(replica) != Some(ReplicaState::Ready)))
+        } else if permanent::report_permit(reader, object, replica)?.is_none() {
+            // Nothing runs, so there is nothing to cover.
+            fits(replica)?
+        } else {
+            if let Some(slot) = moves::free_slot(reader, object, value)? {
+                if fits(slot)? {
+                    return Ok(Some(ServiceMove::Cover { home: replica }));
+                }
+            }
+            false
+        };
+        if vacate {
+            return Ok(Some(ServiceMove::Vacate { replica }));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the node still holds a copy of a service that can run elsewhere.
+fn holds_movable_service(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    for &workload in ledger.reservations.keys() {
+        let Some(held) = value_reservation(reader, workload)? else {
+            continue;
+        };
+        if matches!(
+            held.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service,
+                ..
+            }
+        ) && permanent::row(reader, held.object)?
+            .spec
+            .volume_ids()
+            .is_empty()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+pub(in crate::apply) fn next_move(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    identity: Identity,
+    object: Object,
+    time: PlacementTime,
+) -> Decision<View> {
+    scheduler_control(reader, identity)?;
+    let Identity::Node(controller) = identity else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let (value, _) = service(reader, object)?;
+    Ok(View::ServiceMove(due_move(
+        reader, holds, controller, object, &value, time,
+    )?))
+}
+
 /// Count the service's other replica slots that hold a committed assignment
 /// on each node. A slot counts from the commit of its reservation (admitted)
 /// through running, retiring and cleanup until its release prunes the
@@ -535,7 +703,8 @@ fn replicas_by_node(
     let span = permanent::retiring_replica(reader, object, value)?
         .map_or(value.spec.replica_count(), |last| last + 1);
     let mut held = BTreeMap::new();
-    for other in (0..span).filter(|other| *other != replica) {
+    let standins = moves::standin_slots(reader, object)?;
+    for other in (0..span).chain(standins).filter(|other| *other != replica) {
         match reader.get(&RecordKey::AssignmentNode(permanent_assignment(
             object, other,
         )))? {
@@ -619,7 +788,7 @@ pub(in crate::apply) fn committed_container_work(
     work: PermanentWork,
     launch: Fingerprint,
 ) -> StorageResult<bool> {
-    if !eligible(node, project) {
+    if !serves(node, project) {
         return Ok(false);
     }
     let check = || -> Decision<bool> {
@@ -774,7 +943,7 @@ pub(in crate::apply) fn volume_work(
             } => {
                 let view = permanent::execution(reader, identity, work.object, work.replica)?;
                 if view.permit != Some(work.permit)
-                    || !eligible(&node, view.resource.project)
+                    || !serves(&node, view.resource.project)
                     || !admitted(
                         reader,
                         &node,
@@ -879,7 +1048,7 @@ pub(in crate::apply) fn dispatch(
     let view = permanent::execution(reader, identity, work.object, work.replica)?;
     let previous = progress(reader, work)?;
     let superseded = work.generation() < view.resource.generation;
-    let cleanup_only = superseded || scaling_down(&view, work.replica);
+    let cleanup_only = superseded || view.withdrawn || scaling_down(&view, work.replica);
     // Keep polling a retiring permit for cleanup. Its dispatch carries no
     // launch images. The host reads only its durable terminal result.
     let retiring = (cleanup_only || view.resource.state == PermanentState::Deleting)
@@ -900,7 +1069,7 @@ pub(in crate::apply) fn dispatch(
             && view.volumes.access == VolumeAccess::Ready
             && registry_allowed(reader, quota, view.resource.project)?))
         && view.permit == Some(work.permit)
-        && eligible(&node, view.resource.project)
+        && serves(&node, view.resource.project)
         && admitted(
             reader,
             &node,
@@ -1131,6 +1300,7 @@ pub(in crate::apply) fn prepare(
                     } else {
                         generation < slot.generation
                             || value.state == PermanentState::Deleting
+                            || moves::slot(reader, object, &value, replica)?.withdrawn
                             || (replica >= slot.spec.replica_count()
                                 && permanent::retiring_replica(reader, object, &value)?
                                     .is_some_and(|last| replica <= last))
@@ -1145,8 +1315,9 @@ pub(in crate::apply) fn prepare(
             }
             let target = standing(reader, node)?;
             if slot.generation != generation
-                || !eligible(&target, value.project)
-                || !supported(&target, &value.spec)
+                || !serves(&target, value.project)
+                || !supported(&target, &slot.spec)
+                || moves::slot(reader, object, &value, replica)?.withdrawn
                 || storage::pinned_images(reader, object, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
                 || !registry_allowed(reader, quota, value.project)?
@@ -1184,6 +1355,7 @@ pub(in crate::apply) fn prepare(
             let reservation = value_reservation(reader, workload_id)?;
             let deleting = value.state == PermanentState::Deleting;
             let retiring = permanent::retiring_replica(reader, object, &value)? == Some(replica);
+            let moved = moves::slot(reader, object, &value, replica)?;
             let superseded = value.state == PermanentState::Desired
                 && reservation.is_some_and(|held| held.generation < slot.generation);
             // The restart policy declined another execution at this
@@ -1192,6 +1364,7 @@ pub(in crate::apply) fn prepare(
                 && reservation.is_some_and(|held| held.generation == slot.generation)
                 && permanent::restart_suppressed(reader, object, replica, slot.generation)?;
             if !retiring
+                && !moved.withdrawn
                 && (!(deleting || superseded || suppressed) || replica >= slot.spec.replica_count())
             {
                 return Err(ErrorCode::PermanentReportStale.into());
@@ -1206,7 +1379,7 @@ pub(in crate::apply) fn prepare(
                     &OwnerView::reader(reader),
                     reservation.node.node_id,
                 )?;
-                return mutation::prepare(
+                let mut plan = mutation::prepare(
                     reader,
                     identity,
                     &nested(
@@ -1217,7 +1390,14 @@ pub(in crate::apply) fn prepare(
                             workload_id,
                         },
                     ),
-                );
+                )?;
+                if !moved.standin {
+                    moves::forget(&mut plan, reader, object, replica)?;
+                }
+                return Ok(plan);
+            }
+            if moved.standin {
+                return permanent::forget_standin(reader, object, value, replica);
             }
             if retiring {
                 return permanent::prepare(
@@ -1238,6 +1418,36 @@ pub(in crate::apply) fn prepare(
                 );
             }
         }
+        Move { object, next } => {
+            let (value, _) = service(reader, object)?;
+            if due_move(reader, holds, controller, object, &value, time)? != Some(next) {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            match next {
+                ServiceMove::Cover { home } => {
+                    moves::cover(
+                        &mut plan,
+                        reader,
+                        object,
+                        &value,
+                        home,
+                        value.generation,
+                        MoveReason::Drain,
+                    )?;
+                }
+                ServiceMove::Vacate { replica } => {
+                    moves::vacate(&mut plan, reader, object, replica)?;
+                    // The copy no longer serves endpoints.
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::Retire { slot } => {
+                    moves::retire(&mut plan, reader, object, slot)?;
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+            }
+        }
         ActivateNetwork {
             project,
             node,
@@ -1251,7 +1461,7 @@ pub(in crate::apply) fn prepare(
                 &mut plan,
                 reader,
                 &host,
-                eligible(&host, project),
+                serves(&host, project),
                 project,
                 node,
                 generation,
@@ -1342,7 +1552,7 @@ fn report(
             .execution_fenced
         || (!superseded
             && storage::pinned_images(reader, work.object, work.generation())?.is_none())
-        || !eligible(&node, view.resource.project)
+        || !serves(&node, view.resource.project)
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
@@ -1351,6 +1561,7 @@ fn report(
     // retires it so deletion can finish. Started and probe reports are
     // acknowledged without a transition.
     let retiring = (superseded
+        || view.withdrawn
         || view.resource.state == PermanentState::Deleting
         || scaling_down(&view, work.replica))
         && previous.is_some()

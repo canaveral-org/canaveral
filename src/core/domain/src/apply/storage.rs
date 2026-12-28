@@ -761,8 +761,15 @@ pub(super) fn requirements(
             return blocked(ErrorCode::VolumeNotReady);
         }
         match mutation::cluster_view::node_at(reader, copy.node) {
-            Ok(node) if candidate(&ClusterReservations::reading(reader), &node, &row).is_ok() => {}
-            Ok(_) | Err(Failure::Rejected(_)) => return blocked(ErrorCode::VolumeNotReady),
+            Ok(mut node) => {
+                // A draining host takes no new copy, but the one it holds
+                // stays usable until its service leaves.
+                node.cluster.placement.draining = false;
+                if candidate(&ClusterReservations::reading(reader), &node, &row).is_err() {
+                    return blocked(ErrorCode::VolumeNotReady);
+                }
+            }
+            Err(Failure::Rejected(_)) => return blocked(ErrorCode::VolumeNotReady),
             Err(error) => return Err(error),
         }
         result.node = Some(copy.node);

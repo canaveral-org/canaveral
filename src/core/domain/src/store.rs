@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -381,6 +386,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,

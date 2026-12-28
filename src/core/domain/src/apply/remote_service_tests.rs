@@ -1322,12 +1322,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         Record::ExecutionRevision(work.permit.id),
     )
     .unwrap();
-    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(vec![id]));
-    tx.put(
-        RecordKey::PermanentDrain(HOST),
-        Record::ExecutionRevision(0),
-    )
-    .unwrap();
+    // A drain alone stops no service.
+    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(Vec::new()));
 
     let old = permanent::row(&tx, object).ok().unwrap();
     let mut newer = old.clone();
@@ -5110,6 +5106,9 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+#[path = "remote_service_tests/moves.rs"]
+mod moves;
 
 #[test]
 fn image_architectures_are_those_of_the_projects_own_hosts() {

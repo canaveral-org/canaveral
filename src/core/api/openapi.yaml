@@ -8163,14 +8163,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'

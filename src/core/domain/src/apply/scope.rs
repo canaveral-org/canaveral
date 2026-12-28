@@ -271,7 +271,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
         | K::VolumeOperationSequence(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) => Owner::Container,
+        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)

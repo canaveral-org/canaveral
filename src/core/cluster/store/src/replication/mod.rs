@@ -1223,6 +1223,11 @@ impl Replication {
         if commands.iter().any(vm_dispatch::dispatch_command) {
             self.require_vm_dispatch().await?;
         }
+        for prepared in &commands {
+            if let Prepared::Command { command, .. } = prepared {
+                self.check_vm_dispatch(command).await?;
+            }
+        }
         if commands
             .iter()
             .any(|command| matches!(command, Prepared::MembershipIntent(_)))
@@ -1875,9 +1880,7 @@ impl Replication {
         command: Command,
     ) -> Result<Outcome, StoreError> {
         deadline(self.clock(), RPC_TIMEOUT, async {
-            if vm_dispatch::new_command(&command) {
-                self.require_vm_dispatch().await?;
-            }
+            self.check_vm_dispatch(&command).await?;
             let leader = self.known_leader().await?;
             let response = self
                 .rpc(&leader, Request::Propose(command), RPC_TIMEOUT)

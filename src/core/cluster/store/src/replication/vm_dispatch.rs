@@ -16,6 +16,7 @@ use crate::{
     records::Rows,
     SqliteStore, StoreMarker,
 };
+use canaveral_domain::persistence::moves_protected_vms;
 use canaveral_domain::{Applied, Command, ErrorCode, Mutation, Outcome, StorageResult, StoreError};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -77,10 +78,7 @@ pub(super) fn new_command(command: &Command) -> bool {
     let Command::V2(body) = command;
     matches!(
         body.mutation,
-        Mutation::CreateClusterVm { .. }
-            | Mutation::WithdrawUnadmittedVm { .. }
-            // The operator drain for planned VM moves postdates rc.1 too.
-            | Mutation::SetNodeDraining { .. }
+        Mutation::CreateClusterVm { .. } | Mutation::WithdrawUnadmittedVm { .. }
     )
 }
 
@@ -253,6 +251,25 @@ impl Replication {
                     .is_some_and(|support| support.certifies(local, &membership)))
             })
             .await
+    }
+
+    /// Refuses `command` until the voters support VM dispatch, if it needs it.
+    pub(super) async fn check_vm_dispatch(&self, command: &Command) -> io::Result<()> {
+        let Command::V2(body) = command;
+        let needed = match body.mutation {
+            Mutation::SetNodeDraining { .. } => {
+                let command = command.clone();
+                self.database
+                    .snapshot(move |rows| moves_protected_vms(rows, &command))
+                    .await
+                    .map_err(raft::io_error)?
+            }
+            _ => new_command(command),
+        };
+        if needed {
+            self.require_vm_dispatch().await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn require_vm_dispatch(&self) -> io::Result<()> {

@@ -47,9 +47,9 @@ pub struct RenewalRosterEvidence {
 /// The sealed keys of Cluster's protected-execution records. Only Cluster
 /// builds them; the persistence adapter decodes and reads them.
 pub use crate::cluster_records::{
-    lab_loss_timing, lookup_protected_host_loss, protected_host_authority_closed,
-    protected_host_failover, protected_host_loss, protected_host_loss_target,
-    record_protected_host_loss, AdmissionId, ContactId, PermitId,
+    lab_loss_timing, lookup_protected_host_loss, moves_protected_vms,
+    protected_host_authority_closed, protected_host_failover, protected_host_loss,
+    protected_host_loss_target, record_protected_host_loss, AdmissionId, ContactId, PermitId,
 };
 pub use canaveral_domain_cluster::LeaseLedger;
 

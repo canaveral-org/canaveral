@@ -7413,6 +7413,10 @@ fn vm_host_id(actor: &str) -> Uuid {
 /// Enrols and activates a host whose only role is the VM host role, through
 /// real commands, as the phase 1 drain target.
 async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
+    seed_host(f, node_id, HostRole::Vm).await
+}
+
+async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
     let local = volume_matrix_node(f, f.node).await;
     let control = NodeActor {
         node_id: f.node,
@@ -7434,7 +7438,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
             name: None,
             roles: Some(NodeRoles {
                 control: false,
-                host: [HostRole::Vm].into_iter().collect(),
+                host: [role].into_iter().collect(),
             }),
         },
         None,
@@ -7482,8 +7486,8 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
 
 /// `PUT /nodes/{nodeId}/placement` drains and undrains a VM host through the
 /// committed placement hold: the If-Match version and Operation-Id are
-/// required, a retry replays, the fence and other roles are refused, and the
-/// reply is the current node.
+/// required, a retry replays, the fence and a node with no host role are
+/// refused, and the reply is the current node.
 #[tokio::test]
 async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
     let f = Fixture::build().await;
@@ -7614,6 +7618,31 @@ async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
         json!({"fenced": false, "draining": false})
     );
     assert_eq!(undrained.json()["version"], json!(host.version + 2));
+    server.stop().await;
+}
+
+/// A host that runs services drains and undrains the same way.
+#[tokio::test]
+async fn node_placement_drains_a_container_host() {
+    let f = Fixture::build().await;
+    let host = seed_host(&f, id(927), HostRole::Container).await;
+    let server = f.serve().await;
+    for (offset, draining) in [(0, true), (1, false)] {
+        let changed = server
+            .send(
+                Method::PUT,
+                &format!("/nodes/{}/placement", host.id),
+                f.auth("operator"),
+                Some(json!({"draining": draining})),
+                Some(host.version + offset),
+            )
+            .await;
+        changed.assert_status(200);
+        assert_eq!(
+            changed.json()["cluster"]["placement"],
+            json!({"fenced": false, "draining": draining})
+        );
+    }
     server.stop().await;
 }
 

@@ -1,0 +1,691 @@
+//! Draining a host with services, driven the way the daemon drives it: each
+//! pass takes the next move, visits every slot with the real planner and lets
+//! the simulated hosts answer their dispatches. Every step checks that as
+//! many copies serve as before, that no copy has two reservations and that a
+//! rebuilt controller would decide the same.
+
+use super::*;
+use crate::container::{plan_visit, VisitAction, VisitPlacement};
+
+struct Cluster {
+    tx: MemoryTransaction,
+    hosts: Vec<NodeActor>,
+    owner: Actor,
+    services: Vec<Object>,
+    seq: u64,
+}
+
+impl Cluster {
+    fn new(hosts: &[NodeActor], replicas: u16) -> Self {
+        let (tx, service, owner) = status_fixture(hosts, replicas);
+        let mut cluster = Self {
+            tx,
+            hosts: hosts.to_vec(),
+            owner,
+            services: vec![service],
+            seq: 100,
+        };
+        cluster.settle(0);
+        cluster
+    }
+
+    fn service(&self) -> Object {
+        self.services[0]
+    }
+
+    fn command(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+        self.seq += 1;
+        let mut command = command(actor, self.seq, version, mutation);
+        command.at = maintenance::clock(&self.tx).unwrap().at;
+        run(&mut self.tx, command)
+    }
+
+    fn drain(&mut self, node: NodeActor, draining: bool) {
+        let version = fixture_node(&self.tx, node).version;
+        let applied = self.command(
+            Actor::Session(verifier(1)),
+            Some(version),
+            Mutation::SetNodeDraining { node, draining },
+        );
+        assert!(
+            matches!(applied, Applied::Resource(Resource::Node(_))),
+            "{applied:?}"
+        );
+    }
+
+    fn edit(&mut self, patch: serde_json::Value) -> Applied {
+        let object = self.service();
+        let version = permanent::row(&self.tx, object).ok().unwrap().version;
+        self.command(self.owner, Some(version), patch_spec(object, patch))
+    }
+
+    fn view(&self, object: Object, replica: u16) -> PermanentExecution {
+        let View::PermanentExecution(view) = read_as(
+            &self.tx,
+            Actor::Node(CONTROL),
+            QueryKind::PermanentExecution { object, replica },
+        )
+        .unwrap() else {
+            panic!("no execution view")
+        };
+        *view
+    }
+
+    fn next_move(&self, object: Object) -> Option<ServiceMove> {
+        let View::ServiceMove(next) = read_as(
+            &self.tx,
+            Actor::Node(CONTROL),
+            QueryKind::ServiceMove {
+                object,
+                time: SAMPLE,
+            },
+        )
+        .unwrap() else {
+            panic!("no move view")
+        };
+        next
+    }
+
+    fn step(&mut self, action: RemotePlacement) {
+        let label = format!("{action:?}");
+        let applied = remote(&mut self.tx, CONTROL, action);
+        assert!(
+            !matches!(
+                applied,
+                Applied::Rejected(code) if code != ErrorCode::PermanentBusy
+            ),
+            "{label}: {applied:?}"
+        );
+    }
+
+    /// One controller pass over every service, as `PlacementReconciler`.
+    fn control(&mut self) {
+        let View::PermanentReconcile { items, .. } = read_as(
+            &self.tx,
+            Actor::Node(CONTROL),
+            QueryKind::PermanentReconcile {
+                after: None,
+                limit: 50,
+            },
+        )
+        .unwrap() else {
+            panic!("no reconcile page")
+        };
+        for item in items {
+            let next = self.next_move(item.object);
+            assert!(item.moving || next.is_none(), "{next:?} would be missed");
+            if let Some(next) = next {
+                self.step(RemotePlacement::Move {
+                    object: item.object,
+                    next,
+                });
+            }
+            for replica in item
+                .retiring
+                .into_iter()
+                .chain(0..item.replicas)
+                .chain(item.standins)
+            {
+                for _ in 0..3 {
+                    if read_as(
+                        &self.tx,
+                        Actor::Node(CONTROL),
+                        QueryKind::Get(Subject::Object(item.object)),
+                    ) == Err(ErrorCode::NotFound)
+                        || !self.visit(item.object, replica)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn visit(&mut self, object: Object, replica: u16) -> bool {
+        if permanent::row(&self.tx, object).is_err() {
+            return false;
+        }
+        let view = self.view(object, replica);
+        let mut facts = None;
+        loop {
+            let action = plan_visit(&view, facts.as_ref(), replica);
+            let generation = view.resource.generation;
+            let action = match action {
+                VisitAction::ReadPlacement => {
+                    let View::ServicePlacement {
+                        images_pinned,
+                        registry_allowed,
+                        decision,
+                    } = placement(&self.tx, object, replica)
+                    else {
+                        panic!("no placement view")
+                    };
+                    facts = Some(VisitPlacement {
+                        images_pinned,
+                        registry_allowed,
+                        decision,
+                    });
+                    continue;
+                }
+                VisitAction::Done => return false,
+                VisitAction::CleanupOffer { permit, .. } => RemotePlacement::Offer {
+                    object,
+                    replica,
+                    generation: permit.generation,
+                    node: permit.node,
+                },
+                VisitAction::Release { .. } => RemotePlacement::Release { object, replica },
+                VisitAction::ResolveImages { .. } => RemotePlacement::ResolveImages {
+                    object,
+                    generation,
+                    images: Some(images()),
+                    failure: None,
+                },
+                VisitAction::StartOffer { node } => RemotePlacement::Offer {
+                    object,
+                    replica,
+                    generation,
+                    node,
+                },
+                VisitAction::Reserve {
+                    node,
+                    ledger_revision,
+                } => RemotePlacement::Reserve {
+                    object,
+                    replica,
+                    generation,
+                    node,
+                    ledger_revision,
+                },
+            };
+            self.step(action);
+            return true;
+        }
+    }
+
+    /// Every host answers each of its dispatches: it starts new work, keeps
+    /// reporting running work and stops work it gets no images for or that
+    /// lost its lease with its service. It then confirms the addresses and
+    /// networks it cleaned up.
+    fn hosts(&mut self) {
+        for host in self.hosts.clone() {
+            attest(&mut self.tx, host);
+            let mut after = None;
+            loop {
+                let (work, next) = dispatch(&self.tx, host, after);
+                if let Some(work) = work {
+                    let last = work.progress.map(|progress| progress.result);
+                    let deleting = permanent::row(&self.tx, work.work.object)
+                        .is_ok_and(|value| value.state == PermanentState::Deleting);
+                    let result = match last {
+                        _ if work.images.is_empty() || deleting => RemoteResult::Absent,
+                        None => RemoteResult::Accepted,
+                        Some(RemoteResult::Accepted | RemoteResult::Started) => {
+                            RemoteResult::Started
+                        }
+                        other => panic!("unexpected progress {other:?}"),
+                    };
+                    self.report(work.work, result);
+                }
+                let Some(next) = next else { break };
+                after = Some(next);
+            }
+            for network in host_project_networks(&self.tx, host).unwrap() {
+                let (project, generation) = (network.project, network.slice.generation);
+                for address in network.retired {
+                    self.step(RemotePlacement::ReleaseNetworkAddress {
+                        project,
+                        node: host,
+                        generation,
+                        retirement: address.retirement,
+                    });
+                }
+                if network.slice.empty {
+                    self.step(RemotePlacement::ReleaseNetwork {
+                        project,
+                        node: host,
+                        generation,
+                    });
+                }
+            }
+        }
+    }
+
+    fn report(&mut self, work: PermanentWork, result: RemoteResult) {
+        let sequence = container::progress(&OwnerView::reader(&self.tx), work.object, work.replica)
+            .unwrap()
+            .filter(|progress| progress.work == work)
+            .map_or(1, |progress| progress.sequence + 1);
+        self.step(RemotePlacement::Report {
+            progress: RemoteProgress {
+                work,
+                sequence,
+                result,
+            },
+            enrolment_key: HOST_KEY.into(),
+        });
+    }
+
+    fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
+        let clock = maintenance::clock(&self.tx).unwrap().at;
+        let value = permanent::row(&self.tx, object).ok().unwrap();
+        container::readiness::ready_set(&self.tx, object, &value, clock)
+            .ok()
+            .unwrap()
+            .into_iter()
+            .filter(|copy| copy.host_eligible)
+            .map(|copy| (copy.replica, copy.work.node()))
+            .collect()
+    }
+
+    /// Passes until nothing changes any more. A started copy serves one pass
+    /// before control acts on it, so one quiet pass is not the end.
+    /// At least `least` copies of the first service serve after every step.
+    fn settle(&mut self, least: u16) {
+        let mut quiet = 0;
+        for _ in 0..40 {
+            let before = self.tx.rows().clone();
+            self.control();
+            self.check(least, "after control");
+            self.hosts();
+            self.check(least, "after the hosts");
+            quiet = if self.quiet(&before) { quiet + 1 } else { 0 };
+            if quiet == 2 {
+                return;
+            }
+        }
+        panic!("the cluster does not settle: {:?}", self.moves());
+    }
+
+    fn check(&self, least: u16, when: &str) {
+        permanent::check_invariants(&self.tx).unwrap();
+        if least > 0 {
+            let serving = self.serving(self.service());
+            assert!(serving.len() >= usize::from(least), "{when}: {serving:?}");
+        }
+    }
+
+    /// Whether a pass changed no placement: reports refresh every pass.
+    fn quiet(&self, before: &BTreeMap<RecordKey, Record>) -> bool {
+        let placed = |rows: &BTreeMap<RecordKey, Record>| {
+            rows.iter()
+                .filter(|(key, row)| {
+                    **row != Record::Pruned
+                        && matches!(
+                            key,
+                            RecordKey::ServiceMoves(_)
+                                | RecordKey::PermanentPermit(..)
+                                | RecordKey::PermanentReservation(_)
+                        )
+                })
+                .map(|(key, row)| (key.clone(), row.clone()))
+                .collect::<Vec<_>>()
+        };
+        placed(before) == placed(self.tx.rows())
+    }
+
+    fn moves(&self) -> ServiceMoves {
+        container::moves::moves(&self.tx, self.service()).unwrap()
+    }
+
+    fn reserved(&self, node: NodeActor) -> usize {
+        mutation::cluster_view::ledger(&OwnerView::reader(&self.tx), node.node_id)
+            .unwrap()
+            .reservations
+            .len()
+    }
+
+    fn resize(&mut self, node: NodeActor, cpu: u64) {
+        let mut host = fixture_node(&self.tx, node);
+        host.cluster.budgets.permanent = amounts([cpu, 0, 0, 0]);
+        put_node(&mut self.tx, host);
+    }
+}
+
+#[test]
+fn a_single_copy_moves_off_a_draining_host_without_a_gap() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+    let service = cluster.service();
+    let [(0, from)] = cluster.serving(service)[..] else {
+        panic!("one copy serves");
+    };
+    cluster.drain(from, true);
+    assert_eq!(
+        cluster.serving(service),
+        [(0, from)],
+        "draining stops nothing"
+    );
+    assert_eq!(
+        cluster.next_move(service),
+        Some(ServiceMove::Cover { home: 0 })
+    );
+    cluster.settle(1);
+    let [(0, to)] = cluster.serving(service)[..] else {
+        panic!(
+            "the desired copy serves alone: {:?}",
+            cluster.serving(service)
+        );
+    };
+    assert_ne!(to, from);
+    assert_eq!(cluster.reserved(from), 0, "the host is empty");
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+    // The service stayed ready to its owner, and undraining moves nothing.
+    let shown = shown(&cluster.tx, cluster.owner, service);
+    assert_eq!(shown.conditions, []);
+    cluster.drain(from, false);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, to)]);
+}
+
+#[test]
+fn without_room_a_copy_stays_and_the_drain_waits() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    let service = cluster.service();
+    let from = cluster.serving(service)[0].1;
+    let other = if from == HOST { SECOND } else { HOST };
+    cluster.resize(other, 0);
+    cluster.drain(from, true);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, from)]);
+    assert_eq!(cluster.moves(), ServiceMoves::default(), "nothing started");
+    // Room appears: the drain goes on by itself.
+    cluster.resize(other, 250);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, other)]);
+    assert_eq!(cluster.reserved(from), 0);
+}
+
+#[test]
+fn room_for_one_copy_is_enough_to_empty_a_host() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    let service = cluster.service();
+    let from = cluster.serving(service)[0].1;
+    let other = if from == HOST { SECOND } else { HOST };
+    cluster.resize(other, 32);
+    cluster.drain(from, true);
+    cluster.settle(1);
+    // The extra copy serves; the desired slot waits for room of its own.
+    assert_eq!(
+        cluster.serving(service),
+        [(MAX_SERVICE_REPLICAS - 1, other)]
+    );
+    assert_eq!(cluster.reserved(from), 0);
+    // The host returns, takes the desired copy back and frees the extra one.
+    cluster.drain(from, false);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, from)]);
+    assert_eq!(cluster.reserved(other), 0);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn every_copy_of_a_service_keeps_serving_while_two_hosts_drain() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 6);
+    cluster.drain(HOST, true);
+    cluster.settle(6);
+    assert_eq!(cluster.reserved(HOST), 0);
+    // The host that took the copies drains next, before the first is back.
+    cluster.drain(SECOND, true);
+    cluster.settle(6);
+    assert_eq!(cluster.reserved(SECOND), 0);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+    assert!(cluster
+        .serving(cluster.service())
+        .iter()
+        .all(|(_, node)| *node == THIRD));
+}
+
+/// The host with the extra copy drains as well, at any moment of the move.
+#[test]
+fn an_extra_copy_moves_on_when_its_own_host_drains() {
+    for passes in 0..12 {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+        let service = cluster.service();
+        let from = cluster.serving(service)[0].1;
+        cluster.drain(from, true);
+        for _ in 0..passes {
+            cluster.control();
+            cluster.check(1, "after control");
+            cluster.hosts();
+            cluster.check(1, "after the hosts");
+        }
+        let next = [HOST, SECOND, THIRD]
+            .into_iter()
+            .find(|node| *node != from && cluster.reserved(*node) > 0)
+            .unwrap_or(if from == HOST { SECOND } else { HOST });
+        cluster.drain(next, true);
+        cluster.settle(1);
+        let last = [HOST, SECOND, THIRD]
+            .into_iter()
+            .find(|node| ![from, next].contains(node))
+            .unwrap();
+        assert_eq!(cluster.serving(service), [(0, last)], "after {passes}");
+        assert_eq!(cluster.reserved(from), 0);
+        assert_eq!(cluster.reserved(next), 0);
+        assert_eq!(cluster.moves(), ServiceMoves::default());
+    }
+}
+
+/// An undrain after any number of passes ends with the desired copies only.
+#[test]
+fn undraining_at_any_moment_leaves_no_extra_copy() {
+    for passes in 0..12 {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 2);
+        cluster.drain(HOST, true);
+        for _ in 0..passes {
+            cluster.control();
+            cluster.check(2, "after control");
+            cluster.hosts();
+            cluster.check(2, "after the hosts");
+        }
+        cluster.drain(HOST, false);
+        cluster.settle(2);
+        let serving = cluster.serving(cluster.service());
+        assert_eq!(
+            serving.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
+            [0, 1],
+            "undrained after {passes} passes"
+        );
+        assert_eq!(cluster.moves(), ServiceMoves::default());
+        assert_eq!(
+            [HOST, SECOND, THIRD]
+                .map(|node| cluster.reserved(node))
+                .iter()
+                .sum::<usize>(),
+            2
+        );
+    }
+}
+
+/// A host that reboots loses its containers and reports them absent. The
+/// drain goes on from the committed state, whatever step it was at.
+#[test]
+fn a_reboot_at_any_moment_does_not_change_the_outcome() {
+    for passes in 0..12 {
+        for rebooted in [HOST, SECOND] {
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 2);
+            cluster.drain(HOST, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            let running: Vec<_> = permanent::runs(&cluster.tx, cluster.service())
+                .unwrap()
+                .into_values()
+                .filter(|run| run.work.node() == rebooted && run.first_dispatch.is_some())
+                .map(|run| run.work)
+                .collect();
+            for work in running {
+                if container::progress(&OwnerView::reader(&cluster.tx), work.object, work.replica)
+                    .unwrap()
+                    .is_some_and(|progress| {
+                        progress.work == work && progress.result != RemoteResult::Absent
+                    })
+                {
+                    cluster.report(work, RemoteResult::Absent);
+                }
+            }
+            cluster.settle(0);
+            assert_eq!(cluster.serving(cluster.service()).len(), 2);
+            assert_eq!(cluster.reserved(HOST), 0, "{rebooted:?} after {passes}");
+            assert_eq!(cluster.moves(), ServiceMoves::default());
+        }
+    }
+}
+
+#[test]
+fn changing_a_service_during_a_drain_finishes_both() {
+    for passes in 0..12 {
+        for change in ["scale up", "scale down", "edit", "delete"] {
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 2);
+            let service = cluster.service();
+            cluster.drain(HOST, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            let copies = match change {
+                "scale up" => 4,
+                "scale down" => 1,
+                "edit" => 2,
+                _ => 0,
+            };
+            let applied = match change {
+                "delete" => {
+                    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+                    cluster.command(
+                        cluster.owner,
+                        Some(version),
+                        Mutation::DeletePermanent { object: service },
+                    )
+                }
+                "edit" => cluster.edit(serde_json::json!({"name": "renamed"})),
+                _ => cluster.edit(serde_json::json!({"workload":{"config":{"replicas":copies}}})),
+            };
+            assert!(
+                matches!(applied, Applied::Resource(_)),
+                "{change} after {passes}: {applied:?}"
+            );
+            cluster.settle(0);
+            assert_eq!(cluster.reserved(HOST), 0, "{change} after {passes}");
+            assert_eq!(cluster.moves(), ServiceMoves::default());
+            if change == "delete" {
+                assert!(permanent::row(&cluster.tx, service).is_err());
+            } else {
+                assert_eq!(cluster.serving(service).len(), copies);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scale_up_into_an_extra_copy_is_refused_until_it_is_gone() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+    let from = cluster.serving(cluster.service())[0].1;
+    cluster.drain(from, true);
+    cluster.control();
+    assert_eq!(
+        cluster.moves().standins.keys().copied().collect::<Vec<_>>(),
+        [MAX_SERVICE_REPLICAS - 1]
+    );
+    let all = serde_json::json!({"workload":{"config":{"replicas": MAX_SERVICE_REPLICAS}}});
+    assert_eq!(
+        cluster.edit(all),
+        Applied::Rejected(ErrorCode::PermanentBusy)
+    );
+}
+
+#[test]
+fn a_stale_or_early_move_is_refused() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+    let object = cluster.service();
+    let from = cluster.serving(object)[0].1;
+    let early = [
+        ServiceMove::Cover { home: 0 },
+        ServiceMove::Vacate { replica: 0 },
+        ServiceMove::Retire {
+            slot: MAX_SERVICE_REPLICAS - 1,
+        },
+    ];
+    let refused = |cluster: &mut Cluster, next| {
+        assert_eq!(
+            remote(
+                &mut cluster.tx,
+                CONTROL,
+                RemotePlacement::Move { object, next }
+            ),
+            Applied::Rejected(ErrorCode::PermanentReportStale),
+            "{next:?}"
+        );
+    };
+    for next in early {
+        refused(&mut cluster, next);
+    }
+    cluster.drain(from, true);
+    // The only copy may not stop before another one serves.
+    refused(&mut cluster, early[1]);
+    cluster.step(RemotePlacement::Move {
+        object,
+        next: early[0],
+    });
+    for next in early {
+        refused(&mut cluster, next);
+    }
+}
+
+#[test]
+fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
+    let ServiceWithVolume {
+        mut tx,
+        owner,
+        other_service,
+        service,
+        ..
+    } = service_with_volume();
+    for object in [other_service, service] {
+        resource_reply(remote(
+            &mut tx,
+            CONTROL,
+            RemotePlacement::ResolveImages {
+                object,
+                failure: None,
+                generation: 1,
+                images: Some(images()),
+            },
+        ));
+    }
+    // Both services start on the volume's host.
+    let mut first = fixture_node(&tx, HOST);
+    first.cluster.budgets.permanent = Resources::default();
+    put_node(&mut tx, first);
+    let mut cluster = Cluster {
+        tx,
+        hosts: vec![HOST, SECOND],
+        owner,
+        services: vec![other_service, service],
+        seq: 100,
+    };
+    cluster.settle(0);
+    assert_eq!(cluster.serving(other_service), [(0, SECOND)]);
+    assert_eq!(cluster.reserved(SECOND), 2);
+
+    cluster.drain(SECOND, true);
+    cluster.settle(1);
+    assert_eq!(
+        cluster.next_move(service),
+        None,
+        "it waits for the other one"
+    );
+    assert_eq!(cluster.reserved(SECOND), 2);
+    cluster.resize(HOST, 250);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(other_service), [(0, HOST)]);
+    assert_eq!(cluster.reserved(SECOND), 0);
+    assert_eq!(
+        steps(&cluster.tx, owner, service),
+        [blocked(PlacementBlockReason::HostDraining)]
+    );
+    cluster.drain(SECOND, false);
+    cluster.settle(1);
+    assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
+}

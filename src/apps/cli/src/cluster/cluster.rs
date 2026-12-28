@@ -62,14 +62,15 @@ pub(super) enum Node {
         #[arg(long)]
         endpoint: Vec<String>,
     },
-    /// Drain a VM host so control moves its cluster VMs elsewhere. Pass
+    /// Empty a node: control moves its services and VMs to other nodes. A
+    /// service with volumes stops last and waits for the node. Pass
     /// --operation-id to retry the same drain safely.
     Drain {
         node_id: Uuid,
         #[arg(long)]
         version: u64,
     },
-    /// Let a drained VM host take placements again.
+    /// Let a drained node take placements again and start what waits for it.
     Undrain {
         node_id: Uuid,
         #[arg(long)]

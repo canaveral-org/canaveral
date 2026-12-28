@@ -4852,9 +4852,9 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::operator_drain_sets_only_the_draining_flag_of_a_vm_host
-          - canaveral_domain::apply::cluster_tests::operator_drain_refuses_fenced_removed_and_other_role_nodes
+          - canaveral_domain::apply::cluster_tests::operator_drain_refuses_fenced_removed_and_roleless_nodes
           - canaveral_domain::apply::cluster_tests::cluster_authority_matrix_and_indistinguishable_node_errors
-          - canaveral_store::replication::tests::vm_dispatch::the_operator_drain_is_a_gated_vm_dispatch_entry
+          - canaveral_store::replication::tests::vm_dispatch::the_operator_drain_needs_no_vm_dispatch_support
           - command_roundtrip::command_roundtrip
       - job: core/foundation
         tests:
@@ -14947,6 +14947,30 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
+      - feature:service-host-drain
+      - query:ServiceMove
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_single_copy_moves_off_a_draining_host_without_a_gap
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::without_room_a_copy_stays_and_the_drain_waits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::room_for_one_copy_is_enough_to_empty_a_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::every_copy_of_a_service_keeps_serving_while_two_hosts_drain
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::an_extra_copy_moves_on_when_its_own_host_drains
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::undraining_at_any_moment_leaves_no_extra_copy
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_reboot_at_any_moment_does_not_change_the_outcome
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::changing_a_service_during_a_drain_finishes_both
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_scale_up_into_an_extra_copy_is_refused_until_it_is_gone
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_stale_or_early_move_is_refused
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::a_service_with_a_volume_leaves_last_and_waits_for_its_host
+          - canaveral_store::tests::old_readers::host_drains_replay_the_rule_of_the_original_entry
+          - command_roundtrip::command_roundtrip
+      - job: core/foundation
+        tests:
+          - http::node_placement_drains_a_container_host
+          - canaverald-bin::node_enrolment::control::tests::a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls
+          - canaverald-bin::remote_placement::tests::visits_highest_retiring_slot_before_desired_replicas
   - capabilities:
       - feature:remote-service-deletion-after-lease-loss
       - feature:remote-service-deletion-after-terminal-receipt

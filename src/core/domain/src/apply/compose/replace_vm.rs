@@ -166,6 +166,7 @@ fn replace(
         Identity::Internal,
         &assign,
         &assign.mutation,
+        CommandRules::CURRENT,
     )?;
     super::cluster::record_permanent_assignment(&mut plan, source.workload_id, slot, destination);
     write_plan(tx, plan)?;

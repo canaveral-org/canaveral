@@ -12216,7 +12216,7 @@
         }
       ],
       "put": {
-        "description": "Sets the node's placement drain flag. A draining node takes no new\nplacements, and control moves its cluster VMs to other nodes. The\nnode's fence is never changed here. In phase 1 only an active,\nunfenced node whose single role is the VM host role can be drained:\nany other role set returns no_role, a fenced node returns node_fenced\nand a removed node returns node_not_active. A changed incarnation\nreturns stale_incarnation. Setting the current value returns the node\nunchanged. A replicated installation refuses the command with\nunavailable until control commits VM dispatch support.\n",
+        "description": "Sets the node's placement drain flag. A draining node takes no new\nplacements, and control moves what it runs to other nodes. Cluster\nVMs stop and start elsewhere. A service copy that serves first gets an\nextra copy on another node and stops once that one is ready; without\nroom elsewhere it stays and the drain waits. A service with volumes\nstops last, waits for the node with reason host_draining, and starts\nagain once the node is undrained. Published routes stay on the node.\nThe node's fence is never changed here. A node without a host role\nreturns no_role, a fenced node returns node_fenced and a removed node\nreturns node_not_active. A changed incarnation returns\nstale_incarnation. Setting the current value returns the node\nunchanged. An installation with protected VMs answers unavailable for\na VM host until every control node can move those VMs.\n",
         "operationId": "setNodePlacement",
         "parameters": [
           {

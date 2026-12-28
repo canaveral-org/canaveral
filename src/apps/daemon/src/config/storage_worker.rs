@@ -34,6 +34,8 @@ async fn enabled(store: &impl Store, actor: NodeActor) -> bool {
     eligible(&node, actor)
 }
 
+/// A draining node still attaches and detaches the volumes it holds. The
+/// store refuses it new copies.
 pub(super) fn eligible(node: &canaveral_domain::Node, actor: NodeActor) -> bool {
     let cluster = &node.cluster;
     node.id == actor.node_id
@@ -42,7 +44,6 @@ pub(super) fn eligible(node: &canaveral_domain::Node, actor: NodeActor) -> bool 
         && cluster.roles.control
         && cluster.roles.host.contains(&HostRole::Volume)
         && cluster.budgets.volume_bytes > 0
-        && !cluster.placement.draining
         && !cluster.placement.fenced
 }
 
