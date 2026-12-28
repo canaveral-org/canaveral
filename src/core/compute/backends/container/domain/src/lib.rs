@@ -529,7 +529,7 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can host a remote service.
+/// Whether an enrolled dedicated Linux node can take a new service copy.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
     eligible_as(node, project, HostRole::Container)
 }
@@ -539,8 +539,14 @@ pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     serves_as(node, project, role) && !node.cluster.placement.draining
 }
 
-/// Whether the node may finish what it already holds. A draining node takes
-/// nothing new, but it still has to let go of the old.
+/// Whether the node may finish what it already holds: keep running, starting
+/// again and reporting its service copies, and let go of them. A draining node
+/// takes nothing new, but each copy leaves only once control withdraws it.
+pub fn serves(node: &Node, project: ProjectScope) -> bool {
+    serves_as(node, project, HostRole::Container)
+}
+
+/// The same for a workload that needs `role` on its host.
 pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy

@@ -161,21 +161,17 @@ pub(super) fn consumer_project(
     if actor != consumer.node() {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    let (project, role) = match consumer.object.collection {
-        Collection::Permanent {
-            resource_kind: PermanentKind::Service,
-            project,
-        } => (project, HostRole::Container),
-        Collection::Permanent {
-            resource_kind: PermanentKind::Vm,
-            project,
-        } => (project, HostRole::Vm),
-        _ => return Err(ErrorCode::NotFound.into()),
+    let Collection::Permanent {
+        resource_kind: kind @ (PermanentKind::Service | PermanentKind::Vm),
+        project,
+    } = consumer.object.collection
+    else {
+        return Err(ErrorCode::NotFound.into());
     };
-    if !canaveral_domain_container::eligible_as(
+    if !super::container::placement::keeps_kind(
         &mutation::cluster_view::node_at(reader, actor)?,
         project,
-        role,
+        kind,
     ) {
         return Err(ErrorCode::NotFound.into());
     }

@@ -339,11 +339,7 @@ fn ready_replica(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<Option<(PermanentWork, Timestamp)>> {
-    if replica
-        >= slot_resource(reader, object, value, replica)?
-            .spec
-            .replica_count()
-    {
+    if !super::moves::wanted(reader, object, value, replica)? {
         return Ok(None);
     }
     let Some(permit) = report_permit(reader, object, replica)? else {
@@ -433,11 +429,16 @@ fn ready_replicas<'a, R: Reader>(
     slots: u16,
     now: Timestamp,
 ) -> impl Iterator<Item = Decision<(u16, PermanentWork, Timestamp)>> + 'a {
-    (0..slots).filter_map(move |replica| {
+    let (standins, failed) = match super::moves::standin_slots(reader, object) {
+        Ok(slots) => (slots, None),
+        Err(error) => (Vec::new(), Some(Err(error.into()))),
+    };
+    let slots = (0..slots).chain(standins);
+    failed.into_iter().chain(slots.filter_map(move |replica| {
         ready_replica(reader, object, replica, value, now)
             .map(|ready| ready.map(|(work, valid_until)| (replica, work, valid_until)))
             .transpose()
-    })
+    }))
 }
 
 fn ready_in(
@@ -468,17 +469,13 @@ fn with_host(
 ) -> Decision<ReadyReplica> {
     let project = object.collection.project().ok_or(StoreError::Corrupt)?;
     // ready_replica has already accepted this node as current.
-    let role = match object.collection {
-        Collection::Permanent {
-            resource_kind: PermanentKind::Vm,
-            ..
-        } => HostRole::Vm,
-        _ => HostRole::Container,
+    let Collection::Permanent { resource_kind, .. } = object.collection else {
+        return Err(StoreError::Corrupt.into());
     };
-    let host_eligible = canaveral_domain_container::eligible_as(
+    let host_eligible = super::placement::keeps_kind(
         &mutation::cluster_view::node_at(reader, work.node())?,
         project,
-        role,
+        resource_kind,
     );
     Ok(ReadyReplica {
         replica,
