@@ -898,9 +898,6 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
 }
 
-/// The machine of an extra copy is removed for good at any moment of a move.
-/// Nothing there reports again, and still the drain ends, the service can stop
-/// or go, and no record of the copy is left.
 /// A machine dies, an operator drains it, so an extra copy takes over, and then
 /// removes it. The service returns to one normal copy elsewhere.
 #[test]
@@ -926,6 +923,9 @@ fn a_dead_machine_that_was_drained_first_gives_its_copy_a_new_home() {
     }
 }
 
+/// The machine of an extra copy is removed for good at any moment of a move.
+/// Nothing there reports again, and still the drain ends, the service can stop
+/// or go, and no record of the copy is left.
 #[test]
 fn an_extra_copy_on_a_removed_machine_holds_up_nothing() {
     let mut lost = 0;
