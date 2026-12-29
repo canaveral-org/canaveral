@@ -255,9 +255,9 @@ paths:
       x-domain-binding: "QueryKind::ShownApps"
       summary: List the apps a project shows to its members
       description: >-
-        Returns every shown app with its current state and the names of the project's
-        admins. It says nothing about the project's other services. Only an admin
-        receives what an app opens and who reported it.
+        Returns every shown app with its current state, public address or client port
+        when available, and the names of the project's admins. Only an admin receives
+        the configured target and who reported the app.
       x-authorization:
         - action: read_apps
           actors: [project_admin, member]
@@ -540,6 +540,12 @@ components:
         url:
           anyOf: [{type: string, format: uri}, {type: "null"}]
           description: The public address that opens the app. An app that opens a port has none.
+        port:
+          type: string
+          description: The name of the service port the app opens, while it accepts client connections.
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
         favourite: {type: boolean, description: Whether the caller chose it.}
         reportedAt:
           anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]
