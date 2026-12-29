@@ -239,6 +239,9 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+        if stop {
+            change_dialog::start_at_cancel(&self.dialog, window, cx);
+        }
     }
 
     /// Opens the dialog that lets the service open connections to the internet,

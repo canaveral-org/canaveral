@@ -274,7 +274,7 @@ async fn a_prepare_is_sent_against_the_committed_control_set(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn each_step_of_a_waiting_change_sends_its_own_body(cx: &mut TestAppContext) {
+async fn withdraw_starts_at_cancel_and_each_step_sends_its_body(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_nodes(cx, &fixture, waiting()).await;
     assert!(fixture_has_waiting(&shell, cx));
@@ -297,6 +297,14 @@ async fn each_step_of_a_waiting_change_sends_its_own_body(cx: &mut TestAppContex
     ] {
         click_far(cx, window, step);
         assert!(spoken(cx, window).contains(intro), "{step}");
+        if step == "withdraw" {
+            assert_eq!(common::focused(cx, window), "Cancel");
+            let before = operations(&fixture);
+            common::press(cx, window, &["enter"]);
+            assert!(!dialog_open(cx, window));
+            assert_eq!(operations(&fixture), before);
+            click_far(cx, window, step);
+        }
         fixture.api.reply(
             "manageControlMembership",
             FakeResponse::new(

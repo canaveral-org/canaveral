@@ -820,7 +820,7 @@ async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
+async fn stopping_starts_at_cancel_and_the_service_can_start_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
@@ -831,7 +831,16 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     press(cx, window, &["enter"]);
     let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
     expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
-    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+    assert_eq!(focused(cx, window), "Cancel");
+    let confirmation = dialog(cx, &shell);
+    assert!(!cx.update(|cx| confirmation.read(cx).is_destructive()));
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert!(
+        sent(&fixture, "editService").is_empty(),
+        "repeating Enter cancels"
+    );
+    press(cx, window, &["enter"]);
 
     let mut stopping = running.clone();
     stopping["spec"]["workload"]["config"]["stopped"] = json!(true);

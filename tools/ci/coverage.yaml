@@ -9151,7 +9151,7 @@ coverage:
         tests:
           - control::the_control_set_shows_voters_and_members_awaiting_confirmation
           - control::a_prepare_is_sent_against_the_committed_control_set
-          - control::each_step_of_a_waiting_change_sends_its_own_body
+          - control::withdraw_starts_at_cancel_and_each_step_sends_its_body
           - control::an_open_confirmation_keeps_the_operation_it_showed
           - control::a_refused_step_is_worded
   - capabilities:
@@ -9329,7 +9329,7 @@ coverage:
           - services::a_size_is_held_against_the_machines_only_when_it_changes
           - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
-          - services::a_service_is_stopped_and_started_again
+          - services::stopping_starts_at_cancel_and_the_service_can_start_again
           - services::internet_access_is_turned_on_and_off_again
           - services::a_service_is_restarted_in_one_step
           - services::a_restart_of_a_service_that_was_stopped_shows_that

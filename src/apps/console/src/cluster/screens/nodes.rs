@@ -406,6 +406,7 @@ impl NodesScreen {
             ),
         };
         let prepare = matches!(step, Membership::Prepare(_));
+        let withdraw = matches!(step, Membership::Withdraw);
         let change = Change {
             title,
             intro,
@@ -436,6 +437,9 @@ impl NodesScreen {
             outcome: None,
         };
         self.open(change, window, cx);
+        if withdraw {
+            change_dialog::destructive(&self.dialog, cx);
+        }
     }
 
     fn defaults_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
