@@ -103,10 +103,13 @@ pub(super) async fn serve(
         };
         let mut polls = std::pin::pin!(member::poll_clients(&state, subject, &key));
         while let Some(response) = polls.next().await {
-            if !identity
-                .member()
-                .is_ok_and(|current| member::client_poll_trust_matches(&state, &current))
-            {
+            use member::ClientPollTrust::{Changed, Current};
+            let trust = identity.member().map_or(Changed, |current| {
+                member::client_poll_trust(&state, &current)
+            });
+            if trust == Changed {
+                // Close before polling again so control releases this offer.
+                drop(response);
                 break;
             }
             while connections.try_join_next().is_some() {}
@@ -119,8 +122,10 @@ pub(super) async fn serve(
                     drop(slot);
                 });
             }
+            if trust != Current {
+                break;
+            }
         }
-        tokio::time::sleep(RETRY).await;
     }
 }
 

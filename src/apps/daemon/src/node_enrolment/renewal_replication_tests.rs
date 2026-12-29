@@ -2170,74 +2170,71 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
             },
             door: ClientDoor::Port(8080),
         };
-        let answer = async || {
-            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
-            while let Some(response) = polls.next().await {
-                if let Ok(Some((received, mut stream))) = response {
-                    assert_eq!(received, offer);
-                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
-                        .await
-                        .unwrap();
-                    return;
-                }
-            }
-            panic!("no voter supplied the queued offer");
-        };
-        let relay = Arc::clone(&listeners[2].0);
-        let (result, ()) = tokio::join!(relay.open(offer), answer());
-        drop(result.expect("offer on the third voter"));
-
-        // As with concurrent database clients, offers can collect on every
-        // API voter at once. Each offer must reach the host exactly once.
-        const PER_VOTER: u16 = 6;
-        let offers = listeners
-            .iter()
-            .enumerate()
-            .flat_map(|(voter, (relay, _))| {
-                (0..PER_VOTER).map(move |index| {
-                    let replica = 1 + voter as u16 * PER_VOTER + index;
-                    let work = PermanentWork {
-                        replica,
-                        ..offer.work
-                    };
-                    (relay, Offer { work, ..offer })
-                })
-            });
-        let opened =
-            futures_util::future::try_join_all(offers.map(|(relay, offer)| relay.open(offer)));
-        let answer_batch = async {
-            let expected: BTreeSet<_> = (1..=PER_VOTER * 3).collect();
+        // Keep the host's polls open throughout, as the worker does.
+        // Overlap all offers in the burst, including a full queue on one voter.
+        const COUNTS: [u16; 3] = [64, 6, 6];
+        let count = COUNTS.iter().sum::<u16>();
+        let seen = async {
             let mut seen = BTreeSet::new();
             let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
-            while seen.len() < expected.len() {
+            while seen.len() < usize::from(count + 2) {
                 if let Some(Ok(Some((received, mut stream)))) = polls.next().await {
                     let replica = received.work.replica;
-                    assert!(expected.contains(&replica));
+                    assert!(replica <= count + 1);
                     assert!(seen.insert(replica), "duplicate offer {replica}");
                     write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
                         .await
                         .unwrap();
                 }
             }
-            assert_eq!(seen, expected);
+            seen
         };
-        let (opened, ()) = tokio::join!(opened, answer_batch);
-        assert_eq!(
-            opened.expect("every concurrent offer was answered").len(),
-            18
-        );
+        let open = async {
+            let relay = Arc::clone(&listeners[2].0);
+            drop(relay.open(offer).await.expect("offer on the third voter"));
 
-        let pending = relay.open(offer);
-        tokio::pin!(pending);
-        assert!(futures_util::poll!(pending.as_mut()).is_pending());
-        let accepting = answer();
-        tokio::pin!(accepting);
-        assert!(futures_util::poll!(accepting.as_mut()).is_pending());
-        let (stop, listener) = listeners[0].1.take().unwrap();
-        drop(stop);
-        listener.await.unwrap();
-        let (result, ()) = tokio::join!(pending, accepting);
-        drop(result.expect("offer while the first voter is unavailable"));
+            let mut first = 1;
+            let mut opened = Vec::new();
+            for ((relay, _), size) in listeners.iter().zip(COUNTS) {
+                let offers = first..first + size;
+                first += size;
+                opened.extend(offers.map(|replica| {
+                    let work = PermanentWork {
+                        replica,
+                        ..offer.work
+                    };
+                    relay.open(Offer { work, ..offer })
+                }));
+            }
+            let opened = tokio::time::timeout(
+                // 63 waits of 50 ms each would already exceed this.
+                Duration::from_secs(3),
+                futures_util::future::try_join_all(opened),
+            )
+            .await
+            .expect("draining the full client queue took too long")
+            .expect("every concurrent offer was answered");
+            assert_eq!(opened.len(), usize::from(count));
+            drop(opened);
+
+            let work = PermanentWork {
+                replica: count + 1,
+                ..offer.work
+            };
+            let pending = relay.open(Offer { work, ..offer });
+            tokio::pin!(pending);
+            assert!(futures_util::poll!(pending.as_mut()).is_pending());
+            let (stop, listener) = listeners[0].1.take().unwrap();
+            drop(stop);
+            listener.await.unwrap();
+            drop(
+                pending
+                    .await
+                    .expect("offer while the first voter is unavailable"),
+            );
+        };
+        let (seen, ()) = tokio::join!(seen, open);
+        assert_eq!(seen, (0..=count + 1).collect());
 
         for (_, server) in listeners {
             if let Some((stop, task)) = server {
