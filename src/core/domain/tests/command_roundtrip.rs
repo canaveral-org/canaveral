@@ -1952,6 +1952,7 @@ fn samples() -> Golden {
         }),
         conditions: vec![VolumeCondition::DetachUnconfirmed],
         relocation: None,
+        restored_from: None,
     };
     let resources = [
         Resource::Model(Box::new(Model {
