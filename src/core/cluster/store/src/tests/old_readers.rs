@@ -1,4 +1,4 @@
-//! The old-reader gate for volumes that move, and edits logged by the versions before it.
+//! The old-reader gate, and edits logged by the versions before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
@@ -364,6 +364,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
 
     let object = volume_object(project, Uuid::from_u128(VOLUME));
     let create = |object, name: &str| Mutation::CreateVolume {
+        snapshot_id: None,
         object,
         spec: VolumeSpec {
             name: name.into(),

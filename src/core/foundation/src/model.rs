@@ -69,6 +69,17 @@ pub enum Collection {
     },
     /// Moves that still hold a second copy, by the volume's engine ID.
     VolumeMoves,
+    VolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots of a project that are not deleted yet.
+    LiveVolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots that a node still has to make or remove.
+    VolumeSnapshotWork {
+        node_id: Uuid,
+    },
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -134,6 +145,7 @@ impl Collection {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
             | Self::VolumeMoves
+            | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -158,6 +170,8 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -174,6 +188,8 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -210,6 +226,10 @@ errors! {
     VolumeMoving => ("volume_moving", 409, "The volume still has a second copy from a move"),
     VolumeMoveRefused => ("volume_move_refused", 409, "The volume cannot move to this node now"),
     VolumeMoveFinished => ("volume_move_finished", 409, "The volume has already moved"),
+    VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
+    VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
+    VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
+    VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
