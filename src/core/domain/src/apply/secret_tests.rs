@@ -531,7 +531,7 @@ fn an_edit_logged_before_secrets_had_variables_stays_refused() {
         CommandRules::RouteRedirects,
         CommandRules::ServiceClients,
         CommandRules::ServiceSecrets,
-        CommandRules::SecretFiles,
+        CommandRules::ServiceInternet,
     ] {
         let mut replayed = f.tx.clone();
         let Outcome::V1(answer) =
