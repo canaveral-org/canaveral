@@ -5076,6 +5076,7 @@ coverage:
       - query:PriorityLevels
       - query:ProjectPriority
       - query:WaitingToNote
+      - query:PlacementTurn
       - command:SetPriorityLevels
       - command:SetProjectPriorityMaximum
       - command:SetWorkPriority
@@ -5093,6 +5094,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_project_chooses_levels_up_to_its_maximum
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::only_a_project_admin_chooses_a_level_and_only_for_what_exists
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::room_goes_to_the_highest_level_and_then_to_what_waited_longest
   - capabilities:
       - feature:priority-level-order-without-starvation
       - feature:priority-numbers-become-levels
@@ -16594,6 +16596,7 @@ coverage:
           - canaveral_store::replication::tests::loss_inventory::replacement::committed_joint_loss_closes_authority_with_mixed_local_settings
           - canaveral_store::replication::tests::loss_inventory::replacement::legacy_initialise_entry_and_reopened_store_default_failover_off
           - canaveral_store::replication::tests::loss_inventory::replacement::lost_vm_delete_and_edit_release_without_placing_the_old_generation
+          - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
   - capabilities:
       - feature:cluster-vm-dispatch-version-gate
       - trait:SendFrames.supports_vm_dispatch
@@ -18488,6 +18491,17 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::control::tests::a_cleanup_offer_and_its_start_offer_land_in_one_pass
+  - capabilities:
+      - feature:room-goes-to-the-highest-level-first
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
+          - canaverald-bin::node_enrolment::control::tests::a_virtual_machine_on_a_higher_level_gets_room_before_an_app
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::an_extra_copy_takes_its_turn_by_level
   - capabilities:
       - feature:a-policy-suppressed-remote-slot-releases-its-reservation
     checks:

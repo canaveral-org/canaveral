@@ -467,6 +467,73 @@ fn a_copy_with_internet_access_waits_for_a_host_with_a_connection() {
     assert_eq!(cluster.reserved(from), 0);
 }
 
+/// The extra copy waits for room on the level of its service, like any copy.
+#[test]
+fn an_extra_copy_takes_its_turn_by_level() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    let service = cluster.service();
+    let project = service.collection.project().unwrap();
+    let from = cluster.serving(service)[0].1;
+    cluster.drain(from, true);
+    cluster.step(RemotePlacement::Move {
+        object: service,
+        next: ServiceMove::Cover { home: 0 },
+    });
+    let extra = (service, MAX_SERVICE_REPLICAS - 1);
+    let other = object(project, PermanentKind::Service, 1_402);
+    let mut desired = spec(PermanentKind::Service, 10);
+    desired.name = "other".into();
+    if let PermanentConfig::Service(service) = &mut desired.workload {
+        service.replicas = 1;
+    }
+    let created = cluster.command(
+        cluster.owner,
+        None,
+        create(other, desired, PermanentManager::Direct),
+    );
+    assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    cluster.step(RemotePlacement::ResolveImages {
+        object: other,
+        generation: 1,
+        images: Some(images()),
+        failure: None,
+    });
+    let goes_first = |cluster: &Cluster, (object, replica): (Object, u16)| {
+        let kind = QueryKind::PlacementTurn {
+            object,
+            replica,
+            time: SAMPLE,
+            observed_at: 0,
+            tried: Vec::new(),
+        };
+        let View::PlacementTurn(first) = read_as(&cluster.tx, Actor::Node(CONTROL), kind).unwrap()
+        else {
+            panic!("not a turn");
+        };
+        first
+    };
+    let level = |cluster: &mut Cluster, object: Object, level| {
+        let applied = cluster.command(
+            cluster.owner,
+            None,
+            Mutation::SetWorkPriority {
+                project,
+                work_kind: canaveral_domain_cluster::LevelKind::App,
+                id: object.id,
+                level: Some(level),
+            },
+        );
+        assert_eq!(applied, Applied::Empty);
+    };
+    level(&mut cluster, other, canaveral_domain_cluster::LOW);
+    assert_eq!(goes_first(&cluster, (other, 0)), Some(extra));
+    assert_eq!(goes_first(&cluster, extra), None);
+    level(&mut cluster, other, canaveral_domain_cluster::HIGH);
+    level(&mut cluster, service, canaveral_domain_cluster::LOW);
+    assert_eq!(goes_first(&cluster, (other, 0)), None);
+    assert_eq!(goes_first(&cluster, extra), Some((other, 0)));
+}
+
 #[test]
 fn room_for_one_copy_is_enough_to_empty_a_host() {
     let mut cluster = Cluster::new(&[HOST, SECOND], 1);

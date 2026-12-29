@@ -92,49 +92,7 @@ fn replace(
     } = work;
     storage::ensure_detached(tx, permit)?;
     let at = maintenance::clock(tx)?.at;
-    let fences = mesh_fences(tx)?;
-    let nodes = mutation::placement_nodes(tx)?;
-    let eligible = |node: &Node| {
-        let actor = canaveral_domain_cluster::NodeActor {
-            node_id: node.id,
-            incarnation: node.cluster.incarnation,
-        };
-        node.id != source.node.node_id
-            && (permit.protection == PermanentProtection::Local || permanent::cluster_vm_host(node))
-            && fences.allows(actor, &node.cluster.identity.mesh_public_key)
-    };
-    let observed_at =
-        observed_at.filter(|_| permit.protection == PermanentProtection::FailoverProtected);
-    let mut candidates = Vec::new();
-    for (node, ledger) in nodes.iter().filter(|(node, _)| eligible(node)) {
-        if let Some(observed_at) = observed_at {
-            let actor = NodeActor {
-                node_id: node.id,
-                incarnation: node.cluster.incarnation,
-            };
-            if node.inventory.platform != HostPlatform::Linux
-                || !crate::cluster_records::host_contact::vm_host_recent(
-                    &scope::OwnerView::reader(tx),
-                    actor,
-                    observed_at,
-                )?
-            {
-                continue;
-            }
-        }
-        if let Some(mut request) = value.spec.placement_for(value.project, node) {
-            request.failover = true;
-            candidates.push(explain_node(&request, PlacementNode { node, ledger }));
-        }
-    }
-    let (destination, revision) = match summarize(candidates.into_iter()) {
-        PlacementDecision::Place {
-            node,
-            expected_revision,
-            ..
-        } => (node, expected_revision),
-        PlacementDecision::Blocked { reason, .. } => return Err(reason.into()),
-    };
+    let (destination, revision) = destination(tx, source.node, &value, permit, observed_at)?;
     let target = mutation::cluster_view::node_at(tx, destination)?;
     let mut request = value
         .spec
@@ -209,6 +167,108 @@ fn replace(
         Record::LeaseExecution(generation),
     )?;
     Ok(receipt)
+}
+
+/// The machine that takes over a VM of the lost one, and its ledger revision.
+fn destination(
+    reader: &impl Reader,
+    lost: NodeActor,
+    value: &PermanentResource,
+    permit: ReportPermit,
+    observed_at: Option<Timestamp>,
+) -> Decision<(NodeActor, Version)> {
+    let fences = mesh_fences(reader)?;
+    let nodes = mutation::placement_nodes(reader)?;
+    let eligible = |node: &Node| {
+        let actor = canaveral_domain_cluster::NodeActor {
+            node_id: node.id,
+            incarnation: node.cluster.incarnation,
+        };
+        node.id != lost.node_id
+            && (permit.protection == PermanentProtection::Local || permanent::cluster_vm_host(node))
+            && fences.allows(actor, &node.cluster.identity.mesh_public_key)
+    };
+    let observed_at =
+        observed_at.filter(|_| permit.protection == PermanentProtection::FailoverProtected);
+    let mut candidates = Vec::new();
+    for (node, ledger) in nodes.iter().filter(|(node, _)| eligible(node)) {
+        if let Some(observed_at) = observed_at {
+            let actor = NodeActor {
+                node_id: node.id,
+                incarnation: node.cluster.incarnation,
+            };
+            if node.inventory.platform != HostPlatform::Linux
+                || !crate::cluster_records::host_contact::vm_host_recent(
+                    &scope::OwnerView::reader(reader),
+                    actor,
+                    observed_at,
+                )?
+            {
+                continue;
+            }
+        }
+        if let Some(mut request) = value.spec.placement_for(value.project, node) {
+            request.failover = true;
+            candidates.push(explain_node(&request, PlacementNode { node, ledger }));
+        }
+    }
+    match summarize(candidates.into_iter()) {
+        PlacementDecision::Place {
+            node,
+            expected_revision,
+            ..
+        } => Ok((node, expected_revision)),
+        PlacementDecision::Blocked { reason, .. } => Err(reason.into()),
+    }
+}
+
+/// Decide which VM of a lost machine moves next, by the generation of its
+/// execution: the one on the highest level that a machine has room for now.
+/// When none fits, it is the highest one, and apply names the reason.
+pub fn next_lost_vm(
+    reader: &impl Reader,
+    lost: &[LeaseAdmission],
+    observed_at: Option<Timestamp>,
+) -> StorageResult<Option<Uuid>> {
+    match first_that_fits(reader, lost, observed_at) {
+        Ok(next) => Ok(next),
+        // Each VM's own refusal is handled there. Levels always have a rank.
+        Err(Failure::Rejected(_)) => Err(StoreError::Corrupt),
+        Err(Failure::Store(error)) => Err(error),
+    }
+}
+
+fn first_that_fits(
+    reader: &impl Reader,
+    lost: &[LeaseAdmission],
+    observed_at: Option<Timestamp>,
+) -> Decision<Option<Uuid>> {
+    let mut ranks = work_queue::Ranks::new(reader)?;
+    let mut line = Vec::with_capacity(lost.len());
+    let mut stuck = None;
+    for admission in lost {
+        let source = admission.execution;
+        match source_work(reader, *admission) {
+            Ok((value, work)) => line.push((ranks.permanent(&value)?, source, value, work)),
+            Err(Failure::Rejected(_)) => stuck = stuck.or(Some(source.execution_generation)),
+            Err(error) => return Err(error),
+        }
+    }
+    // A stable sort, so one level keeps the order of the inventory.
+    line.sort_by_key(|(rank, ..)| *rank);
+    for (_, source, value, work) in &line {
+        let fits = storage::ensure_detached(reader, work.permit)
+            .and_then(|()| destination(reader, source.node, value, work.permit, observed_at));
+        match fits {
+            Ok(_) => return Ok(Some(source.execution_generation)),
+            Err(Failure::Rejected(_)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let highest = line
+        .first()
+        .map(|(_, source, ..)| source.execution_generation);
+    Ok(highest.or(stuck))
 }
 
 /// Decide which loss action to propose. Apply rechecks the same condition.
