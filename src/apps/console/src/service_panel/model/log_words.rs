@@ -3,6 +3,8 @@
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use jiff::{tz::TimeZone, Timestamp};
 
+use super::logs::Gap;
+
 pub const VIEWS: &str = "Service views";
 pub const OVERVIEW: &str = "Overview";
 pub const LOGS: &str = "Logs";
@@ -61,13 +63,13 @@ pub fn state(copy_number: u64, state: &ServiceReplicaLogsState, name: Option<&st
     }
 }
 
-pub fn gap(number: u64, oldest: bool) -> String {
-    let copy = copy(number);
-    if oldest {
-        format!("{copy}: The machine keeps only the latest lines.")
-    } else {
-        format!("{copy}: Some lines are missing here.")
-    }
+pub fn gap(number: u64, gap: Gap) -> String {
+    let what = match gap {
+        Gap::Oldest => "The machine keeps only the latest lines.",
+        Gap::Lines => "Some lines are missing here.",
+        Gap::Perhaps => "Some lines may be missing here.",
+    };
+    format!("{}: {what}", copy(number))
 }
 
 pub fn behind(since: u64, zone: &TimeZone) -> String {

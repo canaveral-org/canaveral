@@ -1,6 +1,12 @@
 //! Merge and retain the output of one service.
 
-use std::{collections::BTreeMap, mem::size_of, ops::Range, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
+    mem::size_of,
+    ops::Range,
+    sync::Arc,
+};
 
 use canaveral_sdk::types::{
     Id, Node, ServiceLogLineStream, ServiceLogs, ServiceReplicaLogsState, ServiceResource,
@@ -45,9 +51,18 @@ pub struct Line {
     pub error: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gap {
+    /// Before the oldest line that a machine has.
+    Oldest,
+    Lines,
+    /// A machine sent its lines again. What it lost can be what is here.
+    Perhaps,
+}
+
 pub enum Entry {
     Restart,
-    Gap { oldest: bool },
+    Gap(Gap),
     Line(Line),
 }
 
@@ -64,7 +79,7 @@ impl Row {
             + size_of::<Self>()
             + 2 * size_of::<usize>()
             + match &self.entry {
-                Entry::Restart | Entry::Gap { .. } => 0,
+                Entry::Restart | Entry::Gap(_) => 0,
                 Entry::Line(line) => line.container.len() + line.text.len(),
             }
     }
@@ -76,10 +91,12 @@ pub struct CopyLog {
     pub machine: Option<Id>,
     /// How many of its lines are kept.
     pub lines: usize,
-    gap: Option<bool>,
-    ends_in_gap: bool,
+    ends_in: Option<Gap>,
     has_position: bool,
-    run: Option<Id>,
+    /// Each run so far, the current one last.
+    runs: Vec<Id>,
+    /// While its machine sends its lines again.
+    here: Option<Here>,
     /// Restarts and gaps that no line followed yet. They move along with it.
     waiting: Vec<Key>,
     time: u64,
@@ -112,8 +129,49 @@ pub struct PageChanges {
     pub provenance_changed: bool,
 }
 
+/// The lines of the current run that are here, to know them when they come again.
+#[derive(Default)]
+struct Here {
+    /// How often each mark is here.
+    lines: HashMap<u64, u32>,
+    /// One came again, so what comes next and is not here is new.
+    met: bool,
+}
+
+/// Tells a line of a run from another one. The API gives lines no number.
+fn mark(millis: u64, container: &str, error: bool, text: &str) -> u64 {
+    let mut mark = DefaultHasher::new();
+    (millis, container, error, text).hash(&mut mark);
+    mark.finish()
+}
+
 impl History {
+    /// The position was lost, so each machine starts again at its oldest line.
+    /// Nothing leaves for that, because no machine may have it any more.
+    pub fn replay(&mut self) {
+        for log in self.copies.values_mut() {
+            log.here = log.has_position.then(Here::default);
+        }
+        for (key, row) in &self.rows {
+            let log = self.copies.get_mut(&key.1).expect("retained copy");
+            let Some(here) = &mut log.here else {
+                continue;
+            };
+            match (&row.entry, row.millis) {
+                (Entry::Restart, _) => here.lines.clear(),
+                (Entry::Line(line), Some(millis)) => {
+                    let mark = mark(millis, &line.container, line.error, &line.text);
+                    *here.lines.entry(mark).or_default() += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn add(&mut self, answer: ServiceLogs) -> PageChanges {
+        // A line that is not newer than any row here had to make room before.
+        let made_room = self.rows.first_key_value().filter(|_| self.trimmed);
+        let made_room = made_room.map(|(key, _)| key.0);
         let mut changes = PageChanges::default();
         let mut seen = 0u32;
         for replica in answer.replicas {
@@ -133,27 +191,55 @@ impl History {
                     || log.state.is_none()
                     || (log.state == Some(ServiceReplicaLogsState::HostUnreachable))
                         != (replica.state == ServiceReplicaLogsState::HostUnreachable));
-            if replica.state == ServiceReplicaLogsState::Available {
-                if replica.dropped && !log.ends_in_gap {
-                    log.gap.get_or_insert(!log.has_position);
-                }
-                log.has_position = true;
+            let available = replica.state == ServiceReplicaLogsState::Available;
+            let mut gap = None;
+            if available && replica.dropped {
+                let missing = match (log.has_position, &log.here) {
+                    (false, _) => Gap::Oldest,
+                    (true, None) => Gap::Lines,
+                    (true, Some(_)) => Gap::Perhaps,
+                };
+                let told = log
+                    .ends_in
+                    .is_some_and(|last| last == missing || missing == Gap::Perhaps);
+                gap = (!told).then_some(missing);
             }
+            log.has_position |= available;
             log.state = Some(replica.state);
             log.machine = replica.node_id;
-            for run in replica.runs {
-                let first = run.lines.first().map(|line| line.at_millis);
-                if let Some((oldest, millis)) = log.gap.zip(first) {
-                    log.gap = None;
-                    self.insert(
-                        copy,
-                        &mut log,
-                        millis.into(),
-                        Entry::Gap { oldest },
-                        &mut changes,
-                    );
+            for mut run in replica.runs {
+                let current = log.runs.last() == Some(&run.id);
+                if let Some(here) = &mut log.here {
+                    if !current && log.runs.contains(&run.id) {
+                        // It was over before the current one began.
+                        continue;
+                    } else if !current {
+                        here.lines.clear();
+                        here.met = true;
+                    }
+                    run.lines.retain(|line| {
+                        let error = line.stream == ServiceLogLineStream::Stderr;
+                        let text = readable(&line.text);
+                        let mark = mark(line.at_millis, &line.container, error, &text);
+                        if let Some(count) = here.lines.get_mut(&mark).filter(|count| **count > 0) {
+                            *count -= 1;
+                            here.met = true;
+                            return false;
+                        }
+                        here.met || made_room.is_none_or(|oldest| line.at_millis > oldest)
+                    });
                 }
-                if log.run.replace(run.id).is_some_and(|id| id != run.id) {
+                let first = run.lines.first().map(|line| line.at_millis);
+                if let Some((missing, millis)) = gap.zip(first) {
+                    gap = None;
+                    let entry = Entry::Gap(missing);
+                    self.insert(copy, &mut log, Some(millis), entry, &mut changes);
+                }
+                let restarted = !current && !log.runs.is_empty();
+                if !current {
+                    log.runs.push(run.id);
+                }
+                if restarted {
                     log.waiting.clear();
                     let key = self.insert(copy, &mut log, first, Entry::Restart, &mut changes);
                     log.waiting.extend(first.is_none().then_some(key));
@@ -170,7 +256,7 @@ impl History {
                                 millis: Some(millis),
                                 machine: row.machine,
                                 entry: match row.entry {
-                                    Entry::Gap { oldest } => Entry::Gap { oldest },
+                                    Entry::Gap(gap) => Entry::Gap(gap),
                                     _ => Entry::Restart,
                                 },
                             }),
@@ -189,11 +275,12 @@ impl History {
                 }
             }
             // Nothing came after it yet, and a quiet copy may never say more.
-            if log.gap == Some(false) {
-                log.gap = None;
-                let entry = Entry::Gap { oldest: false };
-                let key = self.insert(copy, &mut log, None, entry, &mut changes);
+            if let Some(gap) = gap {
+                let key = self.insert(copy, &mut log, None, Entry::Gap(gap), &mut changes);
                 log.waiting.push(key);
+            }
+            if available && !answer.more {
+                log.here = None;
             }
             self.copies.insert(copy, log);
         }
@@ -225,7 +312,10 @@ impl History {
             entry,
         };
         self.bytes += row.bytes();
-        log.ends_in_gap = matches!(row.entry, Entry::Gap { .. });
+        log.ends_in = match row.entry {
+            Entry::Gap(gap) => Some(gap),
+            _ => None,
+        };
         if let Entry::Line(line) = &row.entry {
             *self.containers.entry(line.container.clone()).or_default() += 1;
             log.lines += 1;
@@ -345,7 +435,7 @@ impl Filter {
             return false;
         }
         match &row.entry {
-            Entry::Restart | Entry::Gap { .. } => !self.searching(),
+            Entry::Restart | Entry::Gap(_) => !self.searching(),
             Entry::Line(line) => {
                 self.container
                     .as_deref()
@@ -446,7 +536,7 @@ mod tests {
             .values()
             .filter_map(|row| match &row.entry {
                 Entry::Line(line) => Some(line.text.as_ref()),
-                Entry::Restart | Entry::Gap { .. } => None,
+                Entry::Restart | Entry::Gap(_) => None,
             })
             .collect();
         assert_eq!(ordered, ["c", "a", "b", "d"]);
@@ -460,7 +550,7 @@ mod tests {
         history.add(page(vec![first]));
         assert!(matches!(
             history.rows.first_key_value().unwrap().1.entry,
-            Entry::Gap { oldest: true }
+            Entry::Gap(Gap::Oldest)
         ));
         assert!(matches!(
             history.rows.last_key_value().unwrap().1.entry,
@@ -475,7 +565,7 @@ mod tests {
         assert_eq!(history.rows.len(), 4);
         assert!(matches!(
             history.rows.last_key_value().unwrap().1.entry,
-            Entry::Gap { oldest: false }
+            Entry::Gap(Gap::Lines)
         ));
 
         history.add(page(vec![copy(0, vec![run(2, vec![line(20, "again")])])]));
@@ -488,7 +578,7 @@ mod tests {
         assert!(matches!(rows[2].entry, Entry::Restart));
         assert_eq!(rows[2].millis, Some(20));
         for (index, time) in [(3, 20), (5, 30)] {
-            assert!(matches!(rows[index].entry, Entry::Gap { oldest: false }));
+            assert!(matches!(rows[index].entry, Entry::Gap(Gap::Lines)));
             assert_eq!(rows[index].millis, Some(time));
             assert_eq!(rows[index + 1].millis, Some(time));
             assert!(matches!(rows[index + 1].entry, Entry::Line(_)));
@@ -507,6 +597,130 @@ mod tests {
         assert!(changes.provenance_changed);
         assert!(history.copies[&0].state.is_none());
         assert!(history.copies[&0].from_before(history.rows.first_key_value().unwrap().1));
+    }
+
+    fn told(history: &History) -> Vec<&str> {
+        let rows = history.rows.values().map(|row| match &row.entry {
+            Entry::Restart => "restart",
+            Entry::Gap(Gap::Oldest) => "only the latest",
+            Entry::Gap(Gap::Lines) => "missing",
+            Entry::Gap(Gap::Perhaps) => "perhaps missing",
+            Entry::Line(line) => &*line.text,
+        });
+        rows.collect()
+    }
+
+    fn dropped(mut copy: ServiceReplicaLogs) -> ServiceReplicaLogs {
+        copy.dropped = true;
+        copy
+    }
+
+    #[test]
+    fn a_replay_adds_only_what_is_new() {
+        let mut history = History::default();
+        let old = || run(1, vec![line(10, "a"), line(20, "b")]);
+        let kept = || run(2, vec![line(30, "c"), line(40, "d"), line(40, "d")]);
+        history.add(page(vec![
+            copy(0, vec![old(), kept()]),
+            copy(1, vec![run(9, vec![line(15, "other")])]),
+        ]));
+        let before = ["a", "other", "b", "restart", "c", "d", "d"];
+        assert_eq!(told(&history), before);
+
+        // One machine does not answer, and the other one has the same lines.
+        history.replay();
+        let mut away = copy(1, vec![]);
+        away.state = ServiceReplicaLogsState::HostUnreachable;
+        history.add(page(vec![copy(0, vec![old(), kept()]), away.clone()]));
+        assert_eq!(told(&history), before);
+
+        // It lost a line in the middle, and the answer takes two pages. The
+        // position is refused again between them.
+        let rest = || run(2, vec![line(30, "c"), line(40, "d"), line(50, "e")]);
+        for more in [true, false] {
+            history.replay();
+            let mut answer = page(vec![dropped(copy(0, vec![rest()])), away.clone()]);
+            answer.more = more;
+            history.add(answer);
+        }
+        let mut after = before.to_vec();
+        after.extend(["perhaps missing", "e"]);
+        // The second time, it can have lost something after "e" too.
+        after.push("perhaps missing");
+        assert_eq!(told(&history), after);
+
+        // The other machine is back. Then an equal line is a new one.
+        let again = || page(vec![copy(1, vec![run(9, vec![line(15, "other")])])]);
+        history.add(again());
+        assert_eq!(told(&history), after);
+        history.add(again());
+        assert_eq!(history.copies[&1].lines, 2);
+    }
+
+    #[test]
+    fn a_replay_knows_a_new_run_and_a_clock_that_went_back() {
+        for (at, text) in [(50, "new"), (100, "old")] {
+            let mut history = History::default();
+            history.add(page(vec![copy(0, vec![run(1, vec![line(100, "old")])])]));
+            history.replay();
+            history.add(page(vec![copy(0, vec![run(2, vec![line(at, text)])])]));
+            assert_eq!(told(&history), ["old", "restart", text]);
+        }
+    }
+
+    #[test]
+    fn lines_lost_after_a_replay_are_told_apart() {
+        let mut history = History::default();
+        history.add(page(vec![copy(0, vec![run(1, vec![line(10, "a")])])]));
+        history.replay();
+        let lost = || page(vec![dropped(copy(0, vec![run(1, vec![])]))]);
+        history.add(lost());
+        assert_eq!(told(&history), ["a", "perhaps missing"]);
+        for _ in 0..2 {
+            history.add(lost());
+            assert_eq!(told(&history), ["a", "perhaps missing", "missing"]);
+        }
+        history.replay();
+        history.add(lost());
+        assert_eq!(told(&history), ["a", "perhaps missing", "missing"]);
+    }
+
+    #[test]
+    fn a_replay_does_not_bring_back_what_made_room() {
+        let mut history = History::default();
+        let lines = |from: u64| {
+            run(
+                1,
+                (from..=MAX_ROWS as u64 + 5)
+                    .map(|at| line(at, "x"))
+                    .collect(),
+            )
+        };
+        history.add(page(vec![copy(0, vec![lines(1)])]));
+        assert!(history.trimmed);
+        let first = *history.rows.first_key_value().unwrap().0;
+        history.replay();
+        assert!(history
+            .add(page(vec![copy(0, vec![lines(1)])]))
+            .added
+            .is_empty());
+        assert_eq!(*history.rows.first_key_value().unwrap().0, first);
+
+        // After a line that is here, one with an early time is a new one.
+        history.replay();
+        let mut sent = lines(MAX_ROWS as u64);
+        sent.lines.push(line(1, "clock went back"));
+        assert_eq!(history.add(page(vec![copy(0, vec![sent])])).added.len(), 1);
+        assert_eq!(told(&history).last(), Some(&"clock went back"));
+    }
+
+    #[test]
+    fn missing_lines_show_before_the_first_line_comes() {
+        let mut history = History::default();
+        history.add(page(vec![dropped(copy(0, vec![run(1, vec![])]))]));
+        assert_eq!(told(&history), ["only the latest"]);
+        history.add(page(vec![copy(0, vec![run(1, vec![line(10, "a")])])]));
+        assert_eq!(told(&history), ["only the latest", "a"]);
     }
 
     #[test]

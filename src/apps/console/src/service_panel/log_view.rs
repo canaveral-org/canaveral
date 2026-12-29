@@ -41,7 +41,6 @@ pub(super) struct LogView {
     shown: Vec<Key>,
     seen: u64,
     revision: u64,
-    history_number: u64,
     shown_lines: usize,
     new_lines: usize,
     last: ReadState,
@@ -92,7 +91,6 @@ impl LogView {
             shown: Vec::new(),
             seen: 0,
             revision: 0,
-            history_number: 0,
             shown_lines: 0,
             new_lines: 0,
             last: ReadState::Loading,
@@ -121,6 +119,7 @@ impl LogView {
         let copies = self.reader.read(cx).history.copies.keys().copied();
         let mut options = (0..self.sources.copies.min(32))
             .chain(copies)
+            .chain(self.filter.copy)
             .collect::<Vec<_>>();
         options.sort_unstable();
         options.dedup();
@@ -194,19 +193,15 @@ impl LogView {
         let reader = self.reader.read(cx);
         if matches!(state, ReadState::Refused | ReadState::Missing) {
             self.replace(Vec::new(), 0, cx);
-        } else if reader.revision == self.revision + 1
-            && reader.history_number == self.history_number
-        {
+        } else if reader.revision == self.revision + 1 {
             self.apply_page(&reader.history, &reader.changes);
         } else if reader.revision != self.revision {
-            // A coalesced notification can skip a page's changes, and a new
-            // history has none of the rows from before.
+            // A coalesced notification can skip a page's changes.
             let (shown, lines) = self.project_all(&reader.history);
             self.replace(shown, lines, cx);
         }
         let reader = self.reader.read(cx);
         self.revision = reader.revision;
-        self.history_number = reader.history_number;
         if reader.changes.provenance_changed {
             self.list.remeasure();
         }
@@ -273,6 +268,13 @@ impl LogView {
         }
     }
 
+    fn shows_gap(&self, history: &History) -> bool {
+        self.shown.iter().any(|key| {
+            let row = history.rows.get(key);
+            row.is_some_and(|row| matches!(row.entry, Entry::Gap(_)))
+        })
+    }
+
     fn project_all(&self, history: &History) -> (Vec<Key>, usize) {
         collect_keys(
             &self.applied,
@@ -295,7 +297,6 @@ impl LogView {
             return;
         }
         let reader = self.reader.read(cx);
-        let history_number = reader.history_number;
         let serial = reader.history.serial;
         let filter = self.filter.clone();
         let rows: Vec<_> = reader
@@ -322,7 +323,7 @@ impl LogView {
                 {
                     return;
                 }
-                if this.filter != filter || reader.history_number != history_number {
+                if this.filter != filter {
                     this.refilter(cx);
                     cx.notify();
                 } else {
@@ -420,8 +421,8 @@ impl LogView {
                 words::restart(key.1, row.millis, &self.zone, true),
                 cx,
             ),
-            Entry::Gap { oldest } => {
-                let text = words::gap(key.1, *oldest);
+            Entry::Gap(gap) => {
+                let text = words::gap(key.1, *gap);
                 divider(row_element, text.clone(), text, cx)
             }
             Entry::Line(line) => {
@@ -661,8 +662,8 @@ impl Render for LogView {
             ReadState::Refused => Some(words::REFUSED),
             _ if shown > 0 => None,
             _ if self.filtering => None,
-            // The notice about the copy says why.
-            _ if unread_copy && !has_lines => None,
+            // The notice about the copy, or the row about missing lines, says why.
+            _ if !has_lines && (unread_copy || self.shows_gap(&reader.history)) => None,
             _ if self.applied.searching() && (has_lines || readable_copy) => Some(words::NO_MATCH),
             _ if has_lines => Some(words::NONE_SHOWN),
             ReadState::Current if readable_copy && !reader.history.trimmed => Some(words::EMPTY),

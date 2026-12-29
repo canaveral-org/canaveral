@@ -9265,6 +9265,11 @@ coverage:
           - canaveral_console::service_panel::model::logs::tests::runs_and_missing_lines_survive_empty_reads
           - canaveral_console::service_panel::model::logs::tests::a_search_counts_what_arrived_and_left_while_it_ran
           - canaveral_console::service_panel::model::logs::tests::each_copy_counts_the_lines_that_are_kept
+          - canaveral_console::service_panel::model::logs::tests::a_replay_adds_only_what_is_new
+          - canaveral_console::service_panel::model::logs::tests::a_replay_knows_a_new_run_and_a_clock_that_went_back
+          - canaveral_console::service_panel::model::logs::tests::lines_lost_after_a_replay_are_told_apart
+          - canaveral_console::service_panel::model::logs::tests::a_replay_does_not_bring_back_what_made_room
+          - canaveral_console::service_panel::model::logs::tests::missing_lines_show_before_the_first_line_comes
           - canaveral_console::service_panel::model::logs::tests::both_retention_limits_evict_the_oldest_rows
           - canaveral_console::service_panel::model::logs::tests::searches_ignore_case_and_highlight_original_characters
           - canaveral_console::service_panel::model::logs::tests::only_tabs_and_backslashes_are_unescaped

@@ -616,6 +616,13 @@ async fn logs_only_say_they_are_empty_after_a_readable_copy_answers(cx: &mut Tes
         &said(cx, window),
         &["There are no logs yet", "A machine loses its logs"],
     );
+    let mut lost = copy_with(vec![]);
+    lost["dropped"] = json!(true);
+    reply(&fixture, log_page("current", false, vec![lost]));
+    advance(cx, window, 2);
+    let text = said(cx, window);
+    expect(&text, &["Some lines are missing here"]);
+    assert!(!text.contains("There are no logs yet"), "{text}");
 }
 
 #[gpui_kit::test]
@@ -631,7 +638,15 @@ async fn logs_recover_once_from_a_rejected_cursor_and_keep_other_errors(cx: &mut
         log_page(
             "stale",
             false,
-            vec![copy_with(vec![output(0, "Before reset")])],
+            vec![
+                copy_with(vec![output(0, "Long ago"), output(1, "Before reset")]),
+                log_copy(
+                    1,
+                    NODE_TWO,
+                    "available",
+                    vec![log_run(2, vec![output(2, "Other copy")])],
+                ),
+            ],
         ),
     );
     open_logs(cx, window);
@@ -647,21 +662,21 @@ async fn logs_recover_once_from_a_rejected_cursor_and_keep_other_errors(cx: &mut
     expect(&failed, &["Before reset", "Reading logs failed"]);
     assert!(!failed.contains("did not allow"));
     assert_eq!(requests(&fixture), [None, Some("stale".into()), None]);
-    // A new start gives the oldest lines again, and they are not there twice.
-    let again = || copy_with(vec![output(0, "Before reset"), output(1, "After reset")]);
-    reply(&fixture, log_page("reset", false, vec![again()]));
+    // A machine sends again what it still has. That is not there twice, and
+    // what no machine can send any more stays.
+    let mut again = copy_with(vec![output(1, "Before reset"), output(3, "After reset")]);
+    again["dropped"] = json!(true);
+    let away = log_copy(1, NODE_TWO, "host_unreachable", vec![]);
+    reply(&fixture, log_page("reset", false, vec![again, away]));
     advance(cx, window, 9);
     assert_eq!(requests(&fixture).len(), 3);
     advance(cx, window, 1);
     assert_eq!(requests(&fixture), [None, Some("stale".into()), None, None]);
-    let lines_once = |text: &str| {
-        for line in ["Before reset", "After reset"] {
-            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
-        }
-        assert!(!text.contains("missing here"), "{text}");
-    };
     let current = said(cx, window);
-    lines_once(&current);
+    for line in ["Long ago", "Before reset", "Other copy", "After reset"] {
+        assert_eq!(current.matches(line).count(), 1, "{line}: {current}");
+    }
+    expect(&current, &["Copy 1: Some lines may be missing here"]);
     assert!(!current.contains("Reading logs failed"));
 }
 
