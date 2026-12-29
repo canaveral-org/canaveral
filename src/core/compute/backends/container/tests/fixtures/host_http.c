@@ -298,6 +298,11 @@ static int has_secret(void) {
         read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
     for (size_t index = 0; index < sizeof shifted - 1; ++index)
         if (actual[index] + 1 != shifted[index]) return 0;
+    /* The launcher sets the same value, and is not there to be changed. */
+    const char *variable = getenv("FIXTURE_SECRET");
+    if (!variable || strlen(variable) != sizeof shifted - 1 ||
+        memcmp(variable, actual, sizeof shifted - 1)) return 0;
+    if (open("/run/canaveral/launch", O_WRONLY) >= 0) return 0;
     return open(path, O_WRONLY) < 0
         && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
 }

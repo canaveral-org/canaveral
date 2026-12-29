@@ -379,10 +379,12 @@ fn contract_lint() {
                         id,
                         "manageVm"
                             | "manageVolume"
+                            | "setVolumeSnapshotSchedule"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setPriorityLevels"
                     ),
                 "{id}"
             );
@@ -685,9 +687,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) | Resource::SettingChange(_) => {
+            Resource::NodeDefaults(_)
+            | Resource::PriorityLevels(_)
+            | Resource::JoinToken(_)
+            | Resource::SettingChange(_) => {
                 let schema = match resource {
                     Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::PriorityLevels(_) => "PriorityLevels",
                     Resource::JoinToken(_) => "JoinToken",
                     _ => "SettingChange",
                 };
@@ -882,6 +888,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "Installation",
             "Node",
             "NodeDefaults",
+            "PriorityLevels",
             "SettingChange",
             "JoinToken",
             "Organisation",

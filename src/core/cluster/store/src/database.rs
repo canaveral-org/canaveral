@@ -1505,9 +1505,13 @@ fn migrate(
             // Format 75 gates the apps a project shows to its members.
             // Format 76 gates the delivery of secrets.
             // Format 77 gates the clock and placement with several voters.
-            // Format 78 gates stored settings and the record of their changes.
+            // Format 78 gates the environment variables of secrets.
+            // Format 79 gates one secrets key for several control nodes.
+            // Format 80 gates the snapshot schedule of a volume.
+            // Format 81 gates priority levels.
+            // Format 82 gates stored settings and the record of their changes.
             // None of them changes the SQLite tables.
-            56..=78 => {
+            56..=82 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

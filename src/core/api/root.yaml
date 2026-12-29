@@ -98,7 +98,7 @@ components:
                   status:
                     const: 403
                   code:
-                    enum: [volume_report_authority, forbidden, origin_rejected, certificate_change_forbidden, recovery_key_signature_invalid, permission_denied, ingress_port_not_delegated, client_port_closed]
+                    enum: [volume_report_authority, forbidden, origin_rejected, certificate_change_forbidden, recovery_key_signature_invalid, permission_denied, ingress_port_not_delegated, client_port_closed, priority_level_not_allowed]
     Problem404:
       description: Resource not found
       content:
@@ -634,6 +634,7 @@ components:
         - ephemeral_clock_unavailable
         - service_clock_unavailable
         - hostname_wrapping_key_unavailable
+        - priority_level_not_allowed
         - client_port_closed
         - client_no_healthy_copy
         - client_host_unreachable

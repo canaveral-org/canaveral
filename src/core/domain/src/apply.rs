@@ -187,6 +187,9 @@ pub enum RecordKey {
     EphemeralTrigger(Object),
     /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
+    PriorityLevels,
+    ProjectPriority(ProjectScope),
+    WaitingForRoom,
     Settings(crate::settings::SettingsPlace),
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
@@ -480,6 +483,8 @@ pub enum Record {
     },
     EphemeralGeneration(u64),
     JoinBinding(Node),
+    ProjectPriority(Box<ProjectPriority>),
+    WaitingForRoom(Vec<WaitingSlot>),
     Settings(crate::settings::SettingChoices),
     Resource(Resource),
     ShownApp(Box<ShownApp>),
@@ -914,6 +919,10 @@ pub enum CommandRules {
     HostDrain,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
+    /// Also recognizes the environment variable of a secret in an edit.
+    SecretVariables,
+    /// Borrowed environments wait by priority level instead of by number.
+    LevelOrder,
     /// Also knows stored settings and the record of their changes.
     Settings,
 }
@@ -934,6 +943,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -949,6 +960,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -966,7 +979,9 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
-            | Self::ServiceInternet => false,
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => false,
             Self::Settings => true,
         }
     }
@@ -985,6 +1000,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -1003,6 +1020,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -1020,7 +1039,11 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings => false,
-            Self::HostDrain | Self::ServiceInternet | Self::Settings => true,
+            Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1038,6 +1061,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -1056,6 +1081,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => true,
         }
     }
@@ -1071,7 +1098,12 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::ServiceInternet | Self::Settings => true,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings => true,
         }
     }
 
@@ -1088,7 +1120,46 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::Settings => true,
+            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder | Self::Settings => {
+                true
+            }
+        }
+    }
+
+    fn secret_variables(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => false,
+            Self::SecretVariables | Self::LevelOrder | Self::Settings => true,
+        }
+    }
+
+    fn level_order(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables => false,
+            Self::LevelOrder | Self::Settings => true,
         }
     }
 
@@ -1105,6 +1176,8 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
             | Self::Settings => ProjectRules::AdminsBuild,
         }
     }
@@ -1212,6 +1285,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
+                | Mutation::NoteWaiting { .. }
         )
         && !matches!(
             (&command.mutation, identity),
@@ -1728,6 +1802,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WaitingToNote { observed_at } => {
+            View::WaitingToNote(compose::work_queue::unnoted(reader, identity, observed_at)?)
+        }
         QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
             reader, identity, None, query.at,
         )?)),
@@ -1936,12 +2013,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     permanent_assignment(consumer.object, consumer.replica),
                 ),
                 |assignments, clock| {
-                    endpoint_projection::project_candidates(
-                        reader,
-                        consumer.object.collection,
-                        assignments,
-                        clock,
-                    )
+                    endpoint_projection::project_candidates(reader, project, assignments, clock)
                 },
             )?
         }
@@ -2062,7 +2134,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::explain(reader, identity, at, project, request_id)?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
-            View::EphemeralAdmission(environment::choose(reader, at)?)
+            View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)
         }
         QueryKind::PlanOfferedEphemeral(ref offers) => {
             scheduler_control(reader, identity)?;
@@ -2092,6 +2164,29 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .ok_or(ErrorCode::NotFound)?
                     .status(),
             )
+        }
+        QueryKind::PriorityLevels => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetPriorityLevels).action(),
+                Target::Installation,
+            )?;
+            View::Resource(Resource::PriorityLevels(Box::new(
+                mutation::levels::levels(reader)?,
+            )))
+        }
+        QueryKind::ProjectPriority(project) => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetProjectPriority).action(),
+                Target::Project(project),
+            )?;
+            let chosen = mutation::levels::project(reader, project)?;
+            View::ProjectPriority(Box::new(
+                mutation::levels::levels(reader)?.for_project(&chosen),
+            ))
         }
         QueryKind::Settings(place) => {
             View::Settings(mutation::settings::view(reader, identity, place)?)
@@ -2159,7 +2254,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             storage::snapshots::preview(reader, identity, object)?
         }
         QueryKind::VolumeSnapshotWork { after } => {
-            storage::snapshots::work(reader, identity, after)?
+            storage::snapshots::work(reader, identity, after, at)?
         }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?

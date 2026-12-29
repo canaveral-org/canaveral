@@ -661,6 +661,29 @@ pub fn edit_container(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Gives container `index` of a service the secret `secret`, or takes it away.
+pub fn edit_secrets(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, secret, give): (usize, Id, bool),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let path = format!("/workload/config/containers/{index}/secrets");
+    if let Some(secrets) = spec.pointer_mut(&path).and_then(Value::as_array_mut) {
+        let one = json!({ "id": secret });
+        let same = |known: &Value| known["id"] == one["id"];
+        match give {
+            true if secrets.iter().any(same) => {}
+            true => secrets.push(one),
+            false => secrets.retain(|known| !same(known)),
+        }
+    }
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Gives a container of a service a volume at a folder, or takes the volume
 /// from the service when there is no folder. The volume and its data stay.
 pub fn edit_volumes(

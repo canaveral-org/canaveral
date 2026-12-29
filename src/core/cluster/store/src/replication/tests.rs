@@ -1,5 +1,6 @@
 use super::*;
 mod grant_recovery;
+mod kept_machine;
 mod learner_catch_up;
 mod liveness;
 mod loss_inventory;
@@ -10,6 +11,7 @@ pub(super) mod mesh_fencing;
 mod planned_shutdown;
 mod project_rules;
 mod promises;
+mod questions;
 mod recovery_key;
 mod tls_processes;
 mod two_store_approval;
@@ -4464,6 +4466,26 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::HostDrain,
         ),
         (
+            serde_json::json!({"service_internet": {"command": bare}}),
+            None,
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"service_internet": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"secret_variables": {"command": bare}}),
+            None,
+            CommandRules::SecretVariables,
+        ),
+        (
+            serde_json::json!({"secret_variables": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::SecretVariables,
+        ),
+        (
             serde_json::json!({"settings": {"command": bare}}),
             None,
             CommandRules::Settings,
@@ -4474,14 +4496,14 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::Settings,
         ),
         (
-            serde_json::json!({"service_internet": {"command": bare}}),
+            serde_json::json!({"level_order": {"command": bare}}),
             None,
-            CommandRules::ServiceInternet,
+            CommandRules::LevelOrder,
         ),
         (
-            serde_json::json!({"service_internet": {"forwarded_by": peer_value, "command": bare}}),
+            serde_json::json!({"level_order": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
-            CommandRules::ServiceInternet,
+            CommandRules::LevelOrder,
         ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
@@ -4521,6 +4543,8 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"vm_settings": {"command": bare, "later": true}}),
         serde_json::json!({"host_drain": {"command": bare, "later": true}}),
         serde_json::json!({"service_internet": {"command": bare, "later": true}}),
+        serde_json::json!({"secret_variables": {"command": bare, "later": true}}),
+        serde_json::json!({"level_order": {"command": bare, "later": true}}),
         serde_json::json!({"settings": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
@@ -8616,7 +8640,7 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
 }
 
 /// Several voters may move the clock, and still none of them may do what only
-/// a sole voter can, such as registering the key of the secrets.
+/// a sole voter can.
 #[tokio::test(start_paused = true)]
 async fn a_command_of_a_sole_voter_is_refused_beside_another_voter() {
     let command = |session: u128| {

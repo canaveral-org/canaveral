@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
 use std::fmt;
 use zeroize::{Zeroize, Zeroizing};
@@ -15,6 +16,12 @@ impl Secret {
     /// Read the secret. A copy of it is not cleared.
     pub fn expose(&self) -> &str {
         &self.0
+    }
+
+    /// The secret as the API takes the value of a project's secret. It is not
+    /// cleared, but a request body that holds it is.
+    pub fn to_base64(&self) -> String {
+        STANDARD.encode(self.0.as_bytes())
     }
 }
 

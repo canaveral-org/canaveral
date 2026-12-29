@@ -43,6 +43,14 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetWorkQueue, Endpoint::WorkQueue),
     (OperationId::GetNodeMaintenance, Endpoint::NodeMaintenance),
     (OperationId::GetProjectWorkQueue, Endpoint::ProjectWorkQueue),
+    (OperationId::GetPriorityLevels, Endpoint::PriorityLevels),
+    (OperationId::SetPriorityLevels, Endpoint::PriorityLevels),
+    (OperationId::GetProjectPriority, Endpoint::ProjectPriority),
+    (
+        OperationId::SetProjectPriorityMaximum,
+        Endpoint::PriorityMaximum,
+    ),
+    (OperationId::SetWorkPriority, Endpoint::WorkPriority),
     (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
     (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
     (OperationId::GetNodeSystem, Endpoint::NodeSystem),
@@ -148,7 +156,7 @@ pub(super) const SPECIAL: &[Endpoint] = &[
 /// Cluster's PUT endpoints that replace part of an existing resource and
 /// answer 200 with it, not 201.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
-    matches!(endpoint, Endpoint::NodePlacement)
+    matches!(endpoint, Endpoint::NodePlacement | Endpoint::PriorityLevels)
 }
 
 /// Cluster's reads. `None` for an endpoint Cluster does not read.
@@ -167,6 +175,8 @@ pub(super) async fn query<S: Store>(
         Endpoint::WorkQueue => Read::Query(QueryKind::WorkQueue),
         Endpoint::NodeMaintenance => Read::Query(QueryKind::NodeMaintenance),
         Endpoint::ProjectWorkQueue => Read::Query(QueryKind::ProjectWorkQueue(ids.project()?)),
+        Endpoint::PriorityLevels => Read::Query(QueryKind::PriorityLevels),
+        Endpoint::ProjectPriority => Read::Query(QueryKind::ProjectPriority(ids.project()?)),
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
         }),
@@ -328,6 +338,21 @@ input!(NodeDefaultsPatch {
     roles: NodeRoles,
     budgets: NodeBudgets
 });
+/// Read null as a value: a body without the level is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PriorityMaximumPut {
+    #[serde(deserialize_with = "Option::deserialize")]
+    level: Option<LevelId>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WorkPriorityPut {
+    kind: LevelKind,
+    id: Uuid,
+    #[serde(deserialize_with = "Option::deserialize")]
+    level: Option<LevelId>,
+}
 input!(SettingPatch {
     key: String,
     reset: Option<bool>,
@@ -377,7 +402,11 @@ pub(super) async fn mutation(
             | ProjectSettings,
             &Method::PATCH,
         )
-        | (JoinToken | RecoveryKey | NodePlacement, &Method::PUT)
+        | (
+            JoinToken | RecoveryKey | NodePlacement | PriorityLevels | PriorityMaximum
+            | WorkPriority,
+            &Method::PUT,
+        )
         | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
     }
@@ -433,6 +462,22 @@ async fn decode(
                     budgets: patch.budgets,
                     tenancy: patch.tenancy,
                 }
+            }
+        }
+        (PriorityLevels, &Method::PUT) => Mutation::SetPriorityLevels {
+            edit: Box::new(body(request).await?),
+        },
+        (PriorityMaximum, &Method::PUT) => Mutation::SetProjectPriorityMaximum {
+            project: ids.project()?,
+            maximum: body::<PriorityMaximumPut>(request).await?.level,
+        },
+        (WorkPriority, &Method::PUT) => {
+            let WorkPriorityPut { kind, id, level } = body(request).await?;
+            Mutation::SetWorkPriority {
+                project: ids.project()?,
+                work_kind: kind,
+                id,
+                level,
             }
         }
         (NodeDefaults, &Method::PATCH) => {
