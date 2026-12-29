@@ -50,7 +50,7 @@ test('guest diagnostics redact secrets and prefix guest output', async () => {
   assert.match(log, /\| ::warning::guest message/);
   assert.match(log, /secret token missing/);
   assert.match(log, /control_leader_address_unavailable/);
-  assert.match(log, /credential: \[encoded text omitted\]/);
+  assert.match(log, /\[sensitive line omitted\]/);
   assert.doesNotMatch(log, /private material|BEGIN|a{32}/);
   assert.ok(log.split('\n').every(line => line.startsWith('| ')));
 });
