@@ -26,7 +26,7 @@ pub(super) const TEXT: f32 = 16.;
 pub(super) const MONO: f32 = 13.;
 
 /// The size in use.
-struct TextSize {
+pub(super) struct TextSize {
     percent: u16,
     /// Where the choice is kept. Without a place it lasts until the end.
     kept: Option<Arc<Kept>>,

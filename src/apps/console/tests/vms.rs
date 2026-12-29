@@ -460,6 +460,12 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
     press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));
+
+    gpui_kit::VisualTestContext::from_window(window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(480.)));
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    common::click_far(cx, window, "edit-json");
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
 }
 
 #[gpui_kit::test]

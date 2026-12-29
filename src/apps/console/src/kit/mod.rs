@@ -441,15 +441,19 @@ impl Field {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        let rows = |window: &Window| {
-            ((f32::from(window.viewport_size().height) / 80.).floor() as usize).clamp(5, 16)
+        let rows = |window: &Window, cx: &App| {
+            ((in_points(window.viewport_size().height, cx) / 80.).floor() as usize).clamp(3, 16)
         };
         let state = cx.new(|cx| {
             cx.observe_window_bounds(window, move |state: &mut TextareaState, window, cx| {
-                state.set_rows(rows(window), cx);
+                state.set_rows(rows(window, cx), cx);
             })
             .detach();
-            TextareaState::new(window, cx).rows(rows(window))
+            cx.observe_global_in::<text_size::TextSize>(window, move |state, window, cx| {
+                state.set_rows(rows(window, cx), cx);
+            })
+            .detach();
+            TextareaState::new(window, cx).rows(rows(window, cx))
         });
         Self {
             id,
@@ -1251,9 +1255,12 @@ pub fn open_dialog_with_footer(
                                 .flex_col()
                                 .min_h_0()
                                 .overflow_y_scroll()
+                                // The scrollbar overlays the body. Put its track in the
+                                // dialog padding so the form keeps its usual right edge.
+                                .mr(-px(12.))
                                 .track_scroll(&scroll)
                                 .vertical_scrollbar(&scroll)
-                                .child(view.clone()),
+                                .child(div().pr(px(12.)).child(view.clone())),
                         )
                     })
                 }
