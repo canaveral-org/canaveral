@@ -260,7 +260,7 @@ fn enrolled_hosts_discover_scheduled_volumes() {
 }
 
 fn finds_a_volume_for_a_member(placement: VolumePlacement) {
-    let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
+    let (mut tx, service, owner, mut spec) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
     let mut node = fixture_node(&tx, HOST);
@@ -286,6 +286,17 @@ fn finds_a_volume_for_a_member(placement: VolumePlacement) {
         run(&mut tx, command(owner, 23, None, create)),
         Applied::Resource(Resource::Volume(_))
     ));
+    if placement == VolumePlacement::Scheduled {
+        let PermanentConfig::Service(consumer) = &mut spec.workload else {
+            unreachable!()
+        };
+        consumer.containers[0].volumes.push(ServiceVolumeRef {
+            id: object.id,
+            destination: None,
+        });
+        let mut sequence = 23;
+        scheduled_volumes::edit_consumer(&mut tx, service, owner, &spec, &mut sequence);
+    }
     let actor = Actor::Node(CONTROL);
     let cursor = Some(LocalVolumeCursor::Volumes {
         project,
@@ -425,6 +436,14 @@ fn finds_a_volume_for_a_member(placement: VolumePlacement) {
         object: None,
         next: None,
     };
+    let skipped = View::LocalVolumeCandidate {
+        object: None,
+        next: Some(LocalVolumeCursor::Volumes {
+            project,
+            after: Some(object.id),
+        }),
+    };
+    let scheduled = placement == VolumePlacement::Scheduled;
     for (close, expected) in [
         (
             (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
@@ -432,7 +451,10 @@ fn finds_a_volume_for_a_member(placement: VolumePlacement) {
         ),
         (|n| n.cluster.placement.draining = true, &nothing),
         // A page is only a hint. The plan compares the size with the budget.
-        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+        (
+            |n| n.cluster.budgets.volume_bytes = 2048,
+            if scheduled { &skipped } else { &candidate },
+        ),
     ] {
         let mut closed = node.clone();
         close(&mut closed);
@@ -440,11 +462,14 @@ fn finds_a_volume_for_a_member(placement: VolumePlacement) {
         assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
         assert!(page(&tx, foreign).is_err());
         assert_eq!(
-            read_as(&tx, actor, QueryKind::PlanVolume { object }),
-            Ok(View::VolumeAllocation(None))
+            scheduled_volumes::planned_volume(&tx, object).map(|plan| plan.node),
+            scheduled.then_some(SECOND)
         );
     }
 }
+
+#[path = "remote_service_tests/scheduled_volumes.rs"]
+mod scheduled_volumes;
 
 #[path = "remote_service_tests/databases.rs"]
 mod databases;

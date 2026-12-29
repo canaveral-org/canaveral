@@ -10,6 +10,7 @@ pub(super) mod models;
 pub(in crate::apply) mod moving;
 pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
+mod scheduled;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
@@ -604,8 +605,7 @@ fn candidate(cluster: &impl CapacityReservations, node: &Node, volume: &Volume) 
 }
 
 /// Read at most one index key. Descend into each project in turn without
-/// scanning a whole tenant in one transaction. Enrolled hosts also discover
-/// scheduled volumes. This is a discovery hint:
+/// scanning a whole tenant in one transaction. This is a discovery hint:
 /// PlanVolume and AllocateVolume still decide admission at the current revision.
 pub(super) fn local_candidate(
     reader: &impl Reader,
@@ -620,7 +620,6 @@ pub(super) fn local_candidate(
         reader,
         actor,
         cursor.unwrap_or(LocalVolumeCursor::Organisations { after: None }),
-        false,
     )
 }
 
@@ -628,7 +627,6 @@ pub(in crate::apply) fn volume_candidate(
     reader: &impl Reader,
     actor: NodeActor,
     cursor: LocalVolumeCursor,
-    include_scheduled: bool,
 ) -> Decision<View> {
     use LocalVolumeCursor::{Organisations, Projects, Volumes};
     let mut object = None;
@@ -667,10 +665,8 @@ pub(in crate::apply) fn volume_candidate(
                     if volume.state == VolumeState::Desired && copy(reader, key)?.is_none() {
                         let can_discover = match volume.spec.placement {
                             VolumePlacement::Local { node_id } => node_id == actor.node_id,
-                            VolumePlacement::Scheduled if include_scheduled => {
-                                volume_allocation(reader, &volume)?
-                                    .is_some_and(|plan| plan.node == actor)
-                            }
+                            VolumePlacement::Scheduled => volume_allocation(reader, &volume)?
+                                .is_some_and(|plan| plan.node == actor),
                             _ => false,
                         };
                         if can_discover {
@@ -706,6 +702,9 @@ pub(super) fn plan_volume(
 }
 
 fn volume_allocation(reader: &impl Reader, value: &Volume) -> Decision<Option<VolumeAllocation>> {
+    if value.spec.placement == VolumePlacement::Scheduled {
+        return scheduled::plan(reader, value);
+    }
     let cluster = ClusterReservations::reading(reader);
     let mut after = None;
     loop {

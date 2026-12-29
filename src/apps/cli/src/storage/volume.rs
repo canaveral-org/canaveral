@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// A scheduled volume waits until a service or VM uses it.
     Create {
         id: Uuid,
         #[arg(long)]
@@ -296,7 +297,16 @@ fn state(volume: &Value) -> Cell {
         } else {
             Tone::Waiting
         };
-        Cell::toned(conditions.join(", ").replace('_', " "), tone)
+        let labels = conditions.iter().map(|condition| {
+            if *condition == "allocation_pending"
+                && volume["spec"]["placement"]["kind"] == "scheduled"
+            {
+                "waiting for a workload or placement".into()
+            } else {
+                condition.replace('_', " ")
+            }
+        });
+        Cell::toned(labels.collect::<Vec<_>>().join(", "), tone)
     } else if volume["state"] == "deleting" {
         Cell::toned("deleting", Tone::Waiting)
     } else if volume["observed"]["attached"] == true {
