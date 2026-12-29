@@ -874,7 +874,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
             let theme = *theme;
             kit::theme::change(cx, move |themes| {
                 themes.select(canaveral_console::model::themes::Choice::BuiltIn(theme));
-                String::new()
+                kit::theme::Said::Heard(String::new())
             });
         }
         Step::Press(key) => window.press(key, cx),

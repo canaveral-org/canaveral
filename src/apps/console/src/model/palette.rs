@@ -112,6 +112,9 @@ pub struct Derived {
 const BLACK: Rgb = Rgb(0);
 const WHITE: Rgb = Rgb(0xffffff);
 const CHANGE: Rgb = Rgb(0xea4b0b);
+// How far every other colour that a person can press or choose stays from it,
+// in OKLab. Closer than this, the eye takes both for the same orange.
+const APART: f64 = 0.12;
 
 impl Palette {
     pub fn of(appearance: Appearance, contrast: Contrast) -> &'static Self {
@@ -156,7 +159,35 @@ impl Palette {
                 p.selected,
             ]
             .into_iter()
-            .any(|colour| colour.is_change_orange() || colour.distance(p.change) < 0.08)
+            .any(|colour| colour.is_change_orange() || colour.distance(p.change) < APART)
+        };
+        // What ships with the Console is never refused. Its colours move away instead.
+        let built_in = BuiltIn::ALL
+            .into_iter()
+            .any(|built_in| built_in.theme() == *theme);
+        let fit = |seed: &Theme| {
+            let mut p = Self::fit_field(seed, contrast, &field);
+            if built_in {
+                let change = p.change;
+                for colour in [
+                    &mut p.focus,
+                    &mut p.action,
+                    &mut p.action_hover,
+                    &mut p.action_pressed,
+                    &mut p.service,
+                    &mut p.database,
+                    &mut p.volume,
+                    &mut p.vm,
+                    &mut p.secret,
+                    &mut p.address,
+                ] {
+                    *colour = (0..=50)
+                        .map(|step| colour.towards(end, step as f32 / 50.))
+                        .find(|candidate| candidate.distance(change) >= APART)
+                        .unwrap_or(end);
+                }
+            }
+            p
         };
         let mut refused = None;
         if seed.text.is_change_orange() {
@@ -167,44 +198,21 @@ impl Palette {
             seed.accent = None;
             refused = Some(ThemeError::OrangeAccent);
         }
-        let mut palette = Self::fit_field(&seed, contrast, &field);
+        let mut palette = fit(&seed);
         if orange(&palette) && seed.accent.take().is_some() {
             refused = Some(ThemeError::OrangeAccent);
-            palette = Self::fit_field(&seed, contrast, &field);
+            palette = fit(&seed);
         }
         if orange(&palette) {
             refused = Some(ThemeError::OrangeText);
             seed.text = end;
-            palette = Self::fit_field(&seed, contrast, &field);
+            palette = fit(&seed);
         }
         // A chosen orange ground can tint a neutral selection towards the
         // reserved colour. Use the plain neutral ground if that still happens.
         if orange(&palette) {
             seed.background = if end == WHITE { BLACK } else { WHITE };
-            palette = Self::fit_field(&seed, contrast, &field);
-        }
-        if BuiltIn::ALL
-            .into_iter()
-            .any(|built_in| built_in.theme() == *theme)
-        {
-            // The built-ins leave a larger gap around the waiting-change colour.
-            let change = palette.change;
-            let apart = |colour: Rgb| {
-                (0..=50)
-                    .map(|step| colour.towards(end, step as f32 / 50.))
-                    .find(|candidate| candidate.distance(change) >= 0.12)
-                    .unwrap_or(end)
-            };
-            palette.focus = apart(palette.focus);
-            palette.action = apart(palette.action);
-            palette.action_hover = apart(palette.action_hover);
-            palette.action_pressed = apart(palette.action_pressed);
-            palette.service = apart(palette.service);
-            palette.database = apart(palette.database);
-            palette.volume = apart(palette.volume);
-            palette.vm = apart(palette.vm);
-            palette.secret = apart(palette.secret);
-            palette.address = apart(palette.address);
+            palette = fit(&seed);
         }
         Derived {
             adjusted: palette.chrome != theme.background
@@ -488,7 +496,7 @@ impl Rgb {
     }
 
     pub(crate) fn is_change_orange(self) -> bool {
-        self.distance(CHANGE) < 0.08
+        self.distance(CHANGE) < APART
     }
 
     pub(crate) fn distance(self, other: Self) -> f64 {
@@ -783,7 +791,7 @@ mod tests {
                 for colour in colours {
                     let distance = colour.distance(p.change);
                     assert!(
-                        distance >= 0.12,
+                        distance >= APART,
                         "{theme:?} {contrast:?}: {} vs {} ({distance:.3})",
                         colour.hex(),
                         p.change.hex()
@@ -797,6 +805,9 @@ mod tests {
     fn orange_is_refused_even_when_contrast_moves_a_different_colour_to_it() {
         for (accent, ink, expected) in [
             ("#e6501b", "#ededee", ThemeError::OrangeAccent),
+            ("#f97316", "#ededee", ThemeError::OrangeAccent),
+            ("#c2410c", "#ededee", ThemeError::OrangeAccent),
+            ("#ff7a3d", "#ededee", ThemeError::OrangeAccent),
             ("#44bbbb", "#e6501b", ThemeError::OrangeText),
         ] {
             assert_eq!(
@@ -817,7 +828,7 @@ mod tests {
             Some(starts_clear.expect("contrast can move an accent into the reserved range"));
         let palette = Palette::derive(&seed, Contrast::More).palette;
         for colour in [palette.action, palette.focus, palette.selected] {
-            assert!(colour.distance(palette.change) >= 0.08);
+            assert!(colour.distance(palette.change) >= APART);
         }
     }
 

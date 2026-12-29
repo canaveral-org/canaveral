@@ -7,11 +7,15 @@ use gpui_kit::{
 };
 
 use crate::{
-    kit::{self, points, theme, Field},
+    kit::{
+        self, points,
+        theme::{self, Said},
+        Field,
+    },
     model::{
         look::Tone,
         palette::{Appearance, Palette},
-        text::{appearance as words, CANCEL},
+        text::{appearance as words, CANCEL, TRY_AGAIN},
         themes::{BuiltIn, Choice, Mode, Theme, ThemeError},
     },
 };
@@ -118,9 +122,9 @@ impl AppearanceScreen {
                         let (item, name) = (item.clone(), name.clone());
                         theme::change(cx, move |themes| {
                             if themes.select_theme(choice, &item) {
-                                words::chosen(&name)
+                                Said::Heard(words::chosen(&name))
                             } else {
-                                words::ALREADY_GONE.into()
+                                Said::Shown(words::ALREADY_GONE)
                             }
                         });
                         cx.notify();
@@ -259,7 +263,7 @@ impl Render for AppearanceScreen {
                     cx.listener(move |_, _, _, cx| {
                         theme::change(cx, move |themes| {
                             themes.mode = mode;
-                            words::chosen(label)
+                            Said::Heard(words::chosen(label))
                         });
                         cx.notify();
                     }),
@@ -282,12 +286,27 @@ impl Render for AppearanceScreen {
                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                     .child(words::TITLE),
             )
+            .children(theme::unsaved(cx).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(message("appearance-unsaved", words::WRITE_FAILED, cx))
+                    .child(kit::button(
+                        "save-appearance-again",
+                        TRY_AGAIN,
+                        cx.listener(|_, _, _, cx| {
+                            theme::save_again(cx);
+                            cx.notify();
+                        }),
+                    ))
+            }))
             .children(theme::notice(cx).map(|notice| {
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(message("appearance-notice", notice, cx))
+                    .child(message("appearance-notice", &notice, cx))
                     .child(kit::button(
                         "dismiss-appearance-notice",
                         words::DISMISS,
@@ -528,10 +547,10 @@ impl Editor {
                     Edit::New | Edit::Import => None,
                 };
                 theme::change(cx, move |themes| {
-                    if themes.save_edit(original.as_ref(), item) {
-                        words::SAVED.into()
+                    if themes.save_edit(original.as_ref(), item.clone()) {
+                        Said::Heard(words::SAVED.into())
                     } else {
-                        words::EDIT_CHANGED.into()
+                        Said::Shown(words::EDIT_CHANGED)
                     }
                 });
                 kit::close_dialog(window, cx);
@@ -629,9 +648,9 @@ fn open_delete(
                                 let original = original.clone();
                                 theme::change(cx, move |themes| {
                                     if themes.delete_theme(&original) {
-                                        words::DELETED.into()
+                                        Said::Heard(words::DELETED.into())
                                     } else {
-                                        words::ALREADY_GONE.into()
+                                        Said::Shown(words::ALREADY_GONE)
                                     }
                                 });
                                 kit::close_dialog(window, cx);

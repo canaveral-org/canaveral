@@ -45,10 +45,12 @@ pub const SAMPLE: &str =
     "Three blocks and a button in these colours: one healthy, one in trouble and one that waits.";
 pub const MOVED: &str = "Some colours were changed to stay readable.";
 pub const DAMAGED: &str = "Some saved appearance choices could not be read.";
-pub const WRITE_FAILED: &str = "This change lasts until you quit. It could not be saved.";
+pub const WRITE_FAILED: &str =
+    "Your last changes could not be saved. If you quit now, they are lost.";
+pub const KEPT: &str = "Your changes are saved.";
 pub const NEWER: &str = "A newer Console wrote these appearance choices.";
 pub const DISMISS: &str = "Dismiss";
-pub const ORANGE: &str = "Orange marks what is changed and not applied yet. Choose another colour.";
+pub const ORANGE: &str = "This is too close to the orange that marks what is changed and not applied yet. Choose another colour.";
 pub const EDIT_CHANGED: &str =
     "The original theme changed or was removed. Your edit was saved as a new theme.";
 pub const ALREADY_GONE: &str = "That theme changed or was already removed.";
@@ -63,19 +65,6 @@ pub fn recovery(reason: Recovery, path: &std::path::Path) -> String {
         Recovery::Newer => NEWER,
     };
     format!("{what} The original is kept at {}.", path.display())
-}
-
-pub fn write_failed(detail: Option<String>) -> String {
-    detail.map_or_else(
-        || WRITE_FAILED.into(),
-        |detail| {
-            if detail.ends_with(WRITE_FAILED) {
-                detail
-            } else {
-                format!("{detail} {WRITE_FAILED}")
-            }
-        },
-    )
 }
 
 pub fn mode(mode: Mode) -> &'static str {

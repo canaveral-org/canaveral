@@ -1,6 +1,6 @@
 //! Gives the component library the Console's palette.
 
-use std::{collections::VecDeque, path::PathBuf, rc::Rc};
+use std::{collections::VecDeque, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
@@ -14,23 +14,27 @@ use crate::model::{
     themes::{Mode, Recovery, Theme as UserTheme, Themes},
 };
 
-type Edit = Box<dyn FnOnce(&mut Themes) -> String + Send>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Persistence {
-    Current,
-    Unsaved,
-    ThisRun,
+/// What a change did, for whoever made it.
+pub enum Said {
+    /// The page itself shows it. Only a screen reader needs the words.
+    Heard(String),
+    /// Nobody would see it from the page alone.
+    Shown(&'static str),
 }
+
+/// It can run again: a change that could not be saved goes along with the next.
+pub(super) type Edit = Arc<dyn Fn(&mut Themes) -> Said + Send + Sync>;
 
 struct Choices {
     themes: Themes,
     store: Option<Store>,
     notice: Option<String>,
+    outcome: Option<&'static str>,
     seen: Option<Recovery>,
     pending: VecDeque<Edit>,
     writing: bool,
-    persistence: Persistence,
+    /// The changes that `themes` has and the file has not, in their order.
+    unsaved: Vec<Edit>,
 }
 
 impl Global for Choices {}
@@ -59,10 +63,11 @@ pub fn kept_in(path: Option<PathBuf>, cx: &mut App) {
         themes,
         store,
         notice,
+        outcome: None,
         seen,
         pending: VecDeque::new(),
         writing: false,
-        persistence: Persistence::Current,
+        unsaved: Vec::new(),
     });
     refresh(cx);
 }
@@ -71,26 +76,56 @@ pub fn choices(cx: &App) -> &Themes {
     &cx.global::<Choices>().themes
 }
 
-pub fn notice(cx: &App) -> Option<&str> {
-    cx.global::<Choices>().notice.as_deref()
+pub fn notice(cx: &App) -> Option<String> {
+    let state = cx.global::<Choices>();
+    let parts = [state.outcome, state.notice.as_deref()];
+    let shown = parts.into_iter().flatten().collect::<Vec<_>>();
+    (!shown.is_empty()).then(|| shown.join(" "))
 }
 
 pub fn dismiss_notice(cx: &mut App) {
     if notice(cx).is_some() {
-        cx.global_mut::<Choices>().notice = None;
+        let state = cx.global_mut::<Choices>();
+        (state.notice, state.outcome) = (None, None);
     }
 }
 
-pub fn change(cx: &mut App, edit: impl FnOnce(&mut Themes) -> String + Send + 'static) {
+/// Whether some changes last only until the person quits.
+pub fn unsaved(cx: &App) -> bool {
+    !cx.global::<Choices>().unsaved.is_empty()
+}
+
+pub fn save_again(cx: &mut App) {
+    change(cx, |_| Said::Heard(words::KEPT.into()));
+}
+
+pub fn change(cx: &mut App, edit: impl Fn(&mut Themes) -> Said + Send + Sync + 'static) {
     let state = cx.global_mut::<Choices>();
     if state.store.is_none() {
         let said = edit(&mut state.themes);
-        super::announce(&said, cx);
+        tell(said, true, cx);
         refresh(cx);
         return;
     }
-    state.pending.push_back(Box::new(edit));
+    state.pending.push_back(Arc::new(edit));
     write_next(cx);
+}
+
+fn tell(said: Said, kept: bool, cx: &mut App) {
+    let (outcome, mut aloud) = match said {
+        Said::Heard(text) => (None, kept.then_some(text)),
+        Said::Shown(text) => (Some(text), Some(text.to_owned())),
+    };
+    if !kept {
+        aloud = Some(aloud.map_or_else(
+            || words::WRITE_FAILED.into(),
+            |text| format!("{text} {}", words::WRITE_FAILED),
+        ));
+    }
+    cx.global_mut::<Choices>().outcome = outcome;
+    if let Some(aloud) = aloud {
+        super::announce(&aloud, cx);
+    }
 }
 
 fn write_next(cx: &mut App) {
@@ -101,52 +136,26 @@ fn write_next(cx: &mut App) {
     let Some(edit) = state.pending.pop_front() else {
         return;
     };
-    if state.persistence == Persistence::ThisRun {
-        // Keep this run's choices together after a failed write.
-        for edit in std::iter::once(edit).chain(state.pending.drain(..)) {
-            edit(&mut state.themes);
-        }
-        state.notice = Some(words::write_failed(state.notice.take()));
-        super::announce(words::WRITE_FAILED, cx);
-        refresh(cx);
-        return;
-    }
     let store = state.store.clone().expect("edits are queued for a store");
-    let fallback = state.themes.clone();
+    let (shown, unsaved, next) = (state.themes.clone(), state.unsaved.clone(), edit.clone());
     state.writing = true;
-    let write = crate::bridge::run_blocking(cx, move || store.change(fallback, edit));
+    let write = crate::bridge::run_blocking(cx, move || store.change(shown, &unsaved, &*next));
     cx.spawn(async move |cx| {
         let changed = write.await;
         cx.update(|cx| {
             let state = cx.global_mut::<Choices>();
             state.themes = changed.themes;
             state.writing = false;
-            state.persistence = if changed.kept {
-                Persistence::Current
-            } else if changed.recovery.is_some() {
-                Persistence::ThisRun
-            } else {
-                Persistence::Unsaved
-            };
-            let recovery = changed
-                .recovery
-                .map(|(reason, path)| words::recovery(reason, &path));
+            if let Some((reason, path)) = changed.recovery {
+                state.notice = Some(words::recovery(reason, &path));
+            }
             if changed.kept {
                 state.seen = None;
-                if let Some(message) = recovery {
-                    state.notice = Some(message);
-                }
+                state.unsaved.clear();
             } else {
-                state.notice = Some(words::write_failed(
-                    recovery.or_else(|| state.notice.clone()),
-                ));
+                state.unsaved.push(edit);
             }
-            let said = if !changed.kept {
-                words::WRITE_FAILED.to_owned()
-            } else {
-                changed.said
-            };
-            super::announce(&said, cx);
+            tell(changed.said, changed.kept, cx);
             refresh(cx);
             write_next(cx);
         });
@@ -156,7 +165,7 @@ fn write_next(cx: &mut App) {
 
 pub fn reload(cx: &mut App) {
     let state = cx.global_mut::<Choices>();
-    if state.writing || state.persistence != Persistence::Current {
+    if state.writing || !state.unsaved.is_empty() {
         return;
     }
     let Some(store) = &state.store else {

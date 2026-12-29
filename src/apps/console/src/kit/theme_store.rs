@@ -14,6 +14,7 @@ use rustix::{
     process::getuid,
 };
 
+use super::theme::{Edit, Said};
 use crate::model::themes::{Recovery, Themes};
 
 #[derive(Clone)]
@@ -23,7 +24,7 @@ pub(super) struct Changed {
     pub themes: Themes,
     pub recovery: Option<(Recovery, PathBuf)>,
     pub kept: bool,
-    pub said: String,
+    pub said: Said,
 }
 
 const MAX_BYTES: usize = 1024 * 1024;
@@ -31,15 +32,14 @@ const LAST_BACKUP: usize = 9;
 
 impl Store {
     pub fn load(&self) -> (Themes, Option<Recovery>) {
-        self.read_choices(Themes::default())
+        self.read_choices()
+            .unwrap_or_else(|_| (Themes::default(), Some(Recovery::Damaged)))
     }
 
-    fn read_choices(&self, fallback: Themes) -> (Themes, Option<Recovery>) {
-        match self.read() {
-            Ok(Some(text)) => Themes::recovering(&text),
-            Ok(None) => (Themes::default(), None),
-            Err(_) => (fallback, Some(Recovery::Damaged)),
-        }
+    fn read_choices(&self) -> io::Result<(Themes, Option<Recovery>)> {
+        Ok(self
+            .read()?
+            .map_or_else(Default::default, |text| Themes::recovering(&text)))
     }
 
     fn read(&self) -> io::Result<Option<String>> {
@@ -62,7 +62,7 @@ impl Store {
         self.check_folder()?;
         let file = File::from(open(
             &self.0,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
         let info = file.metadata()?;
@@ -88,7 +88,8 @@ impl Store {
         self.check_folder()?;
         let lock = File::from(open(
             self.0.with_extension("lock"),
-            OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+            // A program that starts meanwhile must not keep the lock.
+            OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )?);
         let info = lock.metadata()?;
@@ -109,19 +110,35 @@ impl Store {
         }
     }
 
-    pub fn change(&self, fallback: Themes, edit: impl FnOnce(&mut Themes) -> String) -> Changed {
+    /// Makes a change to what is in the file, after the ones that could not be
+    /// saved before. `shown` already has those, and is used when the file can't
+    /// be read.
+    pub fn change(
+        &self,
+        shown: Themes,
+        unsaved: &[Edit],
+        edit: &dyn Fn(&mut Themes) -> Said,
+    ) -> Changed {
         let lock = self.lock();
-        let (mut themes, recovery) = if lock.is_ok() {
-            self.read_choices(fallback)
-        } else {
-            (fallback, None)
+        let read = lock.as_ref().ok().map(|_| self.read_choices());
+        let from_file = matches!(read, Some(Ok(_)));
+        let (mut themes, recovery) = match read {
+            Some(Ok(read)) => read,
+            Some(Err(_)) => (shown, Some(Recovery::Damaged)),
+            None => (shown, None),
         };
         let before = themes.clone();
+        if from_file {
+            for earlier in unsaved {
+                earlier(&mut themes);
+            }
+        }
         let said = edit(&mut themes);
+        let nothing_new = themes == before && (from_file || unsaved.is_empty());
         let mut kept = false;
         let mut old = recovery.map(|reason| (reason, self.0.clone()));
         if let Ok(_lock) = lock {
-            kept = themes == before || self.write(&themes.to_text(), &mut old).is_ok();
+            kept = nothing_new || self.write(&themes.to_text(), &mut old).is_ok();
         }
         Changed {
             themes,
@@ -185,9 +202,9 @@ mod tests {
     };
 
     fn mode(store: &Store, mode: Mode) -> Changed {
-        store.change(Themes::default(), |themes| {
+        store.change(Themes::default(), &[], &|themes| {
             themes.mode = mode;
-            String::new()
+            Said::Heard(String::new())
         })
     }
 
@@ -266,9 +283,9 @@ mod tests {
         thread::scope(|scope| {
             let one = scope.spawn(|| mode(&one, Mode::Dark));
             let other = scope.spawn(|| {
-                other.change(Themes::default(), |themes| {
+                other.change(Themes::default(), &[], &|themes| {
                     themes.select(Choice::BuiltIn(BuiltIn::Harbour));
-                    String::new()
+                    Said::Heard(String::new())
                 })
             });
             assert!(one.join().unwrap().kept);
@@ -282,14 +299,42 @@ mod tests {
         );
         let held = store.lock().unwrap();
         let started = Instant::now();
-        let change = store.change(themes, |themes| {
+        let change = store.change(themes, &[], &|themes| {
             themes.mode = Mode::Light;
-            String::new()
+            Said::Heard(String::new())
         });
         assert!(!change.kept);
         assert_eq!(change.themes.mode, Mode::Light);
         assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(store.load().0.mode, Mode::Dark);
         drop(held);
+    }
+
+    #[test]
+    fn a_change_that_is_only_shown_is_never_called_saved() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store(folder.path().join("appearance/themes.json"));
+        assert!(mode(&store, Mode::Light).kept);
+        let dark: Edit = std::sync::Arc::new(|themes: &mut Themes| {
+            themes.mode = Mode::Dark;
+            Said::Heard(String::new())
+        });
+        let nothing = |_: &mut Themes| Said::Heard(String::new());
+        let held = store.lock().unwrap();
+        let shown = store.change(store.load().0, &[], &*dark);
+        assert!(!shown.kept);
+        drop(held);
+
+        // A folder in place of the file can't be read, and has no room for a copy.
+        fs::remove_file(&store.0).unwrap();
+        fs::create_dir(&store.0).unwrap();
+        let again = store.change(shown.themes, &[dark.clone()], &nothing);
+        assert!(!again.kept);
+        assert_eq!(again.themes.mode, Mode::Dark);
+
+        fs::remove_dir(&store.0).unwrap();
+        let saved = store.change(again.themes, &[dark], &nothing);
+        assert!(saved.kept);
+        assert_eq!(store.load().0.mode, Mode::Dark);
     }
 }

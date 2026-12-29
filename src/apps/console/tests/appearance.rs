@@ -9,8 +9,8 @@ use canaveral_console::{
     model::{
         palette::{Appearance, Contrast, Rgb},
         route::Route,
-        text::{appearance as words, CANCEL},
-        themes::{BuiltIn, Choice, Mode, Theme},
+        text::{appearance as words, CANCEL, TRY_AGAIN},
+        themes::{BuiltIn, Choice, Mode, Theme, Themes},
     },
 };
 use common::{open, press, said_aloud, settle, spoken, visit, walk, walk::Tree, Fixture};
@@ -344,4 +344,85 @@ async fn a_second_console_sees_choices_after_its_window_becomes_active(cx: &mut 
             BuiltIn::Moss.theme()
         );
     });
+}
+
+#[gpui_kit::test]
+async fn changes_that_could_not_be_saved_go_along_with_the_next_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(8);
+    let file = fixture.connection().appearance_file().unwrap();
+    let folder = file.parent().unwrap();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    visit(cx, window, &shell, Route::Appearance);
+    choose(cx, window, words::CLAY);
+
+    let writable = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    writable(0o500);
+    choose(cx, window, words::ADD);
+    enter(cx, window, words::NAME, "Mine");
+    enter(cx, window, words::BACKGROUND, "#101820");
+    enter(cx, window, words::TEXT, "#f0f4f8");
+    choose(cx, window, words::SAVE);
+    says(cx, window, words::WRITE_FAILED);
+    choose(cx, window, words::DARK);
+    choose(cx, window, TRY_AGAIN);
+    // It still says so, and nothing that was made is gone.
+    says(cx, window, words::WRITE_FAILED);
+    visit(cx, window, &shell, Route::Account);
+    visit(cx, window, &shell, Route::Appearance);
+    assert!(spoken(cx, window).contains(words::WRITE_FAILED));
+    let kept = |themes: &Themes| {
+        assert_eq!(themes.mode, Mode::Dark);
+        assert_eq!(themes.chosen(Appearance::Light), BuiltIn::Clay.theme());
+        assert_eq!(themes.chosen(Appearance::Dark).name(), "Mine");
+        assert_eq!(themes.own().len(), 1);
+    };
+    cx.update(|cx| kept(theme::choices(cx)));
+    let (saved, _) = Themes::recovering(&fs::read_to_string(&file).unwrap());
+    assert_eq!((saved.mode, saved.own().len()), (Mode::System, 0));
+
+    writable(0o700);
+    choose(cx, window, TRY_AGAIN);
+    says(cx, window, words::KEPT);
+    assert!(!spoken(cx, window).contains(words::WRITE_FAILED));
+    cx.update(|cx| kept(theme::choices(cx)));
+    kept(&Themes::recovering(&fs::read_to_string(&file).unwrap()).0);
+}
+
+#[gpui_kit::test]
+async fn an_edit_of_a_theme_that_changed_elsewhere_says_so_on_the_page(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    visit(cx, window, &shell, Route::Appearance);
+    choose(cx, window, words::ADD);
+    enter(cx, window, words::NAME, "Shared");
+    enter(cx, window, words::BACKGROUND, "#101820");
+    enter(cx, window, words::TEXT, "#f0f4f8");
+    choose(cx, window, words::SAVE);
+    let mut second = cx.new_app();
+    let (other, other_shell) = open(&mut second, fixture.connection()).await;
+    visit(&mut second, other, &other_shell, Route::Appearance);
+
+    let change = words::for_theme(words::EDIT, "Shared");
+    choose(cx, window, &change);
+    choose(&mut second, other, &change);
+    enter(&mut second, other, words::NAME, "Renamed");
+    choose(&mut second, other, words::SAVE);
+    enter(cx, window, words::NAME, "Edited");
+    choose(cx, window, words::SAVE);
+    let notice = |cx: &mut TestAppContext| cx.update(|cx| theme::notice(cx));
+    assert_eq!(notice(cx).as_deref(), Some(words::EDIT_CHANGED));
+    assert!(spoken(cx, window).contains(words::EDIT_CHANGED));
+
+    choose(
+        &mut second,
+        other,
+        &words::for_theme(words::DELETE, "Renamed"),
+    );
+    choose(&mut second, other, words::DELETE);
+    choose(cx, window, "Renamed");
+    assert_eq!(notice(cx).as_deref(), Some(words::ALREADY_GONE));
+    choose(cx, window, words::DARK);
+    assert_eq!(notice(cx), None);
 }
