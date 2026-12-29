@@ -61,12 +61,44 @@ export function nativeGroups(selected, suites, skipped) {
   return [...groups, ...arm];
 }
 
-/** The map against the Console's compiled tests. The check allows no time to compile, so that comes first. */
+// The name alone, so that no other way to write the condition goes unnoticed.
+const daemonFeature = '"daemon-integration"';
+const daemonModule = /^#\[cfg\(feature = "daemon-integration"\)\]\n(?:#\[path = "[^"]+"\]\n)?mod (\w+);/gm;
+
+/**
+ * The Console's test programs with tests that start a real daemon, each with the
+ * modules that hold those. A use of the feature that this can't follow is an
+ * error, because its tests would run nowhere. `common` holds only helpers.
+ */
+export function consoleDaemonTests(directory = new URL(`../../${consoleDir}/tests/`, import.meta.url)) {
+  if (readFileSync(new URL('../Cargo.toml', directory), 'utf8').includes(daemonFeature)) {
+    throw new Error(`${consoleDir}/Cargo.toml requires the feature daemon-integration for a test program of its own, so the round can't run it`);
+  }
+  const files = readdirSync(directory, { recursive: true }).map(name => name.replaceAll('\\', '/'))
+    .filter(name => name.endsWith('.rs') && !name.startsWith('common/')).sort();
+  return files.flatMap(name => {
+    const source = readFileSync(new URL(name, directory), 'utf8'), uses = source.split(daemonFeature).length - 1;
+    const modules = name.includes('/') ? [] : [...source.matchAll(daemonModule)].map(match => match[1]);
+    if (modules.length !== uses) throw new Error(`${consoleDir}/tests/${name} uses the feature daemon-integration outside a module at the top of a test program, so the round can't run it`);
+    return modules.length ? [{ target: name.slice(0, -'.rs'.length), filters: modules.map(module => module + '::') }] : [];
+  });
+}
+
+/**
+ * The map against the Console's compiled tests, and its tests against a real
+ * daemon. Both need the feature `daemon-integration`, which the divided Console
+ * tests leave out. The map's check allows no time to compile, so that comes first.
+ */
 export function consoleCoverage(selected, suites) {
   if (!selected.includes('core/console')) return [];
   const { steps } = suites['core/console'], tests = steps.find(step => step.run.startsWith('cargo test '));
-  return [{ id: 'console-coverage', name: 'Console coverage map', cache: '', console: true, tools: true,
-    prepare: [bash(tests.run + ' --no-run', { 'working-directory': tests['working-directory'] })], checks: [bash(steps.at(-1).run)] }];
+  const daemon = steps.find(step => step.run.startsWith('cargo build '));
+  return [{ id: 'console-coverage', name: 'Console coverage map and real daemon', cache: 'daemon-binary', console: true, tools: true,
+    // The job has installed the Console's own toolchain. The daemon needs that of the core.
+    prepare: [bash('tools/ci/retry.sh rustup toolchain install'), bash(daemon.run), bash(tests.run + ' --no-run', { 'working-directory': tests['working-directory'] })],
+    // One check for each program, because a check without any test fails.
+    checks: [bash(steps.at(-1).run), ...consoleDaemonTests().map(({ target, filters }) => (
+      { command: 'cargo', args: [...tests.run.split(' ').slice(1), '--test=' + target, '--', ...filters], directory: tests['working-directory'], env: tests.env }))] }];
 }
 
 // These tests start programs that the plan builds first.
@@ -156,9 +188,12 @@ export function parseTests(output) {
 const parseScript = output => output.split(/^running \d+ tests?$/m).slice(1).map(parseTests)
   .reduce((all, tests) => ({ passed: all.passed + tests.passed, failed: [...all.failed, ...tests.failed] }), { passed: 0, failed: [] });
 
+// A suite names files of the checkout by $REPO_ROOT, which differs per machine.
+export const expand = env => Object.fromEntries(Object.entries(env).map(([name, value]) => [name, value.replaceAll('$REPO_ROOT', process.cwd())]));
+
 function execute(command, args, directory, quiet = false, env = {}) {
   return new Promise(done => {
-    const child = spawn(command, args, { cwd: resolve(directory), env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { cwd: resolve(directory), env: { ...process.env, ...expand(env) }, stdio: ['ignore', 'pipe', 'pipe'] });
     // Kept apart, so that a message can't land inside the list of failed tests.
     const text = { stdout: '', stderr: '' };
     for (const name of ['stdout', 'stderr']) {
@@ -230,7 +265,7 @@ export async function runCheck(check, run = execute, divide = testRuns) {
   }
   const [cargoArgs, testArgs] = splitArgs(args);
   // Compile first, so that no test shares the machine with the compiler.
-  const built = await run(command, [...cargoArgs, '--no-run', '--message-format=json-render-diagnostics'], directory, true);
+  const built = await run(command, [...cargoArgs, '--no-run', '--message-format=json-render-diagnostics'], directory, true, check.env);
   if (!built.ok) {
     process.stdout.write(built.output.split('\n').filter(line => !line.startsWith('{')).join('\n'));
     Object.assign(result, { status: 'failed', note: 'does not compile: ' + firstErrors(built.output).join('; ') });
@@ -241,7 +276,7 @@ export async function runCheck(check, run = execute, divide = testRuns) {
   const program = own => own.slice(own.includes('--lib') || own.includes('--doc') ? -1 : -2).join(' ');
   const broken = runs.length ? [] : ['Cargo listed no tests'];
   for (const { args: own, names } of runs) {
-    const { ok, output } = await run(command, [...own, '--', ...(names ? ['--exact', ...names] : testArgs)], directory);
+    const { ok, output } = await run(command, [...own, '--', ...(names ? ['--exact', ...names] : testArgs)], directory, false, check.env);
     const tests = parseTests(output);
     const count = tests.passed + tests.failed.length;
     result.tests += count;
@@ -256,7 +291,7 @@ export async function runCheck(check, run = execute, divide = testRuns) {
       failure.passed = 0;
       failure.runs = repeats;
       for (let count = 0; count < repeats; count++) {
-        const { ok, output } = await run(command, [...failure.args, '--', '--exact', failure.name], directory);
+        const { ok, output } = await run(command, [...failure.args, '--', '--exact', failure.name], directory, false, check.env);
         if (ok && parseTests(output).passed === 1) failure.passed += 1;
       }
     }

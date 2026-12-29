@@ -64,7 +64,8 @@ jobs:
         with:
           node-version: '24.22.3'
       - uses: ./.github/actions/cargo-cache
-        if: ${{ !matrix.console }}
+        # The Console is a workspace of its own. One of its jobs builds the daemon too.
+        if: ${{ !matrix.console || matrix.cache != '' }}
         with:
           platform: ubuntu-24.04
           build: ${{ matrix.cache }}

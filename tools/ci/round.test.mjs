@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { skippedTests } from './check-stack.mjs';
-import { consoleCoverage, groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { consoleCoverage, consoleDaemonTests, expand, groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -45,15 +48,62 @@ test('the round runs each planned check once and builds started programs first',
   const saved = Object.values(jobs).filter(job => JSON.stringify([job['runs-on'], job.strategy?.matrix]).includes('"ubuntu-24.04"')).flatMap(job => job.steps.map(step => step.with?.build));
   const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
   assert.equal(native.length, 2);
-  for (const { id, cache } of [...groups, ...native]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
+  const daemon = consoleCoverage(['core/console'], parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8')));
+  for (const { id, cache } of [...groups, ...native, ...daemon]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
 });
 
 test('a change of the Console compares the map with its compiled tests', () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   assert.deepEqual(consoleCoverage(['core/sdk'], suites), []);
-  const [{ prepare: [build], checks: [check] }] = consoleCoverage(['core/console'], suites);
+  const [{ prepare: [, , build], checks: [check] }] = consoleCoverage(['core/console'], suites);
   assert.deepEqual([build.args.at(-1), build.directory], ['cargo test --locked --features daemon-integration --no-run', 'src/apps/console']);
   assert.deepEqual([check.args.at(-1), check.directory], ['node tools/ci/check-coverage.mjs --job core/console', '.']);
+});
+
+test('a change of the Console runs its tests against a real daemon', async () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  const [{ cache, prepare: [toolchain, daemon], checks: [, ...checks] }] = consoleCoverage(['core/console'], suites);
+  assert.deepEqual([toolchain, daemon].map(({ args, directory }) => [args.at(-1), directory]), [
+    ['tools/ci/retry.sh rustup toolchain install', '.'], ['cargo build --locked -p canaverald --bin canaverald', '.']]);
+  assert.equal(cache, 'daemon-binary');
+  const programs = consoleDaemonTests();
+  assert.ok(programs.length);
+  assert.deepEqual(checks, programs.map(({ target, filters }) => ({ command: 'cargo', args: ['test', '--locked', '--features', 'daemon-integration', '--test=' + target, '--', ...filters],
+    directory: 'src/apps/console', env: { CANAVERAL_CONSOLE_TEST_DAEMON: '$REPO_ROOT/target/debug/canaverald' } })));
+  const [check] = checks;
+  // A program whose filter matches nothing is a failure, not a pass without tests.
+  assert.equal((await quiet(() => runCheck(check, async () => ({ ok: true, output: '' }), () => []))).status, 'failed');
+
+  // The compiler, the tests and their repeats all get the settings of the suite.
+  const settings = [], answers = [{ ok: true, output: '' }, { ok: false, output: failing('installed::a') }, { ok: true, output: passing(1) }];
+  const result = await quiet(() => runCheck(check, async (command, args, directory, silent, env) => { settings.push(env); return answers[Math.min(settings.length, 3) - 1]; },
+    () => [{ args: ['test', '--test', 'start'], names: ['installed::a', 'b', 'c', 'd'] }]));
+  assert.equal(result.status, 'repeated');
+  assert.equal(settings.length, 7);
+  assert.ok(settings.every(env => env === check.env));
+  assert.deepEqual(expand(check.env), { CANAVERAL_CONSOLE_TEST_DAEMON: process.cwd() + '/target/debug/canaverald' });
+});
+
+test('no Console test that starts a daemon is left out without an error', () => {
+  const root = mkdtempSync(join(tmpdir(), 'round-')), directory = join(root, 'tests'), url = pathToFileURL(directory + '/');
+  const gate = '#[cfg(feature = "daemon-integration")]\n';
+  const write = (name, text) => writeFileSync(join(directory, name), text);
+  try {
+    for (const name of ['common', 'one']) mkdirSync(join(directory, name), { recursive: true });
+    write('../Cargo.toml', '[features]\ndaemon-integration = []\n');
+    write('common/mod.rs', gate + 'pub mod daemon;\n');
+    write('plain.rs', 'mod common;\n');
+    write('one.rs', `mod common;\n${gate}#[path = "one/installed.rs"]\nmod installed;\n${gate}mod second;\n`);
+    assert.deepEqual(consoleDaemonTests(url), [{ target: 'one', filters: ['installed::', 'second::'] }]);
+    for (const [name, text] of [['two.rs', gate + '#[gpui::test]\nasync fn alone() {}\n'], ['two.rs', '#[cfg(all(unix, feature = "daemon-integration"))]\nmod installed;\n'], ['one/deeper.rs', gate + 'mod more;\n'],
+      ['two.rs', '#[cfg(feature = /* Starts a daemon. */ "daemon-integration")]\nmod installed;\n'], ['two.rs', '#[cfg(feature="daemon-integration")]\nmod installed;\n']]) {
+      write(name, text);
+      assert.throws(() => consoleDaemonTests(url), new RegExp(name), text);
+      rmSync(join(directory, name));
+    }
+    write('../Cargo.toml', '[[test]]\nname = "network"\npath = "tests/network/main.rs"\nrequired-features = ["daemon-integration"]\n');
+    assert.throws(() => consoleDaemonTests(url), /Cargo\.toml/);
+  } finally { rmSync(root, { recursive: true }); }
 });
 
 test('the parts of a divided suite run every test once', () => {
