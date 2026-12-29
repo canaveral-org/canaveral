@@ -422,7 +422,10 @@ impl Host {
     fn publish_internet(&self, ready: bool) -> Result<(), Failure> {
         match &self.served {
             Some(served) => served.publish_features(ready).map_err(engine_unavailable),
-            None => super::super::publish_features(&self.queue.root, ready),
+            None => {
+                let machines = self.machines.is_some();
+                super::super::publish_features(&self.queue.root, ready, machines)
+            }
         }
     }
 }
