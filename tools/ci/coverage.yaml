@@ -14274,6 +14274,7 @@ coverage:
           - canaveral_volume::local::snapshot::tests::room_promised_to_volumes_is_not_used_for_snapshots
           - canaveral_volume::local::snapshot::tests::a_plan_uses_the_speed_the_last_snapshot_measured
           - canaveral_volume::local::snapshot::tests::space_that_a_volume_only_holds_is_not_copied
+          - canaveral_volume::local::snapshot::tests::only_the_blocks_that_hold_something_are_charged
       - job: core/storage-native
         tests:
           - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume
@@ -14287,6 +14288,7 @@ coverage:
       - job: core/storage-local
         tests:
           - canaveral_volume::local::snapshot::tests::damage_is_found_before_a_volume_can_use_it
+          - canaveral_volume::local::snapshot::tests::a_restore_fills_a_new_volume_that_something_has_read
           - canaveral_volume::local::snapshot::tests::a_restore_never_overwrites_a_volume_that_holds_data
   - capabilities:
       - feature:local-volume-directory-reservation
@@ -19613,6 +19615,19 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  - capabilities:
+      - feature:enrolled-host-volume-snapshot
+      - feature:enrolled-host-volume-restore
+      - volume-operation:latest
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::copies::tests::a_new_volume_is_reported_only_when_its_snapshot_is_in_it
+          - canaverald::storage_host::member::copies::tests::a_snapshot_gives_way_to_its_service_and_starts_again
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+          - canaverald::storage_host::local::service::linux::native::a_service_that_has_to_stop_ends_the_pause_of_its_volume
   - capabilities:
       - feature:service-local-volume-writer-lifecycle
       - volume-operation:data_file
