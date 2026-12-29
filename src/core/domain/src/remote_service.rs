@@ -73,6 +73,21 @@ pub struct ServiceMoves {
     /// Slots whose copy must stop, with the exact reservation it holds.
     #[serde(deserialize_with = "by_number")]
     pub withdrawn: BTreeMap<u16, WithdrawnSlot>,
+    /// Copies that may still start in room a drain needs.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "by_number"
+    )]
+    pub trials: BTreeMap<u16, StartupTrial>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartupTrial {
+    pub generation: Version,
+    pub until: Timestamp,
+    pub limit: Timestamp,
 }
 
 /// Snapshot rows buffer nested fields and hand numeric keys over as
@@ -107,10 +122,6 @@ pub struct StandIn {
     /// is the desired slot whose availability this copy now protects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub yielded: Option<YieldedCopy>,
-    /// Until when an offered rollout copy may try to become ready before a
-    /// drain reuses its room.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trial_until: Option<Timestamp>,
     /// The home slot serves again: stop this copy and forget it.
     pub retiring: bool,
 }
@@ -163,6 +174,30 @@ pub struct ServiceRollout {
         deserialize_with = "by_number"
     )]
     pub settling: BTreeMap<u16, SettlingCopy>,
+    /// Earlier settings that can fill a slot again if a change with no spare
+    /// room cannot start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home_trial: Option<HomeTrial>,
+    /// A failed in-place trial needs a spare copy before it tries again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place_failed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomeTrial {
+    pub replica: u16,
+    pub earlier: Version,
+    pub until: Timestamp,
+    pub phase: HomeTrialPhase,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeTrialPhase {
+    Starting,
+    Withdrawing,
+    Restoring,
 }
 
 /// A new copy that has to keep running for `SETTLE_SECONDS` before the next
@@ -205,6 +240,16 @@ pub enum ServiceMove {
     Retire { slot: u16 },
     /// Give a drain cover the room used by a new copy that never became ready.
     MakeRoom { slot: u16, cover: u16 },
+    /// Give a starting copy time to work before a drain takes its room.
+    Trial { slot: u16 },
+    /// Give a desired copy the only room available while keeping a fallback.
+    TryHome { cover: u16, replica: u16 },
+    /// Stop the attempted copy and give back its reservation.
+    EndHomeTrial { replica: u16 },
+    /// Every execution of the attempted copy is gone. Restore its settings.
+    RestoreHome { replica: u16 },
+    /// A copy works and no longer needs its fallback.
+    KeepHome { replica: u16 },
     /// After a change, start an extra copy with the new settings.
     StartNew { home: u16 },
     /// Stop the copy in `replica`, which runs earlier settings, and start one

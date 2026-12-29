@@ -3973,7 +3973,12 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
         }
     }
     for (object, rollout) in &rollouts {
-        let kept: BTreeSet<_> = rollout.kept.values().copied().collect();
+        let kept: BTreeSet<_> = rollout
+            .kept
+            .values()
+            .copied()
+            .chain(rollout.home_trial.map(|trial| trial.earlier))
+            .collect();
         let settings: BTreeSet<_> = rollout.settings.keys().copied().collect();
         // An extra copy that serves can need earlier settings as well.
         let extra: BTreeSet<_> = standins
@@ -3991,6 +3996,9 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
                     .iter()
                     .all(|generation| *generation < value.generation)
                     && rollout.kept.keys().all(|slot| *slot < span(object, value))
+                    && rollout
+                        .home_trial
+                        .is_none_or(|trial| trial.replica < value.spec.replica_count())
             })
         {
             return fail(format!(

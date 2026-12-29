@@ -427,6 +427,29 @@ fn samples() -> Golden {
                 cover: 30,
             },
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Trial { slot: 31 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::TryHome {
+                cover: 30,
+                replica: 0,
+            },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::EndHomeTrial { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::RestoreHome { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::KeepHome { replica: 0 },
+        }),
         remote(RemotePlacement::DeliverSecrets {
             work: remote_work,
             enrolment_key: "fixture-key".into(),

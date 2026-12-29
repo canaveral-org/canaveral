@@ -3,7 +3,9 @@
 //! Schema 93 gates replacing the copies of a service one by one. Earlier readers
 //! do not know which copies still run earlier settings and would stop them at once.
 //! A move records whether it uses rollout rules. A move without that flag keeps
-//! the earlier rules even when a new voter replays it.
+//! the earlier rules even when a new voter replays it. The move and rollout
+//! records also keep startup deadlines and the settings an in-place trial can
+//! restore.
 //!
 //! Schema 92 records microVM start times and returns borrowed environments on
 //! forced node removal. Earlier removal commands keep their original rules.

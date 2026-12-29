@@ -18,6 +18,9 @@ pub(super) struct Cluster {
     pub(super) broken_from: Version,
     /// Nor do copies from before this one.
     pub(super) broken_until: Version,
+    /// Delay starting a newly accepted launch by this many committed seconds.
+    pub(super) launch_delay: Option<(Version, Timestamp)>,
+    accepted_at: BTreeMap<Version, Timestamp>,
 }
 
 impl Cluster {
@@ -31,6 +34,8 @@ impl Cluster {
             seq: 100,
             broken_from: Version::MAX,
             broken_until: 0,
+            launch_delay: None,
+            accepted_at: BTreeMap::new(),
         };
         cluster.settle(0);
         cluster
@@ -248,11 +253,17 @@ impl Cluster {
                     }
                     let generation = work.work.generation();
                     let broken = generation >= self.broken_from || generation < self.broken_until;
+                    let now = maintenance::clock(&self.tx).unwrap().at;
+                    let delay = self.launch_delay.filter(|(first, _)| generation >= *first);
+                    let waiting = delay.is_some_and(|(_, delay)| {
+                        let at = self.accepted_at.entry(work.work.permit.id).or_insert(now);
+                        now.saturating_sub(*at) < delay
+                    });
                     let result = match last {
                         _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
                         None => Some(RemoteResult::Accepted),
                         // It never comes up, so there is nothing to report.
-                        Some(RemoteResult::Accepted) if broken => None,
+                        Some(RemoteResult::Accepted) if broken || waiting => None,
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
                             Some(RemoteResult::Started)
                         }
@@ -377,22 +388,17 @@ impl Cluster {
     fn settling(&self) -> bool {
         let now = maintenance::clock(&self.tx).unwrap().at;
         let moves = self.moves();
-        if moves
-            .standins
-            .values()
-            .any(|copy| copy.reason == MoveReason::Drain && !copy.retiring)
-            && moves
-                .standins
-                .values()
-                .any(|copy| !copy.retiring && copy.trial_until.is_some_and(|until| now < until))
-        {
+        if moves.trials.values().any(|trial| now < trial.until) {
             return true;
         }
-        container::rollout::rollout(&self.tx, self.service())
-            .unwrap()
-            .settling
-            .values()
-            .any(|copy| now < copy.since + SETTLE_SECONDS)
+        let rollout = container::rollout::rollout(&self.tx, self.service()).unwrap();
+        rollout
+            .home_trial
+            .is_some_and(|trial| trial.phase == HomeTrialPhase::Starting && now < trial.until)
+            || rollout
+                .settling
+                .values()
+                .any(|copy| now < copy.since + SETTLE_SECONDS)
     }
 
     pub(super) fn tick(&mut self, elapsed_seconds: u8) {
@@ -1048,6 +1054,8 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         seq: 100,
         broken_from: Version::MAX,
         broken_until: 0,
+        launch_delay: None,
+        accepted_at: BTreeMap::new(),
     };
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);

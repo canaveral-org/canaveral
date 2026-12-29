@@ -136,8 +136,10 @@ pub(in crate::apply) fn moving(
     if ServiceView::of(object).is_none() || value.state != PermanentState::Desired {
         return Ok(false);
     }
+    let rollout = super::rollout::rollout(reader, object)?;
     if !moves(reader, object)?.standins.is_empty()
-        || !super::rollout::rollout(reader, object)?.kept.is_empty()
+        || !rollout.kept.is_empty()
+        || rollout.home_trial.is_some()
     {
         return Ok(true);
     }
@@ -214,7 +216,6 @@ pub(in crate::apply) fn cover(
             reason,
             replaces: None,
             yielded: None,
-            trial_until: None,
             retiring: false,
         },
     );
@@ -222,23 +223,44 @@ pub(in crate::apply) fn cover(
     Ok(slot)
 }
 
-/// Gives an offered copy time to start before a drain takes its reservation.
-pub(in crate::apply) fn offer_trial(
+const STARTUP_GRACE: Timestamp = 90;
+const STARTUP_LIMIT: Timestamp = 240;
+
+/// The trial starts when the drain first needs the room. Preparation and
+/// download work from before then do not spend any of its time.
+pub(in crate::apply) fn start_trial(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
     slot: u16,
+    generation: Version,
     clock: Timestamp,
 ) -> Decision<()> {
-    const TRIAL_SECONDS: Timestamp = 30;
     let mut moves = moves(reader, object)?;
-    if let Some(copy) = moves.standins.get_mut(&slot) {
-        if copy.reason == MoveReason::Change
-            && copy.replaces.is_none()
-            && copy.trial_until.is_none()
-        {
-            copy.trial_until = Some(clock.saturating_add(TRIAL_SECONDS));
-            save(plan, reader, object, moves)?;
+    moves.trials.insert(
+        slot,
+        StartupTrial {
+            generation,
+            until: clock.saturating_add(STARTUP_GRACE),
+            limit: clock.saturating_add(STARTUP_LIMIT),
+        },
+    );
+    save(plan, reader, object, moves)
+}
+
+/// A first acknowledgement or a first process start gives the copy time
+/// for its next step. A copy that never works cannot delay a drain forever.
+pub(in crate::apply) fn progress_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    work: PermanentWork,
+    clock: Timestamp,
+) -> Decision<()> {
+    let mut moves = moves(reader, work.object)?;
+    if let Some(trial) = moves.trials.get_mut(&work.replica) {
+        if trial.generation == work.generation() && clock < trial.until {
+            trial.until = trial.limit.min(clock.saturating_add(STARTUP_GRACE));
+            save(plan, reader, work.object, moves)?;
         }
     }
     Ok(())
@@ -260,6 +282,7 @@ pub(in crate::apply) fn rehome(
         .get(&source)
         .ok_or(ErrorCode::PermanentReportStale)?;
     let yielded = if let Some(replica) = yielding {
+        moves.trials.remove(&replica);
         let reservation = held(reader, object, replica)?.ok_or(ErrorCode::PermanentReportStale)?;
         moves.withdrawn.insert(replica, reservation);
         Some(YieldedCopy {
@@ -308,6 +331,7 @@ pub(in crate::apply) fn retire(
         .get_mut(&slot)
         .ok_or(ErrorCode::PermanentReportStale)?
         .retiring = true;
+    moves.trials.remove(&slot);
     if let Some((cover, generation)) = protects {
         let cover = moves.standins.get_mut(&cover).ok_or(StoreError::Corrupt)?;
         cover.yielded = Some(YieldedCopy {
@@ -332,6 +356,11 @@ pub(in crate::apply) fn end_unneeded(
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
     let mut changed = false;
+    if (earlier.generation != value.generation || value.spec.stopped()) && !moves.trials.is_empty()
+    {
+        moves.trials.clear();
+        changed = true;
+    }
     for (&slot, copy) in &mut moves.standins {
         let waiting = earlier.generation != value.generation
             && !reported_ready(earlier, slot, copy.generation);
@@ -355,7 +384,10 @@ pub(in crate::apply) fn forget(
     slot: u16,
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
-    if moves.standins.remove(&slot).is_none() && moves.withdrawn.remove(&slot).is_none() {
+    let standin = moves.standins.remove(&slot);
+    let withdrawal = moves.withdrawn.remove(&slot);
+    let trial = moves.trials.remove(&slot);
+    if standin.is_none() && withdrawal.is_none() && trial.is_none() {
         return Ok(());
     }
     save(plan, reader, object, moves)
@@ -396,7 +428,11 @@ fn save(
     for slot in gone {
         moves.withdrawn.remove(&slot);
     }
+    if moves.standins.is_empty() {
+        moves.trials.clear();
+    }
     let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
+    super::rollout::prune_settings(plan, reader, object, &moves)?;
     plan.stage(service.stage_moves(moves));
     Ok(())
 }

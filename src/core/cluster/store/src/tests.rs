@@ -4598,7 +4598,6 @@ async fn service_moves_survive_snapshot_install() {
                     replica: 0,
                     generation: 2,
                 }),
-                trial_until: None,
                 home: 0,
                 generation: 1,
                 reason: MoveReason::Drain,
@@ -4614,6 +4613,15 @@ async fn service_moves_survive_snapshot_install() {
                     incarnation: 1,
                 },
                 revision: 1,
+            },
+        )]
+        .into(),
+        trials: [(
+            0,
+            canaveral_domain::StartupTrial {
+                generation: 2,
+                until: AT + 90,
+                limit: AT + 240,
             },
         )]
         .into(),
@@ -4672,6 +4680,13 @@ async fn service_rollout_survives_snapshot_install() {
             },
         )]
         .into(),
+        home_trial: Some(canaveral_domain::HomeTrial {
+            replica: 1,
+            earlier: 40,
+            until: AT + 120,
+            phase: canaveral_domain::HomeTrialPhase::Starting,
+        }),
+        in_place_failed: false,
     };
     source
         .database

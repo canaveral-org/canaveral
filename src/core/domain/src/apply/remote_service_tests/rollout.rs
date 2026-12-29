@@ -727,6 +727,18 @@ fn a_good_change_at_any_pass_of_a_drain_finishes_in_tight_room() {
 
 #[test]
 fn a_broken_change_cannot_withdraw_the_last_healthy_covers() {
+    let (mut cluster, spare) = both_homes_draining();
+    let service = cluster.service();
+    assert_eq!(cluster.moves().standins.len(), 2);
+    assert_eq!(cluster.reserved(spare), 2);
+    cluster.broken_from = rename(&mut cluster, "broken");
+    for _ in 0..35 {
+        pass(&mut cluster, 1, "both covers serve from the last host");
+    }
+    assert_eq!(cluster.serving(service).len(), 2);
+}
+
+fn both_homes_draining() -> (Cluster, NodeActor) {
     let mut cluster = Cluster::new(&HOSTS, 2);
     let service = cluster.service();
     let homes = cluster.serving(service);
@@ -740,13 +752,134 @@ fn a_broken_change_cannot_withdraw_the_last_healthy_covers() {
         cluster.drain(host, true);
     }
     cluster.settle(2);
-    assert_eq!(cluster.moves().standins.len(), 2);
-    assert_eq!(cluster.reserved(spare), 2);
-    cluster.broken_from = rename(&mut cluster, "broken");
-    for _ in 0..35 {
-        pass(&mut cluster, 1, "both covers serve from the last host");
+    (cluster, spare)
+}
+
+#[test]
+fn a_good_change_succeeds_when_both_old_covers_share_the_last_host() {
+    let (mut cluster, spare) = both_homes_draining();
+    let service = cluster.service();
+    let new = rename(&mut cluster, "new-settings");
+    for _ in 0..45 {
+        pass(&mut cluster, 1, "both covers are on the only eligible host");
     }
-    assert_eq!(cluster.serving(service).len(), 2);
+    assert_eq!(cluster.serving(service), [(0, spare), (1, spare)]);
+    assert_eq!(generations(&cluster, 2), [new; 2]);
+    assert_eq!(changing(&cluster), None);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn draining_a_healthy_extra_copy_allows_its_starting_home_copy_to_finish() {
+    for passes in 4..=12 {
+        let when = format!("drain the extra copy after {passes} passes");
+        let mut cluster = Cluster::new(&HOSTS, 2);
+        let service = cluster.service();
+        let homes = cluster.serving(service);
+        let spare = HOSTS
+            .into_iter()
+            .find(|host| homes.iter().all(|(_, home)| home != host))
+            .unwrap();
+        for host in HOSTS {
+            cluster.resize(host, 32);
+        }
+        let new = rename(&mut cluster, "new-settings");
+        for _ in 0..passes {
+            pass(&mut cluster, 2, &when);
+        }
+        cluster.drain(spare, true);
+        for _ in 0..56 {
+            pass(&mut cluster, 1, &when);
+        }
+        assert_eq!(cluster.reserved(spare), 0, "{when}");
+        assert_eq!(generations(&cluster, 2), [new; 2], "{when}");
+        assert_eq!(changing(&cluster), None, "{when}");
+    }
+}
+
+#[test]
+fn a_slow_start_keeps_the_room_it_needs_to_complete_a_change() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+    let draining = cluster.serving(service)[0].1;
+    let new = rename(&mut cluster, "slow-start");
+    cluster.launch_delay = Some((new, 48));
+    for _ in 0..4 {
+        pass(&mut cluster, 2, "the new copy is preparing");
+    }
+    cluster.drain(draining, true);
+    for _ in 0..72 {
+        pass(&mut cluster, 1, "start takes 48 committed seconds");
+    }
+    assert_eq!(cluster.reserved(draining), 0);
+    assert_eq!(generations(&cluster, 2), [new; 2]);
+    assert_eq!(changing(&cluster), None);
+}
+
+#[test]
+fn a_retiring_cover_returns_its_room_before_a_starting_slot_yields() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+    let new = rename(&mut cluster, "new-settings");
+    let (extra, draining) = (0..12)
+        .find_map(|_| {
+            pass(&mut cluster, 2, "start the new extra copy");
+            cluster
+                .serving(service)
+                .into_iter()
+                .find(|(slot, _)| *slot >= 2)
+        })
+        .expect("an extra copy");
+    cluster.launch_delay = Some((new, 160));
+    cluster.drain(draining, true);
+    let due = (0..32)
+        .find_map(|_| {
+            cluster.tick(4);
+            let next = cluster.next_move(service);
+            if matches!(next, Some(ServiceMove::Rehome { slot, yield_replica: Some(_) }) if slot == extra) {
+                return next;
+            }
+            cluster.control();
+            cluster.hosts();
+            None
+        })
+        .expect("the drain would borrow a starting slot's reservation");
+    let mut moves = cluster.moves();
+    let finished = extra - 1;
+    // A previous Retire can be committed before its final Release.
+    moves.standins.insert(
+        finished,
+        StandIn {
+            home: 1,
+            generation: new,
+            reason: MoveReason::Drain,
+            retiring: true,
+            replaces: None,
+            yielded: None,
+        },
+    );
+    cluster
+        .tx
+        .put(
+            RecordKey::ServiceMoves(service),
+            Record::ServiceMoves(moves),
+        )
+        .unwrap();
+    permanent::check_invariants(&cluster.tx).unwrap();
+    assert_eq!(
+        cluster.next_move(service),
+        None,
+        "wait for the retiring cover"
+    );
+    pass(&mut cluster, 2, "finish retiring the cover");
+    assert!(!cluster.moves().standins.contains_key(&finished));
+    assert_eq!(cluster.next_move(service), Some(due));
 }
 
 #[test]
@@ -790,15 +923,29 @@ fn rollout_moves_keep_the_rule_that_was_logged() {
 
 #[test]
 fn mixed_rollout_events_recover_with_tight_and_spare_room() {
+    mixed_rollout_seeds(0..24);
+}
+
+#[test]
+#[ignore = "extended deterministic rollout matrix"]
+fn mixed_rollout_events_recover_over_a_thousand_seeds() {
+    std::thread::scope(|scope| {
+        for start in [0, 128, 256, 384] {
+            scope.spawn(move || mixed_rollout_seeds(start..start + 128));
+        }
+    });
+}
+
+fn mixed_rollout_seeds(seeds: std::ops::Range<u64>) {
     const FOUR: NodeActor = NodeActor {
         node_id: Uuid::from_u128(5),
         incarnation: 1,
     };
     let hosts = [HOST, SECOND, THIRD, FOUR];
     for tight in [false, true] {
-        for seed in 0..8 {
+        for seed in seeds.clone() {
             let when = format!("tight: {tight}, seed: {seed}");
-            let mut rng = Rng(123 + seed);
+            let mut rng = Rng(123 + seed * 31);
             let mut cluster = Cluster::new(&hosts, 2);
             if tight {
                 for host in hosts {
@@ -823,6 +970,8 @@ fn mixed_rollout_events_recover_with_tight_and_spare_room() {
             let edited = rename(&mut cluster, "first-edit");
             if seed % 3 != 0 {
                 cluster.broken_from = edited;
+            } else if seed % 5 == 0 {
+                cluster.launch_delay = Some((edited, 8 + rng.next(11) * 4));
             }
             for _ in 0..rng.next(9) {
                 pass(&mut cluster, least, &when);
@@ -848,6 +997,7 @@ fn mixed_rollout_events_recover_with_tight_and_spare_room() {
             let reduced = least.saturating_sub(usize::from(ended) + lost_count);
             pass(&mut cluster, reduced, &when);
             cluster.broken_from = Version::MAX;
+            cluster.launch_delay = None;
             rename(&mut cluster, &original);
             for _ in 0..28 {
                 pass(&mut cluster, reduced, &when);
@@ -872,7 +1022,16 @@ fn mixed_rollout_events_recover_with_tight_and_spare_room() {
                     failure => panic!("{when}: {failure:?}"),
                 })
                 .expect("scale-down cleared");
-            for _ in 0..40 {
+            if seed % 4 == 0 {
+                cluster.launch_delay = Some((repaired, 8 + rng.next(11) * 4));
+            }
+            for _ in 0..100 {
+                if changing(&cluster).is_none()
+                    && cluster.reserved(draining) == 0
+                    && cluster.serving(object).len() == 2
+                {
+                    break;
+                }
                 pass(&mut cluster, 1, &when);
             }
             assert_eq!(cluster.reserved(draining), 0, "{when}");
@@ -884,6 +1043,23 @@ fn mixed_rollout_events_recover_with_tight_and_spare_room() {
                 .collect();
             assert_eq!(actual, [repaired; 2], "{when}: {:?}", cluster.moves());
             assert_eq!(changing(&cluster), None, "{when}");
+            let rollout = container::rollout::rollout(&cluster.tx, object).unwrap();
+            assert!(
+                rollout.settings.is_empty(),
+                "{when}: {:?}",
+                rollout.settings.keys()
+            );
+            if tight && seed % 5 == 0 {
+                // Only two one-copy hosts remain. Another healthy copy cannot
+                // leave until its host returns or the service scales down.
+                let also_draining = cluster.serving(object)[0].1;
+                cluster.drain(also_draining, true);
+                for _ in 0..5 {
+                    pass(&mut cluster, 2, &when);
+                }
+                assert_eq!(cluster.reserved(also_draining), 1, "{when}");
+                assert_eq!(cluster.next_move(object), None, "{when}");
+            }
         }
     }
 }
@@ -1015,9 +1191,7 @@ fn a_change_at_the_project_limit_still_empties_a_host() {
     }
 }
 
-/// The old copies need the secret to start again, for as long as they stay.
-#[test]
-fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
+fn service_with_secret() -> (Cluster, Object) {
     let mut cluster = Cluster::new(&HOSTS, 2);
     for host in HOSTS {
         report_features(&mut cluster.tx, host, &SERVICE_FEATURES);
@@ -1040,6 +1214,14 @@ fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
     assert!(matches!(created, Applied::Resource(_)), "{created:?}");
     edit_container(&mut cluster, "secrets", json!([{ "id": secret.id }]));
     cluster.settle(2);
+    (cluster, secret)
+}
+
+/// The old copies need the secret to start again, for as long as they stay.
+#[test]
+fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
+    let (mut cluster, secret) = service_with_secret();
+    let owner = cluster.owner;
     let with = generations(&cluster, 2);
     assert_eq!(with, [2; 2], "both copies run with the secret");
     cluster.broken_from = with[0] + 1;
@@ -1055,4 +1237,40 @@ fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
     rename(&mut cluster, "fixed");
     cluster.settle(2);
     assert_eq!(cluster.command(owner, Some(1), delete), Applied::Empty);
+}
+
+#[test]
+fn scaling_down_the_last_copy_using_earlier_settings_releases_its_secret() {
+    let (mut cluster, secret) = service_with_secret();
+    let service = cluster.service();
+    let old = generations(&cluster, 2)[0];
+    edit_container(&mut cluster, "secrets", json!([]));
+    for _ in 0..24 {
+        pass(
+            &mut cluster,
+            2,
+            "one copy adopts the settings without the secret",
+        );
+        if cluster.serving(service).iter().any(|(slot, _)| *slot == 0)
+            && cluster.view(service, 0).resource.generation > old
+        {
+            break;
+        }
+    }
+    assert!(cluster.view(service, 0).resource.generation > old);
+    assert_eq!(cluster.view(service, 1).resource.generation, old);
+    scale(&mut cluster, 1);
+    cluster.settle(1);
+    assert!(container::rollout::rollout(&cluster.tx, service)
+        .unwrap()
+        .settings
+        .is_empty());
+    assert_eq!(
+        cluster.command(
+            cluster.owner,
+            Some(1),
+            Mutation::DeleteSecret { object: secret }
+        ),
+        Applied::Empty
+    );
 }

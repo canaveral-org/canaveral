@@ -364,7 +364,6 @@ mod tests {
                 StandIn {
                     replaces: None,
                     yielded: None,
-                    trial_until: None,
                     home: 1,
                     generation: 2,
                     reason: MoveReason::Drain,
@@ -372,6 +371,7 @@ mod tests {
                 },
             )]),
             withdrawn: BTreeMap::new(),
+            trials: BTreeMap::new(),
         };
         let writes = [
             view.runs(None),

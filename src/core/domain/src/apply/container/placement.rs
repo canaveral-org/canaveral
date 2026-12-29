@@ -213,6 +213,26 @@ fn choose(
         return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
     }
     let active = moves::moves(reader, object)?;
+    let rollout = rollout::rollout(reader, object)?;
+    if let Some(trial) = rollout.home_trial {
+        if trial.replica == replica && trial.phase == HomeTrialPhase::Withdrawing {
+            return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+        }
+        // The retiring cover promised its room to this trial. A slot whose
+        // cover still serves can wait for that room to be claimed.
+        if replica != trial.replica
+            && replica < value.spec.replica_count()
+            && value_reservation(reader, permanent_assignment(object, trial.replica))?.is_none()
+            && active.standins.iter().any(|(&slot, copy)| {
+                copy.home == replica
+                    && copy.reason == MoveReason::Drain
+                    && !moves::over(value, &rollout, copy)
+                    && moves::reported_ready(value, slot, copy.generation)
+            })
+        {
+            return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
+        }
+    }
     for (&slot, copy) in &active.standins {
         if copy.replaces.is_some()
             && copy.yielded
@@ -220,7 +240,7 @@ fn choose(
                     replica,
                     generation: value.generation,
                 })
-            && !moves::over(value, &rollout::rollout(reader, object)?, copy)
+            && !moves::over(value, &rollout, copy)
             && value_reservation(reader, permanent_assignment(object, slot))?.is_none()
         {
             return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
@@ -1145,7 +1165,7 @@ fn due_move(
     };
     // Every other copy that did not finish is ready, and none was told to
     // leave.
-    let others_stay = |replica| -> Decision<bool> {
+    let others_stay = |replica, retiring| -> Decision<bool> {
         for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
             if finished(slot)? {
                 continue;
@@ -1156,7 +1176,24 @@ fn due_move(
             } else {
                 reported(slot) == Some(ReplicaState::Ready)
             };
-            if !ready || moves::slot(reader, object, value, slot)?.withdrawn {
+            if ready && !moves::slot(reader, object, value, slot)?.withdrawn {
+                continue;
+            }
+            let mut covered = false;
+            if service_steps {
+                for (&extra, cover) in &moves.standins {
+                    if Some(extra) != retiring
+                        && cover.home == slot
+                        && !moves::over(value, &rollout, cover)
+                        && readiness::ready(reader, object, extra, clock)?
+                            .is_some_and(|copy| copy.host_eligible)
+                    {
+                        covered = true;
+                        break;
+                    }
+                }
+            }
+            if !covered {
                 return Ok(false);
             }
         }
@@ -1252,9 +1289,30 @@ fn due_move(
     }
     let changing = copies.iter().any(|copy| copy.old);
     // While only the extra copy still has to stop, nobody asks.
-    if service_steps && (changing || extra.is_some_and(|extra| !extra.leaving)) {
+    if service_steps
+        && (changing || rollout.home_trial.is_some() || extra.is_some_and(|extra| !extra.leaving))
+    {
         if let Some(slot) = unseen {
             return Ok(Some(ServiceMove::Settle { slot }));
+        }
+    }
+    if service_steps {
+        if let Some(trial) = rollout.home_trial {
+            let replica = trial.replica;
+            if trial.phase == HomeTrialPhase::Withdrawing {
+                if reservation(replica)?.is_none()
+                    && permanent::report_permit(reader, object, replica)?.is_none()
+                {
+                    return Ok(Some(ServiceMove::RestoreHome { replica }));
+                }
+            } else if copies
+                .iter()
+                .any(|copy| copy.slot == replica && (copy.healthy || copy.ended))
+            {
+                return Ok(Some(ServiceMove::KeepHome { replica }));
+            } else if trial.phase == HomeTrialPhase::Starting && clock >= trial.until {
+                return Ok(Some(ServiceMove::EndHomeTrial { replica }));
+            }
         }
     }
     // Until the images are known, nobody can say that a new copy would start
@@ -1300,6 +1358,7 @@ fn due_move(
                     // while another serves for it, stays while a drain uses
                     // the room, which is free again afterwards.
                     _ if change::in_place(&copies, home)
+                        && !rollout.in_place_failed
                         && !retained
                         && !(covering && (serves || covered) && reservation(home)?.is_some())
                         && takes_over(reader, holds, value, home, clock, gate, secret_files)? =>
@@ -1352,6 +1411,8 @@ fn due_move(
     };
     // Let an active retirement finish before taking room from another cover.
     let returning_room = moves.standins.values().any(|copy| copy.retiring);
+    let mut give_room = None;
+    let mut blocked_room = None;
     for (&slot, copy) in &moves.standins {
         if moves::over(value, &rollout, copy) || copy.replaces.is_some() {
             continue;
@@ -1414,6 +1475,13 @@ fn due_move(
                                     gate,
                                     secret_files,
                                 )? {
+                                    match moves.trials.get(&replica) {
+                                        None => {
+                                            return Ok(Some(ServiceMove::Trial { slot: replica }))
+                                        }
+                                        Some(trial) if clock < trial.until => continue,
+                                        Some(_) => {}
+                                    }
                                     return Ok(Some(ServiceMove::Rehome {
                                         slot,
                                         yield_replica: Some(replica),
@@ -1426,7 +1494,10 @@ fn due_move(
             }
             // The new copy can use only this cover's room. Only one desired
             // copy may be unavailable while a cover lets go.
-            if !returning_room && ready(reader, quota, object, value)? {
+            if !returning_room
+                && rollout.home_trial.is_none()
+                && ready(reader, quota, object, value)?
+            {
                 for home in copies.iter().filter(|home| {
                     !home.old
                         && !home.healthy
@@ -1435,13 +1506,15 @@ fn due_move(
                 }) {
                     let replica = home.slot;
                     if (copy.reason == MoveReason::Drain && copy.generation == generation(replica))
-                        || copy.yielded
-                            == Some(YieldedCopy {
-                                replica,
-                                generation: value.generation,
-                            })
+                        || (copy.generation != value.generation
+                            && copy.yielded
+                                == Some(YieldedCopy {
+                                    replica,
+                                    generation: value.generation,
+                                }))
+                        || (rollout.in_place_failed && copy.generation != value.generation)
                         || reservation(replica)?.is_some()
-                        || !others_stay(replica)?
+                        || !others_stay(replica, Some(slot))?
                         || fits_under(replica, Gate::Committed)?
                     {
                         continue;
@@ -1459,7 +1532,15 @@ fn due_move(
                         gate,
                         secret_files,
                     )? {
-                        return Ok(Some(ServiceMove::Retire { slot }));
+                        let step = if rollout.settings.contains_key(&copy.generation) {
+                            ServiceMove::TryHome {
+                                cover: slot,
+                                replica,
+                            }
+                        } else {
+                            ServiceMove::Retire { slot }
+                        };
+                        give_room.get_or_insert(step);
                     }
                 }
             }
@@ -1512,19 +1593,23 @@ fn due_move(
             let settings = permanent::slot_resource(reader, object, value, slot)?;
             if let Some(blocking) = in_the_way(&settings)? {
                 if service_steps && generation(blocking) == value.generation {
-                    if let Some(until) = moves.standins[&blocking].trial_until {
-                        if clock < until {
-                            continue;
-                        }
-                        return Ok(Some(ServiceMove::MakeRoom {
+                    let step = match moves.trials.get(&blocking) {
+                        None => ServiceMove::Trial { slot: blocking },
+                        Some(trial) if clock < trial.until => continue,
+                        Some(_) => ServiceMove::MakeRoom {
                             slot: blocking,
                             cover: slot,
-                        }));
-                    }
+                        },
+                    };
+                    blocked_room.get_or_insert(step);
+                    continue;
                 }
                 return Ok(Some(ServiceMove::Retire { slot: blocking }));
             }
         }
+    }
+    if blocked_room.is_some() {
+        return Ok(blocked_room);
     }
     for replica in 0..value.spec.replica_count() {
         let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
@@ -1575,7 +1660,7 @@ fn due_move(
                 // covering and one copy moves at a time.
                 None => {
                     value.spec.replica_count() == MAX_SERVICE_REPLICAS
-                        && others_stay(replica)?
+                        && others_stay(replica, None)?
                         && fits(replica)?
                 }
             }
@@ -1584,7 +1669,7 @@ fn due_move(
             return Ok(Some(ServiceMove::Vacate { replica }));
         }
     }
-    Ok(None)
+    Ok(give_room)
 }
 
 /// Whether returning this reservation gives the target enough room on its host.
@@ -2318,6 +2403,7 @@ pub(in crate::apply) fn prepare(
             enrolment_key,
             controller,
             time,
+            service_steps,
         );
     }
     let clock = maintenance::clock(reader)?.at;
@@ -2524,9 +2610,6 @@ pub(in crate::apply) fn prepare(
                 permit,
             };
             permanent::track_offer(&mut plan, reader, work)?;
-            if service_steps {
-                moves::offer_trial(&mut plan, reader, object, replica, clock)?;
-            }
         }
         Release { object, replica } => {
             let value = placed(reader, object)?;
@@ -2678,6 +2761,48 @@ pub(in crate::apply) fn prepare(
                 }
                 ServiceMove::Settle { slot } => {
                     rollout::settle(&mut plan, reader, object, &value, slot, clock)?;
+                }
+                ServiceMove::Trial { slot } => {
+                    let settings = permanent::slot_resource(reader, object, &value, slot)?;
+                    moves::start_trial(
+                        &mut plan,
+                        reader,
+                        object,
+                        slot,
+                        settings.generation,
+                        clock,
+                    )?;
+                }
+                ServiceMove::TryHome { cover, replica } => {
+                    let settings = permanent::slot_resource(reader, object, &value, cover)?;
+                    rollout::try_home(
+                        &mut plan,
+                        reader,
+                        object,
+                        replica,
+                        settings.generation,
+                        clock,
+                    )?;
+                    moves::retire(&mut plan, reader, object, cover, None)?;
+                    rollout::finish(&mut plan, reader, object, cover)?;
+                    permanent::publish(&mut plan, object, value)?;
+                    plan.outcome = Applied::Empty;
+                }
+                ServiceMove::EndHomeTrial { replica } => {
+                    rollout::end_home_trial(&mut plan, reader, object)?;
+                    if value_reservation(reader, permanent_assignment(object, replica))?.is_some() {
+                        moves::vacate(&mut plan, reader, object, replica)?;
+                        permanent::publish(&mut plan, object, value)?;
+                        plan.outcome = Applied::Empty;
+                    }
+                }
+                ServiceMove::RestoreHome { .. } | ServiceMove::KeepHome { .. } => {
+                    rollout::finish_home_trial(
+                        &mut plan,
+                        reader,
+                        object,
+                        matches!(next, ServiceMove::RestoreHome { .. }),
+                    )?;
                 }
                 ServiceMove::Vacate { replica } => {
                     moves::vacate(&mut plan, reader, object, replica)?;
@@ -2870,6 +2995,7 @@ pub(in crate::apply) fn raise_generation(
     Ok(Some(plan))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -2878,6 +3004,7 @@ fn report(
     enrolment_key: &str,
     controller: NodeActor,
     time: PlacementTime,
+    service_steps: bool,
 ) -> Decision<Plan> {
     let work = next.work;
     let node = standing(reader, work.node())?;
@@ -3078,5 +3205,13 @@ fn report(
     };
     let mut plan = permanent::prepare(reader, quota, identity, &nested(command, mutation))?;
     plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+    if service_steps
+        && matches!(
+            (previous.map(|last| last.result), next.result),
+            (None, Accepted) | (Some(Accepted), Started)
+        )
+    {
+        moves::progress_trial(&mut plan, reader, work, maintenance::clock(reader)?.at)?;
+    }
     Ok(plan)
 }

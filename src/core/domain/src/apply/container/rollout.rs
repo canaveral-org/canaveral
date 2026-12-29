@@ -175,7 +175,17 @@ pub(in crate::apply) fn begin(
     };
     let before = rollout(reader, object)?;
     if value.generation == earlier.generation && !value.spec.stopped() {
-        return Ok(before);
+        let count = value.spec.replica_count();
+        let mut next = before.clone();
+        next.kept.retain(|slot, _| *slot < count);
+        if next.home_trial.is_some_and(|trial| trial.replica >= count) {
+            next.home_trial = None;
+        }
+        forget_settings(&mut next, &moves::moves(reader, object)?);
+        if next != before {
+            plan.stage(service.stage_rollout(next.clone()));
+        }
+        return Ok(next);
     }
     // When a service stops, every copy ends, and a later start uses only the
     // current settings. So a stopped service keeps no slot.
@@ -305,7 +315,7 @@ pub(in crate::apply) fn finish(
     slot: u16,
 ) -> Decision<()> {
     let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
-    let before = rollout(reader, object)?;
+    let before = service.rollout(&plan.view(reader))?;
     let mut rollout = before.clone();
     let mut moves = moves::moves(reader, object)?;
     let ended = moves.standins.remove(&slot);
@@ -326,6 +336,7 @@ fn forget_settings(rollout: &mut ServiceRollout, moves: &ServiceMoves) {
         .kept
         .values()
         .copied()
+        .chain(rollout.home_trial.map(|trial| trial.earlier))
         .chain(
             moves
                 .standins
@@ -337,6 +348,83 @@ fn forget_settings(rollout: &mut ServiceRollout, moves: &ServiceMoves) {
     rollout
         .settings
         .retain(|generation, _| needed.contains(generation));
+}
+
+/// Prune settings that an edit or a move just left without a slot.
+pub(in crate::apply) fn prune_settings(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    moves: &ServiceMoves,
+) -> StorageResult<()> {
+    let Some(service) = ServiceView::of(object) else {
+        return Ok(());
+    };
+    let before = service.rollout(&plan.view(reader))?;
+    let mut next = before.clone();
+    forget_settings(&mut next, moves);
+    if next != before {
+        plan.stage(service.stage_rollout(next));
+    }
+    Ok(())
+}
+
+/// Keep the old cover's settings until the desired slot proves its new ones.
+pub(in crate::apply) fn try_home(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    earlier: Version,
+    now: Timestamp,
+) -> Decision<()> {
+    let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
+    let mut state = rollout(reader, object)?;
+    if !state.settings.contains_key(&earlier) || state.home_trial.is_some() {
+        return Err(ErrorCode::PermanentReportStale.into());
+    }
+    state.home_trial = Some(HomeTrial {
+        replica,
+        earlier,
+        until: now.saturating_add(96),
+        phase: HomeTrialPhase::Starting,
+    });
+    plan.stage(service.stage_rollout(state));
+    Ok(())
+}
+
+pub(in crate::apply) fn end_home_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+) -> Decision<()> {
+    let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
+    let mut state = rollout(reader, object)?;
+    state.home_trial.as_mut().ok_or(StoreError::Corrupt)?.phase = HomeTrialPhase::Withdrawing;
+    plan.stage(service.stage_rollout(state));
+    Ok(())
+}
+
+pub(in crate::apply) fn finish_home_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    restore: bool,
+) -> Decision<()> {
+    let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
+    let mut state = rollout(reader, object)?;
+    let trial = state.home_trial.as_mut().ok_or(StoreError::Corrupt)?;
+    state.settling.remove(&trial.replica);
+    if restore {
+        state.kept.insert(trial.replica, trial.earlier);
+        state.in_place_failed = true;
+        trial.phase = HomeTrialPhase::Restoring;
+    } else {
+        state.home_trial = None;
+    }
+    forget_settings(&mut state, &moves::moves(reader, object)?);
+    plan.stage(service.stage_rollout(state));
+    Ok(())
 }
 
 /// Gives the slot `replica` the current settings. Its copy loses its permit
