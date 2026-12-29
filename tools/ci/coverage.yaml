@@ -8590,6 +8590,7 @@ coverage:
       - job: core/console
         tests:
           - session::closing_a_view_after_sending_keeps_the_outcome
+          - session::a_change_that_is_let_go_still_arrives_and_leaves_nothing
           - session::a_change_with_an_unknown_outcome_is_sent_again_as_itself
           - session::dropping_a_task_aborts_its_request
   - capabilities:

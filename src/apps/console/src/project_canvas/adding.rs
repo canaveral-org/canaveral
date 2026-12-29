@@ -241,7 +241,8 @@ impl Adding {
         self.planned.get(&id).is_some_and(|one| one.sent.len() > 1)
     }
 
-    /// The service was not made with what its form says, so it waits again.
+    /// The service was not made with what its form says, so it waits again. After
+    /// a lost answer it may still be there as it was sent before.
     pub fn refuse(&mut self, id: Id, why: Wording, cx: &mut App) {
         let Some(planned) = self.planned.get_mut(&id) else {
             return;
@@ -250,10 +251,14 @@ impl Adding {
             Stage::Sending => planned.sent.pop().map(Box::new),
             _ => None,
         };
+        let (name, lost) = (&planned.block.label, !planned.sent.is_empty());
         let failed = Stage::Failed {
-            why: words::not_created(&planned.block.label, &why),
+            why: match lost {
+                true => format!("{} {} {}", words::maybe_created(name), why.what, why.then),
+                false => words::not_created(name, &why),
+            },
             tried,
-            lost: false,
+            lost,
         };
         self.turn(id, failed, Some(why), cx);
     }

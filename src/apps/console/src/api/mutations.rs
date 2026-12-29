@@ -41,6 +41,8 @@ struct Entry {
     /// The `Canaveral-Expires-At` header of the answer: when a credential
     /// that the change issued expires.
     expires_at: Option<u64>,
+    /// Nobody asks for it any more, so it goes once it has settled.
+    let_go: bool,
     /// Owned here, so closing a view does not abort the request.
     _sending: Option<Task<()>>,
 }
@@ -99,6 +101,7 @@ impl Mutations {
                 state: MutationState::Sending,
                 then,
                 expires_at: None,
+                let_go: false,
                 _sending: None,
             },
         );
@@ -134,6 +137,15 @@ impl Mutations {
         self.entries.remove(&id);
     }
 
+    /// Forgets a change once it has settled. One that is on its way still
+    /// arrives, which [`Mutations::forget`] would stop.
+    pub fn let_go(&mut self, id: MutationId) {
+        match self.entries.get_mut(&id) {
+            Some(entry) if matches!(entry.state, MutationState::Sending) => entry.let_go = true,
+            _ => self.forget(id),
+        }
+    }
+
     fn dispatch(&mut self, id: MutationId, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
@@ -151,7 +163,13 @@ impl Mutations {
                 entry.state = state.clone();
                 entry.expires_at = expires_at;
                 cx.notify();
-                entry.then.clone()
+                let then = entry.then.clone();
+                if entry.let_go {
+                    // This is the task, which has to run to its end.
+                    entry._sending.take().map(Task::detach);
+                    this.forget(id);
+                }
+                then
             });
             // Outside the store's update, so `then` may read the store.
             if let Ok(Some(then)) = then {

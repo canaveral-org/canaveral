@@ -187,11 +187,11 @@ pub fn maybe_created(service: &str) -> String {
 }
 
 /// A service whose answer was lost was changed here after that, and turned out
-/// to be made.
+/// to be made. Which of both it is, nobody knows.
 pub fn made_before(service: &str) -> String {
     format!(
-        "{service} was made before its last changes here, so they may be missing. Open it to check \
-         its settings."
+        "{service} may have been made before its last changes here, so they may be missing. Open \
+         it to check its settings."
     )
 }
 

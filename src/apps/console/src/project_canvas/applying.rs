@@ -510,12 +510,12 @@ impl ProjectCanvas {
         true
     }
 
-    /// Forgets the changes, also what is on its way.
+    /// Forgets the changes. What is on its way still arrives.
     pub(super) fn forget_changes(&mut self, cx: &mut App) {
         let waiting = std::mem::take(&mut self.waiting);
         Mutations::global(cx).update(cx, |mutations, _| {
             for id in waiting.sent.into_values() {
-                mutations.forget(id);
+                mutations.let_go(id);
             }
         });
     }

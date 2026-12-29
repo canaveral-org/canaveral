@@ -397,15 +397,29 @@ async fn what_changed_after_a_lost_answer_is_not_called_made(cx: &mut TestAppCon
     let lost = "The service may be made already, because the answer was lost.";
     assert!(tree.contains(lost), "the form says it too: {tree}");
 
-    // It is changed, and the ID turns out to be taken by the first one.
+    // It is changed and refused, which says nothing of the first one.
     let name = cx.update(|cx| form.read(cx).fields()[0].clone());
     retype(cx, window, &name, "news");
     add(cx, window);
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("createService", refused);
+    shop.answer(&fixture);
+    apply(cx, window);
+    asked(&fixture, 3);
+    settle(cx);
+    assert_eq!(said_on_block(cx, &screen), "May be made already");
+    let tree = spoken(cx, window);
+    for text in ["news may be made already", "Only admins of this project"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    assert!(!tree.contains("was not made"), "{tree}");
+
+    // Then the ID turns out to be taken by the first one.
     let taken = FakeResponse::problem(409, "already_exists");
     fixture.api.reply("createService", taken);
     shop.answer(&fixture);
     apply(cx, window);
-    asked(&fixture, 3);
+    asked(&fixture, 4);
     settle(cx);
     let tree = spoken(cx, window);
     assert!(tree.contains("news may be made already"), "{tree}");
@@ -415,7 +429,7 @@ async fn what_changed_after_a_lost_answer_is_not_called_made(cx: &mut TestAppCon
     shop.answer(&fixture);
     reload(cx, &screen);
     let tree = spoken(cx, window);
-    let old = "blog was made before its last changes here, so they may be missing.";
+    let old = "blog may have been made before its last changes here, so they may be missing.";
     assert!(tree.contains(old), "{tree}");
     assert!(!tree.contains("Every change is made."), "{tree}");
     assert!(!tree.contains("not applied yet."), "{tree}");
@@ -440,7 +454,7 @@ async fn a_service_that_was_made_as_it_is_here_is_applied(cx: &mut TestAppContex
     reload(cx, &screen);
     let tree = spoken(cx, window);
     assert!(tree.contains("Every change is made."), "{tree}");
-    assert!(!tree.contains("made before its last changes"), "{tree}");
+    assert!(!tree.contains("before its last changes"), "{tree}");
 }
 
 #[gpui_kit::test]
