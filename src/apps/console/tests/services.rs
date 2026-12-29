@@ -84,6 +84,7 @@ fn no_routes(fixture: &Fixture) {
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
         fixture.api.reply("listRoutes", ok(none.clone()));
         fixture.api.reply("listVolumes", ok(none));
+        fixture.answer_secrets();
     }
 }
 

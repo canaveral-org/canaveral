@@ -56,6 +56,7 @@ async fn with_volumes(
     answer("listServices", services(&service));
     answer("listNodes", machines);
     answer("listVms", common::vms());
+    fixture.answer_secrets();
     // Read again and again while the panel is open.
     for _ in 0..16 {
         answer("getServiceMetrics", common::no_use());
@@ -112,6 +113,7 @@ fn change(
         answer("listServices", services(&service));
         answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
         answer("listVms", common::vms());
+        fixture.answer_secrets();
         answer("getService", service.clone());
         cx.executor().advance_clock(Duration::from_secs(16));
         settle(cx);
@@ -271,6 +273,7 @@ async fn a_volume_that_something_else_got_is_not_given(cx: &mut TestAppContext) 
         answer("listServices", others.clone());
         answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
         answer("listVms", common::vms());
+        fixture.answer_secrets();
         answer("getService", service.clone());
         cx.executor().advance_clock(Duration::from_secs(16));
         settle(cx);
