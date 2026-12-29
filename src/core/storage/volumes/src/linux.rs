@@ -1,3 +1,7 @@
+mod writes;
+
+pub use writes::{locked_down, DiskWrites};
+
 use crate::{disk::Root, Error};
 use linux_raw_sys::{ioctl, loop_device as loopdev};
 use rustix::fs::{self, Mode, OFlags};

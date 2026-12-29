@@ -145,7 +145,6 @@ fn things(work: &Work) -> Vec<Concern> {
                 id,
                 Route::ProjectCanvas(organisation, project),
             ),
-            Thing::New => return None,
         };
         Some(Concern {
             kind: Some(kind),
