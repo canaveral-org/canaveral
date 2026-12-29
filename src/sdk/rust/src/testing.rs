@@ -24,15 +24,18 @@ use tokio::sync::{
 use uuid::Uuid;
 
 /// Answers each operation with the replies queued for its `operationId`, in
-/// order. A request without a queued reply panics.
+/// order, and then with its standing reply. A request without either panics.
 #[derive(Clone, Default)]
 pub struct FakeApi(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
     replies: HashMap<String, VecDeque<Reply>>,
+    standing: HashMap<String, Standing>,
     requests: Vec<FakeRequest>,
 }
+
+type Standing = Arc<dyn Fn(&FakeRequest) -> FakeResponse + Send + Sync>;
 
 enum Reply {
     Response(FakeResponse),
@@ -110,6 +113,21 @@ impl FakeApi {
     /// Queue a reply to an operation.
     pub fn reply(&self, operation: &str, response: FakeResponse) {
         self.queue(operation, Reply::Response(response));
+    }
+
+    /// Answer every request of an operation that has no queued reply. Use this
+    /// when several reads can come in any order and the answer depends on what
+    /// each one asks for. The answer is made while the API is locked, so it must
+    /// not use this API itself.
+    pub fn reply_by(
+        &self,
+        operation: &str,
+        response: impl Fn(&FakeRequest) -> FakeResponse + Send + Sync + 'static,
+    ) {
+        let mut state = self.state();
+        state
+            .standing
+            .insert(operation.to_owned(), Arc::new(response));
     }
 
     /// Accept the next stream of an operation.
@@ -193,11 +211,17 @@ impl FakeApi {
     async fn answer(&self, request: &Request) -> Result<Reply, Failure> {
         let reply = {
             let mut state = self.state();
-            state.requests.push(FakeRequest::from(request));
-            state
+            let asked = FakeRequest::from(request);
+            let queued = state
                 .replies
                 .get_mut(request.operation_id)
-                .and_then(VecDeque::pop_front)
+                .and_then(VecDeque::pop_front);
+            let reply = queued.or_else(|| {
+                let standing = state.standing.get(request.operation_id)?;
+                Some(Reply::Response(standing(&asked)))
+            });
+            state.requests.push(asked);
+            reply
         };
         match reply {
             None => panic!("no reply is queued for {}", request.operation_id),
