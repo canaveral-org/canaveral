@@ -20,7 +20,7 @@ use common::{
     click_within, open, operations, organisations_state, screen_title, settle, spoken, state,
     visit, Fixture, BUILDER, LAB, PROJECT, WEB,
 };
-use gpui_kit::{test::TestWindowExt as _, AppContext as _, TestAppContext};
+use gpui_kit::TestAppContext;
 
 fn advance(cx: &mut TestAppContext, seconds: u64) {
     cx.executor().advance_clock(Duration::from_secs(seconds));
@@ -423,26 +423,31 @@ async fn a_newer_read_replaces_an_older_one(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("getMe", FakeResponse::new(200, common::me()));
-    // The first read never answers.
-    fixture.api.hang("listOrganisations");
-    let (window, shell) = open(cx, fixture.connection()).await;
-    cx.run_until_parked();
-    visit_without_waiting(cx, window, &shell);
-    assert_eq!(organisations_state(cx), LiveState::Loading);
-    // The reload aborts it, and one that never got there would leave the
-    // missing answer to the second read.
-    wait_for_request(cx, &fixture, "listOrganisations");
-
-    fixture.api.reply(
-        "listOrganisations",
-        FakeResponse::new(200, common::organisations()),
-    );
-    let organisations = cx.update(live::organisations);
-    organisations.update(cx, |live, cx| live.reload(cx));
-    // `settle` waits for every request: the first one was aborted.
+    let (_window, _shell) = open(cx, fixture.connection()).await;
     settle(cx);
+    // Sign-in is complete before starting the read that we leave pending.
+    fixture.api.hang("listOrganisations");
+    let organisations = cx.update(live::organisations);
+    wait_for_request(cx, &fixture, "listOrganisations");
+    assert_eq!(organisations_state(cx), LiveState::Loading);
+
+    let new = fixture.api.reply_later("listOrganisations");
+    organisations.update(cx, |live, cx| live.reload(cx));
+    new.send(FakeResponse::new(200, common::organisations()));
+    // Wait for this read's notification while the older reply is withheld.
+    cx.condition(&organisations, |live, _| live.state().loaded().is_some())
+        .await;
+    assert_eq!(
+        operations(&fixture),
+        ["getMe", "listOrganisations", "listOrganisations"]
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| bridge::pending(cx)),
+        0,
+        "the older read was cancelled"
+    );
     assert!(matches!(organisations_state(cx), LiveState::Loaded(_)));
-    assert_eq!(cx.update(|cx| bridge::pending(cx)), 0);
 }
 
 /// Waits until the fake API has this request, whether or not it answers.
@@ -455,25 +460,4 @@ fn wait_for_request(cx: &mut TestAppContext, fixture: &Fixture, operation: &str)
         std::thread::sleep(Duration::from_millis(1));
     }
     panic!("{operation} was not requested");
-}
-
-/// Goes to the Account screen without waiting for the SDK.
-fn visit_without_waiting(
-    cx: &mut TestAppContext,
-    window: gpui_kit::AnyWindowHandle,
-    shell: &gpui_kit::Entity<canaveral_console::shell::Shell>,
-) {
-    for _ in 0..100 {
-        if matches!(state(cx), model::Session::SignedIn(_)) {
-            break;
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    cx.update_window(window, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.go_to(Route::Account, window, cx));
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
 }
