@@ -9069,6 +9069,7 @@ coverage:
           - nodes::only_an_operator_reads_the_nodes
           - nodes::an_edit_sends_only_what_changed
           - nodes::a_machine_form_reveals_its_problem_and_actions_at_large_text
+          - nodes::a_refusal_of_a_machine_leaves_the_focus_in_its_field
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
           - nodes::a_machine_is_emptied_and_used_again
@@ -9331,6 +9332,7 @@ coverage:
           - services::the_size_is_changed_on_the_version_read
           - services::a_size_is_held_against_the_machines_only_when_it_changes
           - services::several_containers_are_held_against_the_machines_together
+          - services::a_size_that_cannot_be_read_comes_into_view
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::stop_names_its_service_and_starts_at_cancel
           - services::internet_access_is_turned_on_and_off_again

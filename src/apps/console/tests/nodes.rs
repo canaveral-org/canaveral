@@ -288,6 +288,31 @@ async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn a_refusal_of_a_machine_leaves_the_focus_in_its_field(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "edit");
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let node = screen(cx, &shell);
+    let gpu = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[13].clone());
+    for text_size in [100, 200] {
+        cx.update(|cx| canaveral_console::kit::text_size::set(text_size, cx));
+        retype(cx, window, &gpu, &format!("{text_size} GB"));
+        // It is about all the budgets, and names no field of the form.
+        let mut refusal = FakeResponse::problem(422, "budget_gpu_memory_exceeded");
+        refusal.body["field"] = json!("/budgets");
+        fixture.api.reply("editNode", refusal);
+        press(cx, window, &["enter"]);
+        request(&fixture, "editNode");
+        assert!(dialog_open(cx, window));
+        assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+    }
+}
+
+#[gpui_kit::test]
 async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_node_one(cx, &fixture).await;

@@ -29,7 +29,7 @@ pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -47,10 +47,11 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Toggled, Window,
+    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Toggled,
+    Window,
 };
 
 use canaveral_sdk::Secret;
@@ -385,6 +386,8 @@ pub struct Field {
     id: &'static str,
     label: &'static str,
     state: FieldState,
+    /// The area to scroll the field into view in, the next time it is drawn.
+    reveal: Rc<RefCell<Option<ScrollHandle>>>,
 }
 
 #[derive(Clone)]
@@ -432,6 +435,7 @@ impl Field {
                 secret,
                 pasted: cx.new(|_| None),
             },
+            reveal: Rc::default(),
         }
     }
 
@@ -459,6 +463,7 @@ impl Field {
             id,
             label,
             state: FieldState::Multiline(state),
+            reveal: Rc::default(),
         }
     }
 
@@ -567,6 +572,27 @@ impl Field {
         }
     }
 
+    fn handle(&self, cx: &App) -> FocusHandle {
+        match &self.state {
+            FieldState::Line { input, .. } => input.focus_handle(cx),
+            FieldState::Multiline(input) => input.focus_handle(cx),
+        }
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_focused(window)
+    }
+
+    /// Whether the window shows the field now, in view or not.
+    pub fn is_drawn(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_rendered(window)
+    }
+
+    /// Scrolls `area` to the field when it is drawn again.
+    pub fn reveal_in(&self, area: &ScrollHandle) {
+        *self.reveal.borrow_mut() = Some(area.clone());
+    }
+
     /// Calls `submit` on Enter, or on Command/Ctrl+Enter in a multiline field.
     pub fn on_submit<V: 'static>(
         &self,
@@ -647,7 +673,13 @@ impl Field {
                 .aria_label(self.label)
                 .into_any_element(),
         };
+        let reveal = self.reveal.clone();
         div()
+            .on_children_prepainted(move |children, window, cx| {
+                if let Some(area) = reveal.take() {
+                    scroll_to(&area, children, false, window, cx);
+                }
+            })
             .id(self.id)
             .flex()
             .flex_col()
@@ -679,6 +711,38 @@ impl Field {
                     .text_color(cx.theme().muted_foreground)
             }))
     }
+}
+
+/// Scrolls `area` after this frame so that what was drawn at `parts` is in view,
+/// or at the top of it with `first`.
+pub fn scroll_to(
+    area: &ScrollHandle,
+    parts: Vec<Bounds<Pixels>>,
+    first: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(bounds) = parts.into_iter().reduce(|a, b| a.union(&b)) else {
+        return;
+    };
+    let top = bounds.top() - area.offset().y;
+    let bottom = bounds.bottom() - area.offset().y;
+    let area = area.clone();
+    window.defer(cx, move |window, _| {
+        let seen = area.bounds();
+        let mut offset = area.offset();
+        let y = if first || top + offset.y < seen.top() {
+            seen.top() - top
+        } else {
+            offset.y.min(seen.bottom() - bottom)
+        };
+        let y = y.clamp(-area.max_offset().y, px(0.));
+        if offset.y != y {
+            offset.y = y;
+            area.set_offset(offset);
+            window.refresh();
+        }
+    });
 }
 
 /// More options than this stand side by side.
@@ -1222,7 +1286,7 @@ pub fn open_dialog_with_footer(
     content: gpui_kit::AnyView,
     dismissable: impl Fn(&App) -> bool + 'static,
     footer: impl Fn(&App) -> Option<AnyElement> + 'static,
-    scroll: Option<gpui_kit::ScrollHandle>,
+    scroll: Option<ScrollHandle>,
     window: &mut Window,
     cx: &mut App,
 ) {

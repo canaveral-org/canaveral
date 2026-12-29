@@ -217,8 +217,8 @@ fn open(
         submit,
         Box::new(move |values, cx| {
             let [name, description] = [0, 1].map(|field| values[field].trim().to_owned());
-            if name.is_empty() || description.is_empty() {
-                return Err(errors::TILE_INCOMPLETE);
+            if let Some(empty) = [&name, &description].iter().position(|it| it.is_empty()) {
+                return Err(errors::TILE_INCOMPLETE.at(empty));
             }
             let opens = chosen(values, &sent).ok_or(nothing_chosen(&sent))?;
             let tile = Tile {

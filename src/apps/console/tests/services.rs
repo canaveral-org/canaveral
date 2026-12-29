@@ -677,6 +677,20 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
     assert!(sent(&fixture, "editService").is_empty());
     click(cx, window, "medium");
 
+    // The fields are gone, so a refusal cannot put the focus in one of them.
+    fixture.api.reply(
+        "editService",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    cx.update_window(window, |_, window, cx| {
+        assert!(!fields[0].is_drawn(window, cx));
+    })
+    .unwrap();
+    let before = focused(cx, window);
+    click(cx, window, "submit");
+    assert_eq!(sent(&fixture, "editService").len(), 1);
+    assert_eq!(focused(cx, window), before);
+
     // A node reported a copy meanwhile, which raises the version: the service
     // is read again, and the same form is sent on the new version.
     click(cx, window, "more");
@@ -703,13 +717,13 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
 
     let edits = sent(&fixture, "editService");
     let versions: Vec<_> = edits.iter().map(|edit| edit.expected_version).collect();
-    assert_eq!(versions, [Some(6), Some(7)]);
+    assert_eq!(versions, [Some(6), Some(6), Some(7)]);
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
     let resources = &mut spec["workload"]["config"]["containers"][0]["resources"];
     resources["cpuMillicores"] = json!(1000);
     resources["memoryBytes"] = json!(1_073_741_824);
-    assert_eq!(edits[1].body, json!({ "spec": spec }));
+    assert_eq!(edits[2].body, json!({ "spec": spec }));
 }
 
 #[gpui_kit::test]
@@ -806,6 +820,36 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
     containers[0]["resources"]["cpuMillicores"] = json!(500);
     containers[1]["resources"]["cpuMillicores"] = json!(250);
     assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
+}
+
+#[gpui_kit::test]
+async fn a_size_that_cannot_be_read_comes_into_view(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let mut service = healthy();
+    let containers = &mut service["spec"]["workload"]["config"]["containers"];
+    let mut proxy = containers[0].clone();
+    proxy["name"] = json!("proxy");
+    containers.as_array_mut().unwrap().push(proxy);
+    let (window, shell) = on_service(cx, &fixture, vec![ok(service)]).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    change(cx, window, "change-size");
+    let open = dialog(cx, &shell);
+    let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+    for (from, wrong) in [(0, 3), (3, 0)] {
+        let kept = value(cx, &fields[wrong]);
+        retype(cx, window, &fields[wrong], "much");
+        cx.update_window(window, |_, window, cx| fields[from].focus(window, cx))
+            .unwrap();
+        press(cx, window, &["enter"]);
+        cx.update_window(window, |_, window, cx| {
+            assert!(fields[wrong].is_focused(window, cx));
+        })
+        .unwrap();
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+        retype(cx, window, &fields[wrong], &kept);
+    }
 }
 
 #[gpui_kit::test]

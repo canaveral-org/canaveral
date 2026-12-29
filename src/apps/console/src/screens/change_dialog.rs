@@ -498,28 +498,7 @@ impl ChangeDialog {
                             if reveal.take() != Some(field_index) {
                                 return;
                             }
-                            let Some(bounds) = children.into_iter().reduce(|a, b| a.union(&b))
-                            else {
-                                return;
-                            };
-                            let top = bounds.top() - scroll.offset().y;
-                            let bottom = bounds.bottom() - scroll.offset().y;
-                            let scroll = scroll.clone();
-                            window.defer(cx, move |window, _| {
-                                let area = scroll.bounds();
-                                let mut offset = scroll.offset();
-                                let y = if problem || top + offset.y < area.top() {
-                                    area.top() - top
-                                } else {
-                                    offset.y.min(area.bottom() - bottom)
-                                };
-                                let y = y.clamp(-scroll.max_offset().y, gpui_kit::px(0.));
-                                if offset.y != y {
-                                    offset.y = y;
-                                    scroll.set_offset(offset);
-                                    window.refresh();
-                                }
-                            });
+                            kit::scroll_to(&scroll, children, problem, window, cx);
                         })
                     })
                     .child(input)
@@ -591,10 +570,6 @@ impl ChangeDialog {
             }
             Err(wording) => {
                 self.problem_field = wording.field;
-                self.reveal_field.set(
-                    self.problem_field
-                        .filter(|&index| index < self.fields.len()),
-                );
                 self.stage = Stage::Editing(Some(wording));
                 self.refused(window, cx);
             }
@@ -647,10 +622,6 @@ impl ChangeDialog {
                     }
                     _ => {
                         self.problem_field = self.refused_field(&error);
-                        self.reveal_field.set(
-                            self.problem_field
-                                .filter(|&index| index < self.fields.len()),
-                        );
                         self.stage = Stage::Editing(Some(wording));
                         self.refused(window, cx);
                     }
@@ -685,16 +656,35 @@ impl ChangeDialog {
     }
 
     /// After a refusal: empty the fields that should not be sent again, and
-    /// put the focus back in the form.
+    /// put the focus in the field that it is about. When it is about none, the
+    /// focus stays in its field, or goes to the first one. A field that is not
+    /// drawn, such as a size of one's own while another is chosen, never gets it.
     fn refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_on_refusal {
             for field in &self.fields {
                 field.clear(window, cx);
             }
         }
-        let mut fields = self.inputs();
-        if let Some(field) = fields.nth(self.problem_field.unwrap_or_default()) {
-            field.focus(window, cx);
+        let drawn: Vec<_> = self
+            .inputs()
+            .enumerate()
+            .filter(|(_, field)| field.is_drawn(window, cx))
+            .collect();
+        let about = drawn
+            .iter()
+            .find(|(index, _)| Some(*index) == self.problem_field);
+        // Fields that were emptied are filled in from the first one.
+        let current = drawn
+            .iter()
+            .find(|(_, field)| !self.clear_on_refusal && field.is_focused(window, cx));
+        let Some(&(index, field)) = about.or(current).or(drawn.first()) else {
+            return;
+        };
+        field.focus(window, cx);
+        if index < self.fields.len() {
+            self.reveal_field.set(Some(index));
+        } else {
+            field.reveal_in(&self.scroll);
         }
     }
 
