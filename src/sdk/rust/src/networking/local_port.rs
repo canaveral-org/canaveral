@@ -1,8 +1,8 @@
-//! One port of a private service on this computer. Each connection to the
-//! local port is one connection to a healthy copy of the service, through
-//! the API.
+//! One port of a private service or of a lease's target on this computer. Each
+//! connection to the local port is one connection to a healthy copy of the
+//! service, or to the target, through the API.
 
-use crate::{CanaveralClient, Error, ErrorCode, NetworkStream};
+use crate::{CanaveralClient, CapabilitySession, Error, ErrorCode, NetworkStream};
 use std::{
     fmt, io,
     net::{Ipv4Addr, SocketAddr},
@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::mpsc,
+    sync::{mpsc, Semaphore},
     task::JoinSet,
     time::{timeout, Instant},
 };
@@ -24,6 +24,9 @@ use uuid::Uuid;
 /// when the service moves to another machine.
 const PATIENCE: Duration = Duration::from_secs(20);
 const RETRY: Duration = Duration::from_millis(500);
+/// How long a connection to a target stays after the target sent its last and
+/// nothing moves any more. Its place is then free for another one.
+const QUIET: Duration = Duration::from_secs(5);
 /// How long a program that has the port already may take to answer.
 const PROBE: Duration = Duration::from_secs(1);
 
@@ -34,6 +37,19 @@ pub struct ServicePortAddress {
     pub project_id: Uuid,
     pub service_id: Uuid,
     pub port_name: String,
+}
+
+/// A TCP port on the loopback address of a lease's target.
+#[derive(Clone, Debug)]
+pub struct TargetPortAddress {
+    pub session: CapabilitySession,
+    /// The channel from discovery. The local port ends with it.
+    pub channel: Uuid,
+    pub port: u16,
+    /// How many connections may be open at a time; more of them wait. The API
+    /// accepts twelve at a time for one lease, so share this between its ports.
+    /// Opening a port needs one more for a moment.
+    pub connections: Arc<Semaphore>,
 }
 
 /// What a program can tell the person who uses a [`LocalPort`].
@@ -53,7 +69,8 @@ pub enum LocalPortEvent {
 pub enum LocalPortError {
     /// The port on this computer is taken or not allowed.
     Listen(io::Error),
-    /// The caller may not use the service's port, or it is not there.
+    /// The caller may not use the port of the service or the target, or it is
+    /// not there.
     Refused(Error),
 }
 
@@ -68,7 +85,7 @@ impl fmt::Display for LocalPortError {
 
 impl std::error::Error for LocalPortError {}
 
-/// A port on this computer that reaches a service. Only programs on this
+/// A port on this computer that reaches a service or a target. Only programs on this
 /// computer can connect to it. Dropping it closes the port and its
 /// connections.
 #[derive(Debug)]
@@ -89,6 +106,16 @@ impl LocalPort {
         service: ServicePortAddress,
         port: u16,
     ) -> Result<Self, LocalPortError> {
+        Self::listen(Place::Service(client, service), port).await
+    }
+
+    /// Like [`LocalPort::open`], for a port of a lease's target. It opens too
+    /// when no program listens there yet.
+    pub async fn open_target(target: TargetPortAddress, port: u16) -> Result<Self, LocalPortError> {
+        Self::listen(Place::Target(target), port).await
+    }
+
+    async fn listen(place: Place, port: u16) -> Result<Self, LocalPortError> {
         // macOS lets this port open beside a program that listens on every
         // address, and would then take that program's connections away.
         if port != 0 {
@@ -104,14 +131,15 @@ impl LocalPort {
         let address = listener.local_addr().map_err(LocalPortError::Listen)?;
         let (sender, events) = mpsc::unbounded_channel();
         let target = Arc::new(Target {
-            client,
-            service,
+            place,
             events: sender,
             waiting: AtomicBool::new(false),
         });
         match target.try_connect().await {
             Ok(stream) => drop(stream.close().await),
-            Err(error) if is_final(&error) => return Err(LocalPortError::Refused(error)),
+            Err(error) if target.place.is_final(&error) => {
+                return Err(LocalPortError::Refused(error))
+            }
             Err(_) => {}
         }
         Ok(Self {
@@ -123,6 +151,17 @@ impl LocalPort {
 
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// Closes the port. When this returns, another program can use it.
+    pub async fn close(mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+    }
+
+    /// Whether the port has closed by itself.
+    pub fn ended(&self) -> bool {
+        self.task.is_finished()
     }
 
     /// The next event, or `None` after [`LocalPortEvent::Ended`].
@@ -137,9 +176,51 @@ impl Drop for LocalPort {
     }
 }
 
+enum Place {
+    Service(CanaveralClient, ServicePortAddress),
+    Target(TargetPortAddress),
+}
+
+impl Place {
+    async fn connect(&self) -> Result<NetworkStream, Error> {
+        match self {
+            Self::Service(client, service) => {
+                client
+                    .connect_service(
+                        service.organisation_id,
+                        service.project_id,
+                        service.service_id,
+                        &service.port_name,
+                    )
+                    .await
+            }
+            Self::Target(target) => {
+                let session = &target.session;
+                session.network_tunnel(target.channel, target.port).await
+            }
+        }
+    }
+
+    /// Whether the next connection gets the same refusal.
+    fn is_final(&self, error: &Error) -> bool {
+        let Error::Api(error) = error else {
+            return false;
+        };
+        match error.problem.code {
+            ErrorCode::Unauthenticated
+            | ErrorCode::Forbidden
+            | ErrorCode::ClientPortClosed
+            | ErrorCode::NotFound => true,
+            ErrorCode::CapabilityLeaseEnded
+            | ErrorCode::CapabilityChannelLost
+            | ErrorCode::CapabilityUnsupported => matches!(self, Self::Target(_)),
+            _ => false,
+        }
+    }
+}
+
 struct Target {
-    client: CanaveralClient,
-    service: ServicePortAddress,
+    place: Place,
     events: mpsc::UnboundedSender<LocalPortEvent>,
     /// The last event was `Waiting`.
     waiting: AtomicBool,
@@ -172,23 +253,16 @@ async fn serve(target: Arc<Target>, listener: TcpListener) {
     }
 }
 
-/// Whether the next connection gets the same refusal.
-fn is_final(error: &Error) -> bool {
-    matches!(error, Error::Api(error) if matches!(
-        error.problem.code,
-        ErrorCode::Unauthenticated
-            | ErrorCode::Forbidden
-            | ErrorCode::ClientPortClosed
-            | ErrorCode::NotFound
-    ))
-}
-
 impl Target {
     /// Carries one local connection. An error ends the local port.
     async fn carry(&self, mut local: TcpStream) -> Result<(), Error> {
         let _ = local.set_nodelay(true);
+        let (_turn, quiet) = match &self.place {
+            Place::Service(..) => (None, None),
+            Place::Target(target) => (target.connections.acquire().await.ok(), Some(QUIET)),
+        };
         let end = match self.connect().await {
-            Ok(stream) => stream.relay(&mut local).await,
+            Ok(stream) => stream.relay_until_quiet(&mut local, quiet).await,
             Err(error) => Err(error),
         };
         let Err(error) = end else {
@@ -197,7 +271,7 @@ impl Target {
             let _ = local.set_linger(None);
             return Ok(());
         };
-        if is_final(&error) {
+        if self.place.is_final(&error) {
             Err(error)
         } else {
             Ok(())
@@ -209,7 +283,7 @@ impl Target {
         let deadline = Instant::now() + PATIENCE;
         loop {
             match self.try_connect().await {
-                Err(error) if !is_final(&error) && Instant::now() < deadline => {}
+                Err(error) if !self.place.is_final(&error) && Instant::now() < deadline => {}
                 end => return end,
             }
             tokio::time::sleep(RETRY).await;
@@ -218,19 +292,12 @@ impl Target {
 
     /// Connects once, and tells when that starts or stops working.
     async fn try_connect(&self) -> Result<NetworkStream, Error> {
-        let service = &self.service;
-        let connected = self
-            .client
-            .connect_service(
-                service.organisation_id,
-                service.project_id,
-                service.service_id,
-                &service.port_name,
-            )
-            .await;
+        let connected = self.place.connect().await;
         let event = match &connected {
             Ok(_) if self.waiting.swap(false, Ordering::Relaxed) => LocalPortEvent::Connected,
-            Err(error) if !is_final(error) && !self.waiting.swap(true, Ordering::Relaxed) => {
+            Err(error)
+                if !self.place.is_final(error) && !self.waiting.swap(true, Ordering::Relaxed) =>
+            {
                 LocalPortEvent::Waiting(error.clone())
             }
             _ => return connected,

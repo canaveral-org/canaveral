@@ -4,8 +4,9 @@
 //! Container read these typed facts inside their own apply transaction
 //! instead of the Cluster records.
 use crate::{
-    permanent_assignment, HostRole, Node, NodeActor, NodeState, Object, PermanentReservation,
-    PermanentWork, Reader, Record, RecordKey, ReportPermit, StorageResult, StoreError, Version,
+    permanent_assignment, HostRole, Node, NodeActor, NodeState, Object, PermanentKind,
+    PermanentReservation, PermanentWork, Reader, Record, RecordKey, ReportPermit, StorageResult,
+    StoreError, Version,
 };
 use std::collections::BTreeSet;
 
@@ -29,20 +30,21 @@ pub(crate) struct ExecutionStanding {
 }
 
 impl ExecutionStanding {
-    /// Whether the node may still run `permit`: it is active, neither fenced
-    /// nor draining, and no drain, fence or execution fence covers the
-    /// permit.
-    pub(crate) fn admits(&self, permit: ReportPermit) -> bool {
+    /// Whether the node may still run `permit`: it is active and not fenced,
+    /// and no fence or execution fence covers the permit. A drain ends every
+    /// permit but a service's: control withdraws those one by one, once the
+    /// copy may go.
+    pub(crate) fn admits(&self, permit: ReportPermit, kind: PermanentKind) -> bool {
+        let drained = self.draining || self.drain_watermark >= permit.id;
         self.active
             && !self.fenced
-            && !self.draining
-            && self.drain_watermark < permit.id
+            && !(drained && kind != PermanentKind::Service)
             && self.fence_watermark < permit.id
             && !self.execution_fenced
     }
 }
 
-fn watermark(reader: &impl Reader, key: RecordKey) -> StorageResult<Version> {
+fn watermark(reader: &dyn Reader, key: RecordKey) -> StorageResult<Version> {
     match reader.get(&key)? {
         None => Ok(0),
         Some(Record::ExecutionRevision(revision)) => Ok(revision),
@@ -86,7 +88,7 @@ pub(crate) struct SlotReservation {
 
 /// The reservation and the assignment revision of `object`'s `replica`.
 pub(crate) fn slot_reservation(
-    reader: &impl Reader,
+    reader: &dyn Reader,
     object: Object,
     replica: u16,
 ) -> StorageResult<SlotReservation> {
@@ -197,7 +199,7 @@ mod tests {
                 host_roles: [HostRole::Vm].into(),
             }
         );
-        assert!(clear.admits(permit(5)));
+        assert!(clear.admits(permit(5), PermanentKind::Vm));
 
         let marked = MemoryTransaction::from_rows([
             (
@@ -217,12 +219,21 @@ mod tests {
         assert_eq!(standing.drain_watermark, 4);
         assert_eq!(standing.fence_watermark, 6);
         assert!(standing.execution_fenced);
-        assert!(!standing.admits(permit(7)), "the grant is fenced");
+        assert!(
+            !standing.admits(permit(7), PermanentKind::Vm),
+            "the grant is fenced"
+        );
         let other = execution_standing(&marked, &node(), ACTOR, 8).unwrap();
         assert!(!other.execution_fenced);
-        assert!(other.admits(permit(8)));
-        assert!(!other.admits(permit(6)), "the fence watermark covers it");
-        assert!(!other.admits(permit(4)), "the drain watermark covers it");
+        assert!(other.admits(permit(8), PermanentKind::Vm));
+        assert!(
+            !other.admits(permit(6), PermanentKind::Vm),
+            "the fence watermark covers it"
+        );
+        assert!(
+            !other.admits(permit(4), PermanentKind::Vm),
+            "the drain watermark covers it"
+        );
         // Another incarnation has its own watermarks.
         let next = NodeActor {
             incarnation: 3,
@@ -235,17 +246,24 @@ mod tests {
         draining.cluster.placement.draining = true;
         assert!(!execution_standing(&empty, &draining, ACTOR, 5)
             .unwrap()
-            .admits(permit(5)));
+            .admits(permit(5), PermanentKind::Vm));
+        // A service stays until control withdraws the copy itself.
+        assert!(execution_standing(&marked, &draining, ACTOR, 8)
+            .unwrap()
+            .admits(permit(8), PermanentKind::Service));
+        assert!(!execution_standing(&marked, &draining, ACTOR, 7)
+            .unwrap()
+            .admits(permit(7), PermanentKind::Service));
         let mut fenced = node();
         fenced.cluster.placement.fenced = true;
         assert!(!execution_standing(&empty, &fenced, ACTOR, 5)
             .unwrap()
-            .admits(permit(5)));
+            .admits(permit(5), PermanentKind::Vm));
         let mut inactive = node();
         inactive.cluster.state = NodeState::Joining;
         assert!(!execution_standing(&empty, &inactive, ACTOR, 5)
             .unwrap()
-            .admits(permit(5)));
+            .admits(permit(5), PermanentKind::Vm));
 
         let corrupt =
             MemoryTransaction::from_rows([(RecordKey::PermanentFence(ACTOR), Record::Pruned)]);

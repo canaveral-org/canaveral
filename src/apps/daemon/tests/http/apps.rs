@@ -416,6 +416,7 @@ async fn a_member_cannot_tell_a_hidden_resource_from_a_missing_one() {
             },
         },
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object: volume_object(f.project, id(995)),
             spec: VolumeSpec {

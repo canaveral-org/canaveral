@@ -224,13 +224,15 @@ async fn an_organisation_opens_and_back_and_forward_work(cx: &mut TestAppContext
     let lab = Route::Organisation(LAB.parse().unwrap());
     assert_eq!(route(cx, &shell), lab);
     common::visit(cx, window, &shell, lab);
+    // Its state and identifiers are in the technical details.
+    common::click_far(cx, window, "toggle");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Organisation""#,
         "Example Lab",
         "Set up",
         words::MEMBERS,
-        "15 December 2025",
+        "Made on 15 December 2025",
         LAB,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
