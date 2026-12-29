@@ -633,7 +633,18 @@ test('nothing that a pull request starts can reach a signing key', () => {
       if (JSON.stringify(job).includes('secrets')) assert.ok(job.environment, `${file} job ${name} reads a secret outside an environment`);
     }
   }
-  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'release-candidate.yaml']);
+  assert.deepEqual(guarded.sort(), ['console-release.yaml', 'os-build.yaml', 'release-candidate.yaml']);
+});
+
+test('a merge can only start the OS build, once the owner has turned that on', () => {
+  const { on: events, permissions, jobs } = parse(readFileSync(new URL('os-build.yaml', directory), 'utf8'));
+  assert.deepEqual(events, { push: { branches: ['main'] } });
+  assert.deepEqual(permissions, {});
+  assert.deepEqual(Object.keys(jobs), ['start']);
+  assert.equal(jobs.start.if, "vars.CANAVERAL_OS_BUILDS == 'enabled'");
+  assert.equal(jobs.start.environment, 'os-build');
+  // It passes nothing on, so the other repository decides what it builds.
+  assert.deepEqual(jobs.start.steps.map(step => step.run), ['gh workflow run dev-build.yaml --repo canaveralorg/canaveral-os --ref main']);
 });
 
 test('the console release stays off, builds without keys and publishes without them', () => {

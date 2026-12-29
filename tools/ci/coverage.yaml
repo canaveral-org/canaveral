@@ -9655,6 +9655,7 @@ coverage:
       - job: validate
         tests:
           - coverage-checker::nothing that a pull request starts can reach a signing key
+          - coverage-checker::a merge can only start the OS build, once the owner has turned that on
           - coverage-checker::the console release stays off, builds without keys and publishes without them
   - capabilities:
       - feature:release-refuses-foreign-builds
