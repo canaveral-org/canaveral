@@ -2,7 +2,7 @@ use super::{mesh_fencing, LeaderCommandAuthority, LossSubject, RenewalInstant};
 use crate::{database::sql_error, raft::LogId, records::Rows, SqliteStore};
 use canaveral_domain::{
     persistence::{
-        lab_loss_timing, loss_timing_profile, lost_vm_needs_release, mesh_fences,
+        lab_loss_timing, loss_timing_profile, lost_vm_needs_release, mesh_fences, next_lost_vm,
         protected_host_failover, protected_host_loss, release_lost_vm, replace_stateless_vm,
         replacement_receipt,
     },
@@ -253,13 +253,14 @@ impl SqliteStore {
         if snapshot.peers.contains_key(&target.node_id) {
             return Ok(ReplacementStep::ControlMember);
         }
-        let (loss, profile, source) = self
+        let (loss, profile, release, lost) = self
             .database
             .snapshot(move |rows| {
                 let loss =
                     protected_host_loss(rows, target)?.filter(|record| record.closes_authority());
                 let profile = qualified_profile(rows)?;
-                let mut source = None;
+                let mut release = None;
+                let mut lost = Vec::new();
                 rows.visit_lease_inventory(|entry| {
                     let admission = entry.admission();
                     if !entry.retired()
@@ -269,14 +270,15 @@ impl SqliteStore {
                         let Some(release_only) = lost_vm_needs_release(rows, admission)? else {
                             return Ok(true);
                         };
-                        if source.is_none() || release_only {
-                            source = Some((admission.execution.execution_generation, release_only));
+                        if release_only {
+                            release = Some(admission.execution.execution_generation);
+                            return Ok(false);
                         }
-                        return Ok(!release_only);
+                        lost.push(admission);
                     }
                     Ok(true)
                 })?;
-                Ok((loss, profile, source))
+                Ok((loss, profile, release, lost))
             })
             .await?;
         let Some(loss) = loss else {
@@ -285,9 +287,9 @@ impl SqliteStore {
         let Some(profile) = profile else {
             return Ok(ReplacementStep::UnqualifiedProfile);
         };
-        let Some((source, release_only)) = source else {
+        if release.is_none() && lost.is_empty() {
             return Ok(ReplacementStep::Complete);
-        };
+        }
         let Some(revocation) = snapshot
             .mesh_fences
             .revocations
@@ -350,6 +352,25 @@ impl SqliteStore {
             }
             MeshProof::Drained { start, end: now }
         };
+        let recent = match observed_at {
+            Some(observed_at) if release.is_none() && lane.vm_dispatch_enabled().await? => {
+                Some(observed_at)
+            }
+            _ => None,
+        };
+        let source = match release {
+            Some(source) => source,
+            None => {
+                let next = self
+                    .database
+                    .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
+                    .await?;
+                let Some(source) = next else {
+                    return Ok(ReplacementStep::Complete);
+                };
+                source
+            }
+        };
         let command = Box::new(ReplacementCommand {
             authority,
             target,
@@ -359,18 +380,16 @@ impl SqliteStore {
             source,
             mesh,
         });
-        let command = match (release_only, observed_at) {
-            (true, _) => mesh_fencing::MeshFenceCommand::ReleaseLostVm(command),
-            (false, Some(observed_at)) if lane.vm_dispatch_enabled().await? => {
-                mesh_fencing::MeshFenceCommand::ReplaceWithRecentHost {
-                    command,
-                    observed_at,
-                }
-            }
-            (false, _) => mesh_fencing::MeshFenceCommand::Replace(command),
+        let command = match (release, recent) {
+            (Some(_), _) => mesh_fencing::MeshFenceCommand::ReleaseLostVm(command),
+            (None, Some(observed_at)) => mesh_fencing::MeshFenceCommand::ReplaceWithRecentHost {
+                command,
+                observed_at,
+            },
+            (None, None) => mesh_fencing::MeshFenceCommand::Replace(command),
         };
         match self.write_mesh_fence(command).await? {
-            Outcome::V1(Applied::Empty) if release_only => Ok(ReplacementStep::Released),
+            Outcome::V1(Applied::Empty) if release.is_some() => Ok(ReplacementStep::Released),
             Outcome::V1(Applied::StatelessReplacement(_)) => Ok(ReplacementStep::Placed),
             Outcome::V1(Applied::Rejected(code)) => Ok(ReplacementStep::Refused(code)),
             _ => Err(StoreError::Corrupt),
