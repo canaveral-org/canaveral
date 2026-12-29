@@ -128,7 +128,6 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
     let service_spec = PermanentConfig::Service(ServiceSpec {
         architecture: "aarch64".into(),
         replicas: 1,
-        engine: None,
         containers: vec![ServiceContainer {
             name: "web".into(),
             image: ImageRef { id: id(1) }.into(),
@@ -150,6 +149,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             environment: None,
         }],
         stopped: false,
+        internet_access: false,
     });
     let route_spec = |port| {
         PermanentConfig::Route(RouteSpec {

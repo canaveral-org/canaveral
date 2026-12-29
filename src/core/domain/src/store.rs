@@ -201,6 +201,10 @@ pub enum QueryKind {
     /// ever used. Internal callers only.
     SecretsKey,
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
     ServiceArchitectures {
@@ -293,12 +297,24 @@ pub enum QueryKind {
         request_id: Uuid,
     },
     PlanEphemeralAdmission,
+    /// The next request to admit among the nodes that made these offers.
+    PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// What this project can ask for among the nodes that made these offers.
+    EphemeralChoices {
+        project: crate::ProjectScope,
+        offers: Vec<crate::EphemeralOffer>,
+    },
+    /// Every request that still holds capacity on this node.
+    NodeEphemerals {
+        node: crate::NodeActor,
+    },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
     PriorityLevels,
     ProjectPriority(crate::ProjectScope),
@@ -349,21 +365,53 @@ pub enum QueryKind {
     /// Runs the same authentication, authorisation and receipt lookup as
     /// apply and changes nothing.
     Replay(Box<crate::CommandV2>),
+    /// As [`Self::Replay`], for the first command of a piece of work that must
+    /// not stop halfway. Unless it committed, the caller needs room for this
+    /// many receipts. The room is not kept for them.
+    ReplayWithRoom {
+        command: Box<crate::CommandV2>,
+        receipts: u16,
+    },
     HostContact {
         node: crate::NodeActor,
+    },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
     },
     LeaseAdmission {
         execution_generation: Uuid,
     },
+    /// The secrets one container of an accepted execution starts with. Only the
+    /// host that holds the permit may ask, once its delivery is recorded.
+    ServiceSecrets {
+        work: crate::PermanentWork,
+        container: u16,
+        enrolment_key: String,
+    },
     ContainerFenceFloor {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
+    },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
     },
     /// The permits an executor may be asked about again, so it can forget the
     /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
     /// everything and asks again later.
     SettledPermits {
         node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
     },
 }
 
@@ -459,6 +507,9 @@ pub enum View {
     VolumeSnapshotWork {
         job: Option<crate::VolumeSnapshotJob>,
         next_after: Option<Uuid>,
+        /// A volume of the node whose next snapshot is due. Only the first
+        /// page looks for it.
+        due: Option<Object>,
     },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
@@ -466,6 +517,7 @@ pub enum View {
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {
@@ -508,11 +560,14 @@ pub enum View {
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    EphemeralChoices(Vec<crate::EphemeralChoice>),
+    NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
     PlacementTurn(Option<(crate::Object, u16)>),
     WaitingToNote(Option<Vec<(crate::Object, u16)>>),
+    NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
@@ -532,6 +587,10 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    ServiceSecrets(Box<crate::ServiceSecrets>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
     /// Control never asks the node again about a service permit up to `through`
     /// that is not in `open`. Both come from one committed state, so `through`
     /// is below every permit committed after it.
@@ -539,6 +598,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

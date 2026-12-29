@@ -28,6 +28,10 @@ pub struct WriterReceipt {
     generation: Version,
     operation: Version,
     proof: Option<Uuid>,
+    /// The volume could not grow yet: the disk under it is full. An earlier
+    /// control refuses a receipt that says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_room: bool,
 }
 
 impl WriterReceipt {
@@ -56,7 +60,29 @@ impl WriterReceipt {
             generation: dispatch.generation,
             operation: dispatch.operation_id,
             proof: dispatch.proof_id,
+            no_room: false,
         })
+    }
+
+    fn answers(&self, step: &RemoteVolumeWork) -> bool {
+        let (RemoteVolumeWork::Grant { work }
+        | RemoteVolumeWork::Prepare { work, .. }
+        | RemoteVolumeWork::Grow { work, .. }
+        | RemoteVolumeWork::Release { work, .. }) = step;
+        work.permit.id == self.permit
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn no_room(&self) -> bool {
+        self.no_room
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::storage_host) fn without_room(self) -> Self {
+        Self {
+            no_room: true,
+            ..self
+        }
     }
 }
 
@@ -67,7 +93,7 @@ impl WriterJob {
 }
 
 impl Member<'_> {
-    async fn local_copy(
+    pub(super) async fn local_copy(
         &self,
         store: &impl Store,
         object: Object,
@@ -130,16 +156,30 @@ impl Member<'_> {
         notify: impl Fn(),
     ) -> Result<Reply, ErrorCode> {
         let owner = VolumeAuthority { node: self.host };
-        let query = QueryKind::RemoteVolumeWork {
-            after,
-            enrolment_key: self.enrolment_key.into(),
-            controller: self.controller,
-            time: now()?,
-        };
-        let View::RemoteVolumeWork { step, next_after } =
-            owner.read(store, query).await.map_err(unavailable)??
-        else {
-            return Err(HELD);
+        let mut from = after;
+        let (step, next_after) = loop {
+            let query = QueryKind::RemoteVolumeWork {
+                after: from,
+                enrolment_key: self.enrolment_key.into(),
+                controller: self.controller,
+                time: now()?,
+            };
+            let View::RemoteVolumeWork { step, next_after } =
+                owner.read(store, query).await.map_err(unavailable)??
+            else {
+                return Err(HELD);
+            };
+            // An earlier run can have got a step since the host asked for
+            // this one. That one waits for its own turn.
+            let other = match (&step, receipt) {
+                (Some(step), Some(receipt)) => !receipt.answers(step.as_ref()),
+                (None, Some(_)) => true,
+                _ => false,
+            };
+            if !other || next_after.is_none() {
+                break (step, next_after);
+            }
+            from = next_after;
         };
         let Some(step) = step else {
             return if receipt.is_some() {
@@ -224,15 +264,24 @@ impl Member<'_> {
                     return Err(DENIED);
                 }
                 let event = if let Some(receipt) = receipt {
+                    let done = WriterReceipt {
+                        no_room: false,
+                        ..*receipt
+                    };
                     if dispatch.operation != operation
-                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != *receipt
+                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != done
+                        || (receipt.no_room && operation != VolumeOperation::Grow)
                     {
                         return Err(DENIED);
+                    }
+                    if receipt.no_room && copy.no_room {
+                        return Ok(None);
                     }
                     Some(match operation {
                         VolumeOperation::Detach => VolumeEvent::Detached {
                             proof_id: dispatch.proof_id,
                         },
+                        VolumeOperation::Grow if receipt.no_room => VolumeEvent::NoRoom,
                         VolumeOperation::Grow => VolumeEvent::Grown {
                             size_bytes: dispatch.size_bytes.ok_or(DENIED)?,
                         },
@@ -308,7 +357,8 @@ fn done(operation: VolumeOperation, volume: &Volume, copy: &VolumeCopy) -> Resul
     if attachment.attached && copy.dispatch.is_none() {
         return Ok(true);
     }
-    if current {
+    // Without room to grow, it starts at the size it has.
+    if current || copy.no_room {
         Ok(false)
     } else {
         Err(HELD)
@@ -338,11 +388,17 @@ fn writer_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use canaveral_domain::{
+        Batch, Collection, Command, Cursor, NodeActor, Outcome, PermanentKind, PermanentProtection,
+        ProjectScope, Query, ReadResult, ReportPermit, Scope, ServiceVolumeCopy, StorageResult,
+        Versioned,
+    };
     use serde_json::json;
+    use std::sync::Mutex;
 
     #[test]
     fn a_volume_that_grows_while_its_service_starts_lets_the_others_attach() {
-        let turn = |operation, desired: u64, attached: bool| {
+        let waiting = |operation, desired: u64, attached: bool, no_room: bool| {
             let id = Uuid::from_u128(1);
             let node = json!({ "nodeId": id, "incarnation": 1 });
             let project = json!({ "organisationId": id, "projectId": id });
@@ -369,18 +425,137 @@ mod tests {
                     "exposure": null, "held": false,
                 },
                 "dispatch": null,
+                "noRoom": no_room,
             }))
             .unwrap();
             done(operation, &volume, &copy)
         };
+        let turn = |operation, desired, attached| waiting(operation, desired, attached, false);
         assert_eq!(turn(ATTACH, 4096, false), Ok(false));
         assert_eq!(turn(ATTACH, 4096, true), Ok(true));
         assert_eq!(turn(ATTACH, 8192, true), Ok(true));
-        // It first grows without a writer.
+        // It first grows without a writer, unless its node has no room.
         assert_eq!(turn(ATTACH, 8192, false), Err(HELD));
+        assert_eq!(waiting(ATTACH, 8192, false, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 8192, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 4096, true), Ok(true));
         assert_eq!(turn(VolumeOperation::Grow, 8192, false), Err(HELD));
+    }
+
+    /// The host asked for the step of the second run. Before its receipt
+    /// arrives, the first run gets a step too.
+    struct TwoRuns {
+        steps: [RemoteVolumeWork; 2],
+        cursors: [Uuid; 2],
+        read: Mutex<Vec<QueryKind>>,
+    }
+
+    impl Store for TwoRuns {
+        async fn propose(&self, _: Command) -> StorageResult<Outcome> {
+            panic!("the receipt changes nothing yet")
+        }
+        async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
+            self.read.lock().unwrap().push(query.kind.clone());
+            let QueryKind::RemoteVolumeWork { after, .. } = query.kind else {
+                return Ok(Err(HELD));
+            };
+            let next = after.map_or(Some(0), |after| {
+                let at = self.cursors.iter().position(|cursor| *cursor == after);
+                at.map(|at| at + 1).filter(|at| *at < self.steps.len())
+            });
+            Ok(Ok(Versioned {
+                cursor: Cursor::default(),
+                value: View::RemoteVolumeWork {
+                    step: next.map(|at| Box::new(self.steps[at].clone())),
+                    next_after: next.map(|at| self.cursors[at]),
+                },
+            }))
+        }
+        async fn changes(&self, _: Scope, _: Cursor) -> ReadResult<Batch> {
+            panic!("a receipt follows no changes")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receipt_finds_its_run_behind_one_that_got_a_step_meanwhile() {
+        let host = NodeActor {
+            node_id: Uuid::from_u128(2),
+            incarnation: 1,
+        };
+        let project = ProjectScope {
+            organisation_id: Uuid::from_u128(3),
+            project_id: Uuid::from_u128(4),
+        };
+        let release = |permit: Version| RemoteVolumeWork::Release {
+            work: PermanentWork {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project,
+                        resource_kind: PermanentKind::Service,
+                    },
+                    id: Uuid::from_u128(5),
+                },
+                replica: permit as u16,
+                permit: ReportPermit {
+                    id: permit,
+                    reservation_revision: Some(1),
+                    protection: PermanentProtection::Local,
+                    node: host,
+                    generation: 1,
+                },
+            },
+            copies: vec![ServiceVolumeCopy {
+                object: volume_object(project, Uuid::from_u128(permit.into())),
+                copy_id: Uuid::from_u128(7),
+                generation: 1,
+                epoch: 1,
+            }],
+        };
+        let store = TwoRuns {
+            steps: [release(1), release(2)],
+            cursors: [Uuid::from_u128(11), Uuid::from_u128(12)],
+            read: Mutex::default(),
+        };
+        let member = Member {
+            controller: host,
+            host,
+            enrolment_key: "key",
+            organisation_id: project.organisation_id,
+        };
+        let time = || {
+            Ok(PlacementTime {
+                boot: Uuid::from_u128(1),
+                elapsed_nanos: 1,
+            })
+        };
+        let report = async |permit| {
+            let receipt = WriterReceipt {
+                volume: Uuid::nil(),
+                copy: Uuid::from_u128(7),
+                permit,
+                epoch: 1,
+                generation: 1,
+                operation: 1,
+                proof: None,
+                no_room: false,
+            };
+            let reply = member.writer(&store, None, Some(&receipt), time, || {});
+            let error = reply.await.unwrap_err();
+            let read = std::mem::take(&mut *store.read.lock().unwrap());
+            let copies = read.into_iter().filter_map(|kind| {
+                let QueryKind::VolumeCopy { object } = kind else {
+                    return None;
+                };
+                Some(object.id)
+            });
+            (error, copies.collect::<Vec<_>>())
+        };
+        // Each receipt reaches the volume of its own run, and only that one.
+        for permit in [1, 2] {
+            let volume = Uuid::from_u128(permit.into());
+            assert_eq!(report(permit).await, (HELD, vec![volume]));
+        }
+        assert_eq!(report(3).await, (DENIED, vec![]));
     }
 
     #[test]

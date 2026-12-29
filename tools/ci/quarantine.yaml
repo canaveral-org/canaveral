@@ -2,6 +2,7 @@
 quarantine: []
 
 # Slow tests and measurements that intentionally run outside the required suite.
+# With a platform (Linux or macOS), the test is skipped only there.
 extended:
   - test: canaveral_store::tests::seeded_crash_soak
     job: core/foundation-store
@@ -51,9 +52,41 @@ extended:
   - test: canaveral_store::recovery::tests::publish::peer_exchange_lab::lab_pair_worker
     job: core/foundation-store
     reason: Runs a coordinated phase on one of two disposable Linux voters with a cold store copy
+  - test: canaverald-bin::node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through
+    job: core/foundation
+    platform: Linux
+    reason: Needs root to act as several accounts; core/host-executor-native runs it
   - test: durable::durable_request_latency
     job: core/foundation
     reason: Local release-mode measurement against SQLite
+  - test: durable::microvm_host::a_node_without_kvm_never_gets_a_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_person_runs_one_command_in_a_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::simulator_host::a_worker_lends_a_simulator_and_leaves_nothing_behind
+    job: core/foundation
+    platform: macOS
+    reason: Needs a Mac with Xcode and a simulator of its own; run by hand
+  - test: durable::simulator_host::an_agent_controls_the_simulator_it_borrowed
+    job: core/foundation
+    platform: macOS
+    reason: Needs a Mac with Xcode and a simulator of its own; run by hand
   - test: http::request_latency
     job: core/foundation
     reason: Local release-mode measurement against the in-memory daemon
@@ -66,3 +99,43 @@ extended:
   - test: native::real_ubuntu_keeps_its_disk_across_instances
     job: core/vm-linux
     reason: Requires root on an operator-approved KVM host and a pinned Ubuntu cloud image
+  - test: canaveral_console::update::tests::the_newest_build_of_the_track_replaces_the_app
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::the_track_is_kept_on_the_app
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::a_changed_archive_or_another_app_is_refused_and_the_app_stays
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::quitting_stops_a_download_and_leaves_nothing_of_it
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::an_older_release_is_not_even_fetched
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::panel::nothing_is_installed_until_the_person_agrees
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::panel::quitting_before_the_new_build_has_started_puts_this_one_back
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it
+  - test: canaveral_console::update::tests::panel::a_refused_build_says_why_and_can_be_asked_for_again
+    job: core/console
+    platform: Linux
+    reason: Replacing an app needs the tools of macOS, where core/console-app runs it

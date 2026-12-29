@@ -1,4 +1,5 @@
 use super::*;
+use crate::MAX_SERVICE_REPLICAS;
 use canaveral_domain_cluster::{PermanentHold, PermanentProtection, PermanentWork, Resources};
 use canaveral_domain_foundation::{Collection, ErrorCode, Object, PermanentKind, ProjectScope};
 use uuid::Uuid;
@@ -30,6 +31,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         retiring_replica: None,
         standin: false,
         withdrawn: false,
+        drained: false,
         stopped: false,
         permit: None,
         reservation: None,
@@ -111,7 +113,7 @@ fn a_withdrawn_slot_cleans_up_its_permit_then_releases() {
     );
     assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
     view.permit = Some(permit(3));
-    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::AwaitReport);
     view.runs.push(unstarted(permit(3)));
     assert_eq!(
         plan_visit(&view, None, 0),
@@ -206,7 +208,7 @@ fn a_scaled_down_slot_cleans_up_its_permit_then_releases() {
         VisitAction::Release { withdrawing: true }
     );
     view.permit = Some(permit(3));
-    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::AwaitReport);
     view.runs.push(unstarted(permit(3)));
     assert_eq!(
         plan_visit(&view, None, 0),
@@ -270,6 +272,11 @@ fn a_permit_is_cleanup_ready_only_when_its_execution_is_done() {
     // Once its generation is replaced it is.
     view.generation = 4;
     assert!(cleanup_ready(&view, current));
+    // So it is once its host drained.
+    view.generation = 3;
+    view.drained = true;
+    assert!(cleanup_ready(&view, current));
+    view.drained = false;
     // Another permit's run says nothing about this one.
     assert!(!cleanup_ready(&view, permit(2)));
     // A retired run is ready once its absence is proven and nothing holds it.
@@ -280,4 +287,86 @@ fn a_permit_is_cleanup_ready_only_when_its_execution_is_done() {
     assert!(cleanup_ready(&view, current));
     view.runs[0].hold = Some(PermanentHold::Observe);
     assert!(!cleanup_ready(&view, current));
+}
+
+fn lost() -> LostPermit {
+    LostPermit {
+        permit: permit(3),
+        execution: None,
+        attached: false,
+    }
+}
+
+#[test]
+fn a_lost_permit_of_a_deleted_service_gives_its_room_back_before_the_service_goes() {
+    let mut view = view();
+    view.state = PermanentState::Deleting;
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
+    for replica in [0, 1] {
+        assert_eq!(
+            plan_lost(&view, &lost(), replica),
+            LostAction::Release { node: HOST }
+        );
+    }
+    view.reservation = None;
+    // The last slot ends the service; the others are done.
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+    assert_eq!(plan_lost(&view, &lost(), 1), LostAction::ConfirmRemoval);
+}
+
+#[test]
+fn a_lost_permit_of_a_retiring_slot_ends_the_span_from_the_top() {
+    let mut view = view();
+    view.replicas = 0;
+    view.stopped = true;
+    view.retiring_replica = Some(1);
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
+    assert_eq!(
+        plan_lost(&view, &lost(), 0),
+        LostAction::Release { node: HOST }
+    );
+    view.reservation = None;
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+    assert_eq!(plan_lost(&view, &lost(), 1), LostAction::FinishScaleDown);
+}
+
+#[test]
+fn a_lost_permit_waits_while_it_is_wanted_replaced_or_attached() {
+    let mut view = view();
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
+    // A service that nobody withdrew keeps its slot.
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+    view.state = PermanentState::Deleting;
+    let attached = LostPermit {
+        attached: true,
+        ..lost()
+    };
+    assert_eq!(plan_lost(&view, &attached, 0), LostAction::Wait);
+    // The slot has moved on to another permit since the read.
+    view.permit = Some(ReportPermit { id: 7, ..permit(3) });
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+    view.permit = None;
+    assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+}
+
+#[test]
+fn a_lost_permit_of_an_extra_copy_is_forgotten_after_its_room_is_back() {
+    let mut view = view();
+    view.standin = true;
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
+    let slot = MAX_SERVICE_REPLICAS - 1;
+    // The service still needs this copy.
+    assert_eq!(plan_lost(&view, &lost(), slot), LostAction::Wait);
+    view.withdrawn = true;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::AwaitReport);
+    assert_eq!(
+        plan_lost(&view, &lost(), slot),
+        LostAction::Release { node: HOST }
+    );
+    view.reservation = None;
+    assert_eq!(plan_lost(&view, &lost(), slot), LostAction::Forget);
 }

@@ -107,22 +107,6 @@ impl Plan {
         self.writes.push((key, record));
     }
 
-    /// Adds what another owner's function planned for the same command. Test
-    /// builds hold it to the keys that owner may write.
-    pub(super) fn absorb(&mut self, owner: super::Owner, staged: Self) {
-        #[cfg(any(test, feature = "testing"))]
-        {
-            super::scope::check_staged(owner, &staged.writes, &staged.ported);
-            self.ported
-                .extend(staged.writes.iter().map(|(key, _)| key.clone()));
-        }
-        #[cfg(not(any(test, feature = "testing")))]
-        let _ = owner;
-        self.writes.extend(staged.writes);
-        self.events.extend(staged.events);
-        self.lease_generations.extend(staged.lease_generations);
-    }
-
     /// An owner's typed view of `reader` with this plan's writes laid over it.
     pub(super) fn view<'a>(&'a self, reader: &'a dyn Reader) -> super::scope::OwnerView<'a> {
         super::scope::OwnerView::new(reader, &self.writes)
@@ -237,14 +221,13 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             })
         }
+        ShowApp { .. }
+        | HideApp { .. }
+        | SetAppFavourite { .. }
+        | ReportApp { .. }
+        | ClearAppReport { .. } => return apps::access(mutation),
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
-        }
-        SetDatabaseRunning { object, .. } => {
-            return database::access(object, route(OperationId::SetDatabaseRunning), false)
-        }
-        DeleteDatabase { object } => {
-            return database::access(object, route(OperationId::DeleteDatabase), false)
         }
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
@@ -287,6 +270,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             return storage::snapshots::access(object, route, false);
         }
         ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
+        SetVolumeSnapshotSchedule { object, times } => {
+            let operation = match times {
+                Some(_) => OperationId::SetVolumeSnapshotSchedule,
+                None => OperationId::RemoveVolumeSnapshotSchedule,
+            };
+            return storage::access(object, route(operation), false);
+        }
+        RunVolumeSnapshotSchedule { object, .. } => {
+            return storage::internal_access(object, "scheduled-snapshot")
+        }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
@@ -559,6 +552,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             ],
         ),
         AdmitEphemeral { .. }
+        | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
         | NoticeEphemeralPreemption { .. }
@@ -738,25 +732,25 @@ pub(super) fn prepare_under(
             controller,
             time,
             action,
+            secret_files,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
             &environment::Holds,
             identity,
             command,
+            *secret_files,
             *controller,
             *time,
             action,
         ),
-        Mutation::CreateDatabase {
-            object,
-            spec,
-            launch: Some(launch),
-        } => compose::database::create(reader, *object, spec, launch),
-        Mutation::SetDatabaseRunning { object, start } => {
-            compose::database::set_running(reader, *object, version, start.as_deref())
+        Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. } => {
+            super::compose::apps::prepare(reader, identity, command)
         }
-        Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
@@ -769,12 +763,9 @@ pub(super) fn prepare_under(
         | Mutation::ReportVolumeSnapshot { .. } => {
             storage::snapshots::prepare(reader, identity, command)
         }
-        Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
-            reader,
-            *object,
-            at,
-            permanent::prepare_under(reader, &environment::Quota, identity, command, rules)?,
-        ),
+        Mutation::SetVolumeSnapshotSchedule { .. } | Mutation::RunVolumeSnapshotSchedule { .. } => {
+            storage::schedule::prepare(reader, identity, command)
+        }
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
@@ -804,7 +795,8 @@ pub(super) fn prepare_under(
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun { .. }
         | Mutation::FencePermanentExecution { .. }
-        | Mutation::FinishServiceScaleDown { .. } => {
+        | Mutation::FinishServiceScaleDown { .. }
+        | Mutation::ConfirmPermanentRemoval { .. } => {
             permanent::prepare_under(reader, &environment::Quota, identity, command, rules)
         }
         Mutation::RelativeTime { .. } | Mutation::AdvanceClock { .. } => {
@@ -1026,6 +1018,7 @@ fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
             CanvasKind::Route => permanent(PermanentKind::Route),
             CanvasKind::Volume => Collection::Volumes { project },
             CanvasKind::Database => Collection::Databases { project },
+            CanvasKind::Secret => Collection::Secrets { project },
         },
         id: place.id,
     }

@@ -14,6 +14,9 @@
       "tools/lab/mesh/provision-linux.sh",
       "tools/lab/mesh/linux-links.sh"
     ],
+    "linux-https-wire": [
+      "tools/lab/https/"
+    ],
     "macos-mesh-wire": [
       "tools/lab/mesh/test-macos.sh"
     ],
@@ -45,6 +48,7 @@
       "src/core/storage/domain/api/",
       "tools/ci/coverage.yaml",
       "tools/ci/quarantine.yaml",
+      "tools/lab/mesh/test-restore-linux.sh",
       "deny.toml"
     ],
     "contract-probe": [],
@@ -170,6 +174,9 @@
     "project-network": [],
     "host-executor": [
       "tools/ci/host-executor-fixture.sh"
+    ],
+    "host-executor-vm": [
+      "tools/ci/host-executor-vm-fixture.sh"
     ],
     "boot-bundle": [],
     "apple-native": [],
@@ -371,8 +378,16 @@
       "sdk",
       "foundation"
     ],
-    "core/console-daemon": [
+    "core/console-link": [
+      "console",
+      "sdk",
       "foundation"
+    ],
+    "core/console-daemon": [
+      "foundation",
+      "capability",
+      "generated",
+      "contract-probe"
     ],
     "core/sdk": [
       "sdk"
@@ -440,6 +455,7 @@
     "src/core/cluster/store/src/recovery/guest_return_wire.json",
     "src/core/cluster/store/src/tests/first-release-records.jsonl",
     "src/core/compute/supervisor/src/driver.rs",
+    "src/core/compute/backends/mobile/tests/common/mod.rs",
     "src/core/compute/backends/vm/Cargo.toml",
     "src/core/compute/backends/vm/providers/apple/mod.rs",
     "src/core/compute/backends/vm/src/lib.rs",
@@ -463,6 +479,7 @@
     "src/apps/daemon/src/watch.rs",
     "src/apps/daemon/tests/http.rs",
     "src/apps/daemon/tests/http/compute_vm.rs",
+    "src/apps/daemon/tests/https_linux_wire.rs",
     "src/apps/daemon/tests/mesh_linux_wire.rs",
     "docs/api-reference.md",
     "src/core/cluster/models/lease/check.sh",
@@ -476,6 +493,7 @@
     "tools/ci/dependency-graph.mjs",
     "tools/ci/dependency-graph.test.mjs",
     "tools/ci/host-executor-fixture.sh",
+    "tools/ci/host-executor-vm-fixture.sh",
     "tools/ci/microvm-fixture.sh",
     "tools/ci/linux-mesh-fixture.test.mjs",
     "tools/ci/repeat-tests.sh",
@@ -545,6 +563,12 @@
       ],
       "reason": "Sources tools/lab/mesh/linux-links.sh beside it through \"$(dirname \"$0\")\". It runs ip, jq, nft and sysctl, and starts no Cargo command."
     },
+    "tools/lab/mesh/test-restore-linux.sh": {
+      "areas": [
+        "foundation"
+      ],
+      "reason": "Runs the daemon and the CLI from the directory it is given, which the step before it builds, and the containerd and runc releases pinned in src/core/compute/backends/container/runtime-pins.json, each in the namespaces of a machine through nsenter. It starts no Cargo command."
+    },
     "tools/lab/mesh/linux-links.sh": {
       "areas": [
         "linux-mesh-wire"
@@ -556,6 +580,13 @@
         "foundation"
       ],
       "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
+    },
+    "tools/ci/host-executor-vm-fixture.sh": {
+      "areas": [
+        "foundation",
+        "vm"
+      ],
+      "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the watchdog example of canaveral-vm that it builds before it. It starts no other Cargo command."
     },
     "tools/ci/microvm-fixture.sh": {
       "areas": [
@@ -621,6 +652,13 @@
       "linux-mesh-wire",
       "foundation"
     ],
+    "core/restore-linux": [
+      "foundation"
+    ],
+    "core/linux-https-wire": [
+      "linux-https-wire",
+      "foundation"
+    ],
     "core/macos-mesh-wire": [
       "mesh",
       "macos-mesh-wire"
@@ -683,6 +721,14 @@
     ],
     "core/storage-native": [
       "storage"
+    ],
+    "core/host-executor-vm": [
+      "host-executor-vm",
+      "container",
+      "container-native",
+      "vm",
+      "project-network",
+      "foundation"
     ],
     "core/host-executor-native": [
       "host-executor",

@@ -32,8 +32,9 @@
 //!   configurations, read from this replica's own log. Vouching never grants
 //!   it. Learners serve no client API. A command's own time moves nothing:
 //!   apply judges it at committed time. Replicated ticks require leader
-//!   confirmation in the same term and a stable single voter. No member
-//!   forwards a tick, and a bare tick never advances a replicated clock.
+//!   confirmation in the same term under one committed configuration. No
+//!   member forwards a tick, and a bare tick never advances a replicated
+//!   clock.
 //!
 //! **Liveness.** Whenever a majority of the old set and a majority of the
 //! target set are online and mutually connected, a leader is elected and the
@@ -114,7 +115,7 @@ pub(crate) use control::{
     node_write_rejection, MembershipEffect,
 };
 pub(crate) use control::{
-    applied_departure, control_state, rebase_for_recovery, save_control_state,
+    applied_departure, control_state, extend_for_restore, rebase_for_recovery, save_control_state,
     valid_control_endpoints, valid_pin, ControlState,
 };
 pub use control::{
@@ -129,6 +130,8 @@ pub use renewal::{
     RenewalCommitEvidence, RenewalCutoff, RenewalError, RenewalInstant, RenewalRosterPin,
     MAX_ACTIVE_RENEWAL_CONFIRMATIONS,
 };
+mod questions;
+pub use questions::AnswerPeers;
 mod session;
 mod tls;
 mod transport;
@@ -143,6 +146,7 @@ pub(crate) use tests::forwarded_by;
 #[cfg(test)]
 pub(crate) use tests::mesh_fencing::assert_ordinary_reenrolment;
 
+pub use diagnostics::{WRITE_TIME_LIMIT, WRITE_TIME_SLOW};
 pub use membership::{
     Configuration, ControlSnapshot, LeaderBarrier, LeaderBarrierError, MembershipError,
     MembershipView, PeerProgress, PendingTransition, PromotionBlocker, Revision,
@@ -504,7 +508,14 @@ pub trait ConsensusGate: Send + Sync {
         true
     }
 
-    /// Select commands that require a same-term proof in one stable voter.
+    /// Select commands that move the committed clock or are judged by it. A
+    /// leader confirms them in one term and one committed configuration.
+    /// Provision the same classifier on every replica with durable admission.
+    fn clock_bound(&self, _command: &Command) -> bool {
+        false
+    }
+
+    /// Select commands that a leader confirms only while it votes alone.
     /// Provision the same classifier on every replica with durable admission.
     fn requires_single_voter(&self, _command: &Command) -> bool {
         false
@@ -604,6 +615,10 @@ pub(crate) struct Replication {
     manual_loss_release: AtomicBool,
     has_history: AtomicBool,
     vouched: StateLock<Vouched>,
+    answers: OnceLock<std::sync::Weak<dyn AnswerPeers>>,
+    /// True once this node stops answering.
+    silent: tokio::sync::watch::Sender<bool>,
+    answering: tokio::sync::Semaphore,
     /// Set when this node refused a peer of its group that its own
     /// configurations do not list; the vouching worker then asks its voters.
     refused_peer: AtomicBool,
@@ -631,11 +646,11 @@ pub(crate) struct Replication {
     confirmation_disabled: AtomicBool,
 }
 
-#[derive(Clone, Copy)]
 struct PeerContact {
     identity: PeerIdentity,
     at: Instant,
     applied: Option<LogPosition>,
+    writes: diagnostics::WriteTimes,
 }
 
 impl Replication {
@@ -695,6 +710,9 @@ impl Replication {
             renewal_peer_losses: StateLock::default(),
             has_history: AtomicBool::new(false),
             vouched: StateLock::default(),
+            answers: OnceLock::new(),
+            silent: tokio::sync::watch::Sender::new(false),
+            answering: tokio::sync::Semaphore::new(questions::ANSWERING),
             refused_peer: AtomicBool::new(false),
             #[cfg(test)]
             pause_install: StateLock::default(),
@@ -790,7 +808,9 @@ impl Replication {
         loop {
             let channel = self.options.transport.accept().await;
             if let Ok(channel) = channel {
-                if deadline(self.clock(), RPC_TIMEOUT, self.authorize(channel.peer))
+                if channel.send.carries_question() {
+                    let _ = self.answer(channel).await;
+                } else if deadline(self.clock(), RPC_TIMEOUT, self.authorize(channel.peer))
                     .await
                     .is_ok()
                 {
@@ -821,7 +841,7 @@ impl Replication {
             .now()
             .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind, finishers) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, finishers, position) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
@@ -871,6 +891,9 @@ impl Replication {
                     is_leader && local_voter,
                     behind_seed(seed, committed),
                     finishers,
+                    state
+                        .cluster_committed()
+                        .map(|id| (state.vote_ref().leader_id().term(), id.index)),
                 )
             })
             .await
@@ -907,9 +930,16 @@ impl Replication {
             // taking over. Once the joint step has committed, it stops both
             // heartbeats and writes, so that another voter campaigns. The
             // transport carries no transfer message. While none of those that
-            // can finish the change answers, it keeps leading: it can still
+            // can finish the change can win, it keeps leading: it can still
             // renew leases, and nobody else could do more.
-            match finishers.into_iter().find(|id| self.answers(*id)) {
+            let lagging = position.and_then(|(term, index)| {
+                crate::raft::unmatched(node, local.node_id, term, &finishers, index)
+            });
+            let can_win = |id: &Uuid| {
+                let caught_up = lagging.as_ref().is_some_and(|ids| !ids.contains(id));
+                caught_up && self.answers(*id)
+            };
+            match finishers.into_iter().find(can_win) {
                 Some(successor) => node.trigger().transfer_leader(successor).await,
                 None => node.trigger().heartbeat().await,
             }
@@ -1006,20 +1036,36 @@ impl Replication {
             }
         }
         let previous = contacts
-            .get(&identity.node_id)
+            .remove(&identity.node_id)
             .filter(|contact| contact.identity == identity);
-        let applied = applied
-            .as_ref()
-            .map(LogPosition::from_log_id)
-            .or_else(|| previous.and_then(|contact| contact.applied));
+        let (known, writes) = previous
+            .map(|contact| (contact.applied, contact.writes))
+            .unwrap_or_default();
+        let applied = applied.as_ref().map(LogPosition::from_log_id).or(known);
         contacts.insert(
             identity.node_id,
             PeerContact {
                 identity,
                 at: self.clock().now(),
                 applied,
+                writes,
             },
         );
+    }
+
+    /// Keeps how long `peer` took to store a write and answer, or how long
+    /// this node waited for that in vain.
+    fn record_write(&self, peer: PeerIdentity, took: Duration) {
+        let now = self.clock().now();
+        if let Some(contact) = self
+            .contacts
+            .lock()
+            .unwrap()
+            .get_mut(&peer.node_id)
+            .filter(|contact| contact.identity == peer)
+        {
+            contact.writes.push(now, took);
+        }
     }
 
     /// Whether `peer` answered this node within the shortest election wait.
@@ -1110,7 +1156,8 @@ impl Replication {
 
     pub(crate) fn requires_leader_proof(&self, command: &Command) -> bool {
         self.options.gate.requires_leader_proof(command)
-            || single_voter_command(self.options.gate.as_ref(), command)
+            || clock_bound(self.options.gate.as_ref(), command)
+            || self.options.gate.requires_single_voter(command)
             || self.options.gate.is_renewal(command)
             || self.options.gate.loss_subject(command).is_some()
     }
@@ -1246,9 +1293,12 @@ impl Replication {
             }
             _ => None,
         });
+        let clock_bound = commands_for_policy
+            .clone()
+            .any(|command| self::clock_bound(self.options.gate.as_ref(), command));
         let single_voter = commands_for_policy
             .clone()
-            .any(|command| single_voter_command(self.options.gate.as_ref(), command));
+            .any(|command| self.options.gate.requires_single_voter(command));
         let renewal = commands_for_policy
             .clone()
             .any(|command| self.options.gate.is_renewal(command));
@@ -1258,7 +1308,7 @@ impl Replication {
         });
         let loss =
             commands_for_policy.any(|command| self.options.gate.loss_subject(command).is_some());
-        if (single_voter || renewal || loss) && stamped.is_none() {
+        if (clock_bound || single_voter || renewal || loss) && stamped.is_none() {
             return Err(refused());
         }
         // Serialize with inbound Raft operations and membership changes
@@ -1291,19 +1341,20 @@ impl Replication {
         } else {
             None
         };
-        let (vote, engine_tail, can_propose, membership, stable_single, roster_matches) = node
+        let (vote, engine_tail, can_propose, membership, stable, alone, roster_matches) = node
             .with_raft_state(move |state| {
                 let effective = state.membership_state.effective();
-                let stable_single = matches!(effective.get_joint_config().as_slice(), [voters] if voters.len() == 1)
-                    && state.membership_state.committed().log_id() == effective.log_id();
+                let stable = state.membership_state.committed().log_id() == effective.log_id();
                 (
                     *state.vote_ref(),
                     state.log_ids.last().copied(),
                     state.server_state.is_leader()
                         && (voter_authority(local, state)
-                            || ((archive_only || joint_renewal_only) && raft_voter(local, effective))),
+                            || ((archive_only || joint_renewal_only)
+                                && raft_voter(local, effective))),
                     effective.log_id().map(Revision::from_log_id),
-                    stable_single,
+                    stable,
+                    votes_alone(effective),
                     pinned.is_none_or(|roster| renewal::agrees(state, &roster)),
                 )
             })
@@ -1315,7 +1366,8 @@ impl Replication {
         }
         // A stamped leader command waits for the same leader, term and
         // roster it sampled. Another leadership makes it unavailable.
-        if (single_voter && !stable_single)
+        if (clock_bound && !stable)
+            || (single_voter && !(stable && alone))
             || stamped.is_some_and(|authority| {
                 !vote.is_committed()
                     || *vote.leader_id().node_id() != local.node_id
@@ -1347,7 +1399,7 @@ impl Replication {
             else {
                 return Err(io::ErrorKind::WouldBlock.into());
             };
-            if (single_voter || renewal || loss) && Some(tail) != engine_tail {
+            if (clock_bound || single_voter || renewal || loss) && Some(tail) != engine_tail {
                 return Err(unavailable());
             }
             (
@@ -1991,6 +2043,8 @@ impl Replication {
         timeout: Duration,
     ) -> io::Result<Response> {
         let mut established = false;
+        let stores = matches!(&request, Request::Append(append, _) if !append.entries.is_empty());
+        let sent = self.clock().now();
         let result = deadline(self.clock(), timeout, async {
             let (_, responder, _) = request_policy(&request);
             let session = self.sessions.connect(self, peer).await?;
@@ -2003,12 +2057,21 @@ impl Replication {
             Ok(response)
         })
         .await;
-        if established
+        let late = established
             && result
                 .as_ref()
-                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
-        {
+                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
+        if late {
             self.record_renewal_peer_loss(peer.identity.node_id);
+        }
+        if stores && (late || matches!(result, Ok(Response::Append(Ok(_), _)))) {
+            // One that came too late took at least the whole wait.
+            let took = if late {
+                Duration::from_millis(crate::raft::RPC_DEADLINE_MS)
+            } else {
+                self.clock().now().saturating_duration_since(sent)
+            };
+            self.record_write(peer.identity, took);
         }
         result
     }
@@ -2284,8 +2347,13 @@ fn append_match_in_request(
     matched == previous || matched.is_some_and(|id| sent.contains(&id))
 }
 
-pub(crate) fn single_voter_command(gate: &dyn ConsensusGate, command: &Command) -> bool {
-    crate::raft::is_tick(command) || gate.requires_single_voter(command)
+/// Whether these voters are one node, outside a change of the voters.
+pub(crate) fn votes_alone(membership: &crate::raft::Membership) -> bool {
+    matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1)
+}
+
+pub(crate) fn clock_bound(gate: &dyn ConsensusGate, command: &Command) -> bool {
+    crate::raft::is_tick(command) || gate.clock_bound(command)
 }
 
 pub(crate) fn bounded_command(command: &Command) -> bool {

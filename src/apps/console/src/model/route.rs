@@ -5,6 +5,8 @@ use canaveral_sdk::types::{Id, Me};
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
+    /// How everything does, and the way to what needs a look.
+    Home,
     Connection,
     Account,
     Installation,
@@ -45,6 +47,27 @@ pub enum Route {
     RouteDetail(Id, Id, Id),
     /// The managed databases of a project.
     Databases,
+    /// The apps that projects show to their members.
+    Dashboard,
+}
+
+/// Whom the window is for: which screens it offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// Someone who runs the installation: every screen.
+    Operators,
+    /// Someone who builds in a project: all but what only an operator can read.
+    Builders,
+    /// Someone who only uses what is shown to them: no technical screen.
+    Members,
+}
+
+impl Audience {
+    /// Whether the window goes to `route` for them. The API refuses what a
+    /// person may not see. This keeps a member from screens that only refuse.
+    pub fn may_visit(self, route: Route) -> bool {
+        self != Audience::Members || route.parent().is_offered(self)
+    }
 }
 
 /// A main place of the application, in the bar at the side. What people rarely
@@ -58,6 +81,10 @@ pub struct Area {
 
 /// The main places, in the order they are shown, read and stepped through.
 pub const AREAS: &[Area] = &[
+    Area {
+        title: "Home",
+        routes: &[Route::Home],
+    },
     Area {
         title: "Projects",
         routes: &[
@@ -77,6 +104,10 @@ pub const AREAS: &[Area] = &[
         routes: &[Route::Databases],
     },
     Area {
+        title: "Apps",
+        routes: &[Route::Dashboard],
+    },
+    Area {
         title: "Account",
         routes: &[Route::Account, Route::Connection, Route::Organisations],
     },
@@ -88,11 +119,11 @@ impl Area {
         self.routes[0]
     }
 
-    /// Where the place opens for this person: at the first screen that they
+    /// Where the place opens for these people: at the first screen that they
     /// are offered. A place with none is not offered either.
-    pub fn entrance(&self, me: Option<&Me>) -> Option<Route> {
+    pub fn entrance(&self, audience: Audience) -> Option<Route> {
         let mut routes = self.routes.iter().copied();
-        routes.find(|route| route.is_offered(me))
+        routes.find(|route| route.is_offered(audience))
     }
 }
 
@@ -122,40 +153,89 @@ impl Route {
         }
     }
 
-    /// Where a person starts once signed in: with what they run, else with the
-    /// machines they look after. Someone who has neither yet starts at their
-    /// account, which is where they accept an invitation.
-    pub fn home(me: &Me) -> Route {
-        if !me.memberships.is_empty() {
-            Route::Projects
-        } else if me.account.operator {
-            Route::Nodes
+    /// Where a person starts once signed in: with the apps that are shown to
+    /// them, or at Home, which says how what they run and the machines they look
+    /// after do. Someone who has neither yet starts at their account, which is
+    /// where they accept an invitation.
+    pub fn home(me: &Me, audience: Audience) -> Route {
+        if audience == Audience::Members && !me.memberships.is_empty() {
+            Route::Dashboard
+        } else if Route::Home.is_open_to(me, audience) {
+            Route::Home
         } else {
             Route::Account
         }
     }
 
-    /// Whether the navigation offers this screen. What only an operator can
-    /// read is left out for someone who is signed in and is not one.
-    pub fn is_offered(self, me: Option<&Me>) -> bool {
+    /// Where a person starts once signed in: where they `left` off, if they may
+    /// still go there, and otherwise at [`Route::home`].
+    pub fn start(me: &Me, audience: Audience, left: Option<Route>) -> Route {
+        left.filter(|route| audience.may_visit(*route) && route.is_open_to(me, audience))
+            .unwrap_or_else(|| Route::home(me, audience))
+    }
+
+    /// Whether there is anything on this screen for this person. The screens of
+    /// projects need an organisation, and a project needs its own.
+    fn is_open_to(self, me: &Me, audience: Audience) -> bool {
+        let is_member = |of: Id| {
+            let mut memberships = me.memberships.iter();
+            memberships.any(|membership| membership.organisation_id == of)
+        };
+        match self {
+            Route::ProjectCanvas(organisation, _) | Route::Project(organisation, _) => {
+                is_member(organisation)
+            }
+            route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
+            Route::Databases => !me.memberships.is_empty(),
+            Route::Home => {
+                audience != Audience::Members && (me.account.operator || !me.memberships.is_empty())
+            }
+            route => route.is_offered(audience),
+        }
+    }
+
+    /// The name that keeps this screen for the next start. A thing that may be
+    /// gone by then is kept as the screen that lists it, except a project. The
+    /// screens of the account are no place to start.
+    pub fn keep(self) -> Option<&'static str> {
+        match self {
+            Route::ProjectCanvas(..) => Some(self.title()),
+            route if route.area().main() == Route::Account => None,
+            route => Some(route.parent().title()),
+        }
+    }
+
+    /// The screen that `name` keeps, if this version has it. `project` is the
+    /// one chosen last, after its organisation.
+    pub fn kept(name: &str, project: Option<(Id, Id)>) -> Option<Route> {
+        let project = project.map(|(organisation, id)| Route::ProjectCanvas(organisation, id));
+        Route::all()
+            .chain(project)
+            .find(|route| route.keep() == Some(name))
+    }
+
+    /// Whether the navigation offers this screen.
+    pub fn is_offered(self, audience: Audience) -> bool {
         match self {
             Route::Nodes | Route::Placement | Route::Installation => {
-                me.is_none_or(|me| me.account.operator)
+                audience == Audience::Operators
             }
-            _ => true,
+            Route::Dashboard | Route::Account | Route::Connection => true,
+            _ => audience != Audience::Members,
         }
     }
 
     /// The name of the screen, the same wherever it appears.
     pub fn title(self) -> &'static str {
         match self {
+            Route::Home => "Home",
             Route::Connection => "Connection",
             Route::Account => "Account",
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
             Route::Nodes => "Cluster",
-            Route::Node(_) => "Node",
+            Route::Node(_) => "Machine",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
             Route::ProjectCanvas(..) => "Project",
@@ -170,6 +250,7 @@ impl Route {
             Route::Routes => "Routes",
             Route::RouteDetail(..) => "Route",
             Route::Databases => "Databases",
+            Route::Dashboard => "Apps",
         }
     }
 
@@ -216,52 +297,147 @@ mod tests {
         Route::NewService(LAB.parse().unwrap(), PROJECT.parse().unwrap())
     }
 
-    fn me(operator: bool, member: bool) -> Me {
+    /// Someone who may run the installation, with a `role` in Example Lab.
+    fn me(operator: bool, role: Option<&str>) -> Me {
         let membership = serde_json::json!({
             "id": THING, "createdAt": 1, "version": 1, "organisationId": LAB,
-            "accountId": THING, "displayName": "Ada Example", "role": "member",
+            "accountId": THING, "displayName": "Ada Example", "role": role,
         });
         serde_json::from_value(serde_json::json!({
             "account": { "id": THING, "createdAt": 1, "version": 1,
                          "displayName": "Ada Example", "operator": operator },
-            "memberships": if member { vec![membership] } else { vec![] },
+            "memberships": if role.is_some() { vec![membership] } else { vec![] },
         }))
         .unwrap()
     }
 
     #[test]
     fn a_person_starts_with_what_they_have() {
-        assert_eq!(Route::home(&me(false, true)), Route::Projects);
-        assert_eq!(Route::home(&me(true, true)), Route::Projects);
-        assert_eq!(Route::home(&me(true, false)), Route::Nodes);
-        assert_eq!(Route::home(&me(false, false)), Route::Account);
+        use Audience::{Builders, Members, Operators};
+        let member = me(false, Some("member"));
+        assert_eq!(Route::home(&member, Builders), Route::Home);
+        assert_eq!(Route::home(&member, Members), Route::Dashboard);
+        assert_eq!(
+            Route::home(&me(true, Some("member")), Operators),
+            Route::Home
+        );
+        assert_eq!(Route::home(&me(true, None), Operators), Route::Home);
+        assert_eq!(Route::home(&me(false, None), Members), Route::Account);
+    }
+
+    #[test]
+    fn a_person_starts_where_they_left_off_if_they_may() {
+        let (lab, other) = (LAB.parse().unwrap(), THING.parse().unwrap());
+        let project = PROJECT.parse().unwrap();
+        let builder = &(me(false, Some("member")), Audience::Builders);
+        let member = &(me(false, Some("member")), Audience::Members);
+        let operator = &(me(true, None), Audience::Operators);
+        for ((me, audience), left, start) in [
+            (builder, None, Route::Home),
+            (builder, Some(Route::Projects), Route::Projects),
+            (builder, Some(Route::Services), Route::Services),
+            (builder, Some(Route::Databases), Route::Databases),
+            (
+                builder,
+                Some(Route::ProjectCanvas(lab, project)),
+                Route::ProjectCanvas(lab, project),
+            ),
+            // They left that organisation, or someone else signed in.
+            (
+                builder,
+                Some(Route::ProjectCanvas(other, project)),
+                Route::Home,
+            ),
+            // They are no longer an operator.
+            (builder, Some(Route::Nodes), Route::Home),
+            (operator, Some(Route::Placement), Route::Placement),
+            // They belong to no organisation any more.
+            (operator, Some(Route::Services), Route::Home),
+            (operator, Some(Route::Databases), Route::Home),
+            // They no longer build anything, or never did.
+            (member, None, Route::Dashboard),
+            (member, Some(Route::Dashboard), Route::Dashboard),
+            (member, Some(Route::Home), Route::Dashboard),
+            (member, Some(Route::Services), Route::Dashboard),
+            (
+                member,
+                Some(Route::ProjectCanvas(lab, project)),
+                Route::Dashboard,
+            ),
+        ] {
+            assert_eq!(Route::start(me, *audience, left), start, "{left:?}");
+        }
+    }
+
+    #[test]
+    fn the_last_place_is_found_again() {
+        let ids = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        for route in Route::all() {
+            let account = route.area().main() == Route::Account;
+            let kept = route.keep().and_then(|name| Route::kept(name, None));
+            assert_eq!(kept, (!account).then_some(route), "{route:?}");
+        }
+        let project = Route::ProjectCanvas(ids.0, ids.1);
+        let name = project.keep().unwrap();
+        assert_eq!(Route::kept(name, Some(ids)), Some(project));
+        assert_eq!(Route::kept(name, None), None);
+        // One thing of a project is kept as the list that it is in.
+        for detail in details() {
+            assert_eq!(detail.keep(), detail.parent().keep());
+        }
+        assert_eq!(Route::kept("Somewhere", Some(ids)), None);
     }
 
     #[test]
     fn only_an_operator_is_offered_what_only_an_operator_can_read() {
-        let hidden = |me: Option<&Me>| -> Vec<Route> {
-            Route::all().filter(|route| !route.is_offered(me)).collect()
+        let hidden = |audience: Audience| -> Vec<Route> {
+            Route::all()
+                .filter(|route| !route.is_offered(audience))
+                .collect()
         };
-        assert_eq!(hidden(None), []);
-        assert_eq!(hidden(Some(&me(true, false))), []);
+        assert_eq!(hidden(Audience::Operators), []);
         assert_eq!(
-            hidden(Some(&me(false, true))),
+            hidden(Audience::Builders),
             [Route::Nodes, Route::Placement, Route::Installation]
         );
     }
 
     #[test]
+    fn a_member_gets_no_technical_screen() {
+        let open: Vec<_> = Route::all()
+            .filter(|route| Audience::Members.may_visit(*route))
+            .collect();
+        assert_eq!(open, [Route::Dashboard, Route::Account, Route::Connection]);
+        for detail in details() {
+            assert!(!Audience::Members.may_visit(detail));
+            assert!(Audience::Builders.may_visit(detail));
+        }
+        assert!(Route::all().all(|route| Audience::Operators.may_visit(route)));
+    }
+
+    #[test]
     fn a_place_opens_only_at_a_screen_that_the_person_is_offered() {
-        let member = me(false, true);
-        let entrances = |me: Option<&Me>| -> Vec<Route> {
-            AREAS.iter().filter_map(|area| area.entrance(me)).collect()
+        let entrances = |audience: Audience| -> Vec<Route> {
+            AREAS
+                .iter()
+                .filter_map(|area| area.entrance(audience))
+                .collect()
         };
         let main: Vec<_> = AREAS.iter().map(Area::main).collect();
-        assert_eq!(entrances(None), main);
-        assert_eq!(entrances(Some(&me(true, true))), main);
+        assert_eq!(entrances(Audience::Operators), main);
         assert_eq!(
-            entrances(Some(&member)),
-            [Route::Projects, Route::Databases, Route::Account]
+            entrances(Audience::Builders),
+            [
+                Route::Home,
+                Route::Projects,
+                Route::Databases,
+                Route::Dashboard,
+                Route::Account
+            ]
+        );
+        assert_eq!(
+            entrances(Audience::Members),
+            [Route::Dashboard, Route::Account]
         );
     }
 

@@ -37,7 +37,7 @@ impl Settings {
     /// that only the executor can change.
     pub(super) fn namespace(
         &self,
-        daemon: Option<Daemon>,
+        daemon: Option<socket::Daemon>,
     ) -> Result<network::NetNamespace, Failure> {
         if !self.namespace.is_absolute()
             || !self.mesh_runtime.is_absolute()
@@ -53,7 +53,43 @@ impl Settings {
             let parent = self.project_guard.parent().ok_or_else(crypto_error)?;
             private_file::private_state_dir(parent).map_err(engine_unavailable)?;
         }
+        // The engine refuses filtered bridges, and Docker may have turned the
+        // filter on after the network was prepared.
+        restore_bridge_filter(&self.namespace);
         network::NetNamespace::new(File::open(&self.namespace).map_err(engine_unavailable)?)
+            .map_err(engine_unavailable)
+    }
+}
+
+/// Another program on this machine can turn the filter on at any moment, and
+/// project containers on one bridge then lose each other.
+const BRIDGE_FILTER_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn restore_bridge_filter(namespace: &std::path::Path) {
+    match canaveral_mesh::linux::restore_bridge_filter(namespace) {
+        Ok(true) => tracing::warn!(
+            condition = "host_executor_bridge_filter_restored",
+            "another program turned on filtering for project bridges; it is off again"
+        ),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            condition = "host_executor_bridge_filter_unknown",
+            %error,
+            "cannot check the filter for project bridges"
+        ),
+    }
+}
+
+impl Settings {
+    pub(super) fn keep_bridges_unfiltered(&self) -> Result<(), Failure> {
+        let namespace = self.namespace.clone();
+        std::thread::Builder::new()
+            .name("bridge-filter".into())
+            .spawn(move || loop {
+                std::thread::sleep(BRIDGE_FILTER_CHECK);
+                restore_bridge_filter(&namespace);
+            })
+            .map(|_| ())
             .map_err(engine_unavailable)
     }
 }
@@ -71,7 +107,43 @@ struct Retirement {
     retirement: Option<Version>,
 }
 
-type Pending = BTreeMap<Retirement, std::time::Instant>;
+/// What to clean, and since when.
+#[derive(Default)]
+struct Pending {
+    retired: BTreeMap<Retirement, std::time::Instant>,
+    /// Empty networks that control did not list.
+    unlisted: BTreeMap<network::Network, std::time::Instant>,
+}
+
+/// Every old remote result expires within three seconds of its request
+/// send time. Starting the wait after seeing the commit is conservative,
+/// and a process crash restarts that wait.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// The networks among `empty` that control has not listed for a while. It
+/// lists a network before this host installs it and until this host removed
+/// it, so such a network belongs to a control node that a restore replaced.
+fn left_over(
+    unlisted: &mut BTreeMap<network::Network, std::time::Instant>,
+    empty: &[(network::Network, network::Subnet)],
+    listed: &BTreeSet<(Uuid, Version)>,
+    now: std::time::Instant,
+) -> Vec<(network::Network, network::Subnet)> {
+    let missing = |network: &network::Network| {
+        !listed.contains(&(network.project.into(), network.generation.get()))
+    };
+    unlisted.retain(|network, _| {
+        missing(network) && empty.iter().any(|(installed, _)| installed == network)
+    });
+    empty
+        .iter()
+        .filter(|(network, _)| missing(network))
+        .filter(|(network, _)| {
+            now.duration_since(*unlisted.entry(*network).or_insert(now)) >= SETTLE
+        })
+        .copied()
+        .collect()
+}
 
 #[derive(Default)]
 pub(super) struct Sweep {
@@ -117,9 +189,14 @@ impl Sweep {
 }
 
 impl Host {
+    /// The daemon, when it has an account of its own.
+    pub(super) fn daemon(&self) -> Option<socket::Daemon> {
+        self.served.as_ref().map(|served| served.daemon)
+    }
+
     /// The account that writes the mesh report.
     pub(super) fn daemon_uid(&self) -> u32 {
-        self.daemon.map_or_else(
+        self.daemon().map_or_else(
             || rustix::process::geteuid().as_raw(),
             |daemon| daemon.account,
         )
@@ -133,7 +210,7 @@ impl Host {
     ) -> Result<(), Failure> {
         guard.publish(
             &settings.project_guard,
-            self.daemon.map(|daemon| daemon.group),
+            self.daemon().map(|daemon| daemon.group),
         )
     }
 
@@ -240,8 +317,30 @@ impl Host {
     }
 
     fn sweep_networks(&self, pending: &mut Pending) -> Result<(), Failure> {
+        // Read before asking, so that nothing installed since can be missing
+        // from the answer.
+        let empty = self.networks()?.controller.empty_networks();
         let (networks, _) = self.network_sync(None, None)?;
         let now = std::time::Instant::now();
+        let listed = networks
+            .iter()
+            .map(|entry| (entry.project.project_id, entry.slice.generation))
+            .collect();
+        for (network, subnet) in left_over(&mut pending.unlisted, &empty, &listed, now) {
+            let mut managed = self.networks()?;
+            let Networks { controller, floors } = &mut *managed;
+            if controller
+                .cleanup_slice(network, subnet, None, floors)
+                .map_err(engine_unavailable)?
+            {
+                tracing::info!(
+                    condition = "host_executor_network_left_over",
+                    generation = network.generation.get(),
+                    "removed a project network that control does not list"
+                );
+            }
+        }
+        let pending = &mut pending.retired;
         let mut visible = BTreeMap::new();
         for entry in networks {
             let subnet = network::Subnet {
@@ -277,12 +376,9 @@ impl Host {
         for key in visible.keys() {
             pending.entry(*key).or_insert(now);
         }
-        // Every old remote result expires within three seconds of its request
-        // send time. Starting the wait after seeing the commit is conservative,
-        // and a process crash restarts that wait.
         let mut due: Vec<_> = pending
             .iter()
-            .filter(|(_, observed)| now.duration_since(**observed) >= Duration::from_secs(3))
+            .filter(|(_, observed)| now.duration_since(**observed) >= SETTLE)
             .map(|(&key, &observed)| (key, observed))
             .collect();
         due.sort_unstable_by_key(|(_, observed)| *observed);
@@ -319,5 +415,40 @@ impl Host {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_network_that_stays_unlisted_is_left_over() {
+        let project = Uuid::from_u128(1);
+        let named = |generation| network::Network {
+            project: project.try_into().unwrap(),
+            generation: NonZeroU64::new(generation).unwrap(),
+        };
+        let subnet = network::Subnet {
+            base: Ipv4Addr::new(10, 128, 0, 64),
+            prefix: 26,
+        };
+        let (empty, start) = ([(named(9), subnet)], std::time::Instant::now());
+        let mut unlisted = BTreeMap::new();
+        let mut left = |empty: &[_], listed: u64, seconds| {
+            let now = start + Duration::from_secs(seconds);
+            left_over(&mut unlisted, empty, &[(project, listed)].into(), now)
+        };
+        assert_eq!(left(&empty, 9, 0), []);
+        assert_eq!(left(&empty, 9, 10), []);
+        // Another generation of the project is another network.
+        assert_eq!(left(&empty, 4, 11), []);
+        assert_eq!(left(&empty, 4, 13), []);
+        // Listed or in use once, the wait starts again.
+        assert_eq!(left(&empty, 9, 14), []);
+        assert_eq!(left(&empty, 4, 15), []);
+        assert_eq!(left(&[], 4, 16), []);
+        assert_eq!(left(&empty, 4, 17), []);
+        assert_eq!(left(&empty, 4, 20), empty);
     }
 }

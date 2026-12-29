@@ -7,37 +7,74 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 /// Where the key goes unless a setting says otherwise.
 pub(super) const DEFAULT_KEY: &str = "state/service-secrets-wrapping-key";
 
-/// Only the control node that makes the key has it. With several, no first
-/// secret is accepted by any of them.
-pub(super) async fn assert_refused_with_several_voters(
+/// Make a project for [`store`]. Gives its path.
+pub(super) async fn project(
     client: &Client,
     token: &str,
     organisation: Uuid,
-    controls: [SocketAddr; 2],
-) {
+    control: SocketAddr,
+) -> String {
     let project = format!(
         "/api/v1/organisations/{organisation}/projects/{}",
         Uuid::new_v4()
     );
-    let put = |address: SocketAddr, path: String, body: Value| {
-        client
-            .put(format!("http://{address}{path}"))
-            .bearer_auth(token)
-            .header("Operation-Id", Uuid::new_v4().to_string())
-            .json(&body)
-            .send()
-    };
-    let body = json!({"name": "Web", "firstOwnerId": Uuid::new_v4()});
-    let created = put(controls[0], project.clone(), body).await.unwrap();
+    let created = client
+        .put(format!("http://{control}{project}"))
+        .bearer_auth(token)
+        .header("Operation-Id", Uuid::new_v4().to_string())
+        .json(&json!({"name": "Web", "firstOwnerId": Uuid::new_v4()}))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(created.status(), 201, "{}", created.text().await.unwrap());
-    for address in controls {
-        let path = format!("{project}/secrets/{}", Uuid::new_v4());
-        let body = json!({"name": "token", "valueBase64": "c3ludGhldGlj"});
-        let refused = put(address, path, body).await.unwrap();
-        assert_eq!(refused.status(), 409);
-        let problem: Value = refused.json().await.unwrap();
-        assert_eq!(problem["code"], "secrets_single_control");
+    project
+}
+
+/// Every one of these control nodes seals and stores a new secret, the first
+/// of the installation among them.
+pub(super) async fn store(
+    client: &Client,
+    token: &str,
+    project: &str,
+    controls: impl IntoIterator<Item = SocketAddr>,
+) {
+    for control in controls {
+        let id = Uuid::new_v4();
+        // A control node that was busy when the key was made gets it later.
+        let stored = timeout(Duration::from_secs(120), async {
+            loop {
+                let stored = client
+                    .put(format!("http://{control}{project}/secrets/{id}"))
+                    .bearer_auth(token)
+                    .header("Operation-Id", id.to_string())
+                    .json(&json!({"name": format!("s-{id}"), "valueBase64": "c3ludGhldGlj"}))
+                    .send()
+                    .await
+                    .unwrap();
+                if stored.status() == 201 {
+                    break;
+                }
+                let problem: Value = stored.json().await.unwrap();
+                assert_eq!(problem["code"], "secrets_key_unavailable", "{problem}");
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        });
+        stored.await.expect("a control node never got the key");
     }
+}
+
+/// All of these have the same key, readable by nobody else, and no half of an
+/// exchange is left.
+pub(super) fn assert_same_key<'a>(works: impl IntoIterator<Item = &'a WorkingDirectory>) {
+    let keys = works.into_iter().map(|work| {
+        let path = work.path().join(DEFAULT_KEY);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        assert!(!path.with_extension("offered").exists());
+        std::fs::read(path).unwrap()
+    });
+    let keys = keys.collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(keys.len(), 1);
 }
 
 /// Every form this codebase could write `value` in, the decimal byte list of
@@ -83,7 +120,7 @@ fn serve(work: &WorkingDirectory, key: &Path, port: u16, replication: SocketAddr
         .unwrap()
 }
 
-struct Cli<'a> {
+pub(super) struct Cli<'a> {
     work: &'a WorkingDirectory,
     origin: String,
     scope: [String; 4],
@@ -91,9 +128,19 @@ struct Cli<'a> {
     printed: Vec<u8>,
 }
 
-impl Cli<'_> {
+impl<'a> Cli<'a> {
+    /// The `secret` commands of one project, whose scope arguments are `scope`.
+    pub(super) fn new(work: &'a WorkingDirectory, daemon: &Daemon, scope: [String; 4]) -> Self {
+        Self {
+            work,
+            origin: daemon.origin(),
+            scope,
+            printed: Vec::new(),
+        }
+    }
+
     /// Run a `secret` command with `value` on standard input.
-    async fn secret(&mut self, args: &[&str], value: &str) -> Result<Value, Value> {
+    pub(super) async fn secret(&mut self, args: &[&str], value: &str) -> Result<Value, Value> {
         use tokio::io::AsyncWriteExt;
         let mut child = Command::new(common::client_binary())
             .args(["--output", "json", "--api", &self.origin, "--session-file"])
@@ -147,17 +194,13 @@ async fn a_secret_leaves_no_trace_of_its_value() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut cli = Cli {
-        work: &work,
-        origin: daemon.origin(),
-        scope: [
-            "--organisation".into(),
-            organisation,
-            "--project".into(),
-            project,
-        ],
-        printed: Vec::new(),
-    };
+    let scope = [
+        "--organisation".into(),
+        organisation,
+        "--project".into(),
+        project,
+    ];
+    let mut cli = Cli::new(&work, &daemon, scope);
     let mut key_create = vec!["key"];
     key_create.extend(cli.scope.iter().map(String::as_str));
     key_create.extend(["create", "Deploys", "--secret-use", "--secret-write"]);

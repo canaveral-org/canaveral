@@ -192,13 +192,10 @@ impl ConsensusGate for ControlRenewalGate {
         renewal_command(command).is_some()
     }
 
-    fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
-        // Only the control node that made the secrets key has it.
+    fn clock_bound(&self, Command::V2(body): &Command) -> bool {
         matches!(
             body.mutation,
-            Mutation::AdvanceClock { .. }
-                | Mutation::RemotePlacement { .. }
-                | Mutation::RegisterSecretsKey { .. }
+            Mutation::AdvanceClock { .. } | Mutation::RemotePlacement { .. }
         )
     }
 
@@ -222,6 +219,9 @@ impl ConsensusGate for ControlRenewalGate {
             || matches!(
                 body.mutation,
                 Mutation::RemotePlacement { .. }
+                    // The voters that were asked to keep the key are the ones
+                    // that this leader still has when it commits.
+                    | Mutation::RegisterSecretsKey { .. }
                     | Mutation::CheckHostnameWrappingKey { .. }
                     | Mutation::SetCertificateClock { .. }
                     | Mutation::UpdateHostnameAcmeAccount { .. }
@@ -559,6 +559,32 @@ impl HostRenewalTrust {
             authenticated_digest: self.roster.configuration_digest(duration),
         }
     }
+
+    fn policy(&self) -> RenewalPolicy {
+        let config = self.configuration();
+        config.roster.policy(config.duration)
+    }
+
+    /// Moves a live execution along a signed change of the control voters,
+    /// from the ones it has pinned and one committed step at a time. Its
+    /// deadline stays: only a grant from the new voters can extend it.
+    /// `activate` makes its supervisor save one step. After a refused step
+    /// both stay at the last one that it saved.
+    pub fn follow(
+        &mut self,
+        handoff: &RosterHandoff,
+        mut activate: impl FnMut(ConfigurationInput<'_>, ConfigurationInput<'_>) -> Result<(), Outcome>,
+    ) -> Result<(), Outcome> {
+        let epoch = self.epoch();
+        let verified = handoff
+            .verify(epoch)
+            .map_err(|_| Outcome::WrongRenewalPolicy)?;
+        for next in &verified.anchored_path(Some(self.policy()), epoch)?[1..] {
+            activate(self.configuration(), next.configuration())?;
+            *self = next.clone();
+        }
+        Ok(())
+    }
 }
 
 /// A bounded suffix of committed checkpoints relayed by the enrolled host.
@@ -609,10 +635,7 @@ impl VerifiedRosterHandoff {
         let index = self
             .0
             .iter()
-            .position(|trust| {
-                let config = trust.configuration();
-                pinned == Some(config.roster.policy(config.duration))
-            })
+            .position(|trust| pinned == Some(trust.policy()))
             .ok_or(Outcome::WrongRenewalPolicy)?;
         Ok(&self.0[index..])
     }
@@ -825,9 +848,9 @@ mod tests {
     }
 
     #[test]
-    fn the_secrets_key_needs_a_sole_voter_and_its_leader() {
+    fn the_secrets_key_needs_its_leader_and_not_a_sole_voter() {
         let gate = ControlRenewalGate::new(OrdinaryRenewal::Disabled, AuthorityEpoch::BOOTSTRAP);
-        assert!(gate.requires_single_voter(&Command::V2(CommandV2 {
+        let register = Command::V2(CommandV2 {
             actor: Actor::Internal,
             at: 0,
             mutation: Mutation::RegisterSecretsKey {
@@ -835,7 +858,10 @@ mod tests {
             },
             operation: None,
             if_match: None,
-        })));
+        });
+        assert!(gate.requires_leader_proof(&register));
+        assert!(!gate.requires_single_voter(&register));
+        assert!(!gate.clock_bound(&register));
     }
 
     #[test]

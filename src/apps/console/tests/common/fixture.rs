@@ -7,11 +7,27 @@ use canaveral_console::api::Connection;
 use canaveral_sdk::{
     generate_credential,
     stored::{Profile, ProfileName, ProfileStore, SessionStore},
-    testing::{FakeApi, FakeResponse},
+    testing::{FakeApi, FakeResponse, FakeStream},
     ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tempfile::TempDir;
+
+/// The contract of an installation with these operations.
+pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
+    let paths: Map<_, _> = operations
+        .into_iter()
+        .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
+        .collect();
+    json!({ "openapi": "3.1.0", "paths": paths })
+}
+
+/// Every operation of this Console but `without`.
+pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
+    canaveral_sdk::routes()
+        .map(|route| route.operation_id.to_owned())
+        .filter(move |operation| operation != without)
+}
 
 /// A fake installation and profiles in a folder of their own. `store` is the
 /// session of the profile `default`.
@@ -98,6 +114,11 @@ impl Fixture {
     /// The API knows Ada Example, a member of two organisations.
     pub fn answer_me(&self) {
         self.api.reply("getMe", FakeResponse::new(200, me()));
+        self.answer_organisations();
+    }
+
+    /// The organisations, once.
+    pub fn answer_organisations(&self) {
         self.api
             .reply("listOrganisations", FakeResponse::new(200, organisations()));
     }
@@ -235,7 +256,7 @@ fn amounts(cpu: u64, memory: u64, disk: u64) -> Value {
     json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": disk, "gpuMemoryBytes": 0 })
 }
 
-/// Budgets, made up: four CPUs and 8 GiB permanent, two CPUs and 4 GiB
+/// Budgets, made up: four CPUs and 8 GB permanent, two CPUs and 4 GB
 /// ephemeral.
 pub fn budgets() -> Value {
     json!({
@@ -254,6 +275,7 @@ pub fn node(id: &str, name: &str, control: bool) -> Value {
             "memoryBytes": 17_179_869_184_u64, "reportedAt": 1_765_756_800,
             "osName": "Debian", "osVersion": "12",
             "disk": { "availableBytes": 107_374_182_400_u64, "totalBytes": 214_748_364_800_u64 },
+            "health": { "healthy": true, "reportedAt": 1_765_756_800 },
         },
         "cluster": {
             "budgets": budgets(), "controlCa": null,
@@ -446,6 +468,17 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_unmeasured();
+    }
+
+    /// The last hour of Node One, which does not measure what it uses.
+    pub fn answer_unmeasured(&self) {
+        let none = json!({
+            "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none", "reason": "not_measured",
+            "capacity": { "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30 },
+        });
+        self.api
+            .reply("getNodeMetrics", FakeResponse::new(200, none));
     }
 
     /// What an owner of Example Lab reads on its screen, once each: its
@@ -535,6 +568,32 @@ impl Fixture {
             .reply("listProjects", FakeResponse::new(200, projects()));
     }
 
+    /// Nothing is in the projects of [`projects`], as their cards read it once.
+    pub fn answer_empty_projects(&self) {
+        let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
+            for _ in 0..2 {
+                self.api
+                    .reply(list, FakeResponse::new(200, nothing.clone()));
+            }
+        }
+    }
+
+    /// What Home reads for someone who runs an organisation or the cluster, in
+    /// which nothing runs: its own look at everything, and the cards of the
+    /// projects. Their account says that they build, so no app is read for it.
+    pub fn answer_home(&self) {
+        self.answer_organisations();
+        // The two reads can come in any order, so every organisation has the
+        // same two projects.
+        for _ in 0..3 {
+            self.answer_projects();
+        }
+        for _ in 0..3 {
+            self.answer_empty_projects();
+        }
+    }
+
     /// What the screen of Example Website reads, once each.
     pub fn answer_project(&self) {
         self.api
@@ -550,6 +609,9 @@ impl Fixture {
         self.answer_role_history();
         self.api
             .reply("listProjectKeys", FakeResponse::new(200, project_keys()));
+        let places = json!({ "places": [] });
+        self.api
+            .reply("getProjectCanvas", FakeResponse::new(200, places));
     }
 }
 
@@ -753,6 +815,34 @@ pub fn leased_request() -> Value {
     )
 }
 
+/// A request of Example Website that holds a simulator.
+pub fn borrowed_simulator() -> Value {
+    let mut request = leased_request();
+    request["spec"]["kind"] = json!("mobile_device");
+    request["spec"]["workloadKind"] = json!("ios_simulator");
+    request["spec"]["image"] = json!("iPhone-17e@iOS-27-3");
+    request
+}
+
+/// Sends what a simulator shows to whoever watches it.
+pub fn send_picture(stream: &FakeStream, sequence: u64, picture: &image::RgbImage) {
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let digest = ring::digest::digest(&ring::digest::SHA256, &png);
+    let digest: String = digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let (width, height) = picture.dimensions();
+    stream.send(json!({ "type": "frame", "frame": {
+        "sequence": sequence, "width": width, "height": height, "mime": "image/png",
+        "manifest": { "bytes": png.len(), "sha256": digest } } }));
+    stream.send_binary(png);
+    stream.send(json!({ "type": "frame_end", "sequence": sequence }));
+}
+
 /// The ephemeral requests of Example Website, as `listEphemeral` answers.
 pub fn ephemeral_requests() -> Value {
     json!({ "items": [waiting_request(), leased_request()], "nextCursor": null,
@@ -778,12 +868,86 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to and what they publish, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
+        self.answer_published();
+    }
+
+    /// What the cards of the routes of Example Website ask for, once each.
+    pub fn answer_published(&self) {
+        self.api
+            .reply("getHostname", FakeResponse::new(200, hostname()));
+        self.api.reply(
+            "getIngressPublication",
+            FakeResponse::new(200, publication()),
+        );
+    }
+
+    /// The key of the lease, which its borrower gets once.
+    pub fn answer_lease_key(&self) {
+        let key = generate_credential(CredentialKind::LeaseKey).unwrap();
+        self.api.reply(
+            "issueLeaseKey",
+            FakeResponse::new(201, json!({ "leaseKey": key.expose() })),
+        );
+    }
+
+    /// What a borrowed simulator answers when its screen opens on `channel`, and to
+    /// `changes` after that.
+    pub fn answer_screen(&self, channel: &str, reopened: bool, changes: usize) {
+        let limits = [
+            "list_entries",
+            "list_bytes",
+            "directory_scan_entries",
+            "file_bytes",
+            "transfer_bytes",
+            "chunk_bytes",
+            "concurrent_transfers",
+            "concurrent_commands",
+            "concurrent_terminals",
+            "process_output_bytes",
+            "terminal_replay_bytes",
+            "timeout_ms",
+            "idle_ms",
+            "absolute_ms",
+            "env_entries",
+            "env_bytes",
+            "stdin_bytes",
+            "reconnect_ms",
+            "receipts",
+        ];
+        let limits: serde_json::Map<_, _> = limits
+            .map(|name| (name.to_owned(), json!(1)))
+            .into_iter()
+            .collect();
+        let operations = [
+            "display.open",
+            "display.frames",
+            "input.pointer",
+            "device.press",
+        ];
+        self.api.reply(
+            "getCapabilities",
+            FakeResponse::new(
+                200,
+                json!({ "channel": channel, "advertisement": {
+                    "version": 1, "operations": operations, "limits": limits } }),
+            ),
+        );
+        let answers = reopened.then(|| json!({})).into_iter().chain([
+            json!({ "view": 1 }),
+            json!({ "buttons": ["home", "lock"], "settings": [], "permissions": [] }),
+        ]);
+        for answer in answers.chain((0..changes).map(|_| json!({}))) {
+            self.api
+                .reply("invokeCapability", FakeResponse::new(200, answer));
+        }
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -870,6 +1034,12 @@ pub fn services() -> Value {
 }
 
 impl Fixture {
+    /// The secrets of Example Website, once: there are none.
+    pub fn answer_secrets(&self) {
+        let none = json!({ "items": [], "nextCursor": null, "watchCursor": "s1" });
+        self.api.reply("listSecrets", FakeResponse::new(200, none));
+    }
+
     /// The volumes of Example Website, once.
     pub fn answer_volumes(&self) {
         self.api
@@ -901,7 +1071,7 @@ pub fn found_image(platforms: Value) -> Value {
     })
 }
 
-/// nginx:1.29 for two kinds of machine, which has what usually goes wrong.
+/// nginx:1.29 for two kinds of machine, which expects to run as root.
 pub fn nginx() -> Value {
     let version = |architecture: &str, bytes: u64| {
         json!({ "architecture": architecture, "available": true, "downloadBytes": bytes,
@@ -909,7 +1079,6 @@ pub fn nginx() -> Value {
                 "ports": [80],
                 "problems": [
                     { "code": "runs_as_root", "blocking": false, "detail": "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts." },
-                    { "code": "privileged_port", "blocking": false, "detail": "This image listens on port 80. Canaveral only lets it listen on ports from 1024." },
                 ] })
     };
     found_image(json!([
@@ -1032,6 +1201,47 @@ pub fn volumes() -> Value {
     })
 }
 
+/// The same volumes, of which the first has `free` bytes left and the version
+/// `version`.
+pub fn filling_volumes(free: u64, version: u64) -> Value {
+    let mut volumes = volumes();
+    let filling = &mut volumes["items"][0];
+    filling["version"] = json!(version);
+    filling["conditions"] = json!(["nearly_full"]);
+    let total = 10_464_022_528_u64;
+    filling["usage"] = json!({ "totalBytes": total, "usedBytes": total - 536_870_912 - free,
+                               "availableBytes": free });
+    volumes
+}
+
+/// Secrets of Example Website: the one that example-api reads, and one that
+/// Example Worker reads.
+pub const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";
+pub const MAIL_KEY: &str = "5e000000-0000-4000-8000-000000000002";
+
+/// One secret as the API answers it, which is never with its value.
+pub fn secret(id: &str, name: &str, version: u64) -> Value {
+    json!({ "id": id, "name": name, "version": version, "project": scope() })
+}
+
+/// The secrets of Example Website, as `listSecrets` answers.
+pub fn secrets(version: u64) -> Value {
+    json!({
+        "items": [
+            secret(DATABASE_PASSWORD, "database-password", version),
+            secret(MAIL_KEY, "mail-key", 1),
+        ],
+        "nextCursor": null, "watchCursor": "s1",
+    })
+}
+
+/// The service with these secrets in its first container.
+pub fn with_secrets(mut service: Value, secrets: &[&str]) -> Value {
+    let secrets = secrets.iter().map(|id| json!({ "id": id }));
+    service["spec"]["workload"]["config"]["containers"][0]["secrets"] = secrets.collect();
+    service
+}
+
 fn with_volumes(mut service: Value) -> Value {
     service["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([
         { "id": UPLOADS, "destination": "/var/lib/uploads" },
@@ -1055,6 +1265,15 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api with one healthy copy on Node One, and these volumes.
+pub fn single_service(volumes: Value) -> Value {
+    let copies = vec![copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![placed(0, NODE_ONE)]);
+    let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
 }
 
 /// example-api after someone stopped it, with a copy on a node that does not
@@ -1180,7 +1399,12 @@ pub fn machines(count: usize) -> Value {
                 "memoryBytes": memory << 30,
                 "osName": if platform == "macos" { "macOS" } else { "Debian" },
                 "osVersion": if platform == "macos" { "26" } else { "12" },
-                "reportedAt": if index == 3 { seen - 7_500 } else { seen },
+                // Of many machines it went away just now, with its memory full.
+                "reportedAt": match (index, count) {
+                    (3, ..=5) => seen - 7_500,
+                    (3, _) => seen - 740,
+                    _ => seen,
+                },
                 "health": { "healthy": true, "reportedAt": seen },
                 "disk": { "totalBytes": (cpus * 32) << 30,
                           "availableBytes": (cpus * (30 - index as u64 * 7 % 27)) << 30 },
@@ -1198,6 +1422,8 @@ pub fn machines(count: usize) -> Value {
                 // It runs apps, and nobody gave it a budget for them.
                 node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
                 node["cluster"]["overCommitted"] = json!(true);
+                // It has public addresses too.
+                node["cluster"]["roles"]["host"] = json!(["vm", "container", "ingress"]);
             }
             node
         })
@@ -1206,7 +1432,7 @@ pub fn machines(count: usize) -> Value {
 }
 
 /// A service of Example Website whose healthy copies are on `nodes`.
-fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
+pub fn spread(id: usize, name: &str, nodes: &[usize]) -> Value {
     let id = format!("2c000000-0000-4000-8000-{:012}", id + 100);
     let copies = 0..nodes.len() as u64;
     running_service(
@@ -1253,9 +1479,13 @@ fn machine_metrics(count: usize) -> Vec<Value> {
             "nodeId": machine["id"], "now": newest, "state": "current",
             "capacity": { "cpuMillicores": cpu, "memoryBytes": memory },
         });
-        let part = |salt: u64| 4 + (index as u64 * 53 + salt) % 84;
+        let part = |salt: u64| match (index, count, salt) {
+            (3, 6.., 40) => 97,
+            _ => 4 + (index as u64 * 53 + salt) % 84,
+        };
+        let at = inventory["reportedAt"].as_u64().unwrap();
         let latest = json!({
-            "at": newest, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
+            "at": if index == 0 { newest } else { at }, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
         });
         let mut not = |state: &str, reason: &str, message: &str| {
             metrics["state"] = json!(state);
@@ -1297,6 +1527,14 @@ impl Fixture {
         }
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.api.reply(
+            "getNodeMetrics",
+            FakeResponse::new(200, machine_hour(count, id)),
+        );
+        for used in app_uses(count, id) {
+            self.api
+                .reply("getServiceMetrics", FakeResponse::new(200, used));
+        }
     }
 
     /// Everything that the map of `count` machines reads, once each: the
@@ -1329,25 +1567,16 @@ impl Fixture {
         reply("listOrganisations", organisations);
         reply("listProjects", page(vec![project()]));
 
-        const NAMES: [&str; 12] = [
-            "web", "api", "orders", "mailer", "search", "blog", "metrics", "queue", "images",
-            "auth", "reports", "docs",
-        ];
-        let apps = if count < 2 {
-            3
-        } else {
-            (count + 1).min(NAMES.len())
-        };
-        let mut services: Vec<_> = NAMES[..apps]
+        let mut services: Vec<_> = app_homes(count)
             .iter()
             .enumerate()
-            .map(|(index, name)| {
-                let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
-                let nodes: Vec<_> = (0..copies)
-                    .map(|copy| (index + copy * (index % 4 + 1)) % count)
-                    .map(|node| if count == 4 { node.max(1) } else { node })
-                    .collect();
-                spread(index, name, &nodes)
+            .map(|(index, (name, nodes))| {
+                let mut service = spread(index, name, nodes);
+                let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+                let cpu = [250, 500, 1000, 250, 500, 750][index % 6];
+                let mib = [512, 1024, 1536, 256, 2048, 768][index % 6];
+                container["resources"] = amounts(cpu, mib << 20, 1 << 30);
+                service
             })
             .collect();
         // The third app keeps its data on a volume.
@@ -1376,14 +1605,23 @@ impl Fixture {
             service.as_object_mut().unwrap().remove("replicaSteps");
         }
         reply("listServices", page(services));
-        reply(
-            "listVms",
-            if count > 1 {
-                page(vec![builder()])
-            } else {
-                page(Vec::new())
-            },
-        );
+        let mut vms = vec![builder()];
+        vms.truncate(count - 1);
+        if count == 40 {
+            // The disk of this one keeps it on its machine.
+            vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
+        }
+        for vm in &vms {
+            let mut vm = vm.clone();
+            if count == 5 {
+                vm["replicaSteps"] = json!([
+                    { "replica": 0,
+                      "remotePlacement": { "state": "placed", "nodeId": machine_id(1) } }
+                ]);
+            }
+            reply("getVm", vm);
+        }
+        reply("listVms", page(vms));
         let mut volumes = vec![volume(1, 2 % count, 10)];
         if count == 4 {
             let mut going = volume(2, 1, 5);
@@ -1394,11 +1632,100 @@ impl Fixture {
     }
 }
 
+/// The name of each app on the map of `count` machines, and where its copies
+/// are.
+fn app_homes(count: usize) -> Vec<(&'static str, Vec<usize>)> {
+    const NAMES: [&str; 12] = [
+        "web", "api", "orders", "mailer", "search", "blog", "metrics", "queue", "images", "auth",
+        "reports", "docs",
+    ];
+    let apps = if count < 2 {
+        3
+    } else {
+        (count + 1).min(NAMES.len())
+    };
+    let homes = NAMES[..apps].iter().enumerate().map(|(index, name)| {
+        let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
+        let nodes = (0..copies)
+            .map(|copy| (index + copy * (index % 4 + 1)) % count)
+            .map(|node| if count == 4 { node.max(1) } else { node });
+        (*name, nodes.collect())
+    });
+    homes.collect()
+}
+
+/// What the machine `id` among `count` used in the last hour, up to its last
+/// numbers. Memory only rises where the machine went away with it full.
+fn machine_hour(count: usize, id: &str) -> Value {
+    let metrics = machine_metrics(count);
+    let mut metrics = metrics.into_iter().find(|of| of["nodeId"] == id).unwrap();
+    let Some(latest) = metrics.get("latest").cloned() else {
+        return metrics;
+    };
+    let last = |name: &str| latest[name].as_u64().unwrap();
+    let whole = |name: &str| metrics["capacity"][name].as_u64().unwrap();
+    let (processor, memory) = (last("cpuMillicores"), last("memoryBytes"));
+    let silent = metrics["now"].as_u64().unwrap() - last("at");
+    if silent >= 3600 {
+        return metrics;
+    }
+    let points = (3600 - silent) / 10;
+    let processor = curve(points, processor, whole("cpuMillicores") / 14, 3);
+    let memory: Vec<_> = if silent > 0 {
+        let rise = |index: u64| memory / 100 * (38 + index * 62 / (points - 1));
+        (0..points).map(rise).collect()
+    } else {
+        curve(points, memory, whole("memoryBytes") / 40, 8)
+    };
+    let nothing = vec![0; points as usize];
+    metrics["points"] = json!({
+        "start": last("at") - (points - 1) * 10, "stepSeconds": 10,
+        "cpuMillicores": processor, "memoryBytes": memory,
+        "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing,
+    });
+    metrics
+}
+
+/// What `getServiceMetrics` answers for each app on the machine `id` among
+/// `count`. Together they use most of what the machine does. Nobody asks where
+/// the machine itself is not measured now.
+fn app_uses(count: usize, id: &str) -> Vec<Value> {
+    let metrics = machine_metrics(count);
+    let Some(at) = metrics.iter().position(|of| of["nodeId"] == id) else {
+        return Vec::new();
+    };
+    if metrics[at]["state"] != "current" {
+        return Vec::new();
+    }
+    let latest = &metrics[at]["latest"];
+    let homes = app_homes(count);
+    let here = homes.iter().filter(|(_, nodes)| nodes.contains(&at));
+    let here: Vec<_> = here.collect();
+    let weight = |index: usize| (index as u64 * 3 + 2) % 5 + 1;
+    let all: u64 = (0..here.len()).map(weight).sum::<u64>() + 2;
+    let each = here.iter().enumerate().map(|(index, (_, nodes))| {
+        let copies = nodes.iter().filter(|node| **node == at).count() as u64;
+        let part = |amount: &Value| amount.as_u64().unwrap() * weight(index) / all / copies;
+        let copies = nodes.iter().enumerate().map(|(replica, node)| {
+            json!({ "replica": replica, "nodeId": machine_id(*node), "state": "current",
+                    "latest": { "at": latest["at"], "cpuMillicores": part(&latest["cpuMillicores"]),
+                                "memoryBytes": part(&latest["memoryBytes"]) } })
+        });
+        json!({ "now": latest["at"], "copies": copies.collect::<Vec<_>>() })
+    });
+    each.collect()
+}
+
 impl Fixture {
     /// Every read of every screen, `times` over, for Ada Example as an
     /// operator who owns Example Lab. A test that goes through all the
     /// screens needs no more than this.
     pub fn answer_every_read(&self, times: usize) {
+        let mut apps = shown_apps(true);
+        apps["items"][2]["reportedAt"] = json!(1_880);
+        apps["items"][2]["reportedBy"] = json!("Lin Example");
+        let mut none = no_apps(&["Ada Example"]);
+        none["manages"] = json!(true);
         for _ in 0..times {
             self.answer_operator();
             self.answer_machines();
@@ -1415,15 +1742,32 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
+            // The dashboard reads four projects, and the panel of a service one.
+            // One of each four shows apps, so an app is there once.
+            for body in [&apps, &none, &none, &none] {
+                self.api
+                    .reply("listShownApps", FakeResponse::new(200, body.clone()));
+            }
+            // These buttons of a tile act without a dialog.
+            for operation in ["setAppFavourite", "reportApp", "clearAppReport"] {
+                self.api
+                    .reply(operation, FakeResponse::new(204, Value::Null));
+            }
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
+                ("listVms", vms()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("listSecrets", secrets(3)),
+                ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
                 ("getRoute", web()),
                 ("getHostname", hostname()),
@@ -1432,6 +1776,13 @@ impl Fixture {
                 (
                     "explainEphemeral",
                     json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+                (
+                    "explainPlacement",
+                    json!({
+                        "decision": { "kind": "blocked", "reason": "insufficient_cpu" },
+                        "nodes": [],
+                    }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
@@ -1532,3 +1883,127 @@ pub fn first_use() -> Value {
 /// What the installation says of a machine that does not measure.
 pub const NOT_MEASURED: &str =
     "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
+
+/// The apps of [`shown_apps`] that have no public address or do not work.
+pub const BOARD: &str = "2c000000-0000-4000-8000-000000000011";
+pub const STOCK: &str = "2c000000-0000-4000-8000-000000000012";
+
+/// Ben Example, who is only a member of Example Lab.
+pub fn member() -> Value {
+    json!({
+        "account": {
+            "id": "0b7d6c1e-0000-4000-8000-000000000002", "createdAt": 1_765_756_800,
+            "version": 1, "displayName": "Ben Example", "operator": false,
+        },
+        "memberships": [
+            { "id": "6a1b2c3d-0000-4000-8000-000000000009", "createdAt": 1_765_756_800,
+              "version": 1, "organisationId": LAB,
+              "accountId": "0b7d6c1e-0000-4000-8000-000000000002",
+              "displayName": "Ben Example", "role": "member" },
+        ],
+    })
+}
+
+/// Example Lab alone, as `listOrganisations` answers Ben Example.
+pub fn member_organisations() -> Value {
+    let mut organisations = organisations();
+    organisations["items"].as_array_mut().unwrap().truncate(1);
+    organisations
+}
+
+/// An app that opens the port of its service, as `listShownApps` lists it.
+pub fn app(id: &str, name: &str, state: &str) -> Value {
+    json!({
+        "id": id, "name": name, "icon": "app", "description": "Made up for the tests.",
+        "state": state, "since": null, "url": null, "favourite": false, "reportedAt": null,
+    })
+}
+
+/// The apps of Example Website, one in each state, for a member or for one of
+/// its admins.
+pub fn shown_apps(manages: bool) -> Value {
+    let described = |mut app: Value, icon: &str, description: &str| {
+        app["icon"] = json!(icon);
+        app["description"] = json!(description);
+        if manages {
+            app["opens"] = json!({ "kind": "port", "port": "http" });
+        }
+        app
+    };
+    let mut lunch = described(
+        app(SERVICE, "Lunch list", "works"),
+        "checklist",
+        "Say what you want to eat today, before eleven.",
+    );
+    lunch["url"] = json!("https://lunch.example");
+    lunch["favourite"] = json!(true);
+    if manages {
+        lunch["opens"] = json!({ "kind": "address", "routeId": WEB });
+    }
+    let board = described(
+        app(BOARD, "Board games", "works"),
+        "game",
+        "Which games there are, and who borrowed one.",
+    );
+    let mut stock = described(
+        app(STOCK, "Stock", "broken"),
+        "shop",
+        "What is still in the cupboard.",
+    );
+    stock["since"] = json!(1_100);
+    let photos = described(
+        app(
+            "2c000000-0000-4000-8000-000000000013",
+            "Holiday photos",
+            "updating",
+        ),
+        "camera",
+        "Everyone's pictures of the last trip.",
+    );
+    json!({
+        "items": [lunch, board, stock, photos], "manages": manages,
+        "admins": ["Ada Example"], "clock": 2_000,
+    })
+}
+
+/// The apps of Example Docs, for a member.
+pub fn other_apps() -> Value {
+    json!({
+        "items": [app("2c000000-0000-4000-8000-000000000014", "Time sheet", "starting")],
+        "manages": false, "admins": ["Lin Example"], "clock": 2_000,
+    })
+}
+
+/// A project that shows no app to its members, with the names of its admins.
+pub fn no_apps(admins: &[&str]) -> Value {
+    json!({ "items": [], "manages": false, "admins": admins, "clock": 2_000 })
+}
+
+impl Fixture {
+    /// The API knows Ben Example, and answers one read of the dashboard with
+    /// the apps of Example Website and of Example Docs.
+    pub fn answer_member(&self, apps: [Value; 2]) {
+        self.api.reply("getMe", FakeResponse::new(200, member()));
+        self.answer_apps(apps);
+    }
+
+    /// Someone who does not choose what members see: the panel of a service
+    /// then says nothing about it.
+    pub fn answer_no_choice(&self) {
+        self.api
+            .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
+    }
+
+    /// One read of the dashboard by Ben Example.
+    pub fn answer_apps(&self, apps: [Value; 2]) {
+        self.api.reply(
+            "listOrganisations",
+            FakeResponse::new(200, member_organisations()),
+        );
+        self.answer_projects();
+        for apps in apps {
+            self.api
+                .reply("listShownApps", FakeResponse::new(200, apps));
+        }
+    }
+}

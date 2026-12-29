@@ -119,7 +119,8 @@ impl CanaveralClient {
 }
 
 /// The target of one lease. It holds no connection: each stream opens its own,
-/// and the API accepts four at a time for a lease.
+/// and the API accepts four at a time for a lease, and twelve more that carry
+/// network connections.
 #[derive(Clone, Debug)]
 pub struct CapabilitySession {
     client: CanaveralClient,
@@ -379,6 +380,13 @@ impl CapabilityConnection {
     /// original channel, number and arguments.
     pub async fn call(&mut self, call: CapabilityCall) -> Result<Value, Error> {
         within(self.timeout, self.exchange(call)).await
+    }
+
+    /// The same connection with another limit for each [`Self::call`], for work
+    /// that takes the target longer than the client waits otherwise.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// Whether the connection can carry another call.

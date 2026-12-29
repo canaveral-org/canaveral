@@ -9,20 +9,11 @@ use crate::{
     Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-/// What a start of a database commits: its settings when it had none, and
-/// the server to run.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct DatabaseStart {
-    pub server: crate::DatabaseServer,
-    pub launch: crate::DatabaseLaunch,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
@@ -269,21 +260,39 @@ pub enum Mutation {
         controller: NodeActor,
         time: crate::PlacementTime,
         action: Box<crate::RemotePlacement>,
+        /// Control places a service that names a secret only on a host that
+        /// delivers it. A command from before hosts did leaves this out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret_files: bool,
+    },
+    /// Create or replace the tile of a service on the members' dashboard.
+    ShowApp {
+        project: ProjectScope,
+        service_id: Uuid,
+        tile: crate::AppTile,
+    },
+    HideApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    /// The caller's own choice.
+    SetAppFavourite {
+        project: ProjectScope,
+        service_id: Uuid,
+        favourite: bool,
+    },
+    /// Tell the project's admins that an app does not work.
+    ReportApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    ClearAppReport {
+        project: ProjectScope,
+        service_id: Uuid,
     },
     CreateDatabase {
         object: Object,
         spec: crate::DatabaseSpec,
-        /// The server to run. An entry without one only declares.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        launch: Option<Box<crate::DatabaseLaunch>>,
-    },
-    /// Starts the server of a database, or stops it when `start` is absent.
-    SetDatabaseRunning {
-        object: Object,
-        start: Option<Box<crate::DatabaseStart>>,
-    },
-    DeleteDatabase {
-        object: Object,
     },
     BindDatabase {
         object: Object,
@@ -355,6 +364,16 @@ pub enum Mutation {
     ReportVolumeSnapshot {
         object: Object,
         report: crate::VolumeSnapshotReport,
+    },
+    /// Turn the volume's own snapshots on, change them or turn them off.
+    SetVolumeSnapshotSchedule {
+        object: Object,
+        times: Option<crate::VolumeSnapshotTimes>,
+    },
+    /// Make the snapshot that is due, for the node that has the volume.
+    RunVolumeSnapshotSchedule {
+        object: Object,
+        snapshot_id: Uuid,
     },
     AllocateVolume {
         object: Object,
@@ -751,7 +770,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

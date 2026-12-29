@@ -86,7 +86,7 @@ pub fn edit_as_json(
     Change::new(
         title,
         words::EDIT_JSON_INTRO,
-        vec![field("spec-json", words::SPEC_JSON, spec)],
+        vec![field("spec-json", words::SPEC_JSON, spec.clone())],
         words::SAVE,
         Box::new(move |values, cx| {
             let reload = reload.clone();
@@ -95,7 +95,7 @@ pub fn edit_as_json(
                 kind,
                 place,
                 version,
-                &values.text[0],
+                (&spec, &values.text[0]),
                 move |cx| reload(cx),
                 cx,
             )

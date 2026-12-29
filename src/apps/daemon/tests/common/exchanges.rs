@@ -543,7 +543,6 @@ pub fn service_spec() -> Value {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
-            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: image.into(),
@@ -565,6 +564,7 @@ pub fn service_spec() -> Value {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     })
     .unwrap()

@@ -1,5 +1,6 @@
 use crate::{NodeActor, PermanentKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub type Timestamp = u64;
@@ -14,6 +15,14 @@ pub const fn issuer_deadline(at: Timestamp, duration: u64) -> Option<Timestamp> 
         Some(nominal) => nominal.checked_add(2 * CLOCK_TICK_CAP as u64),
         None => None,
     }
+}
+
+/// The shortest that `seconds` of the committed clock last on the clock of
+/// another machine. The control leader counts them on its own clock, and
+/// either clock may be off by 0.1%. A machine that holds something until a
+/// moment on the committed clock waits this long, so it never outlasts it.
+pub const fn committed_seconds(seconds: u64) -> Duration {
+    Duration::from_millis(seconds.saturating_mul(998))
 }
 pub type Version = u64;
 
@@ -116,6 +125,10 @@ pub enum Collection {
     ProjectKeys {
         project: ProjectScope,
     },
+    /// The apps a project shows to its members, under the ID of each service.
+    ShownApps {
+        project: ProjectScope,
+    },
     SetupCredentials {
         organisation_id: Uuid,
     },
@@ -154,6 +167,7 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
@@ -172,6 +186,7 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
@@ -220,8 +235,8 @@ errors! {
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
-    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -239,6 +254,8 @@ errors! {
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
+    AppLimit => ("app_limit", 409, "The project already shows as many apps as it can"),
+    AppTargetInvalid => ("app_target_invalid", 409, "The service has no such port or public address"),
     LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),

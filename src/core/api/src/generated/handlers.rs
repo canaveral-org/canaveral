@@ -154,6 +154,29 @@ pub fn register_claim_hostname<R: Registrar + ?Sized>(registrar: &mut R, handler
     registrar.add(operation(OperationId::ClaimHostname), call);
 }
 
+/// `clearAppReport`: DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report.
+pub trait ClearAppReport: Send + Sync {
+    fn clear_app_report(&self, cx: &Context, params: ClearAppReportParams) -> impl Future<Output = Result<ClearAppReportResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `clearAppReport`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_clear_app_report<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ClearAppReport + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.clear_app_report(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ClearAppReport), call);
+}
+
 /// `clearVolumeHold`: PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/clear-hold.
 pub trait ClearVolumeHold: Send + Sync {
     fn clear_volume_hold(&self, cx: &Context, params: ClearVolumeHoldParams, body: ClearVolumeHoldRequest) -> impl Future<Output = Result<ClearVolumeHoldResponse, Problem>> + Send;
@@ -538,29 +561,6 @@ pub fn register_create_volume_snapshot<R: Registrar + ?Sized>(registrar: &mut R,
         })
     });
     registrar.add(operation(OperationId::CreateVolumeSnapshot), call);
-}
-
-/// `deleteDatabase`: DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}.
-pub trait DeleteDatabase: Send + Sync {
-    fn delete_database(&self, cx: &Context, params: DeleteDatabaseParams) -> impl Future<Output = Result<DeleteDatabaseResponse, Problem>> + Send;
-}
-
-/// Registers `handler` for `deleteDatabase`: decodes and validates its parameters, calls it and encodes the result.
-pub fn register_delete_database<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl DeleteDatabase + 'static>) {
-    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
-        let handler = Arc::clone(&handler);
-        Box::pin(async move {
-            let params = match server::params(cx.operation, &request) {
-                Ok(params) => params,
-                Err(problem) => return server::problem(problem),
-            };
-            match handler.delete_database(&cx, params).await {
-                Ok(response) => server::success(response.status(), response.to_json()),
-                Err(problem) => server::problem(problem),
-            }
-        })
-    });
-    registrar.add(operation(OperationId::DeleteDatabase), call);
 }
 
 /// `deleteOrganisationMember`: DELETE /organisations/{organisationId}/members/{organisationMemberId}.
@@ -1600,6 +1600,52 @@ pub fn register_get_node_defaults<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::GetNodeDefaults), call);
 }
 
+/// `getNodeHardware`: GET /nodes/{nodeId}/system/hardware.
+pub trait GetNodeHardware: Send + Sync {
+    fn get_node_hardware(&self, cx: &Context, params: GetNodeHardwareParams) -> impl Future<Output = Result<GetNodeHardwareResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeHardware`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_hardware<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeHardware + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_hardware(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeHardware), call);
+}
+
+/// `getNodeMaintenance`: GET /node-maintenance.
+pub trait GetNodeMaintenance: Send + Sync {
+    fn get_node_maintenance(&self, cx: &Context, params: GetNodeMaintenanceParams) -> impl Future<Output = Result<GetNodeMaintenanceResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeMaintenance`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_maintenance<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeMaintenance + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_maintenance(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeMaintenance), call);
+}
+
 /// `getNodeMetrics`: GET /nodes/{nodeId}/metrics.
 pub trait GetNodeMetrics: Send + Sync {
     fn get_node_metrics(&self, cx: &Context, params: GetNodeMetricsParams) -> impl Future<Output = Result<GetNodeMetricsResponse, Problem>> + Send;
@@ -1621,6 +1667,52 @@ pub fn register_get_node_metrics<R: Registrar + ?Sized>(registrar: &mut R, handl
         })
     });
     registrar.add(operation(OperationId::GetNodeMetrics), call);
+}
+
+/// `getNodeNetwork`: GET /nodes/{nodeId}/system/network.
+pub trait GetNodeNetwork: Send + Sync {
+    fn get_node_network(&self, cx: &Context, params: GetNodeNetworkParams) -> impl Future<Output = Result<GetNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeNetwork`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_network(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeNetwork), call);
+}
+
+/// `getNodeSystem`: GET /nodes/{nodeId}/system.
+pub trait GetNodeSystem: Send + Sync {
+    fn get_node_system(&self, cx: &Context, params: GetNodeSystemParams) -> impl Future<Output = Result<GetNodeSystemResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeSystem`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_system<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeSystem + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_system(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeSystem), call);
 }
 
 /// `getNodeUsage`: GET /nodes/{nodeId}/usage.
@@ -2060,6 +2152,29 @@ pub fn register_get_service<R: Registrar + ?Sized>(registrar: &mut R, handler: A
     registrar.add(operation(OperationId::GetService), call);
 }
 
+/// `getServiceLogs`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs.
+pub trait GetServiceLogs: Send + Sync {
+    fn get_service_logs(&self, cx: &Context, params: GetServiceLogsParams) -> impl Future<Output = Result<GetServiceLogsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getServiceLogs`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_service_logs<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetServiceLogs + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_service_logs(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetServiceLogs), call);
+}
+
 /// `getServiceMetrics`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics.
 pub trait GetServiceMetrics: Send + Sync {
     fn get_service_metrics(&self, cx: &Context, params: GetServiceMetricsParams) -> impl Future<Output = Result<GetServiceMetricsResponse, Problem>> + Send;
@@ -2244,6 +2359,56 @@ pub fn register_get_work_queue<R: Registrar + ?Sized>(registrar: &mut R, handler
     registrar.add(operation(OperationId::GetWorkQueue), call);
 }
 
+/// `goBackNodeSystem`: POST /nodes/{nodeId}/system/go-back.
+pub trait GoBackNodeSystem: Send + Sync {
+    fn go_back_node_system(&self, cx: &Context, params: GoBackNodeSystemParams, body: GoBackNodeSystemRequest) -> impl Future<Output = Result<GoBackNodeSystemResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `goBackNodeSystem`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_go_back_node_system<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GoBackNodeSystem + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.go_back_node_system(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GoBackNodeSystem), call);
+}
+
+/// `hideApp`: DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}.
+pub trait HideApp: Send + Sync {
+    fn hide_app(&self, cx: &Context, params: HideAppParams) -> impl Future<Output = Result<HideAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `hideApp`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_hide_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl HideApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.hide_app(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::HideApp), call);
+}
+
 /// `inviteOperator`: PUT /operators/{operatorId}.
 pub trait InviteOperator: Send + Sync {
     fn invite_operator(&self, cx: &Context, params: InviteOperatorParams, body: InviteOperatorRequest) -> impl Future<Output = Result<InviteOperatorResponse, Problem>> + Send;
@@ -2379,6 +2544,33 @@ pub fn register_issue_setup_credential<R: Registrar + ?Sized>(registrar: &mut R,
     registrar.add(operation(OperationId::IssueSetupCredential), call);
 }
 
+/// `keepNodeNetwork`: POST /nodes/{nodeId}/system/network/keep.
+pub trait KeepNodeNetwork: Send + Sync {
+    fn keep_node_network(&self, cx: &Context, params: KeepNodeNetworkParams, body: KeepNodeNetworkRequest) -> impl Future<Output = Result<KeepNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `keepNodeNetwork`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_keep_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl KeepNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.keep_node_network(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::KeepNodeNetwork), call);
+}
+
 /// `listDatabases`: GET /organisations/{organisationId}/projects/{projectId}/databases.
 pub trait ListDatabases: Send + Sync {
     fn list_databases(&self, cx: &Context, params: ListDatabasesParams) -> impl Future<Output = Result<ListDatabasesResponse, Problem>> + Send;
@@ -2423,6 +2615,29 @@ pub fn register_list_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, handler
         })
     });
     registrar.add(operation(OperationId::ListEphemeral), call);
+}
+
+/// `listEphemeralChoices`: GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices.
+pub trait ListEphemeralChoices: Send + Sync {
+    fn list_ephemeral_choices(&self, cx: &Context, params: ListEphemeralChoicesParams) -> impl Future<Output = Result<ListEphemeralChoicesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listEphemeralChoices`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_ephemeral_choices<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListEphemeralChoices + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_ephemeral_choices(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListEphemeralChoices), call);
 }
 
 /// `listGrantCandidates`: GET /projects/{projectId}/grant-candidates.
@@ -2515,6 +2730,29 @@ pub fn register_list_node_metrics<R: Registrar + ?Sized>(registrar: &mut R, hand
         })
     });
     registrar.add(operation(OperationId::ListNodeMetrics), call);
+}
+
+/// `listNodeServices`: GET /nodes/{nodeId}/system/services.
+pub trait ListNodeServices: Send + Sync {
+    fn list_node_services(&self, cx: &Context, params: ListNodeServicesParams) -> impl Future<Output = Result<ListNodeServicesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listNodeServices`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_node_services<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListNodeServices + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_node_services(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListNodeServices), call);
 }
 
 /// `listNodes`: GET /nodes.
@@ -2791,6 +3029,52 @@ pub fn register_list_setup_audit<R: Registrar + ?Sized>(registrar: &mut R, handl
         })
     });
     registrar.add(operation(OperationId::ListSetupAudit), call);
+}
+
+/// `listShownApps`: GET /organisations/{organisationId}/projects/{projectId}/apps.
+pub trait ListShownApps: Send + Sync {
+    fn list_shown_apps(&self, cx: &Context, params: ListShownAppsParams) -> impl Future<Output = Result<ListShownAppsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listShownApps`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_shown_apps<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListShownApps + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_shown_apps(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListShownApps), call);
+}
+
+/// `listSystemImages`: GET /organisations/{organisationId}/projects/{projectId}/system-images.
+pub trait ListSystemImages: Send + Sync {
+    fn list_system_images(&self, cx: &Context, params: ListSystemImagesParams) -> impl Future<Output = Result<ListSystemImagesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listSystemImages`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_system_images<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListSystemImages + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_system_images(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListSystemImages), call);
 }
 
 /// `listVms`: GET /organisations/{organisationId}/projects/{projectId}/vms.
@@ -3120,6 +3404,29 @@ pub fn register_publish_ingress<R: Registrar + ?Sized>(registrar: &mut R, handle
     registrar.add(operation(OperationId::PublishIngress), call);
 }
 
+/// `readNodeLog`: GET /nodes/{nodeId}/system/log.
+pub trait ReadNodeLog: Send + Sync {
+    fn read_node_log(&self, cx: &Context, params: ReadNodeLogParams) -> impl Future<Output = Result<ReadNodeLogResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `readNodeLog`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_read_node_log<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ReadNodeLog + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.read_node_log(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ReadNodeLog), call);
+}
+
 /// `redeemSetup`: PUT /auth/setup.
 pub trait RedeemSetup: Send + Sync {
     fn redeem_setup(&self, cx: &Context, params: RedeemSetupParams, body: RedeemSetupRequest) -> impl Future<Output = Result<RedeemSetupResponse, Problem>> + Send;
@@ -3270,6 +3577,29 @@ pub fn register_remove_operator<R: Registrar + ?Sized>(registrar: &mut R, handle
     registrar.add(operation(OperationId::RemoveOperator), call);
 }
 
+/// `removeVolumeSnapshotSchedule`: DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule.
+pub trait RemoveVolumeSnapshotSchedule: Send + Sync {
+    fn remove_volume_snapshot_schedule(&self, cx: &Context, params: RemoveVolumeSnapshotScheduleParams) -> impl Future<Output = Result<RemoveVolumeSnapshotScheduleResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `removeVolumeSnapshotSchedule`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_remove_volume_snapshot_schedule<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RemoveVolumeSnapshotSchedule + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.remove_volume_snapshot_schedule(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RemoveVolumeSnapshotSchedule), call);
+}
+
 /// `renewEphemeral`: PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew.
 pub trait RenewEphemeral: Send + Sync {
     fn renew_ephemeral(&self, cx: &Context, params: RenewEphemeralParams, body: RenewEphemeralRequest) -> impl Future<Output = Result<RenewEphemeralResponse, Problem>> + Send;
@@ -3322,6 +3652,106 @@ pub fn register_replace_secret<R: Registrar + ?Sized>(registrar: &mut R, handler
         })
     });
     registrar.add(operation(OperationId::ReplaceSecret), call);
+}
+
+/// `reportApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report.
+pub trait ReportApp: Send + Sync {
+    fn report_app(&self, cx: &Context, params: ReportAppParams) -> impl Future<Output = Result<ReportAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `reportApp`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_report_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ReportApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.report_app(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ReportApp), call);
+}
+
+/// `restartNode`: POST /nodes/{nodeId}/system/restart.
+pub trait RestartNode: Send + Sync {
+    fn restart_node(&self, cx: &Context, params: RestartNodeParams, body: RestartNodeRequest) -> impl Future<Output = Result<RestartNodeResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `restartNode`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_restart_node<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RestartNode + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.restart_node(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RestartNode), call);
+}
+
+/// `restartNodeService`: POST /nodes/{nodeId}/system/restart-service.
+pub trait RestartNodeService: Send + Sync {
+    fn restart_node_service(&self, cx: &Context, params: RestartNodeServiceParams, body: RestartNodeServiceRequest) -> impl Future<Output = Result<RestartNodeServiceResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `restartNodeService`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_restart_node_service<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RestartNodeService + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.restart_node_service(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RestartNodeService), call);
+}
+
+/// `restartService`: POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart.
+pub trait RestartService: Send + Sync {
+    fn restart_service(&self, cx: &Context, params: RestartServiceParams) -> impl Future<Output = Result<RestartServiceResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `restartService`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_restart_service<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RestartService + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.restart_service(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RestartService), call);
 }
 
 /// `revokeJoinToken`: DELETE /join-tokens/{joinTokenId}.
@@ -3401,13 +3831,13 @@ pub fn register_rotate_recovery_key<R: Registrar + ?Sized>(registrar: &mut R, ha
     registrar.add(operation(OperationId::RotateRecoveryKey), call);
 }
 
-/// `setDatabaseRunning`: PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running.
-pub trait SetDatabaseRunning: Send + Sync {
-    fn set_database_running(&self, cx: &Context, params: SetDatabaseRunningParams, body: SetDatabaseRunningRequest) -> impl Future<Output = Result<SetDatabaseRunningResponse, Problem>> + Send;
+/// `setAppFavourite`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite.
+pub trait SetAppFavourite: Send + Sync {
+    fn set_app_favourite(&self, cx: &Context, params: SetAppFavouriteParams, body: SetAppFavouriteRequest) -> impl Future<Output = Result<SetAppFavouriteResponse, Problem>> + Send;
 }
 
-/// Registers `handler` for `setDatabaseRunning`: decodes and validates its parameters and body, calls it and encodes the result.
-pub fn register_set_database_running<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetDatabaseRunning + 'static>) {
+/// Registers `handler` for `setAppFavourite`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_app_favourite<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetAppFavourite + 'static>) {
     let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
         let handler = Arc::clone(&handler);
         Box::pin(async move {
@@ -3419,13 +3849,13 @@ pub fn register_set_database_running<R: Registrar + ?Sized>(registrar: &mut R, h
                 Ok(body) => body,
                 Err(problem) => return server::problem(problem),
             };
-            match handler.set_database_running(&cx, params, body).await {
+            match handler.set_app_favourite(&cx, params, body).await {
                 Ok(response) => server::success(response.status(), response.to_json()),
                 Err(problem) => server::problem(problem),
             }
         })
     });
-    registrar.add(operation(OperationId::SetDatabaseRunning), call);
+    registrar.add(operation(OperationId::SetAppFavourite), call);
 }
 
 /// `setHostnameLimits`: PUT /installation/hostname-limits.
@@ -3617,6 +4047,33 @@ pub fn register_set_node_defaults<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::SetNodeDefaults), call);
 }
 
+/// `setNodeNetwork`: PUT /nodes/{nodeId}/system/network.
+pub trait SetNodeNetwork: Send + Sync {
+    fn set_node_network(&self, cx: &Context, params: SetNodeNetworkParams, body: SetNodeNetworkRequest) -> impl Future<Output = Result<SetNodeNetworkResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setNodeNetwork`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_node_network<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetNodeNetwork + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_node_network(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetNodeNetwork), call);
+}
+
 /// `setNodePlacement`: PUT /nodes/{nodeId}/placement.
 pub trait SetNodePlacement: Send + Sync {
     fn set_node_placement(&self, cx: &Context, params: SetNodePlacementParams, body: SetNodePlacementRequest) -> impl Future<Output = Result<SetNodePlacementResponse, Problem>> + Send;
@@ -3642,6 +4099,33 @@ pub fn register_set_node_placement<R: Registrar + ?Sized>(registrar: &mut R, han
         })
     });
     registrar.add(operation(OperationId::SetNodePlacement), call);
+}
+
+/// `setNodeUpdateSettings`: PUT /nodes/{nodeId}/system/update-settings.
+pub trait SetNodeUpdateSettings: Send + Sync {
+    fn set_node_update_settings(&self, cx: &Context, params: SetNodeUpdateSettingsParams, body: SetNodeUpdateSettingsRequest) -> impl Future<Output = Result<SetNodeUpdateSettingsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setNodeUpdateSettings`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_node_update_settings<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetNodeUpdateSettings + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_node_update_settings(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetNodeUpdateSettings), call);
 }
 
 /// `setOrganisationEphemeralCeiling`: PUT /organisations/{organisationId}/ephemeral-ceiling.
@@ -3806,6 +4290,33 @@ pub fn register_set_shared_web_listeners<R: Registrar + ?Sized>(registrar: &mut 
     registrar.add(operation(OperationId::SetSharedWebListeners), call);
 }
 
+/// `setVolumeSnapshotSchedule`: PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule.
+pub trait SetVolumeSnapshotSchedule: Send + Sync {
+    fn set_volume_snapshot_schedule(&self, cx: &Context, params: SetVolumeSnapshotScheduleParams, body: SetVolumeSnapshotScheduleRequest) -> impl Future<Output = Result<SetVolumeSnapshotScheduleResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setVolumeSnapshotSchedule`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_volume_snapshot_schedule<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetVolumeSnapshotSchedule + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_volume_snapshot_schedule(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetVolumeSnapshotSchedule), call);
+}
+
 /// `setWorkPriority`: PUT /organisations/{organisationId}/projects/{projectId}/priority/work.
 pub trait SetWorkPriority: Send + Sync {
     fn set_work_priority(&self, cx: &Context, params: SetWorkPriorityParams, body: SetWorkPriorityRequest) -> impl Future<Output = Result<SetWorkPriorityResponse, Problem>> + Send;
@@ -3831,6 +4342,60 @@ pub fn register_set_work_priority<R: Registrar + ?Sized>(registrar: &mut R, hand
         })
     });
     registrar.add(operation(OperationId::SetWorkPriority), call);
+}
+
+/// `showApp`: PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}.
+pub trait ShowApp: Send + Sync {
+    fn show_app(&self, cx: &Context, params: ShowAppParams, body: ShowAppRequest) -> impl Future<Output = Result<ShowAppResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `showApp`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_show_app<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ShowApp + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.show_app(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ShowApp), call);
+}
+
+/// `shutDownNode`: POST /nodes/{nodeId}/system/shut-down.
+pub trait ShutDownNode: Send + Sync {
+    fn shut_down_node(&self, cx: &Context, params: ShutDownNodeParams, body: ShutDownNodeRequest) -> impl Future<Output = Result<ShutDownNodeResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `shutDownNode`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_shut_down_node<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ShutDownNode + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.shut_down_node(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ShutDownNode), call);
 }
 
 /// `signIn`: PUT /auth/sessions/{sessionId}.
@@ -3918,6 +4483,33 @@ pub fn register_submit_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::SubmitEphemeral), call);
 }
 
+/// `updateNodeSystem`: POST /nodes/{nodeId}/system/update.
+pub trait UpdateNodeSystem: Send + Sync {
+    fn update_node_system(&self, cx: &Context, params: UpdateNodeSystemParams, body: UpdateNodeSystemRequest) -> impl Future<Output = Result<UpdateNodeSystemResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `updateNodeSystem`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_update_node_system<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl UpdateNodeSystem + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.update_node_system(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::UpdateNodeSystem), call);
+}
+
 /// `verifyHostname`: POST /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/hostname/verification.
 pub trait VerifyHostname: Send + Sync {
     fn verify_hostname(&self, cx: &Context, params: VerifyHostnameParams) -> impl Future<Output = Result<VerifyHostnameResponse, Problem>> + Send;
@@ -4000,21 +4592,27 @@ pub fn register_withdraw_ingress<R: Registrar + ?Sized>(registrar: &mut R, handl
 ///
 /// Its WebSocket operations (`StreamCapabilities`) are implemented and registered by
 /// the daemon on their own.
-pub trait AccessApi: GetCapabilities + InvokeCapability {}
+pub trait AccessApi: ClearAppReport + GetCapabilities + HideApp + InvokeCapability + ListShownApps + ReportApp + SetAppFavourite + ShowApp {}
 
-impl<T: ?Sized + GetCapabilities + InvokeCapability> AccessApi for T {}
+impl<T: ?Sized + ClearAppReport + GetCapabilities + HideApp + InvokeCapability + ListShownApps + ReportApp + SetAppFavourite + ShowApp> AccessApi for T {}
 
 /// Registers every `access` operation of `handler`.
 pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar: &mut R, handler: Arc<H>) {
+    register_clear_app_report(registrar, Arc::clone(&handler));
     register_get_capabilities(registrar, Arc::clone(&handler));
+    register_hide_app(registrar, Arc::clone(&handler));
     register_invoke_capability(registrar, Arc::clone(&handler));
+    register_list_shown_apps(registrar, Arc::clone(&handler));
+    register_report_app(registrar, Arc::clone(&handler));
+    register_set_app_favourite(registrar, Arc::clone(&handler));
+    register_show_app(registrar, Arc::clone(&handler));
 }
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeMetrics + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + ListJoinTokens + ListNodeMetrics + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority {}
+pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem {}
 
-impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeMetrics + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + ListJoinTokens + ListNodeMetrics + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority> ClusterApi for T {}
+impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeHardware + GetNodeMaintenance + GetNodeMetrics + GetNodeNetwork + GetNodeSystem + GetNodeUsage + GetPriorityLevels + GetProjectPriority + GetProjectWorkQueue + GetRecoveryKey + GetWorkQueue + GoBackNodeSystem + KeepNodeNetwork + ListJoinTokens + ListNodeMetrics + ListNodeServices + ListNodes + ManageControlMembership + ReadNodeLog + RegisterRecoveryKey + RemoveNode + RestartNode + RestartNodeService + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodeNetwork + SetNodePlacement + SetNodeUpdateSettings + SetPriorityLevels + SetProjectPriorityMaximum + SetWorkPriority + ShutDownNode + UpdateNodeSystem> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4028,34 +4626,48 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_get_join_material(registrar, Arc::clone(&handler));
     register_get_node(registrar, Arc::clone(&handler));
     register_get_node_defaults(registrar, Arc::clone(&handler));
+    register_get_node_hardware(registrar, Arc::clone(&handler));
+    register_get_node_maintenance(registrar, Arc::clone(&handler));
     register_get_node_metrics(registrar, Arc::clone(&handler));
+    register_get_node_network(registrar, Arc::clone(&handler));
+    register_get_node_system(registrar, Arc::clone(&handler));
     register_get_node_usage(registrar, Arc::clone(&handler));
     register_get_priority_levels(registrar, Arc::clone(&handler));
     register_get_project_priority(registrar, Arc::clone(&handler));
     register_get_project_work_queue(registrar, Arc::clone(&handler));
     register_get_recovery_key(registrar, Arc::clone(&handler));
     register_get_work_queue(registrar, Arc::clone(&handler));
+    register_go_back_node_system(registrar, Arc::clone(&handler));
+    register_keep_node_network(registrar, Arc::clone(&handler));
     register_list_join_tokens(registrar, Arc::clone(&handler));
     register_list_node_metrics(registrar, Arc::clone(&handler));
+    register_list_node_services(registrar, Arc::clone(&handler));
     register_list_nodes(registrar, Arc::clone(&handler));
     register_manage_control_membership(registrar, Arc::clone(&handler));
+    register_read_node_log(registrar, Arc::clone(&handler));
     register_register_recovery_key(registrar, Arc::clone(&handler));
     register_remove_node(registrar, Arc::clone(&handler));
+    register_restart_node(registrar, Arc::clone(&handler));
+    register_restart_node_service(registrar, Arc::clone(&handler));
     register_revoke_join_token(registrar, Arc::clone(&handler));
     register_rotate_node_identity(registrar, Arc::clone(&handler));
     register_rotate_recovery_key(registrar, Arc::clone(&handler));
     register_set_node_defaults(registrar, Arc::clone(&handler));
+    register_set_node_network(registrar, Arc::clone(&handler));
     register_set_node_placement(registrar, Arc::clone(&handler));
+    register_set_node_update_settings(registrar, Arc::clone(&handler));
     register_set_priority_levels(registrar, Arc::clone(&handler));
     register_set_project_priority_maximum(registrar, Arc::clone(&handler));
     register_set_work_priority(registrar, Arc::clone(&handler));
+    register_shut_down_node(registrar, Arc::clone(&handler));
+    register_update_node_system(registrar, Arc::clone(&handler));
 }
 
 /// Every `compute` operation the API registers: implement each trait and
 /// pass the handler to [`register_compute`].
-pub trait ComputeApi: CreateVm + DeleteVm + EditVm + GetVm + ListVms + ManageVm {}
+pub trait ComputeApi: CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm {}
 
-impl<T: ?Sized + CreateVm + DeleteVm + EditVm + GetVm + ListVms + ManageVm> ComputeApi for T {}
+impl<T: ?Sized + CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm> ComputeApi for T {}
 
 /// Registers every `compute` operation of `handler`.
 pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4063,6 +4675,7 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
     register_delete_vm(registrar, Arc::clone(&handler));
     register_edit_vm(registrar, Arc::clone(&handler));
     register_get_vm(registrar, Arc::clone(&handler));
+    register_list_system_images(registrar, Arc::clone(&handler));
     register_list_vms(registrar, Arc::clone(&handler));
     register_manage_vm(registrar, Arc::clone(&handler));
 }
@@ -4072,9 +4685,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 ///
 /// Its WebSocket operations (`ConnectService`) are implemented and registered by
 /// the daemon on their own.
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + LookupImage + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService + RestartService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + LookupImage + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + GetServiceMetrics + ListServices + LookupImage + ManageService + RestartService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4082,17 +4695,19 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_delete_service(registrar, Arc::clone(&handler));
     register_edit_service(registrar, Arc::clone(&handler));
     register_get_service(registrar, Arc::clone(&handler));
+    register_get_service_logs(registrar, Arc::clone(&handler));
     register_get_service_metrics(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
     register_lookup_image(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
+    register_restart_service(registrar, Arc::clone(&handler));
 }
 
 /// Every `environment` operation the API registers: implement each trait and
 /// pass the handler to [`register_environment`].
-pub trait EnvironmentApi: CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral {}
+pub trait EnvironmentApi: CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ListEphemeralChoices + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral {}
 
-impl<T: ?Sized + CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral> EnvironmentApi for T {}
+impl<T: ?Sized + CancelEphemeral + ExplainEphemeral + GetEphemeral + GetEphemeralQueue + GetOrganisationEphemeralCeiling + GetOrganisationEphemeralPolicy + GetProjectEphemeralPolicy + ListEphemeral + ListEphemeralChoices + ReleaseEphemeral + RenewEphemeral + SetOrganisationEphemeralCeiling + SetOrganisationEphemeralPolicy + SetProjectEphemeralPolicy + SubmitEphemeral> EnvironmentApi for T {}
 
 /// Registers every `environment` operation of `handler`.
 pub fn register_environment<R: Registrar + ?Sized, H: EnvironmentApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4104,6 +4719,7 @@ pub fn register_environment<R: Registrar + ?Sized, H: EnvironmentApi + 'static>(
     register_get_organisation_ephemeral_policy(registrar, Arc::clone(&handler));
     register_get_project_ephemeral_policy(registrar, Arc::clone(&handler));
     register_list_ephemeral(registrar, Arc::clone(&handler));
+    register_list_ephemeral_choices(registrar, Arc::clone(&handler));
     register_release_ephemeral(registrar, Arc::clone(&handler));
     register_renew_ephemeral(registrar, Arc::clone(&handler));
     register_set_organisation_ephemeral_ceiling(registrar, Arc::clone(&handler));
@@ -4215,9 +4831,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes {}
+pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetModelNodes + SetVolumeSnapshotSchedule {}
 
-impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetDatabaseRunning + SetModelNodes> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetModelNodes + SetVolumeSnapshotSchedule> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4228,7 +4844,6 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_create_secret(registrar, Arc::clone(&handler));
     register_create_volume(registrar, Arc::clone(&handler));
     register_create_volume_snapshot(registrar, Arc::clone(&handler));
-    register_delete_database(registrar, Arc::clone(&handler));
     register_delete_secret(registrar, Arc::clone(&handler));
     register_delete_volume(registrar, Arc::clone(&handler));
     register_delete_volume_snapshot(registrar, Arc::clone(&handler));
@@ -4249,7 +4864,8 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_manage_volume(registrar, Arc::clone(&handler));
     register_preview_volume_snapshot(registrar, Arc::clone(&handler));
     register_remove_model(registrar, Arc::clone(&handler));
+    register_remove_volume_snapshot_schedule(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
-    register_set_database_running(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));
+    register_set_volume_snapshot_schedule(registrar, Arc::clone(&handler));
 }

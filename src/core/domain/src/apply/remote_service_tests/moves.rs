@@ -168,6 +168,10 @@ impl Cluster {
                     continue;
                 }
                 VisitAction::Done => return false,
+                VisitAction::AwaitReport => {
+                    lost_node::settle(&mut self.tx, object, replica);
+                    return false;
+                }
                 VisitAction::CleanupOffer { permit, .. } => RemotePlacement::Offer {
                     object,
                     replica,
@@ -430,6 +434,34 @@ fn without_room_a_copy_stays_and_the_drain_waits() {
     assert_eq!(cluster.moves(), ServiceMoves::default(), "nothing started");
     // Room appears: the drain goes on by itself.
     cluster.resize(other, 250);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, other)]);
+    assert_eq!(cluster.reserved(from), 0);
+}
+
+/// A copy with internet access leaves only for a host with a checked
+/// connection. Until there is one it keeps serving where it is.
+#[test]
+fn a_copy_with_internet_access_waits_for_a_host_with_a_connection() {
+    let ready = &[SERVICE_INTERNET_FEATURE, INTERNET_READY_FEATURE];
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    for host in [HOST, SECOND] {
+        report_features(&mut cluster.tx, host, ready);
+    }
+    cluster.edit(serde_json::json!({"workload": {"config": {"internetAccess": true}}}));
+    cluster.settle(0);
+    let service = cluster.service();
+    let [(0, from)] = cluster.serving(service)[..] else {
+        panic!("one copy serves");
+    };
+    let other = if from == HOST { SECOND } else { HOST };
+    report_features(&mut cluster.tx, other, &[SERVICE_INTERNET_FEATURE]);
+    cluster.drain(from, true);
+    cluster.settle(1);
+    assert_eq!(cluster.serving(service), [(0, from)]);
+    assert_eq!(cluster.moves(), ServiceMoves::default(), "nothing started");
+    // The connection comes up: the drain goes on by itself.
+    report_features(&mut cluster.tx, other, ready);
     cluster.settle(1);
     assert_eq!(cluster.serving(service), [(0, other)]);
     assert_eq!(cluster.reserved(from), 0);
@@ -939,9 +971,22 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);
     assert_eq!(cluster.reserved(SECOND), 2);
+    let leaving = |cluster: &Cluster| -> Vec<_> {
+        let mut how: Vec<_> = cluster
+            .of(0, SECOND)
+            .leaving
+            .iter()
+            .map(|w| w.how)
+            .collect();
+        how.sort();
+        how
+    };
+    use canaveral_domain_cluster::Leaving::{Moves, WaitsWithData};
+    assert_eq!(leaving(&cluster), [Moves, WaitsWithData]);
 
     cluster.drain(SECOND, true);
     cluster.settle(1);
+    assert_eq!(leaving(&cluster), [Moves, WaitsWithData]);
     assert_eq!(
         cluster.next_move(service),
         None,
@@ -956,7 +1001,101 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         steps(&cluster.tx, owner, service),
         [blocked(PlacementBlockReason::HostDraining)]
     );
+    // Only its place is kept, and the wait holds up no other machine.
+    assert_eq!(leaving(&cluster), []);
+    let waits = |cluster: &Cluster| {
+        cluster.of(0, HOST).blockers.iter().any(|blocker| {
+            blocker.reason == canaveral_domain_cluster::MaintenanceBlockReason::AppNotReady
+        })
+    };
+    assert!(!waits(&cluster));
     cluster.drain(SECOND, false);
+    assert!(waits(&cluster), "it has to serve again first");
     cluster.settle(1);
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
+    assert_eq!(waits(&cluster), cluster.serving(service).is_empty());
 }
+
+/// The machine of an extra copy is removed for good at any moment of a move.
+/// Nothing there reports again, and still the drain ends, the service can stop
+/// or go, and no record of the copy is left.
+#[test]
+fn an_extra_copy_on_a_removed_machine_holds_up_nothing() {
+    let mut lost = 0;
+    for passes in 1..12 {
+        for change in ["none", "stop", "delete"] {
+            let when = format!("{change} after {passes} passes");
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+            let service = cluster.service();
+            let from = cluster.serving(service)[0].1;
+            cluster.drain(from, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            let on = |cluster: &Cluster, slot| {
+                permanent::report_permit(&cluster.tx, service, slot)
+                    .unwrap()
+                    .map(|permit| permit.node)
+            };
+            let Some(gone) = on(&cluster, MAX_SERVICE_REPLICAS - 1) else {
+                continue;
+            };
+            if on(&cluster, 0) == Some(gone) {
+                continue;
+            }
+            lost += 1;
+            lost_node::remove(&mut cluster.tx, gone);
+            cluster.hosts.retain(|host| *host != gone);
+            match change {
+                "stop" => {
+                    let stop = serde_json::json!({"workload":{"config":{"stopped": true}}});
+                    let applied = cluster.edit(stop);
+                    assert!(
+                        matches!(applied, Applied::Resource(_)),
+                        "{when}: {applied:?}"
+                    );
+                }
+                "delete" => {
+                    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+                    let delete = Mutation::DeletePermanent { object: service };
+                    let applied = cluster.command(cluster.owner, Some(version), delete);
+                    assert!(
+                        matches!(applied, Applied::Resource(_)),
+                        "{when}: {applied:?}"
+                    );
+                }
+                _ => {}
+            }
+            cluster.settle(0);
+            assert_eq!(cluster.moves(), ServiceMoves::default(), "{when}");
+            assert_eq!(on(&cluster, MAX_SERVICE_REPLICAS - 1), None, "{when}");
+            assert_eq!(cluster.reserved(from), 0, "{when}");
+            match change {
+                "none" => {
+                    let [(0, to)] = cluster.serving(service)[..] else {
+                        panic!("{when}: {:?}", cluster.serving(service));
+                    };
+                    assert!(to != from && to != gone, "{when}");
+                }
+                "stop" => assert!(
+                    permanent::row(&cluster.tx, service)
+                        .ok()
+                        .unwrap()
+                        .conditions
+                        .iter()
+                        .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                    "{when}"
+                ),
+                _ => assert!(permanent::row(&cluster.tx, service).is_err(), "{when}"),
+            }
+        }
+    }
+    assert!(
+        lost > 3,
+        "the machine never held the extra copy alone: {lost}"
+    );
+}
+
+#[path = "moves/maintenance_check.rs"]
+mod maintenance_check;

@@ -6,6 +6,7 @@ use canaveral_api::OperationId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod apps;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
@@ -143,6 +144,8 @@ pub enum RecordKey {
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
     SecretName(ProjectScope, String),
+    /// The hosts that received a value of this secret, until it is deleted.
+    SecretDeliveries(Object),
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
@@ -386,6 +389,12 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
+    /// The newest revision that each host received. It outlives the permit and
+    /// the service: what a host once had must be replaced when the
+    /// host is lost.
+    SecretDeliveries(
+        #[serde(deserialize_with = "canaveral_domain_storage::decode_deliveries")] SecretDeliveries,
+    ),
     SecretCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
@@ -475,6 +484,7 @@ pub enum Record {
     ProjectPriority(Box<ProjectPriority>),
     WaitingForRoom(Vec<WaitingSlot>),
     Resource(Resource),
+    ShownApp(Box<ShownApp>),
     Tombstone,
     Pruned,
     ReceiptQueue(maintenance::ReceiptQueue),
@@ -708,7 +718,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
-            Self::ProjectRoleChanges { .. } => return Action::Internal,
+            Self::ProjectRoleChanges { .. } | Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::GetProjectMember),
             Self::ProjectKeys { .. } => route(OperationId::GetProjectKey),
             Self::SetupCredentials { .. } => route(OperationId::GetSetupAudit),
@@ -748,6 +758,7 @@ impl CollectionAccess for Collection {
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
             Self::ProjectRoleChanges { .. } => route(OperationId::ListProjectRoleChanges),
+            Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::ListProjectMembers),
             Self::ProjectKeys { .. } => route(OperationId::ListProjectKeys),
             Self::SetupCredentials { .. } => route(OperationId::ListSetupAudit),
@@ -895,6 +906,10 @@ pub enum CommandRules {
     VmSettings,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
+    /// Also recognizes the environment variable of a secret in an edit.
+    SecretVariables,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
 }
@@ -914,6 +929,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -928,6 +945,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -945,6 +964,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -962,13 +983,29 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
 
     /// Whether a drain accepts a host that runs more than VMs.
     fn drains_services(self) -> bool {
-        matches!(self, Self::HostDrain | Self::LevelOrder)
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain | Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => {
+                true
+            }
+        }
     }
 
     fn route_redirects(self) -> bool {
@@ -984,6 +1021,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => true,
         }
     }
@@ -998,7 +1037,12 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::LevelOrder => true,
+            Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => true,
         }
     }
 
@@ -1013,7 +1057,46 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::LevelOrder => true,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder => true,
+        }
+    }
+
+    fn secret_variables(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => false,
+            Self::SecretVariables | Self::LevelOrder => true,
         }
     }
 
@@ -1029,7 +1112,9 @@ impl CommandRules {
             | Self::ServiceClients
             | Self::ServiceSecrets
             | Self::VmSettings
-            | Self::HostDrain => false,
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables => false,
             Self::LevelOrder => true,
         }
     }
@@ -1046,6 +1131,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
             | Self::LevelOrder => ProjectRules::AdminsBuild,
         }
     }
@@ -1284,20 +1371,38 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 
 /// The committed outcome of `command`'s operation, if it has one. The daemon
 /// asks before refusing new work, so a retry of a committed operation still
-/// gets its outcome while the work itself would be refused.
-fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
+/// gets its outcome while the work itself would be refused. New work needs room
+/// for this many `receipts`.
+fn replay(reader: &impl Reader, command: &CommandV2, receipts: u16) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
         Settled::New { receipt_key, .. } => {
             if let Some(key) = receipt_key {
                 let budget = receipt_budget(reader, key.principal, &command.mutation)?;
-                if !maintenance::has_room(reader, budget, command.at)? {
+                if !maintenance::has_room(reader, budget, command.at, receipts)? {
                     return Err(ErrorCode::ReceiptQuotaExceeded.into());
                 }
             }
             None
         }
     })
+}
+
+/// Answers a lookup by `actor`, which must be the command's: a caller can replay
+/// only its own operations. Apply judges a command at the committed clock, and
+/// so does this lookup.
+fn replay_view(
+    reader: &impl Reader,
+    actor: Actor,
+    mut command: CommandV2,
+    at: Timestamp,
+    receipts: u16,
+) -> Decision<View> {
+    if command.actor != actor {
+        return Err(ErrorCode::Forbidden.into());
+    }
+    command.at = at;
+    Ok(View::Replay(replay(reader, &command, receipts)?))
 }
 
 fn apply_command(
@@ -1353,6 +1458,7 @@ fn apply_command(
         },
     };
     hand_lease_generations(&mut plan, identity);
+    compose::apps::follow(&mut plan, tx, command.at)?;
     #[cfg(any(test, feature = "testing"))]
     scope::check_plan(&command.mutation, &plan.writes, &plan.ported);
     let changed = !plan.writes.is_empty() || !plan.events.is_empty();
@@ -1538,6 +1644,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 _ => required(reader, object)?,
             };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut Default::default(), secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
                     .map_err(projection_failure)?;
@@ -1556,12 +1665,6 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     &endpoint_projection::ComposedEndpoints { reader },
                 )
                 .map_err(projection_failure)?;
-            }
-            if let Resource::Database(database) = &mut value {
-                database.status = Some(
-                    compose::database::status(reader, object, database)
-                        .map_err(projection_failure)?,
-                );
             }
             View::Resource(value)
         }
@@ -1589,6 +1692,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
+        QueryKind::NodeModels { node, after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::Page(storage::models::on_node(
+                reader,
+                node,
+                after,
+                page_size(limit)?,
+            )?)
+        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1607,9 +1719,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
+        }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
+        }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1647,6 +1767,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
             reader, identity, None, query.at,
         )?)),
+        QueryKind::NodeMaintenance => View::NodeMaintenance(Box::new(
+            compose::maintenance_check::read(reader, identity, query.at)?,
+        )),
         QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
             compose::work_queue::read(reader, identity, Some(project), query.at)?,
         )),
@@ -1849,12 +1972,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     permanent_assignment(consumer.object, consumer.replica),
                 ),
                 |assignments, clock| {
-                    endpoint_projection::project_candidates(
-                        reader,
-                        consumer.object.collection,
-                        assignments,
-                        clock,
-                    )
+                    endpoint_projection::project_candidates(reader, project, assignments, clock)
                 },
             )?
         }
@@ -1914,6 +2032,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
         }
+        QueryKind::ServiceSecrets {
+            work,
+            container,
+            enrolment_key,
+        } => View::ServiceSecrets(Box::new(container::placement::service_secrets(
+            reader,
+            identity,
+            work,
+            container,
+            &enrolment_key,
+        )?)),
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
                 reader,
@@ -1945,6 +2074,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, at, scope, verifier, lifecycle,
             )?)
         }
+        QueryKind::ShownApps { project } => compose::apps::read(reader, identity, project, at)?,
         QueryKind::EphemeralPolicy(scope) => environment::read_policy(reader, identity, scope)?,
         QueryKind::EphemeralQueue => {
             check(
@@ -1964,6 +2094,18 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)
+        }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -2068,7 +2210,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             storage::snapshots::preview(reader, identity, object)?
         }
         QueryKind::VolumeSnapshotWork { after } => {
-            storage::snapshots::work(reader, identity, after)?
+            storage::snapshots::work(reader, identity, after, at)?
         }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
@@ -2076,16 +2218,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::WatchCheckpoint(scope) => {
             View::WatchCheckpoint(check_watch(reader, identity, scope)?)
         }
-        QueryKind::Replay(command) => {
-            // The query's actor must be the command's: a caller can replay
-            // only its own operations. Apply judges a command at the
-            // committed clock, and so does this lookup.
-            if command.actor != query.actor {
-                return Err(ErrorCode::Forbidden.into());
-            }
-            let mut command = *command;
-            command.at = at;
-            View::Replay(replay(reader, &command)?)
+        QueryKind::Replay(command) => replay_view(reader, query.actor, *command, at, 1)?,
+        QueryKind::ReplayWithRoom { command, receipts } => {
+            replay_view(reader, query.actor, *command, at, receipts)?
         }
     };
     Ok(Versioned {
@@ -2206,6 +2341,7 @@ fn list(
         Collection::JoinTokens
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::ShownApps { .. }
         | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
@@ -2257,6 +2393,7 @@ fn list(
         }
         (_, watch) => watch,
     };
+    let mut reach = secrets::Reach::default();
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
@@ -2304,14 +2441,17 @@ fn list(
             }
             last = Some(object.id);
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut reach, secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
-            }
-            if let Resource::Database(database) = &mut value {
-                database.status = Some(
-                    compose::database::status(reader, object, database)
-                        .map_err(projection_failure)?,
-                );
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

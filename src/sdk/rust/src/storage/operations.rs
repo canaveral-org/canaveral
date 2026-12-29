@@ -70,18 +70,6 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
-    /// Delete a database and its data.
-    ///
-    /// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
-    delete_database: DELETE_DATABASE
-        (organisation_id, project_id, resource_id) if_match [version]
-        -> serde_json::Value;
-    /// Start or stop a database.
-    ///
-    /// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
-    set_database_running: SET_DATABASE_RUNNING
-        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseRunning]
-        -> crate::types::SetDatabaseRunningResponse;
     /// List secrets.
     ///
     /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
@@ -196,4 +184,16 @@ crate::operations::operations! {
     preview_volume_snapshot: PREVIEW_VOLUME_SNAPSHOT
         (organisation_id, project_id, resource_id)
         -> crate::types::VolumeSnapshotPreview;
+    /// Set how often a volume gets a snapshot.
+    ///
+    /// `setVolumeSnapshotSchedule`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+    set_volume_snapshot_schedule: SET_VOLUME_SNAPSHOT_SCHEDULE
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::VolumeSnapshotScheduleInput]
+        -> crate::types::VolumeResource;
+    /// Stop the snapshots that a volume gets by itself.
+    ///
+    /// `removeVolumeSnapshotSchedule`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+    remove_volume_snapshot_schedule: REMOVE_VOLUME_SNAPSHOT_SCHEDULE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> crate::types::VolumeResource;
 }

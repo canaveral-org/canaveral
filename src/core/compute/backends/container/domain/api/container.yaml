@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +48,7 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
         - action: read_service_output
           actors: [project_admin, project_key]
@@ -258,8 +258,52 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    post:
+      operationId: restartService
+      x-domain-binding: "Mutation::EditPermanent"
+      summary: Replace every copy of a service
+      description: Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      responses:
+        "200":
+          description: The restart is recorded. The new copies start when the old ones have ended.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PermanentWriteReceipt"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -308,6 +352,60 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: getServiceLogs
+      x-domain-binding: "QueryKind::ServiceOutput"
+      summary: Read recent output lines of a service
+      description: |
+        Returns the lines that the nodes of a service hold in memory, oldest first. A node keeps
+        the last 128 KiB or so of each container and the last exited run of each replica, and
+        loses both when its Canaveral service restarts.
+        Omit cursor to start at the oldest line. Pass the cursor of a response to continue after
+        it: no line is repeated, and dropped says when lines are missing. Read again at once
+        while more is true, and otherwise about every two seconds to follow new lines. A cursor
+        stays usable while a node is unreachable, and for reads with another replica filter.
+        To search, filter the lines after reading them. They are few enough to hold.
+      x-authorization:
+        - action: read_service_output
+          actors: [project_admin, project_key]
+          scope: project
+      parameters:
+        - in: query
+          name: replica
+          description: Read only this replica.
+          schema: {type: integer, minimum: 0, maximum: 31}
+        - in: query
+          name: cursor
+          description: The cursor of the previous response, omitted for the first read.
+          schema: {type: string, minLength: 1, maxLength: 1200}
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceLogs"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -324,6 +422,8 @@ paths:
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
         client_host_unreachable, client_connection_refused or client_connection_limit.
+        A project member reaches only a service that the project shows to its members. Any
+        other service is not_found to them.
 
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
@@ -459,7 +559,7 @@ components:
       type: object
       required: [ code, blocking, detail ]
       properties:
-        code: { enum: [ runs_as_root, privileged_port, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
+        code: { enum: [ runs_as_root, working_directory, image_volumes, health_check, start_command, environment, too_large ] }
         blocking: { type: boolean, description: "Whether the container cannot start as it is." }
         detail: { type: string, description: "The problem, and what helps, as a sentence for people." }
     PermanentRestartPolicy:
@@ -541,7 +641,7 @@ components:
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           type: array
-          items: { $ref: "#/components/schemas/SecretRef" }
+          items: { $ref: "#/components/schemas/ServiceSecretRef" }
           minItems: 0
           maxItems: 8
         environment:
@@ -562,6 +662,18 @@ components:
           items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
           minItems: 0
           maxItems: 64
+    ServiceSecretRef:
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
+      type: object
+      required: [ id ]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        environmentVariable:
+          description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
     PermanentServiceConfig:
       description: Tenant quota counts declared resources. Isolated placements provisionally add 100 millicores and 128 MiB per replica to the node ledger.
       type: object
@@ -582,10 +694,9 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
-        engine:
-          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
-          readOnly: true
-          enum: [ postgresql ]
+        internetAccess:
+          type: boolean
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false
@@ -710,6 +821,55 @@ components:
       properties:
         text: {type: string, maxLength: 4096, description: Up to 4 KiB of UTF-8 after terminal control escaping.}
         truncated: {type: boolean, description: Older bytes or an incomplete UTF-8 fragment were dropped.}
+    ServiceLogs:
+      type: object
+      required: [replicas, cursor, more]
+      properties:
+        replicas:
+          type: array
+          items: {$ref: "#/components/schemas/ServiceReplicaLogs"}
+          maxItems: 32
+        cursor: {type: string, maxLength: 1200, description: Pass it back to continue after these lines.}
+        more: {type: boolean, description: A node already holds more lines. Read again at once.}
+    ServiceReplicaLogs:
+      description: nodeId names the node that runs the replica and holds its lines. It is absent while the replica has no node.
+      type: object
+      required: [replica, state, dropped, runs]
+      properties:
+        replica: {type: integer, minimum: 0, maximum: 31}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        state:
+          description: |
+            available: runs holds the lines after the cursor, if any.
+            no_output: the replica has no node, or its node holds no run of it.
+            host_unreachable: the node did not answer, for example because it is off. Its lines are on that node.
+            output_busy: too many reads at once. Read again later.
+            host_outdated: the node must be updated before its lines can be read.
+          enum: [available, no_output, host_unreachable, output_busy, host_outdated]
+        dropped: {type: boolean, description: "Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number."}
+        runs:
+          description: Oldest first. A restart of the replica starts a new run. Empty unless state is available.
+          type: array
+          items: {$ref: "#/components/schemas/ServiceLogRun"}
+          maxItems: 3
+    ServiceLogRun:
+      type: object
+      required: [id, state, lines]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        state: {enum: [running, exited]}
+        lines:
+          type: array
+          items: {$ref: "#/components/schemas/ServiceLogLine"}
+    ServiceLogLine:
+      type: object
+      required: [atMillis, container, stream, text, partial]
+      properties:
+        atMillis: {type: integer, minimum: 0, maximum: 9007199254740991, description: "When the node read the line, in Unix milliseconds on the clock of the node."}
+        container: {type: string, minLength: 1, maxLength: 63}
+        stream: {enum: [stdout, stderr]}
+        text: {type: string, maxLength: 24576, description: "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}."}
+        partial: {type: boolean, description: The line continues in the next line of the same container and stream.}
     ServicePage:
       type: object
       required: [ items, nextCursor, watchCursor ]

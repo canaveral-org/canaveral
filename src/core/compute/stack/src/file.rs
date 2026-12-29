@@ -381,7 +381,7 @@ impl Check {
             }
             Ok(size)
         })?;
-        Some(Volume { size })
+        Some(Volume { size, fixed: false })
     }
 
     fn service(&mut self, named: &Named<'_>) -> Option<Service> {
@@ -425,6 +425,7 @@ impl Check {
         let service = Service {
             architecture: architecture?,
             replicas: replicas.unwrap_or(1),
+            stopped: false,
             internet: internet.unwrap_or(false),
             containers,
         };
@@ -478,6 +479,7 @@ impl Check {
                 "args",
                 "environment",
                 "ports",
+                "clients",
                 "health",
                 "restart",
                 "volumes",
@@ -501,6 +503,7 @@ impl Check {
         let (command, args) = self.process(&fields);
         let environment = self.environment(&fields);
         let ports = self.ports(&fields);
+        let clients = self.clients(&fields, &ports);
         let health = self.health(&fields, &ports);
         let restart = self.optional(&fields, "restart", |text| {
             word("restart", text, Restart::WORDS, Restart::from_word)
@@ -517,6 +520,7 @@ impl Check {
             args,
             environment,
             ports,
+            clients,
             health,
             restart: restart.unwrap_or(Restart::Always),
             volumes,
@@ -619,6 +623,31 @@ impl Check {
                 Some((entry.name.to_owned(), port))
             })
             .collect()
+    }
+
+    fn clients(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> BTreeSet<String> {
+        let items = self.list(fields, "clients").unwrap_or_default();
+        let defined = keys(fields, "ports");
+        let mut clients = BTreeSet::new();
+        for (name, line) in items {
+            // A value pasted here by mistake must not end up in a log.
+            if !label(name) {
+                self.problem(
+                    line,
+                    "\"clients\" lists names of ports. A name has lowercase letters, digits and \
+                     hyphens",
+                );
+            } else if !ports.contains_key(name) && !defined.contains(name) {
+                let message = format!("{} has no port {name:?}", fields.what);
+                self.problem(line, message);
+            } else if clients.insert(name.to_owned()) {
+                let path = format!("{}.clients.{name}", fields.path);
+                self.lines.insert(path, line);
+            } else {
+                self.problem(line, format!("port {name:?} is listed twice"));
+            }
+        }
+        clients
     }
 
     fn health(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> Option<Health> {
@@ -1022,19 +1051,22 @@ fn image(text: &str) -> Result<Image, String> {
         Some((repository, tag)) if !tag.contains('/') => (repository, Some(tag)),
         _ => (name, None),
     };
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     let piece = |part: &str| {
-        part.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
+        part.starts_with(word)
+            && part.ends_with(word)
+            && part.split(word).all(|between| {
+                matches!(between, "" | "." | "_" | "__") || between.bytes().all(|byte| byte == b'-')
             })
     };
     let registry = |part: &str| {
         let (host, port) = part.split_once(':').unwrap_or((part, "1"));
         // An address ends in a number, a name does not.
+        let last = host.rsplit('.').next().unwrap_or_default();
         host.contains('.')
             && host.split('.').all(label)
-            && !host.ends_with(|last: char| last.is_ascii_digit())
+            && last.starts_with(|c: char| c.is_ascii_lowercase())
+            && !port.starts_with('0')
             && digits(port).is_some_and(|port| (1..=65535).contains(&port))
     };
     let tag_valid = tag.is_none_or(|tag| {
@@ -1052,7 +1084,7 @@ fn image(text: &str) -> Result<Image, String> {
         Some(_) => (format!("docker.io/{repository}"), "", repository),
         None => (format!("docker.io/library/{repository}"), "", repository),
     };
-    if !tag_valid || full.is_empty() || full.len() > 311 || !path.split('/').all(piece) {
+    if !tag_valid || full.is_empty() || full.len() > 255 || !path.split('/').all(piece) {
         return Err(format!(
             "{text:?} is not an image. Write it as ghcr.io/example/web:1.4@sha256:<digest>"
         ));

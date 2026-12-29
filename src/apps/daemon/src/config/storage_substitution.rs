@@ -55,6 +55,10 @@ trait Root {
     }
     /// Replace the root with an empty one, as a restore from an old backup.
     fn lose(&mut self);
+    /// The number of data files on disk, for a root that has any.
+    fn data_files(&self) -> Option<usize> {
+        None
+    }
 
     fn host(&self, node: NodeActor) -> StorageHost<Self::Driver> {
         storage_host(node, self.driver())
@@ -123,6 +127,13 @@ impl Root for Local {
 
     fn lose(&mut self) {
         *self = Self::new();
+    }
+
+    fn data_files(&self) -> Option<usize> {
+        let names = std::fs::read_dir(&self.path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        Some(names.filter(|name| name.starts_with("volume-")).count())
     }
 
     fn host(&self, node: NodeActor) -> StorageHost<LocalVolumeDriver> {
@@ -1155,6 +1166,7 @@ async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl
                     size_bytes: None,
                 })
             );
+            assert!(root.data_files().is_none_or(|files| files == 1));
         }
     }
     let (volume, copy) = f.volume().await;
@@ -1436,6 +1448,120 @@ async fn a_rejected_first_provision_can_be_retired_without_repeated_deletes(root
     );
 }
 
+async fn a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room(root: impl Root) {
+    use crate::storage_host::VolumeEffect;
+    use canaveral_domain::VolumeCondition;
+    use std::sync::atomic::AtomicBool;
+
+    struct Full<D>(D, Arc<AtomicBool>);
+    impl<D: VolumeDriver> VolumeDriver for Full<D> {
+        fn open(&mut self, floors: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
+            self.0.open(floors)
+        }
+        fn call(
+            &mut self,
+            call: VolumeCall,
+            floor: VolumeEngineFloor,
+        ) -> Result<VolumeEvent, VolumeFault> {
+            if call.effect != VolumeEffect::Delete && self.1.load(Ordering::SeqCst) {
+                return Err(VolumeFault::Full);
+            }
+            self.0.call(call, floor)
+        }
+    }
+    let held = StorageStep::Held(VolumeHold::Fault(VolumeFault::Full));
+    let (f, full) = (Fixture::new().await, Arc::new(AtomicBool::new(true)));
+    let mut host = storage_host(f.node, Full(root.driver(), full.clone()));
+    assert!(matches!(
+        host.allocate(&f.store, f.object).await.unwrap(),
+        StorageStep::Allocated { .. }
+    ));
+    let mut versions = Vec::new();
+    for _ in 0..3 {
+        assert_eq!(host.step(&f.store, f.object).await.unwrap(), held);
+        let (volume, _) = f.volume().await;
+        assert!(volume.conditions.contains(&VolumeCondition::NodeFull));
+        versions.push(volume.version);
+    }
+    assert!(versions.iter().all(|version| *version == versions[0]));
+    full.store(false, Ordering::SeqCst);
+    host.step(&f.store, f.object).await.unwrap();
+    let (volume, copy) = f.volume().await;
+    assert!(volume.conditions.is_empty());
+    assert_eq!(copy, Some((2 * BLOCK, Some(2 * BLOCK), false)));
+
+    // Growth that waits for room does not hold up a delete.
+    f.grow(4 * BLOCK).await;
+    full.store(true, Ordering::SeqCst);
+    assert_eq!(host.step(&f.store, f.object).await.unwrap(), held);
+    assert_eq!(
+        f.volume().await.0.conditions,
+        [VolumeCondition::NodeFull, VolumeCondition::GrowthPending]
+    );
+    f.delete().await;
+    assert_eq!(
+        host.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Reported {
+            operation: VolumeOperation::Delete,
+            event: VolumeEvent::Deleted,
+        }
+    );
+    assert_eq!(
+        host.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Gone
+    );
+}
+
+async fn a_volume_that_never_fitted_can_be_deleted(root: impl Root) {
+    use crate::storage_host::{fake::DISK_BYTES, VolumeEffect};
+
+    /// The disk has room for less than any volume asks for.
+    struct Small<D>(D);
+    impl<D: VolumeDriver> VolumeDriver for Small<D> {
+        fn open(&mut self, floors: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
+            self.0.open(floors)
+        }
+        fn call(
+            &mut self,
+            mut call: VolumeCall,
+            floor: VolumeEngineFloor,
+        ) -> Result<VolumeEvent, VolumeFault> {
+            if let VolumeEffect::Provision { size_bytes } = &mut call.effect {
+                *size_bytes = 2 * DISK_BYTES;
+            }
+            self.0.call(call, floor)
+        }
+    }
+    let f = Fixture::new().await;
+    let host = || storage_host(f.node, Small(root.driver_with_limit(2 * DISK_BYTES)));
+    let mut first = host();
+    assert!(matches!(
+        first.allocate(&f.store, f.object).await.unwrap(),
+        StorageStep::Allocated { .. }
+    ));
+    for _ in 0..2 {
+        assert_eq!(
+            first.step(&f.store, f.object).await.unwrap(),
+            StorageStep::Held(VolumeHold::Fault(VolumeFault::Full))
+        );
+    }
+    drop(first);
+    f.delete().await;
+    let mut second = host();
+    assert_eq!(
+        second.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Reported {
+            operation: VolumeOperation::Delete,
+            event: VolumeEvent::Deleted,
+        }
+    );
+    assert_eq!(
+        second.step(&f.store, f.object).await.unwrap(),
+        StorageStep::Gone
+    );
+    assert!(root.data_files().is_none_or(|files| files == 0));
+}
+
 macro_rules! both {
     ($($test:ident),* $(,)?) => {
         mod fake {
@@ -1472,6 +1598,8 @@ both!(
     ready_without_a_confirmed_provision_never_publishes_a_copy,
     failed_delete_replays_the_same_dispatch_and_keeps_the_reservation,
     detached_observation_checks_epoch_and_consumer,
+    a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room,
+    a_volume_that_never_fitted_can_be_deleted,
 );
 
 /// Cases that need the real root's directory, where the fake has no

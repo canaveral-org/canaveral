@@ -1,7 +1,7 @@
 //! Request dispatch: the checks a call passes before it is queued, and the
 //! ordered loop that sends each call to the guest agent or a host provider.
 
-use super::authority::{check_local, LeaseAuthority};
+use super::authority::LeaseAuthority;
 use super::session::{Pending, SessionState};
 use super::{
     contract, contract_error, network, ActiveProviders, CapabilityCall, CapabilityFuture,
@@ -73,7 +73,7 @@ impl LocalCapabilityHop {
 
     pub(super) async fn check(&self, caller: TargetGrant) -> CapabilityResult<()> {
         self.authority.revalidate(caller).await?;
-        check_local(self.node, caller.target)
+        self.check_target(caller.target)
     }
 }
 

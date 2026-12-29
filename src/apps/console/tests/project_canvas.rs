@@ -1,26 +1,37 @@
 //! A project on its canvas, against a fake API with a made-up shop.
 
+#[path = "project_canvas/adding.rs"]
+mod adding;
+#[path = "project_canvas/changing.rs"]
+mod changing;
 mod common;
+#[path = "project_canvas/secrets.rs"]
+mod secrets;
 
 use std::time::Duration;
 
 use canaveral_console::{
-    api::Session,
-    canvas::{BlockId, BlockPosition},
-    model::route::Route,
+    api::{self, Session},
+    canvas::{BlockId, BlockPosition, BlockView, Zoom},
+    model::{errors, route::Route, text::volumes as volume_words},
     project_canvas::{map::Thing, screen::ProjectCanvas},
     shell::Shell,
 };
-use canaveral_sdk::{testing::FakeResponse, types::Id};
-use common::{
-    click, open, press, project, project_members, settle,
-    shop::{id, Shop},
-    spoken, visit, Fixture, LAB, PROJECT,
+use canaveral_sdk::{
+    testing::{FakeRequest, FakeResponse},
+    types::Id,
 };
+use common::{
+    click, click_within, open, press, project, project_members, settle,
+    shop::{id, Shop},
+    spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
+};
+
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _,
     TestAppContext,
 };
+use serde_json::{json, Value};
 
 fn parsed(text: &str) -> Id {
     text.parse().unwrap()
@@ -43,6 +54,16 @@ async fn on_canvas(
     members: FakeResponse,
 ) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     fixture.answer_me();
+    open_canvas(cx, fixture, shop, members).await
+}
+
+/// The same for someone whose account is answered already.
+async fn open_canvas(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    shop: &Shop,
+    members: FakeResponse,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     shop.answer(fixture);
@@ -95,13 +116,51 @@ fn ask_who(cx: &mut TestAppContext) {
     settle(cx);
 }
 
+/// Moves the web service up with the keyboard.
+fn move_web(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    screen: &Entity<ProjectCanvas>,
+) {
+    Shop::new(12).answer_panel(fixture, 0);
+    cx.update_window(window, |_, window, cx| {
+        let view = screen.read(cx).view().unwrap().clone();
+        window.focus(&view.focus_handle(cx), cx);
+    })
+    .unwrap();
+    choose(cx, window, screen, web());
+    press(cx, window, &["alt-shift-up"]);
+}
+
+/// Lets the moment pass after which moves are saved.
+fn stop_moving(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx);
+}
+
+/// Answers the next read of the places.
+fn answer_places(fixture: &Fixture, places: &Value) {
+    let places = FakeResponse::new(200, json!({ "places": places }));
+    fixture.api.reply("getProjectCanvas", places);
+}
+
+/// What each save asked for.
+fn saves(fixture: &Fixture) -> Vec<Value> {
+    let requests = fixture.api.requests().into_iter();
+    requests
+        .filter(|request| request.operation == "placeCanvasBlocks")
+        .map(|request| request.body)
+        .collect()
+}
+
 /// Where the canvas has a block, by the order they were added.
 fn positions(cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>) -> Vec<BlockPosition> {
     cx.update(|cx| {
         let view = screen.read(cx).view().expect("the canvas is drawn");
         let canvas = view.read(cx).canvas();
-        (0..)
-            .map_while(|block| canvas.block_position(BlockId(block)))
+        (0..100)
+            .filter_map(|block| canvas.block_position(BlockId(block)))
             .collect()
     })
 }
@@ -206,8 +265,44 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
     fixture.api.reply("getRoute", FakeResponse::new(200, route));
     let status = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getHostname", status);
+    // The screen names the service that the address leads to.
+    let services = FakeResponse::new(200, common::services());
+    fixture.api.reply("listServices", services);
     click(cx, window, format!("open-{address}"));
     let route = Route::RouteDetail(parsed(LAB), parsed(PROJECT), address);
+    cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
+}
+
+#[gpui_kit::test]
+async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let address = Thing::Route(parsed(&id(0x6d, 1)));
+    let menu = |cx: &mut TestAppContext, thing| {
+        choose(cx, window, &screen, thing);
+        cx.update_window(window, |_, window, cx| {
+            let view = screen.read(cx).view().unwrap().clone();
+            window.focus(&view.focus_handle(cx), cx);
+        })
+        .unwrap();
+        press(cx, window, &["m"]);
+        spoken(cx, window)
+    };
+    let tree = menu(cx, address);
+    for text in ["Change…", "Draw a line", "Remove…"] {
+        assert!(!tree.contains(text), "still has {text}: {tree}");
+    }
+    // The entry after the one that opens it.
+    press(cx, window, &["down", "down", "enter"]);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("https://shop.example.com"));
+
+    shop.answer_panel(&fixture, 0);
+    menu(cx, web());
+    shop.answer_panel(&fixture, 0);
+    press(cx, window, &["down", "enter"]);
+    let route = Route::Service(parsed(LAB), parsed(PROJECT), parsed(&id(0x2c, 1)));
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
 }
 
@@ -256,6 +351,180 @@ async fn a_block_chosen_without_a_click_stays_clear_of_its_details(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_selected_volume_says_how_full_it_is_and_grows(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let tree = spoken(cx, window);
+    for text in [
+        "search-data",
+        "Nearly full",
+        "38 GB used, 2 GB free",
+        "/var/lib/index",
+    ] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+
+    click(cx, window, "grow");
+    let volume = &mut shop.volumes[1];
+    volume["spec"]["sizeBytes"] = json!(80_u64 << 30);
+    volume["conditions"] = json!(["growth_pending"]);
+    let grown = FakeResponse::new(200, volume.clone());
+    fixture.api.reply("editVolume", grown);
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    let requests = fixture.api.requests().into_iter();
+    let edits: Vec<_> = requests
+        .filter(|sent| sent.operation == "editVolume")
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].body, json!({ "sizeBytes": 80_u64 << 30 }));
+    let tree = spoken(cx, window);
+    for text in ["Volume, 80 GB", "Growing"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+
+    // A stack changes its own volumes: a change here would shut it out.
+    assert!(tree.contains("Make search-data larger"), "{tree}");
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    shop.volumes[1]["managedBy"] = stack;
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Make search-data larger"), "{tree}");
+}
+
+/// The changes of a volume that were sent.
+fn volume_changes(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
+    let mut requests = fixture.api.requests();
+    requests.retain(|request| request.operation == operation);
+    requests
+}
+
+#[gpui_kit::test]
+async fn a_selected_volume_gets_another_name(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let write = |cx: &mut TestAppContext, text: &str| {
+        press(cx, window, &["secondary-a"]);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(text, cx);
+        })
+        .unwrap();
+        click(cx, window, "submit");
+    };
+    click(cx, window, "rename");
+    write(cx, "Search index");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&*errors::VOLUME_NAME_INVALID.what), "{tree}");
+    let taken = FakeResponse::problem(409, "volume_name_taken");
+    fixture.api.reply("editVolume", taken);
+    write(cx, "uploads");
+    let tree = spoken(cx, window);
+    let refused = "Another volume in this project has this name.";
+    assert!(tree.contains(refused), "{tree}");
+
+    shop.volumes[1]["spec"]["name"] = json!("index");
+    let renamed = FakeResponse::new(200, shop.volumes[1].clone());
+    fixture.api.reply("editVolume", renamed);
+    shop.answer(&fixture);
+    write(cx, "index");
+    let edits = volume_changes(&fixture, "editVolume");
+    // Only the name: a size here would undo a change of someone else.
+    assert_eq!(edits[1].body, json!({ "name": "index" }));
+    assert_eq!(edits[1].expected_version, Some(1));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Rename index"), "{tree}");
+    assert!(!tree.contains("search-data"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(volume_words::IN_USE), "{tree}");
+    assert!(!tree.contains("Remove search-data"), "{tree}");
+
+    let in_use = shop.clone();
+    shop.services[2]["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([]);
+    shop.volumes[1]["observed"]["attached"] = json!(false);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(volume_words::IN_USE), "{tree}");
+    click(cx, window, "remove");
+    let tree = spoken(cx, window);
+    for text in [
+        "search-data, 40 GB.",
+        "It had 38 GB in it when it was last used.",
+        volume_words::REMOVE_INTRO,
+    ] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+    assert_eq!(common::focused(cx, window), "Cancel");
+
+    // Someone gives it to a service, which saves more in it, and takes it away
+    // again. What the dialog says goes with it is no longer true.
+    let refused = |cx: &mut TestAppContext| {
+        let tree = spoken(cx, window);
+        assert!(tree.contains(&*errors::REOPEN_CHANGED.what), "{tree}");
+        assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+    };
+    in_use.answer(&fixture);
+    reload(cx, &screen);
+    click(cx, window, "submit");
+    refused(cx);
+    shop.volumes[1]["version"] = json!(9);
+    shop.volumes[1]["usage"]["usedBytes"] = json!(39_u64 << 30);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    // This dialog removes nothing any more, and Enter closes it.
+    click(cx, window, "submit");
+    refused(cx);
+    press(cx, window, &["enter"]);
+    assert!(!common::dialog_open(cx, window));
+    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+
+    click(cx, window, "remove");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("It had 39 GB in it"), "{tree}");
+    // The same, unseen: only the version tells.
+    shop.volumes[1]["version"] = json!(12);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    click(cx, window, "submit");
+    refused(cx);
+
+    click(cx, window, "cancel");
+    click(cx, window, "remove");
+    let held = FakeResponse::problem(409, "volume_referenced");
+    fixture.api.reply("deleteVolume", held);
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("still has this volume"), "{tree}");
+    let removed = shop.volumes.remove(1);
+    let removed = FakeResponse::new(202, removed);
+    fixture.api.reply("deleteVolume", removed);
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    let removals = volume_changes(&fixture, "deleteVolume");
+    assert_eq!(removals.len(), 2);
+    assert_eq!(removals[1].expected_version, Some(12));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("search-data"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn what_was_seen_stays_when_the_api_stops_answering(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12);
@@ -275,21 +544,87 @@ async fn what_was_seen_stays_when_the_api_stops_answering(cx: &mut TestAppContex
     assert_eq!(positions(cx, &screen), before);
 }
 
+/// Its copies run, so nothing else on the canvas says that something is wrong.
 #[gpui_kit::test]
-async fn a_block_that_was_moved_stays_there_while_the_project_grows(cx: &mut TestAppContext) {
+async fn what_a_member_reports_is_on_the_block_and_beside_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.report(0);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let mark = "Reported: Does not work";
+    assert!(spoken(cx, window).contains(mark));
+    click(cx, window, "List");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(mark), "{tree}");
+    click(cx, window, "Canvas");
+
+    // The panel says who, and an admin who solved it takes the mark away.
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    let tree = spoken(cx, window);
+    let said = "Lin Example said 2 minutes ago that this app does not work.";
+    assert!(tree.contains(said), "{tree}");
+    // It comes before the rest of the panel, which can be long.
+    assert!(tree.find(said) < tree.find("Addresses"), "{tree}");
+    let api = &fixture.api;
+    api.reply("clearAppReport", FakeResponse::problem(403, "forbidden"));
+    click(cx, window, "clear-report");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(said) && tree.contains(mark), "{tree}");
+
+    api.reply("clearAppReport", FakeResponse::new(204, Value::Null));
+    let mut solved = shop.apps.clone().unwrap();
+    solved["items"][0]["reportedAt"] = Value::Null;
+    solved["items"][0]["reportedBy"] = Value::Null;
+    for _ in 0..3 {
+        let solved = FakeResponse::new(200, solved.clone());
+        api.reply("listShownApps", solved);
+    }
+    click(cx, window, "clear-report");
+    let apps = cx.update(|cx| api::project_apps(parsed(LAB), parsed(PROJECT), cx));
+    for _ in 0..2 {
+        cx.update(|cx| apps.update(cx, |apps, cx| apps.reload(cx)));
+        settle(cx);
+    }
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(said) && !tree.contains(mark), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_move_is_saved_and_stays_while_the_project_grows(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
     let before = positions(cx, &screen);
-    Shop::new(12).answer_panel(&fixture, 0);
-    cx.update_window(window, |_, window, cx| {
-        let view = screen.read(cx).view().unwrap().clone();
-        window.focus(&view.focus_handle(cx), cx);
-    })
-    .unwrap();
-    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(web(), cx)));
-    press(cx, window, &["alt-shift-up", "alt-shift-up"]);
+    assert_eq!(
+        saves(&fixture),
+        Vec::<Value>::new(),
+        "looking saves nothing"
+    );
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("placeCanvasBlocks", refused);
+    move_web(cx, &fixture, window, &screen);
+    // They are read again before what nobody moved is saved.
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
     let moved = positions(cx, &screen);
     assert_ne!(moved, before);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("is not saved yet"), "{tree}");
+    // The first move fixes every other block where it stands too.
+    let [first] = &saves(&fixture)[..] else {
+        panic!("one move is one save");
+    };
+    assert_eq!(first["places"].as_array().unwrap().len(), 12);
+
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &first["places"]);
+    click(cx, window, "save-again");
+    assert_eq!(saves(&fixture)[1..], *std::slice::from_ref(first));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("is not saved yet"), "{tree}");
+    assert_eq!(positions(cx, &screen), moved);
 
     Shop::new(16).answer(&fixture);
     reload(cx, &screen);
@@ -299,22 +634,142 @@ async fn a_block_that_was_moved_stays_there_while_the_project_grows(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn moves_that_follow_each_other_are_saved_together(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    move_web(cx, &fixture, window, &screen);
+    press(cx, window, &["alt-shift-up", "alt-shift-up"]);
+    assert_eq!(saves(&fixture), Vec::<Value>::new());
+    let web = positions(cx, &screen)
+        .into_iter()
+        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]));
+    let mut shown: Vec<_> = web.map(|at| at.to_string()).collect();
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // They are read again before and after a save, here both times from
+    // before it.
+    answer_places(&fixture, &json!([]));
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let after = positions(cx, &screen);
+    let after = after
+        .iter()
+        .map(|at| json!([at.x.round() as i64, at.y.round() as i64]).to_string());
+    assert_eq!(after.collect::<Vec<_>>(), shown, "nothing jumps back");
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("three quick moves are one save");
+    };
+    let saved = saved["places"].as_array().unwrap().iter();
+    let mut saved: Vec<_> = saved
+        .map(|place| json!([place["x"], place["y"]]).to_string())
+        .collect();
+    saved.sort();
+    shown.sort();
+    assert_eq!(saved, shown, "the last place counts");
+}
+
+#[gpui_kit::test]
+async fn a_move_just_before_leaving_the_project_is_saved(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    move_web(cx, &fixture, window, &screen);
+    let gone = screen.downgrade();
+    drop(screen);
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    // The canvas of another project takes its place.
+    Shop::new(3).answer(&fixture);
+    fixture.answer_projects();
+    api.reply("getProject", FakeResponse::new(200, project()));
+    api.reply("listProjectMembers", admin());
+    let other = parsed(&id(0x1b, 9));
+    visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
+    assert!(gone.upgrade().is_none(), "the canvas is still there");
+    let [saved] = &saves(&fixture)[..] else {
+        panic!("one move is one save");
+    };
+    // Someone else may have moved the others, and nobody looks any more.
+    let saved = saved["places"].as_array().unwrap();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(saved[0]["id"], id(0x2c, 1));
+}
+
+/// Two people open a project that nobody arranged, and both arrange it.
+#[gpui_kit::test]
+async fn a_first_move_leaves_what_someone_else_arranged_since(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    fixture.api.disconnect("placeCanvasBlocks");
+    fixture.api.disconnect("placeCanvasBlocks");
+    move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let first = saves(&fixture)[0]["places"].clone();
+    let sent = saves(&fixture).len();
+    assert_eq!(first.as_array().unwrap().len(), 12);
+    assert!(spoken(cx, window).contains("is not saved yet"));
+
+    // The other person was not cut off, and moved everything but this service.
+    let mut theirs = first.as_array().unwrap().clone();
+    theirs.retain(|place| place["id"] != id(0x2c, 1));
+    for place in &mut theirs {
+        place["x"] = json!(place["x"].as_i64().unwrap() + 5_000);
+    }
+    answer_places(&fixture, &json!(theirs));
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    let mut both = theirs.clone();
+    let first = first.as_array().unwrap().iter();
+    both.extend(first.filter(|place| place["id"] == id(0x2c, 1)).cloned());
+    answer_places(&fixture, &json!(both));
+    click(cx, window, "save-again");
+    let saved = saves(&fixture)[sent..].to_vec();
+    assert_eq!(saved, [json!({ "places": both[11..] })]);
+    let there = positions(cx, &screen).into_iter();
+    assert_eq!(there.filter(|at| at.x > 3_000.).count(), 11);
+    assert!(!spoken(cx, window).contains("is not saved yet"));
+}
+
+/// Someone else moves the same block while this person cannot save.
+#[gpui_kit::test]
+async fn a_move_that_was_not_saved_gives_way_to_a_later_one(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("placeCanvasBlocks", refused);
+    move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
+    let [mine] = &saves(&fixture)[..] else {
+        panic!("one move is one save");
+    };
+    let mut theirs = mine["places"].clone();
+    for place in theirs.as_array_mut().unwrap() {
+        place["y"] = json!(place["y"].as_i64().unwrap() + 5_000);
+    }
+    answer_places(&fixture, &theirs);
+    click(cx, window, "save-again");
+    assert_eq!(saves(&fixture).len(), 1, "nothing is left to save");
+    assert!(positions(cx, &screen).iter().all(|at| at.y > 3_000.));
+    assert!(!spoken(cx, window).contains("is not saved yet"));
+}
+
+#[gpui_kit::test]
 async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     let before = positions(cx, &screen);
-    shop.answer_panel(&fixture, 0);
-    cx.update_window(window, |_, window, cx| {
-        let view = screen.read(cx).view().unwrap().clone();
-        window.focus(&view.focus_handle(cx), cx);
-    })
-    .unwrap();
-    choose(cx, window, &screen, web());
-    press(cx, window, &["alt-shift-up"]);
+    // The move is not saved either when the connection goes.
+    fixture.api.disconnect("placeCanvasBlocks");
+    fixture.api.disconnect("placeCanvasBlocks");
+    move_web(cx, &fixture, window, &screen);
+    answer_places(&fixture, &json!([]));
+    stop_moving(cx);
     click(cx, window, "close");
     let moved = positions(cx, &screen);
     assert_ne!(moved, before);
+    let sent = saves(&fixture).len();
 
     // Not even who is signed in is known any more.
     fixture.api.disconnect("getMe");
@@ -332,10 +787,18 @@ async fn a_lost_connection_leaves_everything_where_it_was(cx: &mut TestAppContex
 
     answer_again(&fixture, &shop);
     shop.answer_lists(&fixture);
+    let api = &fixture.api;
+    api.reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    let places = saves(&fixture)[0].clone();
+    api.reply("getProjectCanvas", FakeResponse::new(200, places));
     click(cx, window, "read-again");
     let tree = spoken(cx, window);
-    assert!(!tree.contains("This is how the project was on"), "{tree}");
+    for text in ["This is how the project was on", "is not saved yet"] {
+        assert!(!tree.contains(text), "still has {text}: {tree}");
+    }
     assert_eq!(positions(cx, &screen), moved);
+    // It is saved as soon as the API answers again.
+    assert_eq!(saves(&fixture).len(), sent + 1);
 }
 
 #[gpui_kit::test]
@@ -347,7 +810,7 @@ async fn a_session_that_ends_leaves_nothing_of_the_project(cx: &mut TestAppConte
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     ask_who(cx);
     let tree = spoken(cx, window);
-    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+    for text in ["Example Website", "shop.example.com", "web-data"] {
         assert!(!tree.contains(text), "still has {text}: {tree}");
     }
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
@@ -369,19 +832,43 @@ async fn an_admin_who_is_one_no_more_gets_the_list(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_new_admin_gets_the_canvas_when_they_open_the_project_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let refused = FakeResponse::problem(403, "forbidden");
+    let shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, refused).await;
+    cx.update(|cx| assert!(screen.read(cx).view().is_none()));
+    fixture.answer_empty_projects();
+    visit(cx, window, &shell, Route::Projects);
+    fixture.api.reply("listProjectMembers", admin());
+    visit(cx, window, &shell, canvas_route());
+    assert_eq!(positions(cx, &screen).len(), 3);
+}
+
+#[gpui_kit::test]
 async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
-    for operation in ["getProject", "listProjectMembers", "listRoutes"] {
+    for operation in [
+        "getProject",
+        "listProjectMembers",
+        "listRoutes",
+        "getProjectCanvas",
+    ] {
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    // A list that is gone could also mean an older installation. It is not one.
+    let contract = common::contract(common::known(""));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
     fixture.answer_me();
     fixture.answer_projects();
     wait(cx);
     let tree = spoken(cx, window);
-    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+    for text in ["Example Website", "shop.example.com", "web-data"] {
         assert!(!tree.contains(text), "still has {text}: {tree}");
     }
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
@@ -415,6 +902,55 @@ async fn the_panel_stops_reading_when_the_list_is_shown(cx: &mut TestAppContext)
     wait(cx);
     // Only the project reads its services again.
     assert_eq!(reads(&fixture) - before, shop.services.len());
+}
+
+#[gpui_kit::test]
+async fn every_admin_sees_the_blocks_where_they_were_put(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let place = |x: i64| json!({ "kind": "service", "id": id(0x2c, 1), "x": x, "y": 70 });
+    let shop = Shop {
+        places: vec![place(-1200)],
+        ..Shop::new(3)
+    };
+    let (_, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let at = |x| BlockPosition { x, y: 70. };
+    // The canvas has the address, the service and the volume in that order.
+    assert_eq!(positions(cx, &screen)[1], at(-1200.));
+
+    // Someone else moves it while this canvas is open.
+    let answer = json!({ "places": [place(500)] });
+    fixture
+        .api
+        .reply("getProjectCanvas", FakeResponse::new(200, answer));
+    // The account, the projects and this one are read again at the same moment.
+    fixture.answer_me();
+    fixture.answer_projects();
+    let api = &fixture.api;
+    api.reply("getProject", FakeResponse::new(200, project()));
+    api.reply("listProjectMembers", admin());
+    cx.executor().advance_clock(Duration::from_secs(14));
+    assert_eq!(positions(cx, &screen)[1], at(-1200.));
+    shop.answer(&fixture);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
+    assert_eq!(positions(cx, &screen)[1], at(500.));
+}
+
+#[gpui_kit::test]
+async fn a_cluster_that_keeps_no_places_says_so_after_a_move(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getProjectCanvas", missing);
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("too old"), "{tree}");
+    move_web(cx, &fixture, window, &screen);
+    assert_eq!(saves(&fixture), Vec::<Value>::new());
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("too old to keep where you put the blocks"),
+        "{tree}"
+    );
 }
 
 #[gpui_kit::test]
