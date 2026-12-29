@@ -411,7 +411,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| features(true, true).contains(feature.as_str()))
+                            .all(|feature| features(true, true).contains(&feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
