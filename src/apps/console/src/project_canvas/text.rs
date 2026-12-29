@@ -34,6 +34,9 @@ pub const VOLUME: &str = "Volume";
 pub const SECRET: &str = "Secret";
 /// Where an app finds the value of a secret.
 pub const FILE: &str = "An app reads it from";
+/// Said on the block of a service that a member said does not work.
+pub const REPORTED: &str = "Reported";
+pub const NOT_WORKING: &str = "Does not work";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.

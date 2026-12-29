@@ -32,8 +32,9 @@
 //!   configurations, read from this replica's own log. Vouching never grants
 //!   it. Learners serve no client API. A command's own time moves nothing:
 //!   apply judges it at committed time. Replicated ticks require leader
-//!   confirmation in the same term and a stable single voter. No member
-//!   forwards a tick, and a bare tick never advances a replicated clock.
+//!   confirmation in the same term under one committed configuration. No
+//!   member forwards a tick, and a bare tick never advances a replicated
+//!   clock.
 //!
 //! **Liveness.** Whenever a majority of the old set and a majority of the
 //! target set are online and mutually connected, a leader is elected and the
@@ -505,7 +506,14 @@ pub trait ConsensusGate: Send + Sync {
         true
     }
 
-    /// Select commands that require a same-term proof in one stable voter.
+    /// Select commands that move the committed clock or are judged by it. A
+    /// leader confirms them in one term and one committed configuration.
+    /// Provision the same classifier on every replica with durable admission.
+    fn clock_bound(&self, _command: &Command) -> bool {
+        false
+    }
+
+    /// Select commands that a leader confirms only while it votes alone.
     /// Provision the same classifier on every replica with durable admission.
     fn requires_single_voter(&self, _command: &Command) -> bool {
         false
@@ -1137,7 +1145,8 @@ impl Replication {
 
     pub(crate) fn requires_leader_proof(&self, command: &Command) -> bool {
         self.options.gate.requires_leader_proof(command)
-            || single_voter_command(self.options.gate.as_ref(), command)
+            || clock_bound(self.options.gate.as_ref(), command)
+            || self.options.gate.requires_single_voter(command)
             || self.options.gate.is_renewal(command)
             || self.options.gate.loss_subject(command).is_some()
     }
@@ -1273,9 +1282,12 @@ impl Replication {
             }
             _ => None,
         });
+        let clock_bound = commands_for_policy
+            .clone()
+            .any(|command| self::clock_bound(self.options.gate.as_ref(), command));
         let single_voter = commands_for_policy
             .clone()
-            .any(|command| single_voter_command(self.options.gate.as_ref(), command));
+            .any(|command| self.options.gate.requires_single_voter(command));
         let renewal = commands_for_policy
             .clone()
             .any(|command| self.options.gate.is_renewal(command));
@@ -1285,7 +1297,7 @@ impl Replication {
         });
         let loss =
             commands_for_policy.any(|command| self.options.gate.loss_subject(command).is_some());
-        if (single_voter || renewal || loss) && stamped.is_none() {
+        if (clock_bound || single_voter || renewal || loss) && stamped.is_none() {
             return Err(refused());
         }
         // Serialize with inbound Raft operations and membership changes
@@ -1318,19 +1330,20 @@ impl Replication {
         } else {
             None
         };
-        let (vote, engine_tail, can_propose, membership, stable_single, roster_matches) = node
+        let (vote, engine_tail, can_propose, membership, stable, alone, roster_matches) = node
             .with_raft_state(move |state| {
                 let effective = state.membership_state.effective();
-                let stable_single = matches!(effective.get_joint_config().as_slice(), [voters] if voters.len() == 1)
-                    && state.membership_state.committed().log_id() == effective.log_id();
+                let stable = state.membership_state.committed().log_id() == effective.log_id();
                 (
                     *state.vote_ref(),
                     state.log_ids.last().copied(),
                     state.server_state.is_leader()
                         && (voter_authority(local, state)
-                            || ((archive_only || joint_renewal_only) && raft_voter(local, effective))),
+                            || ((archive_only || joint_renewal_only)
+                                && raft_voter(local, effective))),
                     effective.log_id().map(Revision::from_log_id),
-                    stable_single,
+                    stable,
+                    votes_alone(effective),
                     pinned.is_none_or(|roster| renewal::agrees(state, &roster)),
                 )
             })
@@ -1342,7 +1355,8 @@ impl Replication {
         }
         // A stamped leader command waits for the same leader, term and
         // roster it sampled. Another leadership makes it unavailable.
-        if (single_voter && !stable_single)
+        if (clock_bound && !stable)
+            || (single_voter && !(stable && alone))
             || stamped.is_some_and(|authority| {
                 !vote.is_committed()
                     || *vote.leader_id().node_id() != local.node_id
@@ -1374,7 +1388,7 @@ impl Replication {
             else {
                 return Err(io::ErrorKind::WouldBlock.into());
             };
-            if (single_voter || renewal || loss) && Some(tail) != engine_tail {
+            if (clock_bound || single_voter || renewal || loss) && Some(tail) != engine_tail {
                 return Err(unavailable());
             }
             (
@@ -2322,8 +2336,13 @@ fn append_match_in_request(
     matched == previous || matched.is_some_and(|id| sent.contains(&id))
 }
 
-pub(crate) fn single_voter_command(gate: &dyn ConsensusGate, command: &Command) -> bool {
-    crate::raft::is_tick(command) || gate.requires_single_voter(command)
+/// Whether these voters are one node, outside a change of the voters.
+pub(crate) fn votes_alone(membership: &crate::raft::Membership) -> bool {
+    matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1)
+}
+
+pub(crate) fn clock_bound(gate: &dyn ConsensusGate, command: &Command) -> bool {
+    crate::raft::is_tick(command) || gate.clock_bound(command)
 }
 
 pub(crate) fn bounded_command(command: &Command) -> bool {

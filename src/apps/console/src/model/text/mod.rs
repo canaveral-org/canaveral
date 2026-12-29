@@ -5,6 +5,8 @@
 
 #[path = "../../access/model/text/account.rs"]
 pub mod account;
+#[path = "../../dashboard/model/text.rs"]
+pub mod apps;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
 #[path = "../../update/model/text/compatibility.rs"]

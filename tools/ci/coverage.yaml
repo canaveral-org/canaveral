@@ -3193,12 +3193,19 @@ coverage:
           - canaveral_store::replication::tests::committed_voter_can_still_forward_a_replicated_session_verifier
           - canaveral_domain::cluster_records::relay::tests::cluster_relay_control_gate_takes_only_the_hosts_own_reports
   - capabilities:
+      - trait:ConsensusGate.clock_bound
+      - feature:assigned-index-clock-bound-command
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::clock_bound_command_requires_the_exact_committed_revision
+  - capabilities:
       - trait:ConsensusGate.requires_single_voter
       - feature:assigned-index-single-voter-command
     checks:
       - job: core/foundation-store
         tests:
-          - canaveral_store::replication::tests::single_voter_command_requires_the_exact_effective_stable_revision
+          - canaveral_store::replication::tests::a_command_of_a_sole_voter_is_refused_beside_another_voter
   - capabilities:
       - feature:raft-learner-domain-incarnation-fence
       - error:control_membership_required
@@ -3841,7 +3848,7 @@ coverage:
     checks:
       - job: core/foundation-store
         tests:
-          - canaveral_store::replication::tests::replicated_clock_ticks_stay_closed_until_term_evidence_exists
+          - canaveral_store::replication::tests::a_replicated_clock_moves_only_with_its_leaders_evidence
   - capabilities:
       - feature:replicated-ephemeral-admission
       - feature:replicated-ephemeral-invariants
@@ -3850,7 +3857,7 @@ coverage:
         tests:
           - canaveral_store::replication::admission::tests::every_forwarded_mutation_has_a_rule_and_its_denials
           - canaveral_store::replication::admission::tests::relative_lifetime_takes_the_rule_of_the_wrapped_mutation
-          - canaveral_store::replication::tests::replicated_clock_ticks_stay_closed_until_term_evidence_exists
+          - canaveral_store::replication::tests::a_replicated_clock_moves_only_with_its_leaders_evidence
   - capabilities:
       - feature:replication-certificate-lifetime
     checks:
@@ -9221,6 +9228,39 @@ coverage:
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-dashboard
+    checks:
+      - job: core/console
+        tests:
+          - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
+          - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
+          - dashboard::someone_in_no_project_is_told_what_to_do
+          - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
+          - dashboard::an_admin_shows_a_service_with_a_preview
+          - dashboard::a_lost_connection_moves_nobody
+          - dashboard::a_role_that_ends_leaves_nothing_behind_back
+          - dashboard::the_next_person_gets_nothing_of_the_last_one
+          - dashboard::the_next_person_does_not_start_where_the_last_one_was
+          - dashboard::a_member_whose_only_project_goes_stays_a_member
+          - dashboard::a_change_is_read_again_in_every_project_that_is_kept
+          - dashboard::a_first_read_that_fails_leads_on_once_it_works
+          - dashboard::a_cluster_from_before_the_dashboard_keeps_every_screen
+          - dashboard::a_tile_that_cannot_be_changed_now_says_so
+          - dashboard::a_dialog_that_failed_to_open_does_not_come_up_later
+          - dashboard::a_dialog_that_still_waits_does_not_open_on_another_screen
+          - dashboard::a_tile_whose_address_is_gone_asks_for_another
+          - project_canvas::what_a_member_reports_is_on_the_block_and_beside_it
+          - canaveral_console::model::history::tests::what_someone_may_no_longer_see_is_not_behind_back
+          - dashboard::a_signed_out_window_shows_no_apps
+          - canaveral_console::model::apps::tests::who_builds_gets_the_screens_for_it
+          - canaveral_console::model::apps::tests::a_favourite_is_not_shown_twice
+          - canaveral_console::model::apps::tests::only_a_web_address_of_a_working_app_opens
+          - canaveral_console::model::text::apps::tests::a_time_is_told_in_one_unit
+          - canaveral_console::model::text::apps::tests::names_read_as_a_sentence
+          - canaveral_console::model::route::tests::a_member_gets_no_technical_screen
+          - canaveral_console::kit::app_tile::tests::every_icon_of_an_app_has_a_picture
+  - capabilities:
       - feature:console-update-consent
     checks:
       - job: core/console-app
@@ -10566,7 +10606,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_store::tests::clock_proposals_are_local_to_standalone_until_term_provenance_exists
-          - canaveral_store::replication::tests::replicated_clock_ticks_stay_closed_until_term_evidence_exists
+          - canaveral_store::replication::tests::a_replicated_clock_moves_only_with_its_leaders_evidence
 
   # Lease keys and the API-to-agent path
   - capabilities:
@@ -16213,13 +16253,25 @@ coverage:
         tests:
           - contract_lint::resource_event_and_problem_samples_match_the_contract
   - capabilities:
-      - feature:services-hold-back-another-control-node
+      - feature:services-on-earlier-hosts-hold-back-another-control-node
       - membership-op:knows_membership_operation
     checks:
       - job: core/foundation
         tests:
-          - durable::another_control_node_is_refused_while_a_service_exists
+          - durable::a_waiting_service_does_not_hold_back_another_control_node
+          - http::refused_changes::a_change_held_back_by_services_names_the_machine_and_the_way_out
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
           - canaverald::control_membership::tests::only_a_change_that_ends_the_sole_control_node_is_held_back
+  - capabilities:
+      - feature:control-node-announces-an-address-while-services-run
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::container_lease_follows_one_voter_to_three_and_back
+          - canaverald::control_membership::tests::a_new_voter_needs_an_address_and_a_voter_keeps_it
+          - canaverald::control_membership::tests::every_copy_of_a_service_counts_where_it_is
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_vm_that_can_move_needs_the_address_of_a_new_voter
   - capabilities:
       - feature:departing-leader-hands-over
       - feature:control-change-keeps-one-voter
@@ -16231,25 +16283,26 @@ coverage:
           - canaveral_store::replication::tests::liveness::a_departing_leader_keeps_leading_until_a_voter_that_stays_answers
       - job: core/foundation
         tests:
-          - durable::another_control_node_is_refused_while_a_service_exists
+          - durable::a_waiting_service_does_not_hold_back_another_control_node
           - canaverald::control_membership::tests::a_change_must_keep_one_of_the_current_voters
   - capabilities:
-      - feature:ephemeral-single-voter-clock
+      - feature:ephemeral-clock-under-several-voters
       - feature:installation-watch-operator-role-loss
       - config-limit:api_advertise
     checks:
       - job: core/foundation
         tests:
-          - canaverald::control_features::tests::ephemeral_clock_requires_a_stable_single_voter
           - http::ephemeral_permit_requires_the_same_membership_at_submission
           - http::production_relay_gate_refuses_ephemeral_submission
           - http::ephemeral::production_relay_gate_refuses_ephemeral_renew_and_explain
-          - http::ephemeral::multi_voter_membership_refuses_ephemeral_renew_and_explain_but_replays_receipts
+          - http::ephemeral::a_second_voter_keeps_ephemeral_renew_and_explain_and_their_receipts
           - http::revoke_during_watch
           - durable::enrolment_advertisement_requires_a_concrete_address
       - job: core/foundation-store
         tests:
-          - canaveral_store::replication::tests::clock_requires_the_current_single_voter_proof
+          - canaveral_store::replication::tests::a_deposed_leader_cannot_move_the_clock
+          - canaveral_store::replication::tests::clock_requires_the_current_leaders_proof
+          - canaveral_store::replication::tests::the_clock_runs_under_a_committed_joint_configuration
           - canaveral_domain::apply::cluster_tests::operator_role_loss_refuses_established_installation_scope
   - capabilities:
       - feature:control-checkpoint-exchange
@@ -19122,6 +19175,7 @@ coverage:
           - command_roundtrip::command_roundtrip
           - canaveral_domain_identity::policy::tests::only_the_secret_actions_reach_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_secret_says_which_lost_machine_has_its_current_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
           - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets
@@ -19140,6 +19194,7 @@ coverage:
         tests:
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
+          - canaveral-bin::cli::secret::tests::a_list_marks_what_a_removed_machine_received
           - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
           - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
       - job: core/sdk

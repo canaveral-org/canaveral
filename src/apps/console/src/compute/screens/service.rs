@@ -29,6 +29,7 @@ use super::{
     change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Content, Done, Form, Values},
     permanent::{self, field, Reload, Version},
     service_size::SizeForm,
+    show_app::ServiceTile,
     Navigate,
 };
 
@@ -57,9 +58,11 @@ pub struct ServiceScreen {
     nodes: Option<Extra<Vec<Node>>>,
     /// What the copies wrote before they stopped, once one is not well.
     last_exit: Option<Extra<ServiceResource>>,
+    /// What members see of it.
+    tile: Entity<ServiceTile>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl ServiceScreen {
@@ -72,10 +75,12 @@ impl ServiceScreen {
     ) -> Self {
         let session = Session::global(cx);
         let service = live::service(organisation, project, id, cx);
+        let tile = cx.new(|cx| ServiceTile::new(organisation, project, id, cx));
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
+                cx.observe(&tile, |_, _, cx| cx.notify()),
             ],
             place: (organisation, project, id),
             session,
@@ -85,6 +90,7 @@ impl ServiceScreen {
             late: false,
             nodes: None,
             last_exit: None,
+            tile,
             navigate,
             dialog: None,
         };
@@ -94,6 +100,10 @@ impl ServiceScreen {
 
     pub fn service(&self) -> &Entity<Live<WithSpec<ServiceResource>>> {
         &self.service
+    }
+
+    pub fn tile(&self) -> &Entity<ServiceTile> {
+        &self.tile
     }
 
     /// The dialog that changes the service, while it is open.

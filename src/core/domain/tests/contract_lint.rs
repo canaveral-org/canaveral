@@ -771,10 +771,18 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
             ),
-            Resource::Secret(value) => (
-                "SecretResource",
-                Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
-            ),
+            Resource::Secret(value) => {
+                // Only a read fills this in, so the stored fixture lacks it.
+                let mut read = value.clone();
+                read.left_on = vec![value.id];
+                let body = Resource::Secret(read).api_body().unwrap();
+                assert_eq!(body["leftOn"], serde_json::json!([value.id]));
+                assert!(conforms(&root, &schemas["SecretResource"], &body), "{body}");
+                (
+                    "SecretResource",
+                    Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
+                )
+            }
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),

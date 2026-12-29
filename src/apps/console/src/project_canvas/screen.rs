@@ -4,12 +4,12 @@
 //! as soon as the API says that this person may not see it any more.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
+use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember, ShownApps};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
     ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
@@ -76,6 +76,10 @@ pub struct ProjectCanvas {
     members: Entity<Live<Vec<ProjectMember>>>,
     admin: Option<bool>,
     things: Entity<Live<ProjectThings>>,
+    /// What the project shows to its members, which tells what they report.
+    apps: Entity<Live<ShownApps>>,
+    /// The services that a member said do not work, by the last answer.
+    reported: BTreeSet<Id>,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
     /// The last answer about them.
@@ -113,7 +117,7 @@ pub struct ProjectCanvas {
     unsaved: Option<(Wording, bool)>,
     navigate: Navigate,
     /// Hears of a service that was made while its form was out of sight.
-    _observing: [Subscription; 8],
+    _observing: [Subscription; 9],
 }
 
 /// Moves that follow each other this closely are saved together, such as
@@ -132,12 +136,14 @@ impl ProjectCanvas {
         let members = live::project_members(organisation, id, cx);
         let things = live::project_things(organisation, id, cx);
         let saved = live::project_places(organisation, id, cx);
+        let apps = api::project_apps(organisation, id, cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&project, |this, _, cx| this.read_name(cx)),
                 cx.observe(&members, |this, _, cx| this.follow(cx)),
                 cx.observe(&things, |this, _, cx| this.read(cx)),
+                cx.observe(&apps, |this, _, cx| this.read_apps(cx)),
                 cx.observe(&saved, |this, _, cx| this.read_places(cx)),
                 cx.observe(&Mutations::global(cx), |this, _, cx| {
                     this.settle(cx);
@@ -152,6 +158,8 @@ impl ProjectCanvas {
             members,
             admin: None,
             things,
+            apps,
+            reported: BTreeSet::new(),
             nodes: None,
             known_nodes: Vec::new(),
             account: None,
@@ -177,6 +185,7 @@ impl ProjectCanvas {
         // Another screen may have read them already.
         this.read_name(cx);
         this.read(cx);
+        this.read_apps(cx);
         this.read_places(cx);
         this
     }
@@ -295,6 +304,14 @@ impl ProjectCanvas {
         self.adding.form()
     }
 
+    /// Someone goes to another screen.
+    pub fn leave(&self, cx: &mut App) {
+        if let Some((_, panel)) = &self.panel {
+            let tile = panel.read(cx).service().read(cx).tile().clone();
+            tile.update(cx, |tile, cx| tile.leave(cx));
+        }
+    }
+
     /// Whether the form for a new service can be beside what is shown.
     fn may_add(&self) -> bool {
         self.admin == Some(true) && !self.list && self.known.is_some()
@@ -394,6 +411,7 @@ impl ProjectCanvas {
     /// Forgets what is in the project, and everything made from it.
     fn forget(&mut self, cx: &mut App) {
         self.known = None;
+        self.reported.clear();
         self.lost = false;
         self.adding = Adding::default();
         self.forget_changes(cx);
@@ -463,6 +481,18 @@ impl ProjectCanvas {
             LiveState::Failed(_) if things.refused() => self.forget(cx),
             LiveState::Failed(_) => self.lost = true,
             _ => {}
+        }
+        self.draw(cx);
+    }
+
+    /// Takes in what members report. A read that fails says nothing new.
+    fn read_apps(&mut self, cx: &mut Context<Self>) {
+        let apps = self.apps.read(cx);
+        if let Some(shown) = apps.state().loaded() {
+            let reported = shown.items.iter().filter(|app| app.reported_at.is_some());
+            self.reported = reported.map(|app| app.id).collect();
+        } else if apps.refused() {
+            self.reported.clear();
         }
         self.draw(cx);
     }
@@ -612,6 +642,9 @@ impl ProjectCanvas {
             hostnames: Some(&things.hostnames),
             nodes: &self.known_nodes,
         });
+        for service in &self.reported {
+            map.report(*service);
+        }
         for (id, block) in self.adding.blocks() {
             map.blocks.insert(Thing::Service(id), block.clone());
             map.planned.insert(Thing::Service(id));
@@ -960,7 +993,12 @@ impl ProjectCanvas {
                 .filter(|(thing, _)| belongs(thing))
                 .map(|(thing, block)| {
                     let state = block.state.as_ref().map(|state| state.text.as_str());
-                    let beside: Vec<_> = state.into_iter().chain(block.detail.as_deref()).collect();
+                    let rows = block.rows.iter().filter_map(|row| match row {
+                        BlockRow::Text { name, value } => Some(format!("{name}: {value}")),
+                        BlockRow::Meter { .. } | BlockRow::Chart(_) => None,
+                    });
+                    let state = state.into_iter().chain(block.detail.as_deref());
+                    let beside: Vec<_> = state.map(str::to_owned).chain(rows).collect();
                     let beside = beside.join(". ");
                     ListRow {
                         main: block.label.clone(),

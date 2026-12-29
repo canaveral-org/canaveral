@@ -23,8 +23,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          [connection]
   --appearance <name>    light or dark [light]
   --contrast <name>      usual or more [usual]
-  --session <name>       signed-out, signed-in, connecting, expired or
-                         unreachable, from a fake API, or saved for the
+  --session <name>       signed-out, signed-in, member, project-admin,
+                         connecting, expired or unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, single (one
                          copy with a volume), filling, starting, broken,
@@ -36,6 +36,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project, besides
                          two secrets [12]
+  --reported             A member said that a service on the canvas does not
+                         work
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
   --machines <number>    So many made-up machines on the Cluster screen
@@ -76,6 +78,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         projects: None,
         steps: Vec::new(),
         blocks: 12,
+        reported: false,
         vms: 0,
         lone: false,
     };
@@ -86,6 +89,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--create" {
             snapshot.steps.push(Step::Create);
+            continue;
+        }
+        if argument == "--reported" {
+            snapshot.reported = true;
             continue;
         }
         let value = arguments
@@ -118,6 +125,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.session = match value.as_str() {
                     "signed-out" => FakeSession::SignedOut,
                     "signed-in" => FakeSession::SignedIn,
+                    "member" => FakeSession::Member,
+                    "project-admin" => FakeSession::ProjectAdmin,
                     "connecting" => FakeSession::Connecting,
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,

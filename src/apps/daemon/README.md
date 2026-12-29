@@ -211,8 +211,9 @@ The key that seals project secrets, `service-secrets-wrapping-key`, is in it
 too, so a copy opens every secret. To keep the two apart, leave that file out
 of the copy and back it up separately. When you restore, put it back with the
 daemon's account as its owner and mode 0600. Only the control node that created
-the key has it. **Without the key no secret can be read again, and no new one
-can be stored, even after you delete them all.**
+the key has it, until you copy it to the others. **Without the key no secret
+can be read again, and no new one can be stored, even after you delete them
+all.**
 
 A daemon that you start yourself can keep the key outside the state directory.
 Create the first secret, stop the daemon, move the file, set

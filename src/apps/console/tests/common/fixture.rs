@@ -579,8 +579,9 @@ impl Fixture {
         }
     }
 
-    /// What Home reads for a member of the two organisations, in which nothing
-    /// runs: its own look at everything, and the cards of the projects.
+    /// What Home reads for someone who runs an organisation or the cluster, in
+    /// which nothing runs: its own look at everything, and the cards of the
+    /// projects. Their account says that they build, so no app is read for it.
     pub fn answer_home(&self) {
         self.answer_organisations();
         // The two reads can come in any order, so every organisation has the
@@ -1720,6 +1721,11 @@ impl Fixture {
     /// operator who owns Example Lab. A test that goes through all the
     /// screens needs no more than this.
     pub fn answer_every_read(&self, times: usize) {
+        let mut apps = shown_apps(true);
+        apps["items"][2]["reportedAt"] = json!(1_880);
+        apps["items"][2]["reportedBy"] = json!("Lin Example");
+        let mut none = no_apps(&["Ada Example"]);
+        none["manages"] = json!(true);
         for _ in 0..times {
             self.answer_operator();
             self.answer_machines();
@@ -1736,6 +1742,17 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
+            // The dashboard reads four projects, and the panel of a service one.
+            // One of each four shows apps, so an app is there once.
+            for body in [&apps, &none, &none, &none] {
+                self.api
+                    .reply("listShownApps", FakeResponse::new(200, body.clone()));
+            }
+            // These buttons of a tile act without a dialog.
+            for operation in ["setAppFavourite", "reportApp", "clearAppReport"] {
+                self.api
+                    .reply(operation, FakeResponse::new(204, Value::Null));
+            }
             self.answer_projects();
             for (operation, body) in [
                 ("listRoutes", routes()),
@@ -1866,3 +1883,127 @@ pub fn first_use() -> Value {
 /// What the installation says of a machine that does not measure.
 pub const NOT_MEASURED: &str =
     "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";
+
+/// The apps of [`shown_apps`] that have no public address or do not work.
+pub const BOARD: &str = "2c000000-0000-4000-8000-000000000011";
+pub const STOCK: &str = "2c000000-0000-4000-8000-000000000012";
+
+/// Ben Example, who is only a member of Example Lab.
+pub fn member() -> Value {
+    json!({
+        "account": {
+            "id": "0b7d6c1e-0000-4000-8000-000000000002", "createdAt": 1_765_756_800,
+            "version": 1, "displayName": "Ben Example", "operator": false,
+        },
+        "memberships": [
+            { "id": "6a1b2c3d-0000-4000-8000-000000000009", "createdAt": 1_765_756_800,
+              "version": 1, "organisationId": LAB,
+              "accountId": "0b7d6c1e-0000-4000-8000-000000000002",
+              "displayName": "Ben Example", "role": "member" },
+        ],
+    })
+}
+
+/// Example Lab alone, as `listOrganisations` answers Ben Example.
+pub fn member_organisations() -> Value {
+    let mut organisations = organisations();
+    organisations["items"].as_array_mut().unwrap().truncate(1);
+    organisations
+}
+
+/// An app that opens the port of its service, as `listShownApps` lists it.
+pub fn app(id: &str, name: &str, state: &str) -> Value {
+    json!({
+        "id": id, "name": name, "icon": "app", "description": "Made up for the tests.",
+        "state": state, "since": null, "url": null, "favourite": false, "reportedAt": null,
+    })
+}
+
+/// The apps of Example Website, one in each state, for a member or for one of
+/// its admins.
+pub fn shown_apps(manages: bool) -> Value {
+    let described = |mut app: Value, icon: &str, description: &str| {
+        app["icon"] = json!(icon);
+        app["description"] = json!(description);
+        if manages {
+            app["opens"] = json!({ "kind": "port", "port": "http" });
+        }
+        app
+    };
+    let mut lunch = described(
+        app(SERVICE, "Lunch list", "works"),
+        "checklist",
+        "Say what you want to eat today, before eleven.",
+    );
+    lunch["url"] = json!("https://lunch.example");
+    lunch["favourite"] = json!(true);
+    if manages {
+        lunch["opens"] = json!({ "kind": "address", "routeId": WEB });
+    }
+    let board = described(
+        app(BOARD, "Board games", "works"),
+        "game",
+        "Which games there are, and who borrowed one.",
+    );
+    let mut stock = described(
+        app(STOCK, "Stock", "broken"),
+        "shop",
+        "What is still in the cupboard.",
+    );
+    stock["since"] = json!(1_100);
+    let photos = described(
+        app(
+            "2c000000-0000-4000-8000-000000000013",
+            "Holiday photos",
+            "updating",
+        ),
+        "camera",
+        "Everyone's pictures of the last trip.",
+    );
+    json!({
+        "items": [lunch, board, stock, photos], "manages": manages,
+        "admins": ["Ada Example"], "clock": 2_000,
+    })
+}
+
+/// The apps of Example Docs, for a member.
+pub fn other_apps() -> Value {
+    json!({
+        "items": [app("2c000000-0000-4000-8000-000000000014", "Time sheet", "starting")],
+        "manages": false, "admins": ["Lin Example"], "clock": 2_000,
+    })
+}
+
+/// A project that shows no app to its members, with the names of its admins.
+pub fn no_apps(admins: &[&str]) -> Value {
+    json!({ "items": [], "manages": false, "admins": admins, "clock": 2_000 })
+}
+
+impl Fixture {
+    /// The API knows Ben Example, and answers one read of the dashboard with
+    /// the apps of Example Website and of Example Docs.
+    pub fn answer_member(&self, apps: [Value; 2]) {
+        self.api.reply("getMe", FakeResponse::new(200, member()));
+        self.answer_apps(apps);
+    }
+
+    /// Someone who does not choose what members see: the panel of a service
+    /// then says nothing about it.
+    pub fn answer_no_choice(&self) {
+        self.api
+            .reply("listShownApps", FakeResponse::problem(403, "forbidden"));
+    }
+
+    /// One read of the dashboard by Ben Example.
+    pub fn answer_apps(&self, apps: [Value; 2]) {
+        self.api.reply(
+            "listOrganisations",
+            FakeResponse::new(200, member_organisations()),
+        );
+        self.answer_projects();
+        for apps in apps {
+            self.api
+                .reply("listShownApps", FakeResponse::new(200, apps));
+        }
+    }
+}

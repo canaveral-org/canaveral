@@ -11,7 +11,7 @@ mod secrets;
 use std::time::Duration;
 
 use canaveral_console::{
-    api::Session,
+    api::{self, Session},
     canvas::{BlockId, BlockPosition, BlockView, Zoom},
     model::{errors, route::Route, text::volumes as volume_words},
     project_canvas::{map::Thing, screen::ProjectCanvas},
@@ -542,6 +542,52 @@ async fn what_was_seen_stays_when_the_api_stops_answering(cx: &mut TestAppContex
     let tree = spoken(cx, window);
     assert!(!tree.contains("This is how the project was on"), "{tree}");
     assert_eq!(positions(cx, &screen), before);
+}
+
+/// Its copies run, so nothing else on the canvas says that something is wrong.
+#[gpui_kit::test]
+async fn what_a_member_reports_is_on_the_block_and_beside_it(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.report(0);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let mark = "Reported: Does not work";
+    assert!(spoken(cx, window).contains(mark));
+    click(cx, window, "List");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(mark), "{tree}");
+    click(cx, window, "Canvas");
+
+    // The panel says who, and an admin who solved it takes the mark away.
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    let tree = spoken(cx, window);
+    let said = "Lin Example said 2 minutes ago that this app does not work.";
+    assert!(tree.contains(said), "{tree}");
+    // It comes before the rest of the panel, which can be long.
+    assert!(tree.find(said) < tree.find("Addresses"), "{tree}");
+    let api = &fixture.api;
+    api.reply("clearAppReport", FakeResponse::problem(403, "forbidden"));
+    click(cx, window, "clear-report");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(said) && tree.contains(mark), "{tree}");
+
+    api.reply("clearAppReport", FakeResponse::new(204, Value::Null));
+    let mut solved = shop.apps.clone().unwrap();
+    solved["items"][0]["reportedAt"] = Value::Null;
+    solved["items"][0]["reportedBy"] = Value::Null;
+    for _ in 0..3 {
+        let solved = FakeResponse::new(200, solved.clone());
+        api.reply("listShownApps", solved);
+    }
+    click(cx, window, "clear-report");
+    let apps = cx.update(|cx| api::project_apps(parsed(LAB), parsed(PROJECT), cx));
+    for _ in 0..2 {
+        cx.update(|cx| apps.update(cx, |apps, cx| apps.reload(cx)));
+        settle(cx);
+    }
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(said) && !tree.contains(mark), "{tree}");
 }
 
 #[gpui_kit::test]
