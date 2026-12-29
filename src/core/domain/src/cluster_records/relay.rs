@@ -345,6 +345,11 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::EditPermanent { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
+        | Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateSecret { .. }

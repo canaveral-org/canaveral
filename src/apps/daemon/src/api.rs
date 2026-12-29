@@ -35,6 +35,7 @@ macro_rules! input {
     };
 }
 
+mod apps;
 mod capabilities;
 mod capability_display;
 mod capability_network;
@@ -192,6 +193,10 @@ enum Endpoint {
     IngressDelegation,
     IngressPermission,
     IngressPublication,
+    ShownApps,
+    ShownApp,
+    AppFavourite,
+    AppReport,
     Installation,
     Diagnostics,
     ModelLookup,
@@ -303,6 +308,7 @@ type Binding = (OperationId, Endpoint);
 /// edits one fragment and adds one binding to that owner's group.
 const BINDINGS: &[(&str, &[Binding])] = &[
     ("access", capabilities::BINDINGS),
+    ("access", apps::BINDINGS),
     ("cluster", cluster::BINDINGS),
     ("compute", compute::BINDINGS),
     ("container", container::BINDINGS),
@@ -1190,6 +1196,8 @@ async fn get<S: Store>(
         state.diagnostics.as_ref().map(|local| &*local.offers),
     )? {
         read
+    } else if let Some(read) = apps::query(endpoint, ids)? {
+        read
     } else {
         match endpoint {
             Endpoint::OpenApi => {
@@ -1220,6 +1228,7 @@ async fn get<S: Store>(
         View::Resource(resource) => {
             timed_resource_response(state, StatusCode::OK, resource, None).await
         }
+        View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
@@ -1642,6 +1651,7 @@ mod tests {
                 "environment" => {
                     environment::query(endpoint, &ids, None).map(|read| read.is_some())
                 }
+                "apps" => apps::query(endpoint, &ids).map(|read| read.is_some()),
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1658,6 +1668,7 @@ mod tests {
             "compute" => compute::mutation(endpoint, &method, &ids, request).await,
             "container" => container::mutation(endpoint, &method, &ids, request).await,
             "environment" => environment::mutation(endpoint, &method, &ids, request).await,
+            "apps" => apps::mutation(endpoint, &method, &ids, request).await,
             _ => unreachable!(),
         };
         decoded.is_ok()
@@ -1707,6 +1718,11 @@ mod tests {
     #[tokio::test]
     async fn environment_adapter_serves_every_environment_operation() {
         adapter_serves_its_group("environment", environment::BINDINGS, environment::SPECIAL).await;
+    }
+
+    #[tokio::test]
+    async fn apps_adapter_serves_every_app_operation() {
+        adapter_serves_its_group("apps", apps::BINDINGS, apps::SPECIAL).await;
     }
 
     fn group_ids(group: &[Binding]) -> Vec<&str> {
