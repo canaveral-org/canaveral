@@ -75,6 +75,7 @@ pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
                     node: permit.node,
                 },
                 VisitAction::Release { .. } => RemotePlacement::Release { object, replica },
+                VisitAction::Replace => RemotePlacement::Replace { object, replica },
                 VisitAction::Reserve {
                     node,
                     ledger_revision,
