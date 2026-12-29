@@ -1,13 +1,14 @@
 //! The volumes of a project, ready to show: each with the services that use it.
 
 use canaveral_sdk::types::{
-    Id, Node, PermanentManager, VolumePlacement, VolumeResource, VolumeState,
+    Id, Node, PermanentManager, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use crate::model::{
     databases::ServiceName,
     errors::{self, Wording},
     look::{self, Tone},
+    service_forms::label,
     text::volumes as words,
     volume_use::{self, GB, LARGEST},
 };
@@ -72,12 +73,34 @@ pub fn name(volume: &VolumeResource, folders: &[&str]) -> String {
     }
 }
 
-/// Whether a volume can be made larger here. One that a stack manages grows in
+/// Whether people change a volume here. One that a stack manages is changed in
 /// that stack: a change here would keep the stack from changing it again.
+pub fn changes(volume: &VolumeResource) -> bool {
+    volume.state == VolumeState::Desired && !managed(volume)
+}
+
+/// Whether a volume can be made larger here.
 pub fn grows(volume: &VolumeResource) -> bool {
-    volume.state == VolumeState::Desired
-        && !managed(volume)
-        && volume.spec.size_bytes + GB <= LARGEST
+    changes(volume) && volume.spec.size_bytes + GB <= LARGEST
+}
+
+/// Whether a volume can be removed here, with everything in it. Not while a
+/// service or a virtual machine names it, which is `used`, and not while its
+/// machine holds it for something, or may still do so.
+pub fn removes(volume: &VolumeResource, used: bool) -> bool {
+    use VolumeCondition::{AttachmentPending, DetachUnconfirmed};
+    let holds = |one: &VolumeCondition| matches!(one, AttachmentPending | DetachUnconfirmed);
+    let attached = volume.observed.as_ref().is_some_and(|seen| seen.attached);
+    let held = attached || volume.conditions.iter().any(holds);
+    changes(volume) && volume.drift.is_none() && !used && !held
+}
+
+/// Reads the name of a volume that a person typed.
+pub fn new_name(text: &str) -> Result<String, Wording> {
+    match text.trim() {
+        name if label(name) => Ok(name.into()),
+        _ => Err(errors::VOLUME_NAME_INVALID),
+    }
 }
 
 /// How much room is left in a volume, once it has said so.
@@ -375,5 +398,52 @@ mod tests {
         assert_eq!(larger(&sized(700 << 30)), 1024);
         assert!(!grows(&sized(LARGEST)));
         assert!(!grows(&volume(json!({ "state": "deleting" }))));
+    }
+
+    #[test]
+    fn a_name_is_one_that_the_api_takes() {
+        assert_eq!(new_name(" uploads-2 "), Ok("uploads-2".into()));
+        let long = "a".repeat(64);
+        for typed in [
+            "", " ", "Uploads", "up loads", "-uploads", "uploads-", &long,
+        ] {
+            let refused = Err(errors::VOLUME_NAME_INVALID);
+            assert_eq!(new_name(typed), refused, "{typed}");
+        }
+    }
+
+    #[test]
+    fn only_a_volume_that_nothing_uses_can_be_removed() {
+        let free = json!({ "attached": false, "copyId": NODE, "sizeBytes": null });
+        let idle = volume(json!({ "observed": free }));
+        assert!(removes(&idle, false));
+        assert!(!removes(&idle, true));
+        // No machine has made it yet, so nothing is in it.
+        assert!(removes(&volume(json!({ "observed": null })), false));
+        // Its machine has not let go of it.
+        assert!(!removes(&volume(json!({})), false));
+        let stack = json!({ "kind": "stack", "id": NODE });
+        for other in [
+            json!({ "observed": free, "state": "deleting" }),
+            json!({ "observed": free, "conditions": ["attachment_pending"] }),
+            json!({ "observed": free, "conditions": ["detach_unconfirmed"] }),
+            json!({ "observed": free, "managedBy": stack }),
+            json!({ "observed": free, "drift": { "kind": "direct" } }),
+        ] {
+            assert!(!removes(&volume(other.clone()), false), "{other}");
+        }
+    }
+
+    #[test]
+    fn what_goes_with_a_volume_is_said_before_it_is_removed() {
+        let note = |volume: &VolumeResource| words::removing("uploads", volume).join(" ");
+        let measured = note(&used(38, 57));
+        assert!(measured.starts_with("uploads, 10 GB. "), "{measured}");
+        assert!(measured.contains("38 bytes"), "{measured}");
+        assert!(!note(&volume(json!({}))).contains("last used"));
+        assert!(
+            measured.contains("Snapshots made of it stay."),
+            "{measured}"
+        );
     }
 }

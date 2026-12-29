@@ -779,7 +779,7 @@ paths:
       summary: Read where the blocks of a project's canvas stand
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
