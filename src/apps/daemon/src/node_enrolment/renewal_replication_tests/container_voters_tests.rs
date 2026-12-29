@@ -913,7 +913,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     // and the election that follows. The next leader still starts its permit.
     let execution = |replica| Query {
         actor: Actor::Node(voters[old].subject.actor()),
-        at: now(),
+        at: crate::node_enrolment::now(),
         kind: QueryKind::PermanentExecution {
             object: later.object,
             replica,
