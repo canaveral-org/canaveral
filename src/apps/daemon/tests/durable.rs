@@ -16,6 +16,8 @@ mod secrets;
 mod simulator_host;
 #[path = "durable/state_backup.rs"]
 mod state_backup;
+#[path = "durable/upgrade.rs"]
+mod upgrade;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -3335,10 +3337,14 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
 }
 
 async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) -> bool) -> Value {
+    let mut seen = Vec::new();
     timeout(TIMEOUT, async {
         loop {
             let status = work.local_status().await;
             let leader = &status["raftLeader"];
+            if seen.last() != Some(leader) {
+                seen.push(leader.clone());
+            }
             if status["raftRunning"] == true && matches(leader) {
                 return leader.clone();
             }
@@ -3346,7 +3352,9 @@ async fn wait_for_raft_leader(work: &WorkingDirectory, matches: impl Fn(&Value) 
         }
     })
     .await
-    .expect("local status did not report the expected Raft leadership")
+    .unwrap_or_else(|_| {
+        panic!("local status did not report the expected Raft leadership: {seen:?}")
+    })
 }
 
 // Runs only while the control daemon is stopped. Fixture daemons run without
@@ -3755,6 +3763,24 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
                 control_set["current"]
             );
         }
+        // Both machines say what they run, and the member is not taken for back
+        // before older reports about its apps have lapsed.
+        let machines = daemon.cli(&control, &["node", "maintenance"]).await;
+        let machines = [local_id, node_id].map(|id| {
+            let mut items = machines["items"].as_array().unwrap().iter();
+            items.find(|machine| machine["nodeId"] == id).unwrap()
+        });
+        for machine in machines {
+            let program = &machine["software"]["daemon"];
+            assert_eq!(program["version"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(
+                program["stateFormat"],
+                canaveral_store::STATE_FORMAT_VERSION
+            );
+            assert_eq!(program["build"], machines[0]["software"]["daemon"]["build"]);
+            assert_eq!(program["build"].as_str().unwrap().len(), 16);
+        }
+        assert_eq!(machines[1]["notBack"], json!(["just_started"]));
         let pid = child.id().unwrap().to_string();
         assert!(Command::new("/bin/kill")
             .args(["-TERM", &pid])
