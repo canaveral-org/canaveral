@@ -266,11 +266,11 @@ scan() {
 }
 scan_api() {
   local result
-  { cli secret list && cli secret show "$secret_id" && cli service list && cli service show worker && api --output json node list; } >"$scratch/api" || return
+  { cli secret list && cli secret show "$secret_id" && cli service list && cli service show worker && cli service logs worker && api --output json node list; } >"$scratch/api" || return
   result=0
   grep -aFq -f "$scratch/pattern" "$scratch/api" || result=$?
   [[ $result == 1 ]] || return 1
-  printf 'api_reads=5 matches=0'
+  printf 'api_reads=6 matches=0'
 }
 make_stack
 case "$group" in
