@@ -9083,6 +9083,91 @@ impl Validate for NodeMetricsList {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetwork {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NodeNetworkReport>,
+    pub node_id: Id,
+    pub outcome: NodeLookOutcome,
+}
+
+impl Validate for NodeNetwork {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.network.validate().map_err(|e| e.within("network"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.outcome.validate().map_err(|e| e.within("outcome"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkChange {
+    pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub state: NodeNetworkChangeState,
+}
+
+impl Validate for NodeNetworkChange {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.message, "message", &[Check::MaxLength(512)])?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeNetworkChangeState {
+    #[serde(rename = "trying")]
+    Trying,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "kept")]
+    Kept,
+    #[serde(rename = "undone")]
+    Undone,
+}
+
+impl NodeNetworkChangeState {
+    pub const ALL: &'static [Self] = &[Self::Trying, Self::Waiting, Self::Kept, Self::Undone];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Trying => "trying",
+            Self::Waiting => "waiting",
+            Self::Kept => "kept",
+            Self::Undone => "undone",
+        }
+    }
+}
+
+impl Validate for NodeNetworkChangeState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkKeepRequest {
+    pub change_id: Id,
+}
+
+impl Validate for NodeNetworkKeepRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.change_id.validate().map_err(|e| e.within("changeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeNetworkPort {
     pub addresses: Vec<String>,
     pub gateways: Vec<String>,
@@ -9110,6 +9195,65 @@ impl Validate for NodeNetworkPort {
         self.name_servers.validate().map_err(|e| e.within("nameServers"))?;
         validate::field(&self.state, "state", &[Check::MaxLength(256)])?;
         self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<NodeNetworkChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Validate for NodeNetworkReport {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.change.validate().map_err(|e| e.within("change"))?;
+        self.settings.validate().map_err(|e| e.within("settings"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkRequest {
+    pub boot_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Validate for NodeNetworkRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        self.settings.validate().map_err(|e| e.within("settings"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_servers: Option<Vec<String>>,
+    pub port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<String>,
+}
+
+impl Validate for NodeNetworkSettings {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.address, "address", &[Check::MaxLength(64)])?;
+        self.address.validate().map_err(|e| e.within("address"))?;
+        validate::field(&self.name_servers, "nameServers", &[Check::MaxItems(3), Check::Items(&[Check::MaxLength(64)])])?;
+        self.name_servers.validate().map_err(|e| e.within("nameServers"))?;
+        validate::field(&self.port, "port", &[Check::Pattern("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")])?;
+        self.port.validate().map_err(|e| e.within("port"))?;
+        validate::field(&self.router, "router", &[Check::MaxLength(64)])?;
+        self.router.validate().map_err(|e| e.within("router"))?;
         Ok(())
     }
 }
