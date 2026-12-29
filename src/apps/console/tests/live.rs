@@ -6,7 +6,7 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
-    api::{live, Session},
+    api::{live, Live, Session},
     bridge,
     model::{
         errors,
@@ -15,9 +15,10 @@ use canaveral_console::{
         session::{self as model, SignedOut},
     },
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
 use common::{
-    click_within, open, operations, organisations_state, settle, spoken, state, visit, Fixture,
+    click_within, open, operations, organisations_state, screen_title, settle, spoken, state,
+    visit, Fixture, BUILDER, LAB, PROJECT, WEB,
 };
 use gpui_kit::{test::TestWindowExt as _, AppContext as _, TestAppContext};
 
@@ -285,6 +286,135 @@ async fn a_profile_switch_drops_the_old_result(cx: &mut TestAppContext) {
     settle(cx);
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
     assert_eq!(organisations_state(cx), LiveState::Empty);
+}
+
+#[gpui_kit::test]
+async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let work = fixture.save_profile("work", "http://127.0.0.1:9");
+    fixture.sign_in_profile("work", &work);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    fixture.answer_owner_reads();
+    fixture.answer_project();
+    fixture.answer_services();
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture
+        .api
+        .reply("getVm", FakeResponse::new(200, common::builder()));
+    fixture
+        .api
+        .reply("getRoute", FakeResponse::new(200, common::web()));
+    fixture
+        .api
+        .reply("getHostname", FakeResponse::new(200, common::hostname()));
+    let lab = LAB.parse().unwrap();
+    let project = PROJECT.parse().unwrap();
+    let builder = BUILDER.parse().unwrap();
+    let web = WEB.parse().unwrap();
+    for (route, operation, label, body) in [
+        (
+            Route::Organisation(lab),
+            "getOrganisation",
+            "Example Lab",
+            common::organisation(),
+        ),
+        (
+            Route::Project(lab, project),
+            "getProject",
+            "Example Website",
+            common::project(),
+        ),
+        (
+            Route::Vm(lab, project, builder),
+            "getVm",
+            "Example Builder",
+            common::builder(),
+        ),
+        (
+            Route::RouteDetail(lab, project, web),
+            "getRoute",
+            "Example Web",
+            common::web(),
+        ),
+    ] {
+        visit(cx, window, &shell, route);
+        assert_eq!(screen_title(cx, window), label);
+        let response = fixture.api.reply_later(operation);
+        cx.update(|cx| {
+            fn reload<T: Send + 'static>(live: gpui_kit::Entity<Live<T>>, cx: &mut gpui_kit::App) {
+                live.update(cx, |live, cx| {
+                    live.reload(cx);
+                    assert!(live.state().is_loading());
+                });
+            }
+            let screens = shell.read(cx).screens();
+            match route {
+                Route::Organisation(id) => reload(
+                    screens
+                        .organisation(id)
+                        .unwrap()
+                        .read(cx)
+                        .organisation()
+                        .clone(),
+                    cx,
+                ),
+                Route::Project(org, project) => reload(
+                    screens
+                        .project(org, project)
+                        .unwrap()
+                        .read(cx)
+                        .project()
+                        .clone(),
+                    cx,
+                ),
+                Route::Vm(org, project, vm) => reload(
+                    screens.vm(org, project, vm).unwrap().read(cx).vm().clone(),
+                    cx,
+                ),
+                Route::RouteDetail(org, project, address) => {
+                    let live = screens
+                        .route(org, project, address)
+                        .unwrap()
+                        .read(cx)
+                        .route()
+                        .clone();
+                    assert_eq!(
+                        screens.name(Route::RouteDetail(org, project, Id::nil()), cx),
+                        None
+                    );
+                    reload(live, cx);
+                }
+                _ => unreachable!(),
+            }
+        });
+        assert_eq!(screen_title(cx, window), label);
+        if operation != "getRoute" {
+            response.send(FakeResponse::new(200, body));
+            settle(cx);
+            continue;
+        }
+        let sign_in = fixture.api.reply_later("getMe");
+        cx.update(|cx| {
+            Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).screens().name(route, cx)),
+            None
+        );
+        response.send(FakeResponse::new(200, body));
+        sign_in.send(FakeResponse::problem(401, "unauthenticated"));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).screens().name(route, cx)),
+            None
+        );
+    }
 }
 
 #[gpui_kit::test]

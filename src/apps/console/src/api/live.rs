@@ -141,6 +141,8 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    name_of: Option<fn(&T) -> &str>,
+    name: Option<String>,
     /// See [`Live::refused`].
     refused: bool,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
@@ -172,6 +174,8 @@ impl<T: Send + 'static> Live<T> {
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            name_of: None,
+            name: None,
             refused: false,
             epoch: None,
             reading: None,
@@ -245,6 +249,19 @@ impl<T: Send + 'static> Live<T> {
         &self.state
     }
 
+    fn named(mut self, name_of: fn(&T) -> &str) -> Self {
+        self.name_of = Some(name_of);
+        self
+    }
+
+    /// The detail page's last confirmed name, including during a reload of
+    /// the same resource in the same session.
+    pub fn detail_name(&self, cx: &App) -> Option<&str> {
+        (self.epoch == self.session.read(cx).epoch())
+            .then_some(self.name.as_deref())
+            .flatten()
+    }
+
     /// Whether the last answer was that this person may not read it, or that it
     /// does not exist. What was read before is then no longer theirs to see. A
     /// read that failed in another way says nothing about that.
@@ -278,6 +295,7 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.name = None;
         self.refused = false;
         self.refresh = Refresh::default();
         if epoch.is_some() {
@@ -327,6 +345,9 @@ impl<T: Send + 'static> Live<T> {
                 let status = answer.as_ref().err().and_then(Error::status);
                 this.refused = matches!(status, Some(403 | 404));
                 let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
+                this.name = this
+                    .name_of
+                    .and_then(|name| answer.as_ref().ok().map(|value| name(value).to_owned()));
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -448,6 +469,7 @@ pub fn organisation(id: Id, cx: &mut App) -> Entity<Live<Organisation>> {
             |_| false,
             cx,
         )
+        .named(|organisation| &organisation.name)
     })
 }
 
@@ -728,6 +750,14 @@ fn one<T: Decode + Send + 'static, R: Send + 'static>(
     cx.new(|cx| Live::call(call, decode::<T>, |_| false, cx))
 }
 
+fn named_one<T: Decode + Send + 'static, R: Send + 'static>(
+    call: impl Fn(&CanaveralClient) -> Call<R> + Send + Sync + 'static,
+    name: fn(&T) -> &str,
+    cx: &mut App,
+) -> Entity<Live<T>> {
+    cx.new(|cx| Live::call(call, decode::<T>, |_| false, cx).named(name))
+}
+
 /// The members of an organisation: `listOrganisationMembers`, every page.
 pub fn organisation_members(
     organisation: Id,
@@ -790,7 +820,11 @@ pub fn reload_projects(organisation: Id, cx: &mut App) {
 
 /// One project: `getProject`.
 pub fn project(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Project>> {
-    one(move |client| client.get_project(organisation, project), cx)
+    named_one(
+        move |client| client.get_project(organisation, project),
+        |project: &Project| &project.name,
+        cx,
+    )
 }
 
 /// Who has access to a project: `listProjectMembers`, every page.
@@ -1070,7 +1104,11 @@ pub fn vm(
     vm: Id,
     cx: &mut App,
 ) -> Entity<Live<WithSpec<VmResource>>> {
-    one(move |client| client.get_vm(organisation, project, vm), cx)
+    named_one(
+        move |client| client.get_vm(organisation, project, vm),
+        |read: &WithSpec<VmResource>| &read.resource.spec.name,
+        cx,
+    )
 }
 
 /// Reads the virtual machines of a project again.
@@ -1127,8 +1165,9 @@ pub fn route(
     route: Id,
     cx: &mut App,
 ) -> Entity<Live<WithSpec<RouteResource>>> {
-    one(
+    named_one(
         move |client| client.get_route(organisation, project, route),
+        |read: &WithSpec<RouteResource>| &read.resource.spec.name,
         cx,
     )
 }

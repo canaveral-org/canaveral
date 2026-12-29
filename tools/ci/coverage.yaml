@@ -8974,6 +8974,7 @@ coverage:
           - live::an_expired_answer_ends_the_session
           - live::a_profile_switch_drops_the_old_result
           - live::a_newer_read_replaces_an_older_one
+          - live::detail_titles_keep_their_name_only_for_the_same_read_scope
           - canaveral_console::api::live::tests::refresh_backoff_caps_resets_and_stops_for_permanent_failures
           - canaveral_console::model::live::tests::an_answer_is_loaded_or_empty_by_the_screens_rule
           - canaveral_console::model::live::tests::a_failed_read_keeps_its_wording
