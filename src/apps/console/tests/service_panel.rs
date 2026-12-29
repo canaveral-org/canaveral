@@ -8,9 +8,13 @@ mod volumes;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
+    api::live,
     model::{
+        errors,
         route::Route,
-        text::{services::standing, volume_use as volume_words, TRY_AGAIN},
+        text::{
+            secrets as secret_words, services::standing, volume_use as volume_words, TRY_AGAIN,
+        },
     },
     service_panel::{
         self,
@@ -18,14 +22,16 @@ use canaveral_console::{
     },
 };
 use canaveral_sdk::{
-    testing::FakeResponse,
+    testing::{FakeRequest, FakeResponse},
     types::{Id, ServiceResource},
 };
 use common::{
     click, click_far, click_within, dialog_open, open, operations, press, settle, spoken,
     window_options, Fixture, LAB, PROJECT, SERVICE,
 };
-use gpui_kit::{AnyWindowHandle, ElementId, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, TestAppContext,
+};
 use serde_json::{json, Value};
 
 fn id(text: &str) -> Id {
@@ -49,6 +55,7 @@ async fn beside(
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
+    fixture.answer_secrets();
     answer("listServices", common::service_resources());
     answer("getServiceMetrics", common::no_use());
     beside_project(cx, fixture, service).await
@@ -71,6 +78,7 @@ async fn beside_project(
     fixture
         .api
         .reply("listNodes", FakeResponse::new(200, common::nodes()));
+    fixture.answer_no_choice();
     let asked = Asked::default();
     let (closed, went_to) = (asked.closed.clone(), asked.went_to.clone());
     let opened = cx.update(|cx| {
@@ -279,6 +287,7 @@ async fn a_name_that_two_services_have_is_no_address(cx: &mut TestAppContext) {
         json!({ "items": [], "nextCursor": null, "watchCursor": "r" }),
     );
     answer("listVolumes", common::volumes());
+    fixture.answer_secrets();
     let mut services = common::service_resources();
     services["items"][1]["spec"]["name"] = json!("example-api");
     answer("listServices", services);
@@ -304,6 +313,7 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
             .api
             .reply(operation, FakeResponse::problem(403, "forbidden"));
     }
+    fixture.answer_secrets();
     let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
     let tree = said(cx, window);
     let unread = [
@@ -326,6 +336,7 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
+    fixture.answer_secrets();
     answer("listServices", common::service_resources());
     answer("getServiceMetrics", common::healthy_use());
     for part in [
@@ -351,6 +362,130 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     }
 }
 
+/// The changes of a volume that were sent.
+fn volume_edits(fixture: &Fixture) -> Vec<FakeRequest> {
+    let requests = fixture.api.requests().into_iter();
+    requests
+        .filter(|sent| sent.operation == "editVolume")
+        .collect()
+}
+
+/// The panel of example-api, whose first volume has `free` bytes left.
+async fn with_filling_volume(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    free: u64,
+) -> AnyWindowHandle {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::filling_volumes(free, 2));
+    fixture.answer_secrets();
+    answer("listServices", common::service_resources());
+    answer("getServiceMetrics", common::no_use());
+    let service = common::healthy_service();
+    beside_project(cx, fixture, service).await.0
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_fills_up_is_said_first(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 0).await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            "uploads",
+            "/var/lib/uploads",
+            "Full",
+            "9.2 GB used, 0 bytes free",
+            "Less than 1% is free, so new data may not be saved.",
+            "Make uploads larger",
+        ],
+    );
+    let place = |text: &str| tree.find(text).unwrap();
+    assert!(
+        place("/var/lib/uploads") < place(words::PROCESSOR),
+        "{tree}"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_volume_grows_while_its_machine_goes_on_reporting(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    let grow = format!("grow-{}", common::UPLOADS);
+    click(cx, window, grow.clone());
+    expect(
+        &said(cx, window),
+        &[
+            "uploads is 10 GB now: 8.8 GB used, 500 MB free.",
+            "It cannot be made smaller later.",
+        ],
+    );
+    // A report of its machine while the dialog is open is no other volume.
+    answer("listVolumes", common::filling_volumes(400 << 20, 3));
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    let mut grown = common::filling_volumes(400 << 20, 4);
+    grown["items"][0]["spec"]["sizeBytes"] = json!(20_u64 << 30);
+    grown["items"][0]["conditions"] = json!(["growth_pending", "nearly_full"]);
+    answer("editVolume", grown["items"][0].clone());
+    answer("listVolumes", grown);
+    click(cx, window, "submit");
+    let edits = volume_edits(&fixture);
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].body, json!({ "sizeBytes": 20_u64 << 30 }));
+    assert_eq!(edits[0].expected_version, Some(3));
+    assert!(!dialog_open(cx, window));
+    expect(&said(cx, window), &["20 GB", "Growing"]);
+
+    // Someone else made it larger since the dialog opened, so nothing is sent.
+    click(cx, window, grow);
+    let mut other = common::filling_volumes(400 << 20, 5);
+    other["items"][0]["spec"]["sizeBytes"] = json!(30_u64 << 30);
+    answer("listVolumes", other);
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    click(cx, window, "submit");
+    assert_eq!(volume_edits(&fixture).len(), 1);
+    expect(&said(cx, window), &[&errors::REOPEN_CHANGED.what]);
+}
+
+#[gpui_kit::test]
+async fn a_volume_of_a_stack_is_made_larger_in_the_stack(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    let mut volumes = common::filling_volumes(0, 3);
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    volumes["items"][0]["managedBy"] = stack;
+    let answer = FakeResponse::new(200, volumes);
+    fixture.api.reply("listVolumes", answer);
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &["Full", "Make it larger in the stack that manages it,"],
+    );
+    assert!(!tree.contains("Make uploads larger"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_may_not_grow_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    click(cx, window, format!("grow-{}", common::UPLOADS));
+    let refused = FakeResponse::problem(409, "volume_quota");
+    fixture.api.reply("editVolume", refused);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    expect(
+        &said(cx, window),
+        &["This is more than the volumes of the project may have together."],
+    );
+}
+
 /// The panel of `service`, whose copies used what `used` says.
 async fn with_use(
     cx: &mut TestAppContext,
@@ -361,6 +496,7 @@ async fn with_use(
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
+    fixture.answer_secrets();
     answer("listServices", common::service_resources());
     answer("getServiceMetrics", used);
     beside_project(cx, fixture, service).await.0
@@ -383,6 +519,7 @@ fn read_again_as<const N: usize>(
         fixture.answer_operator();
         answer("listRoutes", common::routes());
         answer("listVolumes", common::volumes());
+        fixture.answer_secrets();
         answer("listServices", common::service_resources());
         answer("listNodes", common::nodes());
         fixture.api.reply("getService", service);
@@ -577,6 +714,7 @@ async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext
     let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
+    fixture.answer_secrets();
     answer("listServices", common::service_resources());
     let missing = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getServiceMetrics", missing);
@@ -599,4 +737,272 @@ async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext
     let tree = said(cx, window);
     expect(&tree, &[words::USE_UNREAD, "Memory: 512 MB"]);
     assert!(!tree.contains(why), "blames the cluster: {tree}");
+}
+
+/// The panel of `service` in a project with these secrets.
+async fn with_secrets(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    service: Value,
+    secrets: FakeResponse,
+) -> AnyWindowHandle {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    let mut services = common::service_resources();
+    let worker = services["items"][1].take();
+    services["items"][1] =
+        common::with_secrets(worker, &[common::DATABASE_PASSWORD, common::MAIL_KEY]);
+    answer("listServices", services);
+    // Read again and again while the panel is open.
+    for _ in 0..8 {
+        answer("getServiceMetrics", common::no_use());
+    }
+    fixture.api.reply("listSecrets", secrets);
+    beside_project(cx, fixture, service).await.0
+}
+
+/// Types into the field that has the focus.
+fn typed(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input(text, cx);
+    })
+    .unwrap();
+}
+
+fn sent(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
+    let requests = fixture.api.requests().into_iter();
+    requests
+        .filter(|sent| sent.operation == operation)
+        .collect()
+}
+
+/// Sends the change in the dialog, which makes the service into this, and
+/// waits until the panel has read it.
+fn change(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, service: Value) {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("editService", service.clone());
+    answer("getService", service.clone());
+    answer("listServices", common::service_resources());
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    // The first read after it can still get an answer from before.
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("listSecrets", FakeResponse::new(200, common::secrets(3)));
+    }
+    read_again(cx, fixture, service);
+}
+
+/// Clicks a button of the first secret, which is far down in the panel.
+fn click_secret(cx: &mut TestAppContext, window: AnyWindowHandle, button: &'static str) {
+    common::scroll_to_end(cx, window);
+    let secret = gpui_kit::ElementId::named_usize("secret", 0);
+    common::click_within(cx, window, secret, button);
+}
+
+fn secrets_of(edit: &FakeRequest) -> &Value {
+    &edit.body["spec"]["workload"]["config"]["containers"][0]["secrets"]
+}
+
+#[gpui_kit::test]
+async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    let none = json!({ "items": [], "nextCursor": null, "watchCursor": "s1" });
+    let none = FakeResponse::new(200, none);
+    let window = with_secrets(cx, &fixture, service.clone(), none).await;
+    let tree = said(cx, window);
+    expect(&tree, &[secret_words::NONE, secret_words::NEW]);
+    assert!(!tree.contains(secret_words::USE), "{tree}");
+
+    common::click_far(cx, window, "new-secret");
+    typed(cx, window, "Database Password");
+    press(cx, window, &["tab"]);
+    typed(cx, window, "made up value ");
+    click(cx, window, "submit");
+    assert!(sent(&fixture, "createSecret").is_empty());
+    expect(&said(cx, window), &[&errors::SECRET_NAME_INVALID.what]);
+
+    // The value stays while the name is corrected.
+    press(cx, window, &["secondary-a"]);
+    typed(cx, window, "database-password");
+    let made = common::secret(common::DATABASE_PASSWORD, "database-password", 1);
+    let created = FakeResponse::new(201, made);
+    fixture.api.reply("createSecret", created);
+    let read = FakeResponse::new(200, common::secrets(1));
+    fixture.api.reply("listSecrets", read);
+    assert!(!spoken(cx, window).contains("made up value"));
+    click(cx, window, "submit");
+    let creates = sent(&fixture, "createSecret");
+    assert_eq!(creates.len(), 1);
+    assert_eq!(
+        creates[0].body,
+        // "made up value ", with its space.
+        json!({ "name": "database-password", "valueBase64": "bWFkZSB1cCB2YWx1ZSA=" })
+    );
+
+    // It asks to give it to the service, which starts its copies again.
+    let id = creates[0].path.rsplit('/').next().unwrap().to_owned();
+    let tree = spoken(cx, window);
+    let file = "database-password, in /run/secrets/database-password";
+    expect(&tree, &[secret_words::GIVE_INTRO, file]);
+    assert!(!tree.contains("made up value"), "{tree}");
+    // A second Enter closes it instead of starting the copies again unread.
+    assert_eq!(common::focused(cx, window), "Cancel");
+    let given = common::with_secrets(service, &[common::DATABASE_PASSWORD]);
+    change(cx, window, &fixture, given);
+    let edits = sent(&fixture, "editService");
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].expected_version, Some(6));
+    assert_eq!(*secrets_of(&edits[0]), json!([{ "id": id }]));
+    expect(
+        &said(cx, window),
+        &["database-password", "/run/secrets/database-password"],
+    );
+}
+
+#[gpui_kit::test]
+async fn a_new_value_keeps_the_lines_of_a_pasted_key(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    let service = common::with_secrets(service, &[common::DATABASE_PASSWORD]);
+    let secrets = FakeResponse::new(200, common::secrets(3));
+    let window = with_secrets(cx, &fixture, service, secrets).await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            "database-password",
+            "/run/secrets/database-password",
+            "Also used by",
+            "New value: database-password",
+            "Take away: database-password",
+        ],
+    );
+
+    click_secret(cx, window, "replace");
+    expect(&said(cx, window), &[secret_words::REPLACE_INTRO]);
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
+    let paste = |cx: &mut TestAppContext, text: &str| {
+        let copied = gpui_kit::ClipboardItem::new_string(text.into());
+        cx.write_to_clipboard(copied);
+        press(cx, window, &["secondary-v"]);
+    };
+    paste(cx, "first line\nsecond line\n");
+    let tree = spoken(cx, window);
+    expect(&tree, &["2 lines pasted. The line breaks are kept."]);
+    assert!(!tree.contains("second line"), "{tree}");
+    let refused = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("replaceSecret", refused);
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::SECRETS_FOR_ADMINS.what]);
+    let first = &sent(&fixture, "replaceSecret")[0];
+    assert_eq!(first.expected_version, Some(3));
+    // "first line\nsecond line\n"
+    let value = "Zmlyc3QgbGluZQpzZWNvbmQgbGluZQo=";
+    assert_eq!(first.body, json!({ "valueBase64": value }));
+
+    // The field itself leaves out tabs, which would break a settings file.
+    for (text, note, value) in [
+        (
+            "{\n\t\"a\": 1\n}\n",
+            "3 lines pasted. The line breaks and tabs are kept.",
+            "ewoJImEiOiAxCn0K",
+        ),
+        ("a\tb\n", "Pasted with its tabs.", "YQli"),
+    ] {
+        press(cx, window, &["secondary-a"]);
+        paste(cx, text);
+        expect(&spoken(cx, window), &[note]);
+        let refused = FakeResponse::problem(403, "forbidden");
+        fixture.api.reply("replaceSecret", refused);
+        click(cx, window, "submit");
+        let sent = sent(&fixture, "replaceSecret");
+        assert_eq!(sent.last().unwrap().body, json!({ "valueBase64": value }));
+    }
+
+    // An edit in the field would flatten it, which is said.
+    press(cx, window, &["secondary-a"]);
+    paste(cx, "first line\nsecond line\n");
+    typed(cx, window, "x");
+    let tree = spoken(cx, window);
+    expect(&tree, &[canaveral_console::model::text::PASTE_LOST]);
+    assert!(!tree.contains("second line"), "{tree}");
+
+    // Another text is not that one any more. The line break after a password
+    // was only copied with it.
+    press(cx, window, &["secondary-a"]);
+    paste(cx, "password\r\n");
+    let tree = said(cx, window);
+    assert!(
+        !tree.contains("asted") && !tree.contains("line breaks"),
+        "{tree}"
+    );
+    let replaced = common::secret(common::DATABASE_PASSWORD, "database-password", 4);
+    let replaced = FakeResponse::new(200, replaced);
+    fixture.api.reply("replaceSecret", replaced);
+    let read = FakeResponse::new(200, common::secrets(4));
+    fixture.api.reply("listSecrets", read);
+    click(cx, window, "submit");
+    let last = &sent(&fixture, "replaceSecret")[3];
+    assert_eq!(last.body, json!({ "valueBase64": "cGFzc3dvcmQ=" }));
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn a_secret_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    let secrets = FakeResponse::new(200, common::secrets(3));
+    let window = with_secrets(cx, &fixture, service.clone(), secrets).await;
+    common::click_far(cx, window, "use-secret");
+    expect(&said(cx, window), &["database-password", "mail-key"]);
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::SECRET_MISSING.what]);
+    click(cx, window, common::MAIL_KEY.to_owned());
+    let given = common::with_secrets(service.clone(), &[common::MAIL_KEY]);
+    change(cx, window, &fixture, given);
+    let edits = sent(&fixture, "editService");
+    assert_eq!(*secrets_of(&edits[0]), json!([{ "id": common::MAIL_KEY }]));
+
+    click_secret(cx, window, "take");
+    expect(&said(cx, window), &[secret_words::TAKE_INTRO]);
+    change(cx, window, &fixture, service.clone());
+    // Answers from before are still on their way.
+    read_again(cx, &fixture, service);
+    let edits = sent(&fixture, "editService");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(*secrets_of(&edits[1]), json!([]));
+    expect(&said(cx, window), &[secret_words::NONE]);
+}
+
+#[gpui_kit::test]
+async fn only_an_admin_sees_which_secrets_there_are(cx: &mut TestAppContext) {
+    for (secrets, said_of_them) in [
+        (
+            &[common::DATABASE_PASSWORD][..],
+            Some(secret_words::hidden(1)),
+        ),
+        (&[], None),
+    ] {
+        let fixture = Fixture::signed_in();
+        let service = common::with_secrets(common::healthy_service(), secrets);
+        let refused = FakeResponse::problem(404, "not_found");
+        // Such an answer could also come from an older installation.
+        let contract = common::contract(common::known(""));
+        fixture
+            .api
+            .reply("getOpenApi", FakeResponse::new(200, contract));
+        let window = with_secrets(cx, &fixture, service, refused).await;
+        let tree = said(cx, window);
+        match said_of_them {
+            Some(hidden) => expect(&tree, &[&hidden]),
+            None => assert!(!tree.contains(secret_words::SECTION), "{tree}"),
+        }
+        assert!(!tree.contains(secret_words::NEW), "{tree}");
+    }
 }

@@ -1,7 +1,8 @@
 //! Keep the executor's live writers across independent control exchanges.
 //! The launch path receives attachment identities, never a worker-supplied path.
 use super::{
-    bindings::destinations, ServiceVolumeAction, ServiceVolumeSlot, WriterJob, WriterState,
+    bindings::destinations, pause::Pauses, ServiceVolumeAction, ServiceVolumeSlot, WriterJob,
+    WriterState,
 };
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
@@ -11,12 +12,12 @@ use crate::storage_host::{
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
     volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version,
-    VolumeOperation, VolumeUsage,
+    VolumeEngineFloor, VolumeOperation, VolumeUsage,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 use uuid::Uuid;
@@ -28,6 +29,7 @@ pub struct ServiceWriters {
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
     held: Mutex<BTreeMap<Uuid, VolumeHold>>,
+    pauses: Mutex<Pauses>,
     usage: Mutex<Measured>,
 }
 
@@ -99,6 +101,7 @@ impl ServiceWriters {
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
+            pauses: Mutex::default(),
             usage: Mutex::default(),
         })
     }
@@ -114,7 +117,11 @@ impl ServiceWriters {
         measured.sent.retain(|volume, _| slots.contains_key(volume));
         let turns = measured.in_turn(slots.keys().copied());
         let news = turns.into_iter().find_map(|volume| {
-            let writer = slots.get(&volume)?.writer.as_ref()?;
+            let slot = slots.get(&volume)?;
+            if slot.holds_a_machine() {
+                return None;
+            }
+            let writer = slot.writer.as_ref()?;
             let (copy, _, epoch) = writer.copy;
             let usage = (writer.state == WriterState::Mounted)
                 .then(|| writer.holder.usage().ok())
@@ -143,6 +150,51 @@ impl ServiceWriters {
     /// Let writes to volumes that a lost executor left paused continue.
     pub fn resume_left(root: &Path) -> std::io::Result<()> {
         ServiceMount::resume_left(root)
+    }
+
+    /// Lets a snapshot hold back the writes of the service that has the
+    /// volume mounted now. `stop` is set when the service has to go first.
+    /// None for a service that is ending: the snapshot then finds its volume
+    /// in use and waits.
+    pub(crate) fn pause(
+        &self,
+        floor: &VolumeEngineFloor,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<Arc<dyn canaveral_volume::snapshot::Freeze + Send + Sync>> {
+        let slots = self.slots.lock().ok()?;
+        let slot = slots.get(&floor.volume_id)?;
+        let writer = slot.writer.as_ref().filter(|writer| {
+            writer.state == WriterState::Mounted && writer.copy.0 == floor.copy_id
+        })?;
+        let mounted = writer.holder.mounted_at()?;
+        let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
+        pauses.keep(|work| slots.values().any(|slot| slot.work == *work));
+        let pause = pauses.start(slot.work, mounted, stop)?;
+        Some(pause)
+    }
+
+    /// Holds back the writes to a volume, as a snapshot does, until the result
+    /// is dropped.
+    #[cfg(feature = "native-host-fixture")]
+    pub fn pause_for_fixture(
+        &self,
+        floor: &VolumeEngineFloor,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<impl Sized> {
+        let pause = self.pause(floor, stop)?;
+        pause.freeze().ok()?;
+        Some(pause)
+    }
+
+    /// Call this before anything that waits for the service to end.
+    pub fn let_go(&self, work: PermanentWork) {
+        let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
+        let pause = pauses.ending(work);
+        // Another service can end while the disk of this one takes its time.
+        drop(pauses);
+        if let Some(pause) = pause {
+            pause.end();
+        }
     }
 
     /// Control only learns that the volume is held. Say why here, once for
@@ -269,6 +321,37 @@ impl ServiceWriters {
             slots.remove(&key);
         }
         Ok(())
+    }
+
+    /// Where the machine of `work` keeps its disk in its volume. The host
+    /// makes the folder and lets nobody else in.
+    pub fn machine_folder(&self, work: PermanentWork, volume: Uuid) -> Result<PathBuf, ErrorCode> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let project = work.object.collection.project().ok_or(HELD)?;
+        let object = volume_object(project, volume);
+        let slots = self.slots.lock().map_err(|_| HELD)?;
+        let folder = slots
+            .get(&volume_engine_id(object))
+            .filter(|slot| self.host == work.node() && slot.work == work && slot.object == object)
+            .and_then(|slot| slot.writer.as_ref())
+            .filter(|writer| writer.state == WriterState::Mounted)
+            .and_then(|writer| writer.holder.mounted_path().ok())
+            .ok_or(HELD)?
+            .join("machine");
+        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(HELD),
+            _ => {}
+        }
+        // A service may have used the volume before and left this name.
+        std::fs::symlink_metadata(&folder)
+            .ok()
+            .filter(|found| {
+                found.is_dir()
+                    && found.uid() == rustix::process::geteuid().as_raw()
+                    && found.mode() & 0o077 == 0
+            })
+            .map(|_| folder)
+            .ok_or(HELD)
     }
 
     /// Run only for an authorized launch intent. Validate the entire set

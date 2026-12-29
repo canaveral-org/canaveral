@@ -4,13 +4,19 @@
 use super::{StorageHostError, StorageStep, VolumeAuthority, VolumeCall, FLOOR_PAGE};
 use canaveral_domain::{
     volume_engine_id, ErrorCode, LocalVolumeCursor, NodeActor, Object, PlacementTime, QueryKind,
-    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumePlacement,
+    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumePlacement, VolumeSnapshotReport,
+    VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+// Only the worker on Linux makes snapshots. The others can fill a volume.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod copies;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
+mod snapshots;
 #[cfg(target_os = "linux")]
 pub use super::local::service::{not_held, release_mount};
 #[cfg(target_os = "linux")]
@@ -22,6 +28,7 @@ pub use disk::{Haste, EXTRA_PAUSE};
 mod usage;
 mod writer;
 pub use super::service::WriterJob;
+pub use snapshots::{SnapshotTask, SnapshotWork};
 pub use usage::UsageReport;
 pub use writer::WriterReceipt;
 
@@ -42,6 +49,13 @@ pub enum Request {
         after: Option<Uuid>,
         call: VolumeCall,
         event: VolumeEvent,
+    },
+    Snapshot {
+        after: Option<Uuid>,
+    },
+    SnapshotReport {
+        id: Uuid,
+        report: VolumeSnapshotReport,
     },
     Usage {
         report: UsageReport,
@@ -64,6 +78,10 @@ pub enum Reply {
         next_after: Option<Uuid>,
         job: Option<Box<WriterJob>>,
     },
+    Snapshot {
+        next_after: Option<Uuid>,
+        work: Option<Box<SnapshotWork>>,
+    },
     Reported,
 }
 
@@ -72,6 +90,9 @@ pub enum Reply {
 pub struct Work {
     call: VolumeCall,
     floor: VolumeEngineFloor,
+    /// The snapshot that a new volume is filled from before it is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restore: Option<Uuid>,
 }
 
 /// Constructed by the placement handler after authenticating the peer.
@@ -126,6 +147,10 @@ impl Member<'_> {
                 return self
                     .writer(store, after, receipt.as_deref(), now, notify)
                     .await;
+            }
+            Request::Snapshot { after } => return self.snapshot(store, after).await,
+            Request::SnapshotReport { id, report } => {
+                return self.report_snapshot(store, id, report, notify).await;
             }
             // On the heap, so that it does not add to the stack of every request.
             Request::Usage { report } => {
@@ -221,6 +246,8 @@ impl Member<'_> {
             return Ok(Reply::Reported);
         }
         self.admitted(store, now()?, None).await?;
+        // One that is being deleted is not worth the copy.
+        let wanted = candidate.volume.state == VolumeState::Desired;
         let Ok(job) = owner
             .dispatch(store, candidate)
             .await
@@ -237,6 +264,7 @@ impl Member<'_> {
                 Ok(Reply::Next {
                     next_after,
                     work: Some(Box::new(Work {
+                        restore: job.dispatch.restore.filter(|_| wanted),
                         call: job.call,
                         floor: job.floor,
                     })),

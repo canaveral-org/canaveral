@@ -48,6 +48,17 @@ export const rustRuns = [
     platformJob: true,
   },
   {
+    job: 'core/host-executor-vm',
+    command: 'bash tools/ci/host-executor-vm-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',
+    targets: ['canaverald-bin'],
+    platformJob: true,
+    explicitIgnored: [
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project',
+      'node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host',
+    ],
+  },
+  {
     job: 'core/host-executor-native',
     command: 'bash tools/ci/host-executor-fixture.sh',
     inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',
@@ -86,6 +97,7 @@ export const rustRuns = [
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
       'storage_host::local::service::linux::native::a_restored_control_node_takes_over_a_volume_that_is_still_mounted',
       'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
+      'storage_host::local::service::linux::native::a_service_that_has_to_stop_ends_the_pause_of_its_volume',
       'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
   },
