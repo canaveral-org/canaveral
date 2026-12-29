@@ -2,8 +2,7 @@
 //!
 //! The command installs nothing. It empties a machine, names it, waits until
 //! the new version runs there and gives the machine its work back. It keeps
-//! nothing between runs either: each step follows from what the cluster says
-//! now, so it can be stopped at any time and run again.
+//! a local receipt for the drain it requested, so a later run can finish it.
 
 use super::{
     render::{self, Cell, Listing, Tone},
@@ -15,12 +14,18 @@ use canaveral_sdk::{
         LeavingHow, MaintenanceBlockReason, NodeMaintenance, NodeMaintenanceReport, NotBackReason,
         RunningProgram, WorkRef,
     },
-    Body,
+    Body, ListOptions,
 };
 use clap::Args;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::PathBuf, time::Duration};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use uuid::Uuid;
 
 const POLL: Duration = Duration::from_secs(5);
@@ -55,9 +60,40 @@ pub(super) struct Upgrade {
 }
 
 /// What the machines should run in the end.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 enum Target {
     Version(String),
     Builds(Vec<String>),
+}
+
+#[derive(Deserialize, Serialize)]
+struct DrainReceipt {
+    installation: Uuid,
+    node: Uuid,
+    target: Target,
+}
+
+impl DrainReceipt {
+    fn read(path: &Path) -> Option<Self> {
+        serde_json::from_slice(&fs::read(path).ok()?).ok()
+    }
+
+    fn save(&self, path: &Path) -> io::Result<()> {
+        let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        serde_json::to_writer(file.as_file_mut(), self)?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        #[cfg(unix)]
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    }
 }
 
 impl Target {
@@ -110,8 +146,12 @@ enum Step {
 /// What this run knows beside the report.
 #[derive(Default)]
 struct Run {
-    /// The machine that this run empties or found being emptied.
+    /// The machine whose start time this run watches.
     current: Option<Uuid>,
+    /// The machine this CLI requested to drain for the current target.
+    drained: Option<Uuid>,
+    /// Machines that report an unfinished system installer operation.
+    pending: BTreeSet<Uuid>,
     /// When the program on it had started before the installation.
     before: Option<u64>,
     /// Apps that may stay as they are. An app of another organisation has no
@@ -266,6 +306,12 @@ impl Run {
 
     fn next(&self, report: &NodeMaintenanceReport, target: &Target) -> Step {
         let nodes = &report.items;
+        let pending: Vec<_> = nodes.iter().filter(|node| self.pending.contains(&node.node_id))
+            .map(|node| format!("{} has an unfinished installation. Run the installer again on it if it stopped", quoted(&node.name)))
+            .collect();
+        if !pending.is_empty() {
+            return Step::Pause(pending);
+        }
         let draining: Vec<_> = (0..nodes.len()).filter(|&i| nodes[i].draining).collect();
         if let [first, second, ..] = draining[..] {
             return Step::Pause(vec![format!(
@@ -276,15 +322,14 @@ impl Run {
         }
         if let [index] = draining[..] {
             let node = &nodes[index];
+            if self.drained != Some(node.node_id) {
+                return Step::Pause(vec![format!(
+                    "{} is being emptied and this command has no matching drain receipt. If you are \
+                     done with it, run: cvl node undrain {} --version VERSION",
+                    quoted(&node.name), node.node_id
+                )]);
+            }
             if target.runs_on(node) {
-                if self.current != Some(node.node_id) {
-                    return Step::Pause(vec![format!(
-                        "{} already runs the new version and is still being emptied. If you are \
-                         done with it, run: cvl node undrain {} --version VERSION",
-                        quoted(&node.name),
-                        node.node_id
-                    )]);
-                }
                 let away = self.away(node);
                 return if away.is_empty() {
                     Step::Undrain(index)
@@ -422,7 +467,7 @@ fn effects(node: &NodeMaintenance) -> Vec<String> {
     lines
 }
 
-fn plan(report: &NodeMaintenanceReport, target: &Target) -> Vec<String> {
+fn plan(report: &NodeMaintenanceReport, target: &Target, pending: &BTreeSet<Uuid>) -> Vec<String> {
     let mut lines =
         vec!["Order, control machines first because they can work with older ones:".to_owned()];
     for node in &report.items {
@@ -433,7 +478,9 @@ fn plan(report: &NodeMaintenanceReport, target: &Target) -> Vec<String> {
             .map_or("an older version".into(), |program| {
                 render::safe(&program.version)
             });
-        let state = if target.runs_on(node) {
+        let state = if pending.contains(&node.node_id) {
+            "has an unfinished installation".to_owned()
+        } else if target.runs_on(node) {
             "already done".to_owned()
         } else {
             format!("runs {version}")
@@ -481,16 +528,36 @@ impl Upgrade {
     ) -> Result<Value, Failure> {
         let target = self.target()?;
         let mut report = read(api).await?;
+        let installation = api.send(api.client.get_installation()).await?["id"]
+            .as_str()
+            .and_then(|id| id.parse().ok())
+            .ok_or(Failure::Network)?;
+        let parent = api
+            .store
+            .path()
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let receipt_path = parent.join(format!("node-upgrade-{installation}.json"));
+        let mut receipt = DrainReceipt::read(&receipt_path)
+            .filter(|receipt| receipt.installation == installation);
         check_state_format(&report, &target, self.state_format)?;
-        for line in plan(&report, &target) {
+        let mut run = Run {
+            pending: installer_pending(api).await?,
+            ..Run::default()
+        };
+        for line in plan(&report, &target, &run.pending) {
             say(&line);
         }
-        let mut run = Run::default();
         run.notice_executors(&report);
         if self.allow_unready_apps {
             run.allow_unready(&report);
         }
         if self.plan {
+            run.drained = receipt
+                .as_ref()
+                .filter(|receipt| receipt.target == target)
+                .map(|receipt| receipt.node);
             if let Step::Pause(waits) = run.next(&report, &target) {
                 say(&format!("It would wait now: {}.", waits.join("; ")));
             }
@@ -499,6 +566,19 @@ impl Upgrade {
         let mut last = String::new();
         let mut silent = false;
         loop {
+            if receipt.as_ref().is_some_and(|receipt| {
+                report
+                    .items
+                    .iter()
+                    .any(|node| node.node_id == receipt.node && !node.draining)
+            }) {
+                clear_receipt(&receipt_path)?;
+                receipt = None;
+            }
+            run.drained = receipt
+                .as_ref()
+                .filter(|receipt| receipt.target == target)
+                .map(|receipt| receipt.node);
             let step = run.next(&report, &target);
             let line = match &step {
                 Step::Done => {
@@ -510,10 +590,23 @@ impl Upgrade {
                     let node = &report.items[*index];
                     run.current = Some(node.node_id);
                     run.before = None;
-                    if set_draining(api, node.node_id, true).await? {
-                        format!("Emptying {}.", quoted(&node.name))
-                    } else {
-                        SILENT.into()
+                    match set_draining(api, node.node_id, true).await? {
+                        PlacementChange::Changed => {
+                            let saved = DrainReceipt {
+                                installation,
+                                node: node.node_id,
+                                target: target.clone(),
+                            };
+                            saved.save(&receipt_path).map_err(|_| local(
+                                "the node is draining, but its local drain receipt could not be saved. Check the node before undraining it",
+                            ))?;
+                            receipt = Some(saved);
+                            format!("Emptying {}.", quoted(&node.name))
+                        }
+                        PlacementChange::Already => {
+                            format!("{} is already being emptied.", quoted(&node.name))
+                        }
+                        PlacementChange::Wait => SILENT.into(),
                     }
                 }
                 Step::Empty(index, waits) => {
@@ -542,7 +635,9 @@ impl Upgrade {
                 Step::Return(_, waits) => format!("Waiting: {}.", waits.join("; ")),
                 Step::Undrain(index) => {
                     let node = &report.items[*index];
-                    if set_draining(api, node.node_id, false).await? {
+                    if set_draining(api, node.node_id, false).await? != PlacementChange::Wait {
+                        clear_receipt(&receipt_path)?;
+                        receipt = None;
                         format!("{} is back and takes work again.", quoted(&node.name))
                     } else {
                         SILENT.into()
@@ -555,9 +650,12 @@ impl Upgrade {
             }
             loop {
                 tokio::time::sleep(poll).await;
-                match read(api).await {
-                    Ok(value) => {
+                match async { Ok::<_, Failure>((read(api).await?, installer_pending(api).await?)) }
+                    .await
+                {
+                    Ok((value, pending)) => {
                         report = value;
+                        run.pending = pending;
                         silent = false;
                         run.notice_executors(&report);
                         run.forget_undrained(&report);
@@ -596,28 +694,86 @@ async fn read(api: &Api) -> Result<NodeMaintenanceReport, Failure> {
     serde_json::from_value(value).map_err(|_| Failure::Network)
 }
 
+async fn installer_pending(api: &Api) -> Result<BTreeSet<Uuid>, Failure> {
+    let mut pending = BTreeSet::new();
+    let mut cursor = None;
+    loop {
+        let page = api
+            .send(api.client.list_nodes(ListOptions {
+                cursor,
+                limit: None,
+            }))
+            .await?;
+        let nodes = page["items"].as_array().ok_or(Failure::Network)?;
+        pending.extend(
+            nodes
+                .iter()
+                .filter(|node| {
+                    node["inventory"]["features"]
+                        .as_array()
+                        .is_some_and(|features| {
+                            features
+                                .iter()
+                                .any(|feature| feature == "installer_pending")
+                        })
+                })
+                .filter_map(|node| node["id"].as_str()?.parse::<Uuid>().ok()),
+        );
+        let Some(next) = page["nextCursor"].as_str() else {
+            return Ok(pending);
+        };
+        cursor = Some(next.to_owned());
+    }
+}
+
+fn clear_receipt(path: &Path) -> Result<(), Failure> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(local("could not remove the local drain receipt")),
+    }
+}
+
+#[derive(PartialEq)]
+enum PlacementChange {
+    Changed,
+    Already,
+    Wait,
+}
+
 /// Every report of a node gives it a new version, so a change that lost to
 /// one is tried again. It returns `false` when the cluster does not answer
 /// now: the next look at it leads here again.
-async fn set_draining(api: &Api, node_id: Uuid, draining: bool) -> Result<bool, Failure> {
-    let node = match api.send(api.client.get_node(node_id)).await {
-        Ok(node) => node,
-        Err(failure) if passes(&failure) => return Ok(false),
-        Err(failure) => return Err(failure),
-    };
-    let mut version = node["version"].as_u64().ok_or(Failure::Network)?;
+async fn set_draining(
+    api: &Api,
+    node_id: Uuid,
+    draining: bool,
+) -> Result<PlacementChange, Failure> {
     let mut tries = 0;
     loop {
+        let node = match api.send(api.client.get_node(node_id)).await {
+            Ok(node) => node,
+            Err(failure) if passes(&failure) => return Ok(PlacementChange::Wait),
+            Err(failure) => return Err(failure),
+        };
+        if node["cluster"]["placement"]["draining"]
+            .as_bool()
+            .ok_or(Failure::Network)?
+            == draining
+        {
+            return Ok(PlacementChange::Already);
+        }
+        let version = node["version"].as_u64().ok_or(Failure::Network)?;
         let body = Body::raw(json!({"draining": draining}));
         match api
             .send(api.client.set_node_placement(node_id, version, body))
             .await
         {
-            Ok(_) => return Ok(true),
-            Err(Failure::CurrentVersion { version: now, .. }) if tries < 5 => version = now,
+            Ok(_) => return Ok(PlacementChange::Changed),
+            Err(Failure::CurrentVersion { .. }) if tries < 5 => {}
             // The next look at the cluster shows whether it happened.
-            Err(Failure::Uncertain { .. }) => return Ok(false),
-            Err(failure) if passes(&failure) => return Ok(false),
+            Err(Failure::Uncertain { .. }) => return Ok(PlacementChange::Wait),
+            Err(failure) if passes(&failure) => return Ok(PlacementChange::Wait),
             Err(failure) => return Err(failure),
         }
         tries += 1;
@@ -768,19 +924,54 @@ mod tests {
         reports: Vec<Vec<Value>>,
         changes: usize,
     ) -> Told {
+        let directory = tempfile::tempdir().unwrap();
+        follow_in(fake, directory.path(), arguments, reports, changes, false).await
+    }
+
+    async fn follow_in(
+        fake: FakeApi,
+        directory: &Path,
+        arguments: &[&str],
+        reports: Vec<Vec<Value>>,
+        changes: usize,
+        already_draining: bool,
+    ) -> Told {
+        fake.reply(
+            "getInstallation",
+            FakeResponse::new(200, json!({"id": id(99)})),
+        );
         for report in reports {
             let reply = match &report[..] {
                 [] => FakeResponse::problem(503, "unavailable"),
-                nodes => FakeResponse::new(200, json!({"items": nodes})),
+                nodes => {
+                    let pending = nodes.iter().filter(|node| node["installerPending"] == true)
+                        .map(|node| json!({"id": node["nodeId"], "inventory": {"features": ["installer_pending"]}}))
+                        .collect::<Vec<_>>();
+                    fake.reply(
+                        "listNodes",
+                        FakeResponse::new(200, json!({"items": pending})),
+                    );
+                    FakeResponse::new(200, json!({"items": nodes}))
+                }
             };
             fake.reply("getNodeMaintenance", reply);
         }
-        for _ in 0..changes {
-            fake.reply("getNode", FakeResponse::new(200, json!({"version": 5})));
+        fake.reply(
+            "getNodeMaintenance",
+            FakeResponse::problem(403, "forbidden"),
+        );
+        for change in 0..changes {
+            let draining = (change % 2 != 0) != already_draining;
+            fake.reply(
+                "getNode",
+                FakeResponse::new(
+                    200,
+                    json!({"version": 5, "cluster": {"placement": {"draining": draining}}}),
+                ),
+            );
             fake.reply("setNodePlacement", FakeResponse::new(200, json!({})));
         }
-        let directory = tempfile::tempdir().unwrap();
-        let api = fake_api(&fake, directory.path());
+        let api = fake_api(&fake, directory);
         let mut lines = Vec::new();
         let result = upgrade(arguments)
             .follow(&api, Duration::ZERO, &mut |line| {
@@ -1008,6 +1199,7 @@ mod tests {
         assert!(waits[0].contains("cvl node undrain"));
         let mut run = Run {
             current: Some(id(2)),
+            drained: Some(id(2)),
             ..Run::default()
         };
         assert_eq!(step(&run, nodes), Step::Undrain(1));
@@ -1017,14 +1209,100 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_someone_else_drained_does_not_jump_the_queue() {
-        let run = Run::default();
+    fn a_resumed_drain_does_not_jump_the_queue() {
+        let run = Run {
+            drained: Some(id(2)),
+            ..Run::default()
+        };
         let Step::Pause(waits) = step(&run, vec![node(1), draining(2)]) else {
             panic!("the worker would go first");
         };
         assert!(waits[0].contains("\"node-2\" is being emptied, but \"node-1\" comes first"));
-        // It is taken over when it is its turn.
+        // Even our own drained worker must wait for the control node.
         assert_eq!(step(&run, vec![updated(1), draining(2)]), Step::Install(1));
+    }
+
+    #[tokio::test]
+    async fn a_matching_receipt_resumes_an_installed_node_and_is_removed() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .join(format!("node-upgrade-{}.json", id(99)));
+        let fake = FakeApi::new();
+        let first = follow_in(fake, directory.path(), &[], vec![vec![node(1)]], 1, false).await;
+        assert_eq!(first.changes, [(placement(1), true)]);
+        assert!(first.result.is_err());
+        let receipt = DrainReceipt::read(&path).unwrap();
+        assert_eq!((receipt.installation, receipt.node), (id(99), id(1)));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        let drained = with(updated(1), json!({"draining": true}));
+        let second = follow_in(
+            FakeApi::new(),
+            directory.path(),
+            &[],
+            vec![vec![drained], vec![updated(1)]],
+            1,
+            true,
+        )
+        .await;
+        second.result.unwrap();
+        assert_eq!(second.changes, [(placement(1), false)]);
+        assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_broken_or_mismatched_receipt_does_not_authorize_undraining() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .join(format!("node-upgrade-{}.json", id(99)));
+        fs::write(&path, b"broken").unwrap();
+        for contents in [
+            None,
+            Some((id(90), id(1), NEW)),
+            Some((id(99), id(2), NEW)),
+            Some((id(99), id(1), OLD)),
+        ] {
+            if let Some((installation, node, version)) = contents {
+                DrainReceipt {
+                    installation,
+                    node,
+                    target: Target::Version(version.into()),
+                }
+                .save(&path)
+                .unwrap();
+            }
+            let drained = with(updated(1), json!({"draining": true}));
+            let told = follow_in(
+                FakeApi::new(),
+                directory.path(),
+                &["--plan"],
+                vec![vec![drained]],
+                0,
+                true,
+            )
+            .await;
+            assert!(told.result.is_ok());
+            position(&told, "cvl node undrain");
+            assert!(told.changes.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_target_with_a_pending_installer_is_not_done() {
+        let pending = with(updated(1), json!({"installerPending": true}));
+        let told = follow(&[], vec![vec![pending], vec![updated(1)]], 0).await;
+        assert!(told.result.is_ok());
+        assert!(position(&told, "Run the installer again") < position(&told, "Every machine runs"));
+        assert!(told.changes.is_empty());
     }
 
     #[test]
@@ -1036,6 +1314,7 @@ mod tests {
         let mut run = Run::default();
         assert_eq!(step(&run, nodes.clone()), Step::Done);
         run.current = Some(id(2));
+        run.drained = Some(id(2));
         run.executors.insert(id(2));
         let says = |step: Step| match step {
             Step::Pause(waits) | Step::Return(_, waits) => waits.join("; "),
