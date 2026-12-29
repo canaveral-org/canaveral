@@ -183,11 +183,22 @@ impl ServiceScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let removes = done.is_some();
-        change.describe = match removes {
-            true => errors::describe_service_removal,
-            false => errors::describe_service_change,
+        change.describe = match done {
+            Some(_) => errors::describe_service_removal,
+            None => errors::describe_service_change,
         };
+        self.show(change, form, done, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        change: Change,
+        form: Form,
+        done: Option<Done>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removes = done.is_some();
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
         // The note of a removal says which service it is, with what is lost.
@@ -223,6 +234,57 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that lets the service open connections to the internet,
+    /// or that takes this away again.
+    pub fn change_internet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let on = !services::internet(&read.resource.spec);
+        let (title, intro, submit) = match on {
+            true => (
+                words::INTERNET_ON_TITLE,
+                words::INTERNET_ON_INTRO,
+                words::INTERNET_ON,
+            ),
+            false => (
+                words::INTERNET_OFF_TITLE,
+                words::INTERNET_OFF_INTRO,
+                words::INTERNET_OFF,
+            ),
+        };
+        let mut note = words::internet(&read.resource, on);
+        note.extend(words::managed(&read.resource));
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::set_internet(place, version, &read.spec, on, move |cx| reload(cx), cx)
+        });
+        let change = Change::new(title, intro, Vec::new(), submit, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that replaces every copy.
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (place, reload) = (self.place, self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let reload = reload.clone();
+            api::restart(place, move |cx| reload(cx), cx)
+        });
+        let (title, intro) = (words::RESTART_TITLE, words::RESTART_INTRO);
+        let mut change = Change::new(title, intro, Vec::new(), words::RESTART, send);
+        change.describe = errors::describe_restart;
+        let form = Form {
+            note: words::restarting(),
+            ..Form::default()
+        };
+        self.show(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes how many copies there are and how much

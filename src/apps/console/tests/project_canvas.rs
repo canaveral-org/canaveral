@@ -21,6 +21,7 @@ use common::{
     shop::{id, Shop},
     spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
 };
+
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
     TestAppContext,
@@ -345,6 +346,52 @@ async fn a_block_chosen_without_a_click_stays_clear_of_its_details(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_selected_volume_says_how_full_it_is_and_grows(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(12);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let index = Thing::Volume(parsed(&id(0x3c, 3)));
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.select(index, cx)));
+    let tree = spoken(cx, window);
+    for text in [
+        "search-data",
+        "Nearly full",
+        "38 GB used, 2 GB free",
+        "/var/lib/index",
+    ] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+
+    click(cx, window, "grow");
+    let volume = &mut shop.volumes[1];
+    volume["spec"]["sizeBytes"] = json!(80_u64 << 30);
+    volume["conditions"] = json!(["growth_pending"]);
+    let grown = FakeResponse::new(200, volume.clone());
+    fixture.api.reply("editVolume", grown);
+    shop.answer(&fixture);
+    click(cx, window, "submit");
+    let requests = fixture.api.requests().into_iter();
+    let edits: Vec<_> = requests
+        .filter(|sent| sent.operation == "editVolume")
+        .collect();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].body, json!({ "sizeBytes": 80_u64 << 30 }));
+    let tree = spoken(cx, window);
+    for text in ["Volume, 80 GB", "Growing"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
+
+    // A stack changes its own volumes: a change here would shut it out.
+    assert!(tree.contains("Make search-data larger"), "{tree}");
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    shop.volumes[1]["managedBy"] = stack;
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Make search-data larger"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn what_was_seen_stays_when_the_api_stops_answering(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(12);
@@ -630,7 +677,7 @@ async fn a_session_that_ends_leaves_nothing_of_the_project(cx: &mut TestAppConte
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     ask_who(cx);
     let tree = spoken(cx, window);
-    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+    for text in ["Example Website", "shop.example.com", "web-data"] {
         assert!(!tree.contains(text), "still has {text}: {tree}");
     }
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
@@ -688,7 +735,7 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
     fixture.answer_projects();
     wait(cx);
     let tree = spoken(cx, window);
-    for text in ["Example Website", "shop.example.com", "/var/uploads"] {
+    for text in ["Example Website", "shop.example.com", "web-data"] {
         assert!(!tree.contains(text), "still has {text}: {tree}");
     }
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));

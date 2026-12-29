@@ -216,9 +216,12 @@ async fn propose_at(
 }
 
 impl NodeIdentity {
-    /// Supervised local host role. The identity can report only its own
-    /// inventory, and does so in every interval in which `due` says that no
-    /// other part of the daemon reports this machine.
+    /// Reports this control node to the cluster, whether it runs work or not.
+    /// The identity can report only its own inventory, and does so in every
+    /// interval in which `due` says that no other part of the daemon reports
+    /// this machine. Every interval first reads at the leader's position, which
+    /// proves that this node keeps up with the others. Whichever report goes
+    /// out then says when that was.
     pub async fn report(
         self,
         store: &impl Store,
@@ -229,9 +232,13 @@ impl NodeIdentity {
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        crate::software::read_state(0);
         let mut last = None;
         loop {
             timer.tick().await;
+            if matches!(local_node(store, self.0.node_id).await, Ok(Some(_))) {
+                crate::software::read_state(now());
+            }
             if !due().await {
                 continue;
             }
@@ -267,9 +274,13 @@ impl NodeIdentity {
 pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, ErrorCode> {
     let path = directory.to_owned();
     tokio::task::spawn_blocking(move || NodeInventory {
-        features: probes
-            .then(configured_executor_features)
-            .unwrap_or_default(),
+        features: if probes {
+            let mut features = configured_executor_features();
+            features.extend(crate::software::feature_names(NodeSoftware::DAEMON));
+            features
+        } else {
+            Default::default()
+        },
         ..probe(&path, probes)
     })
     .await

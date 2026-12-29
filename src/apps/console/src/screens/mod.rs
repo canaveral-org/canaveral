@@ -74,6 +74,8 @@ pub mod start;
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
 pub mod vms;
+#[path = "../storage/screens/volume.rs"]
+pub mod volume;
 
 use std::rc::Rc;
 

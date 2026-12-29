@@ -11,9 +11,10 @@ use std::{
 
 use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember, ShownApps};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, WeakEntity, Window,
 };
 
 use super::{
@@ -41,7 +42,8 @@ use crate::{
         palette::Appearance,
         route::Route,
         session::Session as SessionState,
-        text,
+        text::{self, volumes as volume_words},
+        volumes,
     },
     screens::{self, new_service::NewServiceScreen, Navigate},
     service_panel::{self, ServicePanel},
@@ -987,6 +989,42 @@ impl ProjectCanvas {
         drawn.blocks.thing(block)
     }
 
+    /// How full a volume is, and what makes it larger.
+    fn volume(&self, thing: Thing, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Thing::Volume(id) = thing else {
+            return None;
+        };
+        let (things, _) = self.known.as_ref()?;
+        let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+        let space = screens::volume::space(volume, cx);
+        let grow = volumes::grows(volume).then(|| {
+            let (organisation, project) = self.place;
+            let (volume, things, name) = (volume.clone(), self.things.clone(), name.to_owned());
+            let label = volume_words::grow_name(&name);
+            let canvas = cx.weak_entity();
+            let newest: screens::volume::Newest = Rc::new(move |cx| {
+                let canvas = canvas.upgrade()?;
+                let (things, _) = canvas.read(cx).known.as_ref()?;
+                things
+                    .volumes
+                    .iter()
+                    .find(|volume| volume.id == id)
+                    .cloned()
+            });
+            let grow = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let things = things.clone();
+                let reload = Rc::new(move |cx: &mut App| {
+                    things.update(cx, |things, cx| things.reload(cx));
+                    live::reload_volumes(organisation, project, cx);
+                });
+                screens::volume::grow(&volume, &name, newest.clone(), reload, window, cx);
+            };
+            kit::action("grow", volume_words::GROW, Some(label), !self.lost, grow)
+        });
+        let part = div().flex().flex_col().gap_3().children(space);
+        Some(part.children(grow).into_any_element())
+    }
+
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
     fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
@@ -1034,6 +1072,8 @@ impl ProjectCanvas {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
+            // The space of a volume is drawn by itself.
+            BlockRow::Meter { .. } if matches!(thing, Thing::Volume(_)) => None,
             BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
                 Some((name.clone(), value.clone()))
             }
@@ -1072,6 +1112,7 @@ impl ProjectCanvas {
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
             address.map(details::address),
+            self.volume(thing, &shown.label, cx),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

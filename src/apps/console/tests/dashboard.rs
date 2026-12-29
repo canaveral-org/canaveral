@@ -524,8 +524,6 @@ async fn a_change_is_read_again_in_every_project_that_is_kept(cx: &mut TestAppCo
         sent.filter(|sent| sent == "listShownApps").count()
     };
     let before = sent();
-    // Both of them, and the four projects of the dashboard.
-    fixture.answer_every_choice(&shown_apps(false));
     for _ in 0..2 {
         fixture.api.reply("listShownApps", ok(shown_apps(false)));
     }
@@ -534,7 +532,7 @@ async fn a_change_is_read_again_in_every_project_that_is_kept(cx: &mut TestAppCo
     let place = (id(LAB), id(PROJECT), id(STOCK));
     cx.update(|cx| api::clear_app_report(place, cx)).unwrap();
     settle(cx);
-    assert_eq!(sent() - before, 6);
+    assert_eq!(sent() - before, 2);
 }
 
 #[gpui_kit::test]
@@ -574,6 +572,8 @@ async fn a_dialog_that_failed_to_open_does_not_come_up_later(cx: &mut TestAppCon
         fixture.answer_home();
         fixture.api.reply("getService", ok(api_service()));
         fixture.api.reply("listRoutes", ok(routes()));
+        // Home can be the one that gets this route, and asks for its address.
+        fixture.api.reply("getHostname", ok(common::hostname()));
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));
         fixture
             .api
@@ -774,7 +774,6 @@ async fn an_admin_shows_a_service_with_a_preview(cx: &mut TestAppContext) {
         "items": [app(SERVICE, "Lunch list", "works")], "manages": true,
         "admins": ["Ada Example"], "clock": 2_000,
     });
-    fixture.answer_every_choice(&shown);
     fixture.api.reply("listShownApps", ok(shown));
     press(cx, window, &["enter"]);
     assert_eq!(
@@ -793,7 +792,6 @@ async fn an_admin_shows_a_service_with_a_preview(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("hideApp", FakeResponse::new(204, Value::Null));
-    fixture.answer_every_choice(&nothing_shown());
     fixture.api.reply("listShownApps", ok(nothing_shown()));
     // It asks first, because everyone's favourite goes with the tile.
     click(cx, window, "hide-app");
