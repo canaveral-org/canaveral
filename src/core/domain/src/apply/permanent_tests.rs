@@ -34,6 +34,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                 })
                 .collect(),
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },
@@ -387,6 +388,93 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
         condition.kind == PermanentConditionType::PlacementBlocked
             && condition.reason == "no_eligible_host"
     }));
+}
+
+#[test]
+fn a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on() {
+    for macos in [false, true] {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Vm, 995);
+        let mut vm = spec(PermanentKind::Vm, 10);
+        if let PermanentConfig::Vm(vm) = &mut vm.workload {
+            vm.secrets.clear();
+            if macos {
+                vm.boot = VmBoot::Macos {
+                    image: ImageRef { id: id(990) },
+                };
+            }
+        }
+        let create = if macos {
+            create(object, vm, PermanentManager::Direct)
+        } else {
+            Mutation::CreateClusterVm {
+                object,
+                spec: Box::new(vm),
+                manager: PermanentManager::Direct,
+            }
+        };
+        let created = resource_reply(run(&mut tx, command(owner, 50, None, create)));
+        let shown = |tx: &MemoryTransaction| {
+            let reply = read_view(
+                tx,
+                Query {
+                    actor: owner,
+                    at: 100,
+                    kind: QueryKind::Get(Subject::Object(object)),
+                },
+            );
+            let View::Resource(Resource::Permanent(vm)) = reply.unwrap().unwrap().value else {
+                panic!("missing VM detail");
+            };
+            vm.replica_steps
+        };
+        // It waits, and nothing says for which node.
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+        // One that moves never goes to a node that runs the cluster.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.roles.control = false;
+        if macos {
+            host.inventory.platform = HostPlatform::Macos;
+        }
+        put_node(&mut tx, host.clone());
+        let assigned = run(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                51,
+                None,
+                Mutation::AssignPermanent {
+                    object,
+                    replica: 0,
+                    generation: created.generation,
+                    node: HOST,
+                    expected_revision: host.cluster.ledger_revision,
+                },
+            ),
+        );
+        assert!(
+            matches!(assigned, Applied::Resource(Resource::Node(_))),
+            "macOS: {macos}, {assigned:?}"
+        );
+        let placed = ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: HOST.node_id,
+            },
+        };
+        assert_eq!(shown(&tx), [placed], "macOS: {macos}");
+        assert!(stored(&tx, object).replica_steps.is_empty());
+
+        // The place of an earlier version says nothing about this one.
+        let mut edited = stored(&tx, object);
+        edited.generation += 1;
+        put_resource(
+            &mut tx,
+            Subject::Object(object),
+            Resource::Permanent(Box::new(edited)),
+        );
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+    }
 }
 
 #[test]
@@ -1460,6 +1548,7 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -6356,7 +6445,7 @@ fn a_vm_turns_off_and_on_and_keeps_its_settings() {
         value.conditions.iter().map(|entry| entry.kind).collect()
     };
 
-    // An entry logged before schema 64 keeps its refusal.
+    // An entry logged before schema 70 keeps its refusal.
     for config in [
         serde_json::json!({"stopped": true}),
         serde_json::json!({"sshKeys": []}),
@@ -6464,3 +6553,6 @@ fn only_whole_public_keys_reach_a_linux_vm() {
 
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

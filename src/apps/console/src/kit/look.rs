@@ -32,7 +32,7 @@ icon_assets!(
     Pictures,
     [
         House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        Braces, Building2, Users, KeyRound, Mail
+        AppWindow, Braces, Building2, Users, KeyRound, Mail
     ]
 );
 
@@ -65,6 +65,7 @@ pub enum Symbol {
     Projects,
     Cluster,
     Storage,
+    Apps,
     Account,
     Organisation,
     /// The people of something.
@@ -77,6 +78,8 @@ pub enum Symbol {
     Invitation,
     /// The text that a resource is written in.
     Json,
+    /// A password or a key.
+    Secret,
     Kind(Kind),
 }
 
@@ -88,6 +91,7 @@ impl Symbol {
             Symbol::Projects => IconName::LayoutGrid,
             Symbol::Cluster => IconName::Server,
             Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
+            Symbol::Apps => IconName::AppWindow,
             Symbol::Account => IconName::CircleUser,
             Symbol::Organisation => IconName::Building2,
             Symbol::People => IconName::Users,
@@ -95,6 +99,7 @@ impl Symbol {
             Symbol::Key => IconName::KeyRound,
             Symbol::Invitation => IconName::Mail,
             Symbol::Json => IconName::Braces,
+            Symbol::Secret => IconName::KeyRound,
             Symbol::Kind(Kind::Service) => IconName::Box,
             Symbol::Kind(Kind::Volume) => IconName::HardDrive,
             Symbol::Kind(Kind::Vm) => IconName::Monitor,
@@ -211,8 +216,10 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Cluster, Home, Json, Locked, Projects, Storage};
-        let others = [Home, Projects, Cluster, Storage, Account, Locked, Json];
+        use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Secret, Storage};
+        let others = [
+            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json, Secret,
+        ];
         for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }

@@ -18,8 +18,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceMetrics,
-        ServiceResource, SetupAudit, VmResource, VolumeResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
+        ServiceMetrics, ServiceResource, SetupAudit, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
@@ -44,7 +44,7 @@ use crate::{
 mod project_canvas;
 
 pub(super) use project_canvas::read_places;
-pub use project_canvas::{project_places, project_things, ProjectThings};
+pub use project_canvas::{project_places, project_things, reload_things, ProjectThings};
 
 #[path = "../cluster/api/settings.rs"]
 mod settings;
@@ -257,6 +257,13 @@ impl<T: Send + 'static> Live<T> {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         if self.refresh.can_reload() {
             self.read(true, cx);
+        }
+    }
+
+    /// Reads again after a change, and keeps what is on screen until the answer.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refresh.can_reload() {
+            self.read(false, cx);
         }
     }
 
@@ -637,7 +644,8 @@ decode!(
     HostnameStatus,
     IngressStatus,
     DatabaseResource,
-    VolumeResource
+    VolumeResource,
+    SecretResource
 );
 
 /// A service of a project, by its ID, its name, its ports and its volumes. A
@@ -1088,6 +1096,23 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
+}
+
+/// The secrets of a project by name, without their values: `listSecrets`, every
+/// page, shared. Only an admin of the project may read it.
+pub fn secrets(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<SecretResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_secrets(organisation, project, page),
+        cx,
+    )
+}
+
+/// Reads the secrets of a project again, also on its canvas.
+pub fn reload_secrets(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<SecretResource>(organisation, project, cx);
+    project_canvas::reload_things(organisation, project, cx);
 }
 
 /// Reads the volumes of a project again.

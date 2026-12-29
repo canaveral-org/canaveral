@@ -37,6 +37,7 @@ mod lab_return;
 pub(crate) mod loss_detector;
 #[path = "replica.rs"]
 pub(super) mod replica;
+mod secret_delivery;
 mod vm_stop;
 
 #[derive(Serialize, Deserialize)]
@@ -565,6 +566,7 @@ pub(crate) struct Listener {
     address: Option<SocketAddr>,
     socket: Option<TcpListener>,
     wrapping_key_file: Option<PathBuf>,
+    secrets: Option<Arc<crate::service_secrets::Custody>>,
     retry_at: Instant,
     replicated: bool,
     renewal: OrdinaryRenewal,
@@ -601,6 +603,7 @@ impl Listener {
             address,
             socket: None,
             wrapping_key_file: None,
+            secrets: None,
             retry_at: Instant::now(),
             replicated: false,
             renewal: OrdinaryRenewal::default(),
@@ -631,6 +634,10 @@ impl Listener {
 
     pub(crate) fn set_wrapping_key_file(&mut self, file: Option<PathBuf>) {
         self.wrapping_key_file = file;
+    }
+
+    pub(crate) fn set_secrets(&mut self, custody: Arc<crate::service_secrets::Custody>) {
+        self.secrets = Some(custody);
     }
 
     pub(crate) async fn bind(&mut self) {
@@ -947,6 +954,7 @@ pub(crate) async fn listen(
                 let microvms = Arc::clone(&listener.microvms);
                 let lines = Arc::clone(&listener.lines);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
+                let secrets = listener.secrets.clone();
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
                     drop((prefix_slot, slot));
@@ -956,7 +964,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, secrets: secrets.as_deref(), output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1061,6 +1069,7 @@ struct Admission {
     checkpoints: std::sync::Mutex<MemberWindow>,
     mesh: std::sync::Mutex<MemberWindow>,
     placement: std::sync::Mutex<MemberWindow>,
+    secrets: std::sync::Mutex<MemberWindow>,
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
@@ -1210,6 +1219,9 @@ impl Default for Admission {
             checkpoints: MemberWindow::new(control_proof::RETAINED_STEPS).into(),
             mesh: std::sync::Mutex::default(),
             placement: MemberWindow::new(32).into(),
+            // Every container of one start, asked again when a value is
+            // replaced meanwhile, without taking from the other requests.
+            secrets: MemberWindow::new(MAX_SERVICE_CONTAINERS * 4).into(),
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
@@ -1457,6 +1469,7 @@ struct Services<'a> {
     microvms: &'a super::microvm_agents::MicroVms,
     lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
     wrapping_key_file: &'a Path,
+    secrets: Option<&'a crate::service_secrets::Custody>,
 }
 
 // Unversioned identities and request types belong to the initial epoch (D122).
@@ -2147,6 +2160,8 @@ async fn placement_reply(
         &services.limits.endpoints
     } else if matches!(request, placement::Request::NetworkSync { .. }) {
         &services.limits.network_sync
+    } else if matches!(request, placement::Request::ServiceSecrets { .. }) {
+        &services.limits.secrets
     } else {
         &services.limits.placement
     };
@@ -2702,6 +2717,20 @@ async fn placement_reply(
                 recipient: subject,
                 result: Box::new(result),
             }
+        }
+        placement::Request::ServiceSecrets {
+            nonce,
+            work,
+            container,
+        } => {
+            secret_delivery::reply(
+                services,
+                controller,
+                subject,
+                enrolment_key,
+                (nonce, work, container),
+            )
+            .await?
         }
         placement::Request::Tenancy { nonce } => {
             if nonce.is_nil() {
@@ -4327,14 +4356,89 @@ pub(super) mod tests {
         }
     }
 
-    /// After a host proves its replica absent, as on an executor restart,
-    /// control hands the old permit back for cleanup and offers the new one
-    /// in the same pass: the replacement no longer waits for the next 2 s
-    /// scan. One pass is what the reconciler runs on one tick.
-    #[tokio::test]
-    async fn a_cleanup_offer_and_its_start_offer_land_in_one_pass() {
-        use crate::node_enrolment::member::{contact_placement, MemberState};
-        use crate::remote_placement::{submit, PlacementReconciler};
+    /// A control node and one host with room for one service.
+    struct OneHost {
+        _directory: tempfile::TempDir,
+        _listener: tokio::task::JoinHandle<()>,
+        stop: tokio::sync::watch::Sender<()>,
+        store: Arc<SqliteStore>,
+        operator: Actor,
+        controller: NodeActor,
+        state: crate::node_enrolment::member::MemberState,
+        signing: KeyPair,
+        probe: mesh::Probe,
+        probe_task: tokio::task::JoinHandle<()>,
+    }
+
+    impl OneHost {
+        /// What control offers the host now.
+        async fn poll(&self) -> Result<Option<Box<canaveral_domain::RemoteDispatch>>, Failure> {
+            use crate::node_enrolment::member::contact_placement;
+            match contact_placement(
+                &self.state,
+                &self.signing,
+                placement::Request::Poll {
+                    nonce: Uuid::new_v4(),
+                    after: None,
+                },
+                self.probe.clone(),
+            )
+            .await
+            {
+                Ok(placement::Reply::Dispatch { dispatch, .. }) => Ok(dispatch),
+                Ok(_) => panic!("unexpected placement reply"),
+                Err(error) => Err(error),
+            }
+        }
+
+        /// One pass over everything, as on a tick of the scheduler.
+        async fn scan(&self) {
+            let mut reconciler = crate::remote_placement::PlacementReconciler::new(self.controller);
+            for _ in 0..64 {
+                let more = reconciler.step(&self.store, false, None, None).await;
+                if !more.unwrap() {
+                    return;
+                }
+            }
+            panic!("the pass did not end");
+        }
+
+        /// Puts an app on the lowest level.
+        async fn lower(&self, app: Object) {
+            let chosen = propose(
+                self.store.as_ref(),
+                None,
+                self.operator,
+                Mutation::SetWorkPriority {
+                    project: app.collection.project().unwrap(),
+                    work_kind: canaveral_domain::LevelKind::App,
+                    id: app.id,
+                    level: Some(4),
+                },
+                operation(b"low level"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(chosen, Applied::Empty);
+        }
+
+        async fn reserved(&self, object: Object) -> bool {
+            let query = Query {
+                actor: Actor::Node(self.controller),
+                at: 0,
+                kind: QueryKind::PermanentExecution { object, replica: 0 },
+            };
+            let view = self.store.read(query).await.unwrap().unwrap().value;
+            let View::PermanentExecution(view) = view else {
+                panic!("missing workload")
+            };
+            view.reservation.is_some()
+        }
+    }
+
+    async fn one_host<const N: usize>(ids: [Uuid; N]) -> (OneHost, [Object; N]) {
+        use crate::node_enrolment::member::MemberState;
+        use crate::remote_placement::submit;
 
         let directory = tempfile::tempdir().unwrap();
         let db = directory.path().join("store");
@@ -4345,22 +4449,23 @@ pub(super) mod tests {
             .unwrap();
         let controller = authority.node;
         let trusted = [authority.certificate.clone()];
-        let (endpoint, stop, _listener) =
+        let (endpoint, stop, listener) =
             test_listener(&store, directory.path(), TestPeers::default()).await;
         let mut inventory = canaverald::inventory(directory.path(), true).await.unwrap();
         inventory.platform = HostPlatform::Linux;
         inventory.architecture = "aarch64".into();
+        inventory.features = [canaveral_domain::LINUX_VM_FEATURE.to_owned()].into();
         let project = ProjectScope {
             organisation_id: Uuid::new_v4(),
             project_id: Uuid::new_v4(),
         };
-        let object = Object {
+        let objects = ids.map(|id| Object {
             collection: Collection::Permanent {
                 project,
                 resource_kind: PermanentKind::Service,
             },
-            id: Uuid::new_v4(),
-        };
+            id,
+        });
         let image_id = Uuid::new_v4();
         let resources = Resources {
             cpu_millicores: 1,
@@ -4388,8 +4493,19 @@ pub(super) mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         };
+        let services = objects.map(|object| {
+            let mut spec = spec.clone();
+            spec.name = format!("one-pass-{}", object.id.as_u128());
+            let command = Mutation::CreatePermanent {
+                object,
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            };
+            (command, object.id.as_bytes().to_vec())
+        });
         for (command, label) in [
             (
                 Mutation::CreateOrganisation {
@@ -4398,7 +4514,7 @@ pub(super) mod tests {
                     first_owner_id: Uuid::new_v4(),
                     setup: None,
                 },
-                "organisation",
+                b"organisation".to_vec(),
             ),
             (
                 Mutation::CreateProject {
@@ -4406,27 +4522,16 @@ pub(super) mod tests {
                     name: "Fixture project".into(),
                     first_owner_id: Uuid::new_v4(),
                 },
-                "project",
+                b"project".to_vec(),
             ),
-            (
-                Mutation::CreatePermanent {
-                    object,
-                    spec: Box::new(spec),
-                    manager: PermanentManager::Direct,
-                },
-                "service",
-            ),
-        ] {
+        ]
+        .into_iter()
+        .chain(services)
+        {
             assert!(matches!(
-                propose(
-                    store.as_ref(),
-                    None,
-                    operator,
-                    command,
-                    operation(label.as_bytes())
-                )
-                .await
-                .unwrap(),
+                propose(store.as_ref(), None, operator, command, operation(&label))
+                    .await
+                    .unwrap(),
                 Applied::Resource(_)
             ));
         }
@@ -4519,25 +4624,20 @@ pub(super) mod tests {
         });
         assert_eq!(organisation().await, Some(project.organisation_id));
         assert_eq!(known(), Some(project.organisation_id));
-        let poll = || async {
-            match contact_placement(
-                &state,
-                &signing,
-                placement::Request::Poll {
-                    nonce: Uuid::new_v4(),
-                    after: None,
-                },
-                probe.clone(),
-            )
-            .await
-            {
-                Ok(placement::Reply::Dispatch { dispatch, .. }) => Ok(dispatch),
-                Ok(_) => panic!("unexpected placement reply"),
-                Err(error) => Err(error),
-            }
+        let host = OneHost {
+            state,
+            _directory: directory,
+            _listener: listener,
+            stop,
+            store,
+            operator,
+            controller,
+            signing,
+            probe,
+            probe_task,
         };
         tokio::time::timeout(Duration::from_secs(8), async {
-            while !matches!(poll().await, Ok(None)) {
+            while !matches!(host.poll().await, Ok(None)) {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         })
@@ -4548,41 +4648,60 @@ pub(super) mod tests {
             size: 900,
             media_type: "application/vnd.oci.image.manifest.v1+json".into(),
         };
-        submit(
-            &store,
-            false,
-            controller,
-            RemotePlacement::ResolveImages {
-                failure: None,
-                object,
-                generation: 1,
-                images: Some(
-                    [(
-                        image_id,
-                        RegistryImageDescriptor {
-                            name: RegistryRepository {
-                                registry: "registry.example".into(),
-                                repository: "fixture/one-pass".into(),
+        for object in objects {
+            submit(
+                &host.store,
+                false,
+                controller,
+                RemotePlacement::ResolveImages {
+                    failure: None,
+                    object,
+                    generation: 1,
+                    images: Some(
+                        [(
+                            image_id,
+                            RegistryImageDescriptor {
+                                name: RegistryRepository {
+                                    registry: "registry.example".into(),
+                                    repository: "fixture/one-pass".into(),
+                                },
+                                root: blob.clone(),
+                                manifest: blob.clone(),
+                                platform: RegistryPlatform::Arm64,
                             },
-                            root: blob.clone(),
-                            manifest: blob,
-                            platform: RegistryPlatform::Arm64,
-                        },
-                    )]
-                    .into(),
-                ),
-            },
-            None,
-        )
-        .await
-        .unwrap();
+                        )]
+                        .into(),
+                    ),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        (host, objects)
+    }
+
+    /// After a host proves its replica absent, as on an executor restart,
+    /// control hands the old permit back for cleanup and offers the new one
+    /// in the same pass: the replacement no longer waits for the next 2 s
+    /// scan. One pass is what the reconciler runs on one tick.
+    #[tokio::test]
+    async fn a_cleanup_offer_and_its_start_offer_land_in_one_pass() {
+        use crate::node_enrolment::member::contact_placement;
+        use crate::remote_placement::PlacementReconciler;
+
+        let (host, _) = one_host([Uuid::new_v4()]).await;
         // A pass is what one 2 s tick runs: steps until the cursor has
         // walked every service.
-        let mut reconciler = PlacementReconciler::new(controller);
+        let mut reconciler = PlacementReconciler::new(host.controller);
         macro_rules! pass {
             () => {
                 for _ in 0..64 {
-                    if !reconciler.step(&store, false, None, None).await.unwrap() {
+                    if !reconciler
+                        .step(&host.store, false, None, None)
+                        .await
+                        .unwrap()
+                    {
                         break;
                     }
                 }
@@ -4591,7 +4710,7 @@ pub(super) mod tests {
         // Reserving and offering the first permit take a pass each.
         pass!();
         pass!();
-        let first = poll().await.unwrap().expect("first permit offered");
+        let first = host.poll().await.unwrap().expect("first permit offered");
         let work = first.work;
         for (sequence, result) in [
             (1, RemoteResult::Accepted),
@@ -4600,8 +4719,8 @@ pub(super) mod tests {
             (4, RemoteResult::Absent),
         ] {
             contact_placement(
-                &state,
-                &signing,
+                &host.state,
+                &host.signing,
                 placement::Request::Report {
                     nonce: Uuid::new_v4(),
                     progress: RemoteProgress {
@@ -4610,20 +4729,104 @@ pub(super) mod tests {
                         result,
                     },
                 },
-                probe.clone(),
+                host.probe.clone(),
             )
             .await
             .unwrap();
         }
         pass!();
-        let replacement = poll()
+        let replacement = host
+            .poll()
             .await
             .unwrap()
             .expect("replacement offered in the same pass");
         assert_ne!(replacement.work.permit.id, work.permit.id);
         assert!(replacement.progress.is_none());
-        let _ = stop.send(());
-        probe_task.abort();
+        let _ = host.stop.send(());
+        host.probe_task.abort();
+    }
+
+    /// The scan meets the service on the low level first and finds room for
+    /// one. The other one gets it.
+    #[tokio::test]
+    async fn room_goes_to_the_highest_level_first() {
+        let (host, [low, high]) = one_host([Uuid::from_u128(1), Uuid::from_u128(2)]).await;
+        host.lower(low).await;
+        host.scan().await;
+        assert!(!host.reserved(low).await);
+        assert!(host.reserved(high).await);
+        let _ = host.stop.send(());
+        host.probe_task.abort();
+    }
+
+    /// The same for a virtual machine that waits behind the service in the
+    /// scan and goes before it in line.
+    #[tokio::test]
+    async fn a_virtual_machine_on_a_higher_level_gets_room_before_an_app() {
+        let (host, [low]) = one_host([Uuid::from_u128(1)]).await;
+        host.lower(low).await;
+        let vm = canaveral_domain::testing::compute::vm_object(
+            low.collection.project().unwrap(),
+            Uuid::from_u128(2),
+        );
+        let mut spec = canaveral_domain::testing::compute::vm_spec("aarch64");
+        let PermanentConfig::Vm(settings) = &mut spec.workload else {
+            unreachable!()
+        };
+        settings.resources.cpu_millicores = 1;
+        let created = propose(
+            host.store.as_ref(),
+            None,
+            host.operator,
+            Mutation::CreatePermanent {
+                object: vm,
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            operation(b"virtual machine"),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+        // The control node is a host too, for no organisation in particular.
+        let current = cluster(&host.store).await.unwrap();
+        let node = current
+            .nodes
+            .iter()
+            .find(|node| node.id != host.controller.node_id)
+            .unwrap();
+        let configured = host
+            .store
+            .propose(Command::V2(CommandV2 {
+                actor: host.operator,
+                at: now(),
+                if_match: Some(node.version),
+                operation: operation(b"machine that runs both"),
+                mutation: Mutation::ConfigureNode {
+                    node: NodeActor {
+                        node_id: node.id,
+                        incarnation: node.cluster.incarnation,
+                    },
+                    name: None,
+                    roles: Some(NodeRoles {
+                        control: false,
+                        host: [HostRole::Container, HostRole::Vm].into(),
+                    }),
+                    budgets: None,
+                    tenancy: None,
+                },
+            }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(configured, Outcome::V1(Applied::Resource(_))),
+            "{configured:?}"
+        );
+        host.scan().await;
+        assert!(!host.reserved(low).await);
+        assert!(host.reserved(vm).await);
+        let _ = host.stop.send(());
+        host.probe_task.abort();
     }
 
     #[tokio::test]
@@ -4641,9 +4844,17 @@ pub(super) mod tests {
         Registry,
         LocalVolume,
         VolumeWriter,
+        Drain,
         /// The host takes no new volumes while it finishes these.
         ClosedVolumeWriter,
         ClosedVolumeRemoval,
+    }
+
+    /// The operator drains the host a service runs on. Its copy leaves for
+    /// the other host and comes back, and one copy is ready all the time.
+    #[tokio::test]
+    async fn a_drained_host_hands_its_service_over_and_takes_it_back_over_mtls() {
+        remote_placement_fixture(PlacementCase::Drain).await;
     }
 
     /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
@@ -4759,6 +4970,7 @@ pub(super) mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         };
         for (command, label) in [
@@ -5050,6 +5262,44 @@ pub(super) mod tests {
                 .shutdown()
                 .await
                 .unwrap();
+            return;
+        }
+        if matches!(case, PlacementCase::Drain) {
+            submit(
+                &store,
+                false,
+                controller,
+                RemotePlacement::ResolveImages {
+                    object,
+                    generation: 1,
+                    images: Some(images),
+                    failure: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+            let hosts = hosts.iter().map(|(key, certificate)| {
+                let state = MemberState::placement_fixture(
+                    endpoint,
+                    trusted[0].clone(),
+                    certificate.clone(),
+                );
+                (certificate.subject.actor(), state, key)
+            });
+            drain_and_return(
+                &store,
+                operator,
+                controller,
+                object,
+                &hosts.collect::<Vec<_>>(),
+                &probe,
+            )
+            .await;
+            probe_task.abort();
+            let _ = probe_task.await;
+            let _ = stop.send(());
+            listener.await.unwrap();
             return;
         }
         let mut reconciler = PlacementReconciler::new(controller);
@@ -5452,6 +5702,194 @@ pub(super) mod tests {
 
     // Exercise the real durable scan and mutations against the two admitted
     // hosts before the mTLS test uses their capacity for its own service.
+    async fn drain_and_return(
+        store: &SqliteStore,
+        operator: Actor,
+        controller: NodeActor,
+        object: Object,
+        hosts: &[(
+            NodeActor,
+            crate::node_enrolment::member::MemberState,
+            &KeyPair,
+        )],
+        probe: &mesh::Probe,
+    ) {
+        use crate::node_enrolment::member::contact_placement;
+
+        let read = |kind| async move {
+            store
+                .read(Query {
+                    actor: Actor::Node(controller),
+                    at: 0,
+                    kind,
+                })
+                .await
+                .unwrap()
+                .unwrap()
+                .value
+        };
+        let serving = || async move {
+            let endpoints = QueryKind::ServiceEndpoints {
+                object,
+                consumer: None,
+                after: None,
+                limit: 10,
+            };
+            let View::ServiceEndpoints(page) = read(endpoints).await else {
+                panic!("no endpoints")
+            };
+            let copies = page.items.iter().map(|copy| copy.execution);
+            copies
+                .map(|work| (work.replica, work.node()))
+                .collect::<Vec<_>>()
+        };
+        // One round: control's pass, then every host answers its dispatch.
+        let round = || async move {
+            let clock = placement::committed_clock(store).await.unwrap();
+            store
+                .propose(Command::V2(CommandV2 {
+                    actor: Actor::Internal,
+                    at: 0,
+                    if_match: None,
+                    operation: None,
+                    mutation: Mutation::AdvanceClock {
+                        expected_at: clock,
+                        elapsed_seconds: 1,
+                    },
+                }))
+                .await
+                .unwrap();
+            // A new reconciler each round: control may restart at any time.
+            let mut reconciler = crate::remote_placement::PlacementReconciler::new(controller);
+            for _ in 0..64 {
+                match reconciler.step(store, false, None, None).await {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    // The target's mesh grant ran out since its last poll.
+                    // The daemon's loop also tries again at its next scan.
+                    Err(Failure::Api(ErrorCode::PermanentReportAuthority)) => break,
+                    Err(error) => panic!("placement pass failed: {error}"),
+                }
+            }
+            for (node, state, key) in hosts {
+                // The network worker confirms what the last round cleaned up.
+                let (networks, _) = store.host_project_networks(*node, None).await.unwrap();
+                for network in networks {
+                    let (project, generation) = (network.project, network.slice.generation);
+                    let addresses = network.retired.iter().map(|address| {
+                        RemotePlacement::ReleaseNetworkAddress {
+                            project,
+                            node: *node,
+                            generation,
+                            retirement: address.retirement,
+                        }
+                    });
+                    let slice = network
+                        .slice
+                        .empty
+                        .then_some(RemotePlacement::ReleaseNetwork {
+                            project,
+                            node: *node,
+                            generation,
+                        });
+                    for action in addresses.chain(slice) {
+                        crate::remote_placement::submit(store, false, controller, action, None)
+                            .await
+                            .unwrap();
+                    }
+                }
+                let poll = placement::Request::Poll {
+                    nonce: Uuid::new_v4(),
+                    after: None,
+                };
+                let placement::Reply::Dispatch { dispatch, .. } =
+                    contact_placement(state, key, poll, probe.clone())
+                        .await
+                        .unwrap()
+                else {
+                    panic!("unexpected placement reply")
+                };
+                let Some(dispatch) = dispatch else { continue };
+                let last = dispatch.progress.map(|progress| progress.result);
+                let sample = |sequence| RemoteResult::Probe {
+                    sample: ServiceProbeReport {
+                        version: 1,
+                        container: 0,
+                        sequence,
+                        passed: true,
+                    },
+                };
+                let result = match last {
+                    _ if dispatch.images.is_empty() => RemoteResult::Absent,
+                    None => RemoteResult::Accepted,
+                    Some(RemoteResult::Accepted) => RemoteResult::Started,
+                    Some(RemoteResult::Started) => sample(1),
+                    Some(RemoteResult::Probe { sample: last }) => sample(last.sequence + 1),
+                    other => panic!("unexpected progress {other:?}"),
+                };
+                let report = placement::Request::Report {
+                    nonce: Uuid::new_v4(),
+                    progress: RemoteProgress {
+                        work: dispatch.work,
+                        sequence: dispatch
+                            .progress
+                            .map_or(1, |progress| progress.sequence + 1),
+                        result,
+                    },
+                };
+                contact_placement(state, key, report, probe.clone())
+                    .await
+                    .unwrap();
+            }
+        };
+        let drain = |node: NodeActor, draining| async move {
+            let nodes = cluster(store).await.unwrap().nodes;
+            let version = nodes.iter().find(|row| row.id == node.node_id);
+            let outcome = store
+                .propose(Command::V2(CommandV2 {
+                    actor: operator,
+                    at: now(),
+                    if_match: Some(version.unwrap().version),
+                    operation: operation(Uuid::new_v4().as_bytes()),
+                    mutation: Mutation::SetNodeDraining { node, draining },
+                }))
+                .await
+                .unwrap();
+            assert!(
+                matches!(outcome, Outcome::V1(Applied::Resource(_))),
+                "{outcome:?}"
+            );
+        };
+
+        for _ in 0..12 {
+            round().await;
+        }
+        let first = serving().await;
+        let &[(0, home)] = first.as_slice() else {
+            panic!("one copy serves: {first:?}")
+        };
+        let other = hosts.iter().map(|(node, ..)| *node);
+        let other = other.into_iter().find(|node| *node != home).unwrap();
+        // Each host has room for one copy, so the extra one serves meanwhile.
+        for (draining, expected) in [(true, (31, other)), (false, (0, home))] {
+            drain(home, draining).await;
+            for _ in 0..20 {
+                round().await;
+                assert_ne!(serving().await, [], "a copy serves throughout");
+            }
+            assert_eq!(serving().await, [expected], "draining: {draining}");
+        }
+        let View::PermanentExecution(extra) = read(QueryKind::PermanentExecution {
+            object,
+            replica: 31,
+        })
+        .await
+        else {
+            panic!("no execution view")
+        };
+        assert!(!extra.standin && extra.permit.is_none() && extra.reservation.is_none());
+    }
+
     async fn registry_lookup_isolated_from_reconciliation(
         store: &SqliteStore,
         operator: Actor,

@@ -58,12 +58,46 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which features it carries out.
+/// Every feature this executor carries out: virtual machines where it can run
+/// them, whether the machine has a checked way to the internet now, and what
+/// the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+fn features(internet: bool, machines: bool) -> BTreeSet<String> {
+    let follows = traces_disks(std::path::Path::new("/sys/block"));
+    #[cfg(target_os = "linux")]
+    let follows = follows && !canaveral_volume::linux::locked_down();
+    SERVICE_FEATURES
+        .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
+        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .chain(machines.then_some(LINUX_VM_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
+        .collect()
+}
+
+/// The kernel can say what is written to a disk. Not every kernel is built
+/// with that.
+#[cfg(any(target_os = "linux", test))]
+fn traces_disks(disks: &std::path::Path) -> bool {
+    std::fs::read_dir(disks).is_ok_and(|disks| {
+        disks
+            .flatten()
+            .any(|disk| disk.path().join("trace").is_dir())
+    })
+}
+
+/// Tells the daemon beside this executor which features it has.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(
+    queue: &std::path::Path,
+    internet: bool,
+    machines: bool,
+) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(internet, machines),
         true,
     )
 }
@@ -273,7 +307,10 @@ impl Queue {
             || dispatch.work.permit.reservation_revision.is_none()
             || dispatch.assignment_id
                 != permanent_assignment(dispatch.work.object, dispatch.work.replica)
-            || !matches!(dispatch.spec.workload, PermanentConfig::Service(_))
+            || !matches!(
+                dispatch.spec.workload,
+                PermanentConfig::Service(_) | PermanentConfig::Vm(_)
+            )
         {
             return Err(local("host_executor_wrong_work"));
         }
@@ -299,15 +336,16 @@ impl Queue {
         if self.intent(dispatch)?.is_some() {
             return Ok(());
         }
-        let PermanentConfig::Service(service) = &dispatch.spec.workload else {
-            return Err(local("host_executor_wrong_work"));
-        };
         let intent = Intent {
-            requires: service
-                .required_features()
-                .into_iter()
-                .map(Into::into)
-                .collect(),
+            requires: match &dispatch.spec.workload {
+                PermanentConfig::Service(service) => service
+                    .required_features()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                PermanentConfig::Vm(_) => [LINUX_VM_FEATURE.to_owned()].into(),
+                _ => return Err(local("host_executor_wrong_work")),
+            },
             installation: self.subject.installation_id,
             generation: Uuid::new_v4(),
             dispatch: RemoteDispatch {
@@ -392,7 +430,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| SERVICE_FEATURES.contains(&feature.as_str()))
+                            .all(|feature| features(true, true).contains(feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -591,11 +629,41 @@ impl Queue {
         }
     }
 
+    /// Control leaves out the images of a service that only has to end. A
+    /// virtual machine never names any, so its dispatch does not tell.
     fn is_cleanup_dispatch(dispatch: &RemoteDispatch) -> bool {
         dispatch.images.is_empty()
+            && !matches!(dispatch.spec.workload, PermanentConfig::Vm(_))
             && dispatch
                 .progress
                 .is_some_and(|progress| progress.work == dispatch.work)
+    }
+
+    /// What became of `dispatch`, from this host's own records.
+    fn observation(
+        &self,
+        dispatch: &RemoteDispatch,
+        clock: Option<(Uuid, Instant)>,
+    ) -> RemoteResult {
+        if Self::is_cleanup_dispatch(dispatch) {
+            return self.terminal_cleanup_result(dispatch);
+        }
+        if matches!(dispatch.spec.workload, PermanentConfig::Vm(_)) {
+            // A machine that ended may have newer settings by now, which no
+            // longer match what this host was asked to run.
+            let ended = self.terminal_cleanup_result(dispatch);
+            if ended != RemoteResult::Unknown {
+                return ended;
+            }
+        }
+        let result = self.result(dispatch, clock);
+        if let (RemoteResult::Started, Some((boot, now))) = (result, clock) {
+            if let Ok(Some(intent)) = self.intent(dispatch) {
+                return probes::observed(self, &intent, dispatch.progress, boot, now)
+                    .unwrap_or(RemoteResult::Unknown);
+            }
+        }
+        result
     }
 
     fn terminal_cleanup_result(&self, dispatch: &RemoteDispatch) -> RemoteResult {
@@ -886,22 +954,9 @@ impl placement::Executor for Queue {
         let queue = self.clone();
         let dispatch = dispatch.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                if Self::is_cleanup_dispatch(&dispatch) {
-                    return queue.terminal_cleanup_result(&dispatch);
-                }
-                let clock = queue.sample();
-                let result = queue.result(&dispatch, clock);
-                if let (RemoteResult::Started, Some((boot, now))) = (result, clock) {
-                    if let Ok(Some(intent)) = queue.intent(&dispatch) {
-                        return probes::observed(&queue, &intent, dispatch.progress, boot, now)
-                            .unwrap_or(RemoteResult::Unknown);
-                    }
-                }
-                result
-            })
-            .await
-            .unwrap_or(RemoteResult::Unknown)
+            tokio::task::spawn_blocking(move || queue.observation(&dispatch, queue.sample()))
+                .await
+                .unwrap_or(RemoteResult::Unknown)
         })
     }
 }
@@ -1208,6 +1263,16 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
+
+    #[test]
+    fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
+        let disks = private_scratch();
+        assert!(!traces_disks(&disks.path().join("none")));
+        std::fs::create_dir_all(disks.path().join("loop0/queue")).unwrap();
+        assert!(!traces_disks(disks.path()));
+        std::fs::create_dir(disks.path().join("loop0/trace")).unwrap();
+        assert!(traces_disks(disks.path()));
+    }
 
     #[test]
     fn a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal() {
@@ -1934,6 +1999,7 @@ pub(super) mod tests {
                         containers: vec![],
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 images: [(
@@ -2074,7 +2140,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
+        publish_features(&queue.root, false, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )
@@ -2148,6 +2214,65 @@ pub(super) mod tests {
             RemoteResult::Unknown
         );
         assert!(queue.enqueue(&dispatch).is_err());
+    }
+
+    /// A machine names no container image, and neither does a request to end
+    /// a service.
+    #[tokio::test]
+    async fn a_running_vm_is_reported_and_so_is_its_end_under_newer_settings() {
+        let (subject, mut dispatch) = fixture();
+        dispatch.images.clear();
+        dispatch.spec.workload = PermanentConfig::Vm(VmSpec {
+            architecture: "x86_64".into(),
+            resources: Resources {
+                cpu_millicores: 1000,
+                memory_bytes: 1 << 30,
+                disk_bytes: 0,
+                gpu_memory_bytes: 0,
+            },
+            boot: VmBoot::Linux {
+                image: ImageRef {
+                    id: Uuid::from_u128(40),
+                },
+            },
+            volumes: vec![VolumeRef {
+                id: Uuid::from_u128(41),
+            }],
+            secrets: vec![],
+            stopped: false,
+            ssh_keys: vec![],
+        });
+        let directory = private_scratch();
+        let queue =
+            Queue::open_with_clock(directory.path().join("private"), subject, None).unwrap();
+        assert_eq!(queue.start(&dispatch).await, RemoteResult::Unknown);
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let boot = Uuid::from_u128(33);
+        let now = Some((boot, Instant(49)));
+        queue.save_started(&intent, boot, Instant(50)).unwrap();
+        // Control has heard of the machine from its second question on.
+        let mut asked = dispatch.clone();
+        for result in [RemoteResult::Unknown, RemoteResult::Started] {
+            asked.progress = Some(RemoteProgress {
+                work: dispatch.work,
+                sequence: 2,
+                result,
+            });
+            assert_eq!(queue.observation(&asked, now), RemoteResult::Started);
+        }
+        let PermanentConfig::Vm(vm) = &mut asked.spec.workload else {
+            unreachable!()
+        };
+        vm.resources.memory_bytes *= 2;
+        assert_eq!(queue.observation(&asked, now), RemoteResult::Unknown);
+        let ended = RemoteResult::Exited {
+            container: 0,
+            exit_status: 0,
+        };
+        queue
+            .save_receipt(&intent, boot, Instant(0), ended)
+            .unwrap();
+        assert_eq!(queue.observation(&asked, now), ended);
     }
 
     #[tokio::test]

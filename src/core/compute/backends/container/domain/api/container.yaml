@@ -9,7 +9,7 @@ paths:
       summary: List service resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +48,7 @@ paths:
       summary: Read service resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
         - action: read_service_output
           actors: [project_admin, project_key]
@@ -422,6 +422,8 @@ paths:
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
         client_host_unreachable, client_connection_refused or client_connection_limit.
+        A project member reaches only a service that the project shows to its members. Any
+        other service is not_found to them.
 
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
@@ -639,7 +641,7 @@ components:
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           type: array
-          items: { $ref: "#/components/schemas/SecretRef" }
+          items: { $ref: "#/components/schemas/ServiceSecretRef" }
           minItems: 0
           maxItems: 8
         environment:
@@ -660,6 +662,18 @@ components:
           items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
           minItems: 0
           maxItems: 64
+    ServiceSecretRef:
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
+      type: object
+      required: [ id ]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        environmentVariable:
+          description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
     PermanentServiceConfig:
       description: Tenant quota counts declared resources. Isolated placements provisionally add 100 millicores and 128 MiB per replica to the node ledger.
       type: object
@@ -680,6 +694,9 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+        internetAccess:
+          type: boolean
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false

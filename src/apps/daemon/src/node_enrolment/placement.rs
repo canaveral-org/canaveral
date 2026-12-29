@@ -1,4 +1,5 @@
 use super::*;
+use crate::service_secrets::SecretFile;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
@@ -155,6 +156,13 @@ pub(super) enum Request {
         consumer: PermanentWork,
         object: Object,
         after: Option<ServiceEndpointCursor>,
+    },
+    /// The secrets one container starts with. Control records the delivery of
+    /// every secret of this start before it answers.
+    ServiceSecrets {
+        nonce: Uuid,
+        work: PermanentWork,
+        container: u16,
     },
 }
 
@@ -316,6 +324,19 @@ pub(super) enum Reply {
         recipient: SubjectId,
         object: Object,
         page: ServiceEndpointPage,
+    },
+    ServiceSecrets {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        work: PermanentWork,
+        container: u16,
+        /// The revision of every secret the service names. A host that gets
+        /// another answer for the next container starts over, so a start
+        /// never mixes values from before and after a replacement.
+        revisions: BTreeMap<Uuid, Version>,
+        /// One for each secret of the container, in the order of their IDs.
+        files: Vec<SecretFile>,
     },
 }
 
@@ -1521,6 +1542,7 @@ mod tests {
                     replicas: 1,
                     containers: vec![],
                     stopped: false,
+                    internet_access: false,
                 }),
             },
             images: Default::default(),
@@ -1593,6 +1615,7 @@ mod tests {
                 | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
@@ -1797,6 +1820,7 @@ mod tests {
                     | Request::Tenancy { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
+                    | Request::ServiceSecrets { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
                     | Request::Volume { .. }
@@ -2049,6 +2073,7 @@ mod tests {
                 | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }
@@ -2323,6 +2348,7 @@ mod tests {
                 | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
+                | Request::ServiceSecrets { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
                 | Request::Volume { .. }

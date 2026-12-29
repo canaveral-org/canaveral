@@ -30,6 +30,8 @@ mod departing_signers;
 mod learner_staging;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
+#[path = "renewal_replication_tests/secrets_key.rs"]
+mod secrets_key;
 #[path = "renewal_replication_tests/slow_voter.rs"]
 mod slow_voter;
 
@@ -704,7 +706,7 @@ async fn fixed_voters_with_clock(
         let mut voter = TestVoter::new(id, directory().unwrap()).await;
         if matches!(
             fixture,
-            VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
+            VoterFixture::Membership | VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
         ) {
             // The first voter leads while the others join.
             voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));

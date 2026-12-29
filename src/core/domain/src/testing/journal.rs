@@ -180,6 +180,7 @@ fn service_spec() -> PermanentSpec {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     }
 }

@@ -60,6 +60,7 @@ fn reads(route: Route) -> Option<&'static str> {
         Route::Queue => CanaveralClient::LIST_EPHEMERAL,
         Route::Routes => CanaveralClient::LIST_ROUTES,
         Route::Databases => CanaveralClient::LIST_DATABASES,
+        Route::Dashboard => CanaveralClient::LIST_SHOWN_APPS,
         // The Console's own, and what signing in reads.
         _ => return None,
     };

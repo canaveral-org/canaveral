@@ -301,8 +301,10 @@ pub fn press_far(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
-    // The middle of the screen, right of the navigation.
-    press_below(cx, window, id, gpui_kit::px(800.));
+    let id = id.into();
+    scroll_to_end(cx, window);
+    cx.update_window(window, |_, window, cx| window.click(id, cx))
+        .unwrap();
 }
 
 /// Like `click_far`, in the panel at the right edge of the window.
@@ -311,25 +313,33 @@ pub fn click_far_in_panel(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
-    let width = cx
-        .update_window(window, |_, window, _| window.viewport_size().width)
-        .unwrap();
-    press_below(cx, window, id, width - gpui_kit::px(100.));
-    settle(cx);
+    scroll_panel_to_end(cx, window);
+    click(cx, window, id);
 }
 
-/// Turns the wheel to the end of what is at `x`, then clicks a control.
-fn press_below(
+/// Scrolls the screen to its end.
+pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    // A wheel over the middle of the screen, right of the navigation.
+    scroll_at(cx, window, |_| gpui_kit::px(800.));
+}
+
+/// Scrolls the panel beside the canvas to its end.
+pub fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    scroll_at(cx, window, |width| width - gpui_kit::px(100.));
+}
+
+/// Turns the wheel all the way down, this far from the left of a window with
+/// this width.
+fn scroll_at(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
-    id: impl Into<gpui_kit::ElementId>,
-    x: gpui_kit::Pixels,
+    left: impl FnOnce(gpui_kit::Pixels) -> gpui_kit::Pixels,
 ) {
-    let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        let left = left(window.viewport_size().width);
         let event = gpui_kit::ScrollEvent {
-            position: gpui_kit::point(x, gpui_kit::px(400.)),
+            position: gpui_kit::point(left, gpui_kit::px(400.)),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
                 gpui_kit::px(-100_000.),
@@ -338,7 +348,6 @@ fn press_below(
         };
         window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
         window.render_frame(cx);
-        window.click(id, cx);
     })
     .unwrap();
 }

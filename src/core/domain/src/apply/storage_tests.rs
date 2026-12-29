@@ -1,8 +1,13 @@
 use super::*;
 use crate::apply::storage::keys::testing as storage_keys;
+use crate::persistence::check_snapshot_row;
 
 #[path = "storage_tests/growth.rs"]
 mod growth;
+#[path = "storage_tests/schedule.rs"]
+mod schedule;
+#[path = "storage_tests/snapshots.rs"]
+mod snapshots;
 
 struct Volumes {
     tx: MemoryTransaction,
@@ -50,10 +55,18 @@ impl Volumes {
 
     fn send(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
         self.sequence += 1;
-        run(
+        let applied = run(
             &mut self.tx,
             command(actor, self.sequence, version, mutation),
-        )
+        );
+        // A member that catches up gets these rows, and refuses all of them
+        // for one that it does not know.
+        for (key, row) in self.tx.rows() {
+            if let Err(problem) = check_snapshot_row(key, row, id(90)) {
+                panic!("{problem}: {key:?}");
+            }
+        }
+        applied
     }
 
     fn create(&mut self, id: u128, size_bytes: u64) -> (Object, Applied) {
@@ -62,6 +75,7 @@ impl Volumes {
             self.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {
@@ -238,6 +252,7 @@ fn local_volume_discovery_requires_current_control_and_skips_assigned_copies() {
             f.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {
@@ -1069,6 +1084,7 @@ fn volume_parent_and_references_are_project_scoped() {
             foreign_owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {

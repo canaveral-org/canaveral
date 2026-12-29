@@ -98,6 +98,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )
@@ -397,6 +399,22 @@ fn samples() -> Golden {
         remote(RemotePlacement::Release {
             object: remote_service,
             replica: 0,
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Cover { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Vacate { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::DeliverSecrets {
+            work: remote_work,
+            enrolment_key: "fixture-key".into(),
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
@@ -809,6 +827,44 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::SetPriorityLevels {
+                edit: Box::new(PriorityLevelsEdit {
+                    levels: vec![LevelEdit {
+                        id: Some(2),
+                        name: "High".into(),
+                        gives_way: GivesWay::Pause,
+                    }],
+                    defaults: PriorityLevels::default().defaults,
+                    project_maximum: 2,
+                    replace: vec![Replaced { id: 1, by: 2 }],
+                }),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetProjectPriorityMaximum {
+                project,
+                maximum: Some(1),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetWorkPriority {
+                project,
+                work_kind: LevelKind::App,
+                id,
+                level: Some(4),
+            },
+        ),
+        (
+            Actor::Node(controller),
+            Mutation::NoteWaiting {
+                node: controller,
+                slots: vec![(database_object(project, id), 1)],
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::SetNodeDefaults {
                 roles: roles.clone(),
                 budgets,
@@ -992,6 +1048,7 @@ fn samples() -> Golden {
         duration_seconds: 600,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: 500,
     };
@@ -1256,6 +1313,7 @@ fn samples() -> Golden {
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1407,6 +1465,63 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::Calendar,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Port {
+                        port: "http".to_owned(),
+                    },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::App,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Address { route_id: id },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetAppFavourite {
+                project,
+                service_id: id,
+                favourite: true,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReportApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ClearAppReport {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::HideApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::ManagePermanent {
                 object: permanent_object,
                 manager: PermanentManager::Stack { id },
@@ -1507,7 +1622,16 @@ fn samples() -> Golden {
         used_bytes: 1024,
         available_bytes: 3072,
     };
+    let snapshot = volume_snapshot_object(project, id);
+    let snapshot_result = VolumeSnapshotResult {
+        taken_at: 100,
+        stored_bytes: 1024,
+        shares_data: false,
+        paused_milliseconds: Some(40),
+        took_seconds: 2,
+    };
     let dispatch = VolumeDispatch {
+        restore: None,
         operation_id: 1,
         engine_generation: 1,
         engine_consumer: id,
@@ -1626,6 +1750,7 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: volume_spec,
@@ -1641,9 +1766,53 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                snapshot_id: None,
                 object: volume,
                 spec: named_volume_spec.clone(),
                 manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolume {
+                object: volume,
+                spec: named_volume_spec.clone(),
+                manager: PermanentManager::Direct,
+                snapshot_id: Some(id),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolumeSnapshot {
+                object: snapshot,
+                volume_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteVolumeSnapshot { object: snapshot },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetVolumeSnapshotSchedule {
+                object: volume,
+                times: Some(VolumeSnapshotTimes::default()),
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::RunVolumeSnapshotSchedule {
+                object: volume,
+                snapshot_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeSnapshot {
+                object: snapshot,
+                report: VolumeSnapshotReport::Created {
+                    result: snapshot_result,
+                },
             },
         ),
         (
@@ -1845,6 +2014,7 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
         })),
         Resource::Database(Box::new(Database {
             id,
@@ -1853,7 +2023,35 @@ fn samples() -> Golden {
             spec: database_spec,
             service_id: Some(id),
         })),
+        Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
+            id,
+            project,
+            version,
+            volume: VolumeSnapshotSource {
+                id,
+                name: "fixture-volume".into(),
+            },
+            node_id: id,
+            size_bytes: 4096,
+            state: VolumeSnapshotState::Ready,
+            created_at: 100,
+            result: Some(snapshot_result),
+            failure: None,
+            scheduled: true,
+        })),
         Resource::Volume(Box::new(Volume {
+            restored_from: Some(id),
+            snapshot_schedule: Some(VolumeSnapshotSchedule {
+                every_hours: 24,
+                keep: 7,
+                next_at: 200,
+                last_ready_at: Some(100),
+                problem: Some(VolumeSnapshotProblem {
+                    at: 100,
+                    reason: VolumeSnapshotFailure::NoRoom,
+                    made_room: true,
+                }),
+            }),
             managed_by: PermanentManager::Stack { id },
             drift: Some(PermanentManager::Direct),
             usage: Some(volume_usage),
@@ -1882,6 +2080,7 @@ fn samples() -> Golden {
             to: setting_choice,
             changed_at: at,
         })),
+        Resource::PriorityLevels(Box::default()),
         Resource::NodeDefaults(NodeDefaults {
             roles,
             budgets,
@@ -2123,10 +2322,12 @@ fn command_roundtrip() {
                 matches!(
                     action["step"].as_str(),
                     Some(
-                        "release"
+                        "move"
+                            | "release"
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"
+                            | "deliver_secrets"
                     )
                 )
             );

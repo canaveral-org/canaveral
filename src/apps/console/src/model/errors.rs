@@ -130,6 +130,24 @@ pub const INVITATION_REFUSED: Wording = w(
     "It may be used, expired or meant to set up a new account. Ask for a new invitation, or set up an account on the Connection screen.",
 );
 
+/// A tile that lacks what members read.
+pub const TILE_INCOMPLETE: Wording = w(
+    "The tile needs a name and a sentence.",
+    "Fill in both, so members know what the app is for.",
+);
+
+/// A tile of a service that has neither a port nor a public address.
+pub const NOTHING_TO_OPEN: Wording = w(
+    "This service has nothing to open.",
+    "Give it a port first. Then you can show it to members.",
+);
+
+/// What the tile opened is gone, and there is something else that it can open.
+pub const NOTHING_CHOSEN: Wording = w(
+    "This tile does not open anything yet.",
+    "Choose what it opens. What it opened before may be gone.",
+);
+
 /// An edit on a version that someone changed meanwhile. The Console has read
 /// it again.
 pub const REOPEN_CHANGED: Wording = w(
@@ -154,6 +172,12 @@ pub const CHANGE_UNCERTAIN: Wording = w(
 pub const SERVICE_MAY_EXIST: Wording = w(
     "The service may have been made, but its answer was lost.",
     "Look for it in the list of services. If it is not there, make it again.",
+);
+
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
 );
 
 /// A role that the installation does not define. The command line tool
@@ -433,6 +457,20 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Someone who may not change the secrets of a project.
+pub const SECRETS_FOR_ADMINS: Wording = w(
+    "Only admins of this project change its secrets.",
+    "Ask an admin of the project to make the change, or to make you an admin too.",
+);
+
+/// The text for a failed change of a secret.
+pub fn describe_secret_change(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => SECRETS_FOR_ADMINS,
+        _ => describe_change(error),
+    }
+}
+
 /// The text for a failed removal of a service.
 pub fn describe_service_removal(error: &Error) -> Wording {
     match error.code() {
@@ -441,6 +479,85 @@ pub fn describe_service_removal(error: &Error) -> Wording {
         _ => describe_service_change(error),
     }
 }
+
+/// A new size of a volume that is not a whole number of GB, or too large.
+pub const GROWTH_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, up to 1024.",
+);
+
+/// A new size of a volume that is not larger than `now`.
+pub fn growth_too_small(now: &str) -> Wording {
+    Wording {
+        what: "A volume can only become larger.".into(),
+        then: format!("Enter more than the {now} that it has now.").into(),
+    }
+}
+
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
+            "The volume changed just before this arrived, so nothing was done.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
+        ),
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project change its volumes.",
+            "Ask an admin of the project to make the change, or to make you an admin too.",
+        ),
+        Some(ErrorCode::VolumeQuota) => w(
+            "This is more than the volumes of the project may have together.",
+            "Choose a smaller size, or ask an owner to raise the limit.",
+        ),
+        Some(ErrorCode::VolumeContribution) => w(
+            "The machine of this volume does not give this much space to volumes.",
+            "Choose a smaller size, or let the machine give more space to volumes.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
+pub const SIMULATOR_NOT_YOURS: Wording = w(
+    "Only the person who borrowed this simulator can use it.",
+    "Borrow one of your own: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_KEY_GONE: Wording = w(
+    "The key to this simulator was already given out, and it is given once.",
+    "Use it where it was opened first. If that is closed, return this simulator and borrow another one.",
+);
+
+pub const SIMULATOR_ENDED: Wording = w(
+    "The simulator was returned, or its time is up.",
+    "Borrow another one: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_AWAY: Wording = w(
+    "The Mac with this simulator does not answer.",
+    "Open the screen again in a moment.",
+);
 
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
@@ -565,6 +682,30 @@ pub const SPEC_UNKNOWN: Wording = w(
 pub const DATABASE_NAME_INVALID: Wording = w(
     "A database name is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
     "Enter a name such as orders or app-cache.",
+);
+
+/// The name of a secret that is not a DNS label, as the contract asks.
+pub const SECRET_NAME_INVALID: Wording = w(
+    "The name of a secret is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
+    "Enter a name such as database-password.",
+);
+
+/// A secret without a value.
+pub const SECRET_VALUE_MISSING: Wording = w("The value is empty.", "Type or paste the value.");
+
+/// A value that is longer than the contract takes.
+pub const SECRET_VALUE_TOO_LONG: Wording = w(
+    "The value is longer than 32 KB.",
+    "Keep a file of this size in a volume, and only the key to it here.",
+);
+
+/// A secret to give, without one chosen.
+pub const SECRET_MISSING: Wording = w("No secret is chosen.", "Choose a secret of this project.");
+
+/// A secret to give, without the container that reads it.
+pub const READER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that reads the secret.",
 );
 
 /// A new database without an engine.
@@ -692,10 +833,68 @@ pub fn describe_service_use(error: &Error) -> Wording {
     }
 }
 
+/// The API answers the same for a service that is gone as for a request that a
+/// cluster from before restarts does not know.
+pub const NO_RESTART: Wording = w(
+    "The service is gone, or this cluster can't restart one in one step yet.",
+    "Close this to see whether it is still there. If it is, update the cluster, or stop the service and start it again.",
+);
+
+/// A restart ends in a running service or says why it does not.
+pub const RESTART_NOT_RUNNING: Wording = w(
+    "The service is stopped or being removed.",
+    "Close this to see how it is now.",
+);
+
+/// A restart is a stop and a start, and other changes can come before either.
+pub const RESTART_MOVED: Wording = w(
+    "The service kept changing, so the restart did not finish.",
+    "Close this to see whether it is stopped. If it is, start it again.",
+);
+
+/// Whether a refused restart says that the service is not as it is shown.
+pub fn restart_found_other(error: &Error) -> bool {
+    matches!(
+        error.code(),
+        Some(ErrorCode::NotFound | ErrorCode::PermanentBusy)
+    )
+}
+
+/// The text for a failed restart of a service.
+pub fn describe_restart(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound) => NO_RESTART,
+        Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            RESTART_MOVED
+        }
+        _ => describe_service_change(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a borrowed simulator that ended or did not open.
+pub fn describe_simulator_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound | ErrorCode::Forbidden) => SIMULATOR_NOT_YOURS,
+        Some(ErrorCode::LeaseKeyAlreadyIssued | ErrorCode::LeaseKeyClaimRaced) => {
+            SIMULATOR_KEY_GONE
+        }
+        Some(ErrorCode::CapabilityLeaseEnded) => SIMULATOR_ENDED,
+        Some(
+            ErrorCode::CapabilityUnavailable
+            | ErrorCode::CapabilityUnsupported
+            | ErrorCode::CapabilityRemote
+            | ErrorCode::CapabilityChannelLost,
+        ) => SIMULATOR_AWAY,
         _ => describe(error),
     }
 }
@@ -1004,6 +1203,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
         ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
+        ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
             ASK_OPERATOR,
@@ -1294,6 +1501,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
+        ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
             "Load it again, then try again.",
@@ -1310,6 +1533,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
+        ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
         ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
@@ -1509,11 +1736,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a secret of this project.",
         ),
         SecretsSingleControl => w(
-            "Secrets need a cluster with one control node for now.",
+            "Too few control nodes answered. Most of them must have the key for secrets first.",
             ASK_OPERATOR,
         ),
         SecretsKeyUnavailable => w(
-            "This control node does not have the key that protects secrets.",
+            "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
         SharedWebListenerRequired => w(
@@ -1683,6 +1910,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

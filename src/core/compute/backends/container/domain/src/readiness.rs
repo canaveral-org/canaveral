@@ -32,6 +32,11 @@ fn probe_lifetime(check: &HealthCheck) -> Timestamp {
         .max(SERVICE_OBSERVATION_STALE_SECONDS)
 }
 
+/// How long a host's word counts that something without probes runs.
+pub fn observed_until(health: &Health, now: Timestamp) -> Option<Timestamp> {
+    observation_deadline(health.observed_at).filter(|deadline| *deadline > now)
+}
+
 fn observation_deadline(at: Timestamp) -> Option<Timestamp> {
     issuer_deadline(at, SERVICE_OBSERVATION_STALE_SECONDS)
 }
@@ -110,6 +115,11 @@ pub fn probe_check(
 }
 
 impl Health {
+    /// When a host last vouched for the execution, if one ever did.
+    pub fn observed_at(&self) -> Option<Timestamp> {
+        (self.observed_at != 0).then_some(self.observed_at)
+    }
+
     /// Record a lifecycle sample and project service readiness.
     pub fn observe(
         &mut self,

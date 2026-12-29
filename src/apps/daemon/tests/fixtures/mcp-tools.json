@@ -48,6 +48,11 @@
           ],
           "type": "string"
         },
+        "level": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "operationId": {
           "format": "uuid",
           "maxLength": 36,
@@ -125,7 +130,6 @@
         "resources",
         "durationSeconds",
         "access",
-        "priority",
         "preemptible"
       ],
       "type": "object"
@@ -773,6 +777,83 @@
     "name": "files_delete"
   },
   {
+    "description": "Open a TCP port of a program on the target, such as a test website, on this computer. Only programs on this computer can connect to the address in the answer. waiting is true if no program on the target answered the last connection.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "localPort": {
+          "description": "Port on this computer. Default: a free one.",
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "port"
+      ],
+      "type": "object"
+    },
+    "name": "ports_open"
+  },
+  {
+    "description": "Close a port that ports_open opened, and its connections.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "port"
+      ],
+      "type": "object"
+    },
+    "name": "ports_close"
+  },
+  {
     "description": "Run a program on the lease and return its command ID. Optionally wait for a result.",
     "inputSchema": {
       "additionalProperties": false,
@@ -974,6 +1055,332 @@
       "type": "object"
     },
     "name": "commands_cancel"
+  },
+  {
+    "description": "Run a program in a terminal, such as /bin/sh, and return its session and first output. It ends after five minutes without input and output, or after an hour.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "maxLength": 4096,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cols": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "cwd": {
+          "maxLength": 4096,
+          "minLength": 0,
+          "type": "string"
+        },
+        "env": {
+          "additionalProperties": {
+            "maxLength": 4096,
+            "minLength": 0,
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "propertyNames": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "program": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "waitMs": {
+          "description": "How long to wait for output. Default: 1000.",
+          "maximum": 30000,
+          "minimum": 100,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "program",
+        "args",
+        "env",
+        "cwd",
+        "rows",
+        "cols"
+      ],
+      "type": "object"
+    },
+    "name": "terminal_open"
+  },
+  {
+    "description": "Wait for output of a terminal from a byte cursor. Go on at offset plus size. A higher offset than your cursor means that older output is gone. eof means that the program ended.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cursor": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "session": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "waitMs": {
+          "description": "How long to wait for output. Default: 1000.",
+          "maximum": 30000,
+          "minimum": 100,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "session",
+        "cursor"
+      ],
+      "type": "object"
+    },
+    "name": "terminal_read"
+  },
+  {
+    "description": "Type text into a terminal. Enter is \\r and Ctrl+C is \\u0003. If fewer bytes are in the answer than in your text, the program is not reading: send the rest later.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "session": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "text": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "session",
+        "text"
+      ],
+      "type": "object"
+    },
+    "name": "terminal_write"
+  },
+  {
+    "description": "Change the size of a terminal.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "cols": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "rows": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "session",
+        "rows",
+        "cols"
+      ],
+      "type": "object"
+    },
+    "name": "terminal_resize"
+  },
+  {
+    "description": "End a terminal and the programs in it.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "leaseId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "mutation": {
+          "maximum": 9007199254740990,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "session": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requestId",
+        "leaseId",
+        "channel",
+        "operationId",
+        "mutation",
+        "session"
+      ],
+      "type": "object"
+    },
+    "name": "terminal_close"
   },
   {
     "description": "Open one view, capture a PNG, then close it. Reserves this mutation and the next.",

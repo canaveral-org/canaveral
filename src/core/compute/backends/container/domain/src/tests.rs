@@ -36,6 +36,7 @@ fn service() -> ServiceSpec {
             environment: None,
         }],
         stopped: false,
+        internet_access: false,
     }
 }
 
@@ -269,6 +270,51 @@ fn environment_variables_are_unique_and_bounded() {
 }
 
 #[test]
+fn a_secret_variable_has_one_source_and_needs_a_newer_host() {
+    let secret = |variable: Option<&str>| ServiceSecretRef {
+        id: Uuid::from_u128(4),
+        environment_variable: variable.map(Into::into),
+    };
+    let with = |variables: &[Option<&str>]| {
+        let secrets = variables.iter().map(|name| secret(*name)).collect();
+        move |container: &mut ServiceContainer| container.secrets = secrets
+    };
+    assert!(accepts(with(&[None, Some("TOKEN"), Some("_other2")])));
+    let longest = "A".repeat(128);
+    assert!(accepts(with(&[Some(&longest)])));
+    let longer = "A".repeat(129);
+    for refused in ["", "2ND", "TO-KEN", "A=B", "A B", "A\0", &longer] {
+        assert!(!accepts(with(&[Some(refused)])), "{refused:?}");
+    }
+    assert!(!accepts(with(&[Some("TOKEN"), Some("TOKEN")])));
+    // Nor twice over the plain settings and the secrets.
+    let plain = |name: &'static str| {
+        move |container: &mut ServiceContainer| {
+            container.secrets = vec![secret(Some("TOKEN"))];
+            container.environment = Some(vec![EnvironmentVariable {
+                name: name.into(),
+                value: "plain".into(),
+            }]);
+        }
+    };
+    assert!(accepts(plain("OTHER")));
+    assert!(!accepts(plain("TOKEN")));
+
+    let mut service = service();
+    service.containers[0].secrets = vec![secret(None)];
+    let files = BTreeSet::from([SERVICE_SECRETS_FEATURE.to_owned()]);
+    assert!(service.supported_by(&files));
+    // A service that does not use it is stored and compared as before.
+    assert_eq!(
+        serde_json::to_value(&service.containers[0].secrets).unwrap(),
+        serde_json::json!([{"id": Uuid::from_u128(4)}])
+    );
+    service.containers[0].secrets = vec![secret(Some("TOKEN"))];
+    assert!(!service.supported_by(&files));
+    assert!(service.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+}
+
+#[test]
 fn only_the_new_inputs_need_a_newer_host() {
     let none = BTreeSet::new();
     let feature = |name: &str| BTreeSet::from([name.to_owned()]);
@@ -288,6 +334,11 @@ fn only_the_new_inputs_need_a_newer_host() {
 
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+    assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+    // A host without a connection now is not outdated, so only the setting counts.
+    named.internet_access = true;
+    let older = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+    assert!(!named.supported_by(&older.map(Into::into).into()));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
     let earlier = named.for_earlier_host();
     assert!(earlier.supported_by(&none));

@@ -169,8 +169,8 @@ fn string_set(value: &Value) -> BTreeSet<&str> {
 
 /// Codes only internal protocols return. `node_not_active`, `node_fenced`
 /// and `no_role` are placement refusals too, but public routes also return
-/// them (`setNodePlacement` refuses a fenced or non-VM node), so they stay in
-/// the public `Problem409`.
+/// them (`setNodePlacement` refuses a fenced node and one with no host role),
+/// so they stay in the public `Problem409`.
 fn internal_problem(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::UntrustedCertificateIssuer => Some("EnrolmentProblem"),
@@ -373,15 +373,18 @@ fn contract_lint() {
             assert_eq!(
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
-                    || (method == "delete" && id != "signOut")
+                    || (method == "delete"
+                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport"))
                     || matches!(
                         id,
                         "manageVm"
                             | "manageVolume"
+                            | "setVolumeSnapshotSchedule"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setPriorityLevels"
                     ),
                 "{id}"
             );
@@ -684,9 +687,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) | Resource::SettingChange(_) => {
+            Resource::NodeDefaults(_)
+            | Resource::PriorityLevels(_)
+            | Resource::JoinToken(_)
+            | Resource::SettingChange(_) => {
                 let schema = match resource {
                     Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::PriorityLevels(_) => "PriorityLevels",
                     Resource::JoinToken(_) => "JoinToken",
                     _ => "SettingChange",
                 };
@@ -778,13 +785,28 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
             ),
-            Resource::Secret(value) => (
-                "SecretResource",
-                Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
-            ),
+            Resource::Secret(value) => {
+                // Only a read fills this in, so the stored fixture lacks it.
+                let mut read = value.clone();
+                read.left_on = vec![value.id];
+                let body = Resource::Secret(read).api_body().unwrap();
+                assert_eq!(body["leftOn"], serde_json::json!([value.id]));
+                assert!(conforms(&root, &schemas["SecretResource"], &body), "{body}");
+                (
+                    "SecretResource",
+                    Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
+                )
+            }
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
+            ),
+            Resource::VolumeSnapshot(value) => (
+                "VolumeSnapshotResource",
+                Subject::Object(canaveral_domain::volume_snapshot_object(
+                    value.project,
+                    value.id,
+                )),
             ),
             Resource::Account(value) => {
                 let me = Me {
@@ -860,11 +882,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ModelResource",
             "SecretResource",
             "VolumeResource",
+            "VolumeSnapshotResource",
             "ServiceResource",
             "RouteResource",
             "Installation",
             "Node",
             "NodeDefaults",
+            "PriorityLevels",
             "SettingChange",
             "JoinToken",
             "Organisation",

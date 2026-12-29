@@ -382,7 +382,10 @@ mod tests {
                         restart_reserved: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
+                        standin: false,
+                        withdrawn: false,
                         restart_due: false,
+                        drained: false,
                         granted_volumes: vec![],
                         volumes: VolumeRequirements {
                             node: None,
@@ -462,6 +465,7 @@ mod tests {
                         replicas: 1,
                         containers: vec![],
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 replica_steps: vec![ReplicaSteps {
