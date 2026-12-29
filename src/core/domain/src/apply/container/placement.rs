@@ -437,6 +437,7 @@ pub(in crate::apply) fn fits_on(
         None,
         maintenance::clock(reader)?.at,
         Gate::Committed,
+        true,
     )?;
     Ok(matches!(
         verdict,
