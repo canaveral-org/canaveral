@@ -5592,6 +5592,7 @@ coverage:
       - job: core/foundation
         tests:
           - durable::enrolment_bind_failure_keeps_control_plane_ready
+          - canaverald-bin::node_enrolment::control::tests::repeated_refreshes_wait_after_a_control_ca_failure
           - canaverald-bin::node_enrolment::control::tests::tls_enrolment_recovers_lost_reply_and_rejects_other_claims
   - capabilities:
       - feature:enrolment-join-admission
