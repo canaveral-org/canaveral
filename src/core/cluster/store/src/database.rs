@@ -1504,9 +1504,10 @@ fn migrate(
             // Format 74 gates the report of a full node.
             // Format 75 gates the apps a project shows to its members.
             // Format 76 gates the delivery of secrets.
-            // Format 77 gates priority levels.
+            // Format 77 gates the clock and placement with several voters.
+            // Format 78 gates priority levels.
             // None of them changes the SQLite tables.
-            56..=77 => {
+            56..=78 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

@@ -79,7 +79,7 @@ input!(EphemeralSubmit {
 
 /// Whether the endpoint needs the ephemeral clock: renew, explain and a
 /// protected submit. `state.store.ephemeral_clock_available()` is Cluster's
-/// single-voter guard that the caller asks.
+/// guard that the caller asks.
 pub(super) fn requires_clock(endpoint: Endpoint, protected: bool) -> bool {
     matches!(
         endpoint,

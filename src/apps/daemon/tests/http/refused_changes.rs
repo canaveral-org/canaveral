@@ -1,4 +1,5 @@
 use super::*;
+use canaverald::{control_membership::ServicesAtRisk, MembershipRefusal};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Counts the proposals. A durable store writes each one to its log and
@@ -38,6 +39,53 @@ impl Store for Counted {
 
     async fn changes(&self, scope: Scope, cursor: Cursor) -> ReadResult<Batch> {
         self.store.changes(scope, cursor).await
+    }
+}
+
+const EARLIER_VERSION: u128 = 0xc011;
+const NO_ADDRESS: u128 = 0xc012;
+
+/// The refusal that the fixture gives to these two changes of the control nodes.
+pub(super) fn held_back(operation: Uuid) -> Option<MembershipRefusal> {
+    let machine = "Example machine".to_owned();
+    let services = match operation.as_u128() {
+        EARLIER_VERSION => ServicesAtRisk::EarlierVersion(machine),
+        NO_ADDRESS => ServicesAtRisk::NoAddress(machine),
+        _ => return None,
+    };
+    Some(MembershipRefusal {
+        services: Some(services),
+        ..ErrorCode::ParentNotEmpty.into()
+    })
+}
+
+#[tokio::test]
+async fn a_change_held_back_by_services_names_the_machine_and_the_way_out() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    for (operation, way_out) in [
+        (EARLIER_VERSION, "Update it before"),
+        (NO_ADDRESS, "--enrolment-address"),
+    ] {
+        let revision = json!({"term":1,"index":0,"leader":id(1)});
+        // `send` accepts no explanation, and here it is the point.
+        let reply = server
+            .request(
+                Method::PUT,
+                "/installation/control-membership",
+                f.auth("operator"),
+            )
+            .header("Operation-Id", Uuid::from_u128(operation).to_string())
+            .json(&json!({"action":"apply","expectedRevision":revision}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status(), 409);
+        let problem: Value = reply.json().await.unwrap();
+        assert_eq!(problem["code"], ErrorCode::ParentNotEmpty.code());
+        let detail = problem["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Example machine"), "{problem}");
+        assert!(detail.contains(way_out), "{problem}");
     }
 }
 

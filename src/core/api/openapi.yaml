@@ -7656,6 +7656,13 @@ components:
       properties:
         id:
           $ref: '#/components/schemas/Id'
+        leftOn:
+          description: 'The machines that received the current value for a service and that an operator has since removed. A stolen or lost machine is named only after that. Whoever has such a machine may know the value: withdraw it where it is used and store a new one. Only a new value clears this. A machine that was ever a control node may have been able to read every secret, also those that do not name it: replace all of them. Absent when there is no such machine, and in events.'
+          items:
+            $ref: '#/components/schemas/Id'
+          minItems: 1
+          type: array
+          uniqueItems: true
         name:
           $ref: '#/components/schemas/SecretName'
         project:
@@ -17187,7 +17194,7 @@ paths:
       x-domain-binding: Mutation::PublishIngress
   /organisations/{organisationId}/projects/{projectId}/secrets:
     get:
-      description: Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
+      description: Returns names and versions, and which removed machines received the current value. A stolen or lost machine counts only once an operator has removed it. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
       operationId: listSecrets
       parameters:
       - $ref: '#/components/parameters/ListCursor'

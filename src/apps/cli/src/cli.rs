@@ -429,6 +429,7 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
+            Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent {
                 kind,
                 command: permanent::Stored::Common(command),
