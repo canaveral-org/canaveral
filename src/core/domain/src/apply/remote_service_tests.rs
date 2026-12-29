@@ -3983,7 +3983,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         None,
         clock,
         Gate::Committed,
-        CommandRules::CURRENT,
+        true,
     );
     assert_eq!(
         verdict.ok(),
@@ -4003,7 +4003,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
-            CommandRules::CURRENT,
+            true,
         )
         .ok()
         .unwrap()
