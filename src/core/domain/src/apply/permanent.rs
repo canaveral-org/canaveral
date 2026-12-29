@@ -342,7 +342,7 @@ pub(super) fn ensure_permanent_stopped(reader: &impl Reader, workload: Uuid) -> 
     Ok(())
 }
 
-fn execution_revision(reader: &impl Reader, key: RecordKey) -> StorageResult<Version> {
+pub(super) fn execution_revision(reader: &impl Reader, key: RecordKey) -> StorageResult<Version> {
     match reader.get(&key)? {
         None => Ok(0),
         Some(Record::ExecutionRevision(revision)) => Ok(revision),
