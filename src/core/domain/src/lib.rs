@@ -35,6 +35,7 @@ pub use apps::{
     APP_REPORT_SECONDS, APP_START_SECONDS, MAX_SHOWN_APPS,
 };
 pub(crate) use canaveral_domain_cluster as cluster;
+pub use canaveral_domain_cluster::settings;
 pub use canaveral_domain_compute::{VmBoot, VmSpec, LINUX_VM_FEATURE};
 pub(crate) use canaveral_domain_environment::*;
 pub(crate) use canaveral_domain_network::{hostname::*, hostname_order::*, ingress::*};
@@ -53,14 +54,16 @@ pub use backup_key::{
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
     permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
-    ControlSetConfirmation, DiskInventory, HostPlatform, HostRole, Installation, JoinMaterial,
-    JoinToken, JoinTokenState, LeaseAdmission, LeaseBinding, LeasePosition, LeaseRenewal, Node,
-    NodeActor, NodeBudgets, NodeCluster, NodeDefaults, NodeHealth, NodeInventory, NodeRoles,
-    NodeSoftware, NodeState, NodeTenancy, PermanentProtection, PermanentWork, PlacementDecision,
-    PlacementHold, PlacementRequest, ProtectedExecution, PublicControlCa, PublicNodeIdentity,
-    ReportPermit, ReservationRequest, Resources, RunningProgram, VirtualisationInventory,
-    WorkloadKind, CONTROL_ROLE_EFFECT_VERSION, INITIAL_EPOCH, LEASE_DURATION_NS, LEASE_EPOCH,
-    MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
+    ControlSetConfirmation, DiskInventory, GivesWay, HostPlatform, HostRole, Installation,
+    JoinMaterial, JoinToken, JoinTokenState, LeaseAdmission, LeaseBinding, LeasePosition,
+    LeaseRenewal, LevelEdit, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeCluster,
+    NodeDefaults, NodeHealth, NodeInventory, NodeRoles, NodeSoftware, NodeState, NodeTenancy,
+    PermanentProtection, PermanentWork, PlacementDecision, PlacementHold, PlacementRequest,
+    PriorityLevels, PriorityLevelsEdit, ProjectPriority, ProtectedExecution, PublicControlCa,
+    PublicNodeIdentity, Replaced, ReportPermit, ReservationRequest, Resources, RunningProgram,
+    VirtualisationInventory, WaitingSlot, WorkloadKind, CONTROL_ROLE_EFFECT_VERSION, INITIAL_EPOCH,
+    LEASE_DURATION_NS, LEASE_EPOCH, MAX_API_INTEGER, MAX_MAINTENANCE_DURATION_NS,
+    MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
     BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
@@ -106,12 +109,13 @@ pub use canaveral_domain_storage::{
     VolumeMoveProof, VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep,
     VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
     VolumeReport, VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
-    VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotReport,
-    VolumeSnapshotResult, VolumeSnapshotSource, VolumeSnapshotState, VolumeSnapshotTask,
-    VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS,
-    MAX_SECRET_VALUE_BYTES, MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES,
-    MAX_VOLUME_MOVE_KEEP_SECONDS, SECRET_PADDING_BYTES, VOLUME_MOVE_FEATURE,
-    VOLUME_MOVE_KEEP_SECONDS, VOLUME_SNAPSHOT_FEATURE, VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotProblem,
+    VolumeSnapshotReport, VolumeSnapshotResult, VolumeSnapshotSchedule, VolumeSnapshotSource,
+    VolumeSnapshotState, VolumeSnapshotTask, VolumeSnapshotTimes, VolumeSpec, VolumeState,
+    VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES,
+    MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES, MAX_VOLUME_MOVE_KEEP_SECONDS,
+    SECRET_PADDING_BYTES, VOLUME_MOVE_FEATURE, VOLUME_MOVE_KEEP_SECONDS, VOLUME_SNAPSHOT_FEATURE,
+    VOLUME_SNAPSHOT_FOLLOW_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -126,12 +130,12 @@ pub use container::{
     ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
     ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
     RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
-    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
-    ServiceVolumeRef, VisitAction, VisitPlacement, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES,
-    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
-    SERVICE_SECRETS_FEATURE,
+    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport,
+    ServiceSecretRef, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
+    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
 pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};

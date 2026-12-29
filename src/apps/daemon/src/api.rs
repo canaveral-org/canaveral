@@ -214,6 +214,7 @@ enum Endpoint {
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
+    VolumeSnapshotSchedule,
     VolumeSnapshots,
     VolumeSnapshot,
     Secrets,
@@ -236,6 +237,10 @@ enum Endpoint {
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -272,6 +277,11 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Settings,
+    NodeSettings,
+    ProjectSettings,
+    SettingChanges,
+    ProjectSettingChanges,
     RecoveryKey,
     JoinTokens,
     JoinToken,
@@ -708,7 +718,8 @@ impl Endpoint {
             | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
-            | Self::VolumeSnapshotPreview => Collection::Volumes {
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule => Collection::Volumes {
                 project: ids.project()?,
             },
             Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
@@ -719,6 +730,10 @@ impl Endpoint {
             },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::SettingChanges => Collection::SettingChanges { project: None },
+            Self::ProjectSettingChanges => Collection::SettingChanges {
+                project: Some(ids.project()?),
+            },
             Self::Models | Self::Model => Collection::Models,
             Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
@@ -761,6 +776,7 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
@@ -902,8 +918,10 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::PUT && matches!(endpoint, Endpoint::VolumeMove))
         // The ID of a move already says which one is meant, and the volume's
@@ -1012,6 +1030,7 @@ async fn dispatch<S: Store + 'static>(
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
                             | Endpoint::VolumeMove
+                            | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1245,6 +1264,12 @@ async fn get<S: Store>(
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
+        View::Settings(list) => {
+            let version = list.version;
+            let mut response = Json(list).into_response();
+            set_etag(&mut response, version);
+            Ok(response)
+        }
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
         View::VolumeMovePreview(preview) => Ok(Json(preview).into_response()),
         View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
@@ -1269,6 +1294,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
         View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
@@ -1785,8 +1811,10 @@ mod tests {
                     "previewVolumeSnapshot",
                     "removeModel",
                     "removeVolumeMoveCopy",
+                    "removeVolumeSnapshotSchedule",
                     "replaceSecret",
                     "setModelNodes",
+                    "setVolumeSnapshotSchedule",
                     "startVolumeMove",
                 ],
             ),

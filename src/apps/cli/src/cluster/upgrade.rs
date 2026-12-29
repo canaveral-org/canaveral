@@ -727,7 +727,7 @@ mod tests {
     fn work(name: &str) -> Value {
         json!({
             "kind": "app", "organisationId": id(90), "projectId": id(91), "id": id(92),
-            "name": name, "replica": 0,
+            "name": name, "replica": 0, "level": {"id": 3, "name": "Normal"},
             "resources": {
                 "cpuMillicores": 1, "memoryBytes": 1, "diskBytes": 0, "gpuMemoryBytes": 0,
             },
@@ -1053,6 +1053,7 @@ mod tests {
     fn only_as_many_hidden_apps_as_before_may_stay_unready() {
         let hidden = json!({
             "kind": "app", "organisationId": id(90), "replica": 0,
+            "level": {"id": 3, "name": "Normal"},
             "resources": work("shop")["resources"],
         });
         let blocked = |number: u8, count: usize| {

@@ -731,6 +731,7 @@ mod tests {
             drift: None,
             usage: None,
             restored_from: None,
+            snapshot_schedule: None,
             id: Uuid::from_u128(1),
             project: ProjectScope {
                 organisation_id: Uuid::from_u128(2),

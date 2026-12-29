@@ -44,6 +44,14 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::PreviewVolumeSnapshot,
         Endpoint::VolumeSnapshotPreview,
     ),
+    (
+        OperationId::SetVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
+    ),
+    (
+        OperationId::RemoveVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
+    ),
     (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
     (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
     (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
@@ -118,6 +126,10 @@ input!(VolumeCreate {
     snapshot_id: Option<Uuid>
 });
 input!(VolumeSnapshotCreate { volume_id: Uuid });
+input!(VolumeSnapshotScheduleInput {
+    every_hours: Option<u16>,
+    keep: Option<u16>
+});
 input!(VolumeEdit {
     name: Option<String>,
     size_bytes: Option<u64>,
@@ -248,7 +260,7 @@ pub(super) async fn mutation(
         | (Database, &Method::PUT | &Method::PATCH)
         | (VolumeMove, &Method::PUT | &Method::DELETE)
         | (VolumeMoveCopy, &Method::DELETE)
-        | (VolumeSnapshot, &Method::PUT | &Method::DELETE)
+        | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
         | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
@@ -371,6 +383,21 @@ async fn decode(
         (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
             object: endpoint.object(ids)?,
             volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
+        },
+        (VolumeSnapshotSchedule, &Method::PUT) => {
+            let input: VolumeSnapshotScheduleInput = body(request).await?;
+            let usual = VolumeSnapshotTimes::default();
+            Mutation::SetVolumeSnapshotSchedule {
+                object: endpoint.object(ids)?,
+                times: Some(VolumeSnapshotTimes {
+                    every_hours: input.every_hours.unwrap_or(usual.every_hours),
+                    keep: input.keep.unwrap_or(usual.keep),
+                }),
+            }
+        }
+        (VolumeSnapshotSchedule, &Method::DELETE) => Mutation::SetVolumeSnapshotSchedule {
+            object: endpoint.object(ids)?,
+            times: None,
         },
         (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
             object: endpoint.object(ids)?,

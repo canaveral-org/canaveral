@@ -173,6 +173,7 @@ components:
                   - permission_denied
                   - ingress_port_not_delegated
                   - client_port_closed
+                  - priority_level_not_allowed
                 status:
                   const: 403
       description: Forbidden or origin rejected
@@ -189,6 +190,7 @@ components:
                   - image_not_found
                   - capability_not_found
                   - model_not_found
+                  - setting_unknown
                 status:
                   const: 404
       description: Resource not found
@@ -315,6 +317,7 @@ components:
                   - volume_snapshot_unsupported
                   - app_limit
                   - app_target_invalid
+                  - setting_level
                   - volume_moving
                   - volume_move_refused
                   - volume_move_finished
@@ -399,6 +402,9 @@ components:
               - properties:
                   code:
                     enum:
+                    - setting_type
+                    - setting_out_of_range
+                    - setting_outside_limits
                     - capability_unsupported
                     - limit_exceeded
                     - display_size_exceeded
@@ -411,13 +417,16 @@ components:
                   - budget_disk_exceeded
                   - budget_gpu_memory_exceeded
                   - invalid_failover_reserve
+                  - setting_type
+                  - setting_out_of_range
+                  - setting_outside_limits
                   - capability_unsupported
                   - limit_exceeded
                   - display_size_exceeded
                   - integrity_mismatch
                 status:
                   const: 422
-      description: Invalid node budget or target capability refusal.
+      description: Invalid node budget, setting value or target capability refusal.
     Problem426:
       content:
         application/problem+json:
@@ -966,6 +975,7 @@ components:
       - route
       - volume
       - database
+      - secret
       type: string
     CanvasPlace:
       additionalProperties: false
@@ -2844,9 +2854,15 @@ components:
           $ref: '#/components/schemas/EphemeralImageSource'
         kind:
           $ref: '#/components/schemas/EphemeralKind'
+        level:
+          description: The chosen priority level, or 0 for the default level of its kind.
+          maximum: 10000
+          minimum: 0
+          type: integer
         preemptible:
           type: boolean
         priority:
+          description: A number from before there were levels. It counts when level is absent.
           maximum: 7
           minimum: 0
           type: integer
@@ -2906,9 +2922,16 @@ components:
           $ref: '#/components/schemas/EphemeralImageSource'
         kind:
           $ref: '#/components/schemas/EphemeralKind'
+        level:
+          description: A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.
+          maximum: 10000
+          minimum: 1
+          type: integer
         preemptible:
           type: boolean
         priority:
+          deprecated: true
+          description: Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.
           maximum: 7
           minimum: 0
           type: integer
@@ -2933,7 +2956,6 @@ components:
       - resources
       - durationSeconds
       - access
-      - priority
       - preemptible
       type: object
     ErrorCode:
@@ -3019,6 +3041,11 @@ components:
       - cancelled
       - deadline_exceeded
       - io
+      - setting_unknown
+      - setting_level
+      - setting_type
+      - setting_out_of_range
+      - setting_outside_limits
       - invalid_request
       - unauthenticated
       - invalid_credentials
@@ -3101,6 +3128,7 @@ components:
       - ephemeral_clock_unavailable
       - service_clock_unavailable
       - hostname_wrapping_key_unavailable
+      - priority_level_not_allowed
       - client_port_closed
       - client_no_healthy_copy
       - client_host_unreachable
@@ -3371,6 +3399,13 @@ components:
       - id
       - token
       type: object
+    GivesWay:
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      enum:
+      - nothing
+      - unload
+      - pause
+      - stop
     GrantCandidate:
       additionalProperties: false
       properties:
@@ -6210,7 +6245,7 @@ components:
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           items:
-            $ref: '#/components/schemas/SecretRef'
+            $ref: '#/components/schemas/ServiceSecretRef'
           maxItems: 8
           minItems: 0
           type: array
@@ -6762,6 +6797,163 @@ components:
           status:
             const: 409
       description: Internal scheduler admission refusal. This schema is not returned by public routes.
+    PriorityDefaults:
+      additionalProperties: false
+      description: The level of each kind of work that did not choose one.
+      properties:
+        app:
+          $ref: '#/components/schemas/PriorityLevelId'
+        browser:
+          $ref: '#/components/schemas/PriorityLevelId'
+        database:
+          $ref: '#/components/schemas/PriorityLevelId'
+        desktop:
+          $ref: '#/components/schemas/PriorityLevelId'
+        model:
+          $ref: '#/components/schemas/PriorityLevelId'
+        sandbox:
+          $ref: '#/components/schemas/PriorityLevelId'
+        simulator:
+          $ref: '#/components/schemas/PriorityLevelId'
+        vm:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - database
+      - app
+      - vm
+      - model
+      - sandbox
+      - desktop
+      - browser
+      - simulator
+      type: object
+    PriorityLevel:
+      additionalProperties: false
+      properties:
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      - givesWay
+      type: object
+    PriorityLevelId:
+      description: Stays the same when a level is renamed or moved.
+      maximum: 10000
+      minimum: 1
+      type: integer
+    PriorityLevelName:
+      maxLength: 64
+      minLength: 1
+      type: string
+    PriorityLevelOption:
+      additionalProperties: false
+      properties:
+        allowed:
+          description: Whether the project may choose it.
+          type: boolean
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      - givesWay
+      - allowed
+      type: object
+    PriorityLevelPut:
+      additionalProperties: false
+      properties:
+        givesWay:
+          $ref: '#/components/schemas/GivesWay'
+        id:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: Absent for a new level.
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - name
+      - givesWay
+      type: object
+    PriorityLevelReplacement:
+      additionalProperties: false
+      properties:
+        by:
+          $ref: '#/components/schemas/PriorityLevelId'
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - id
+      - by
+      type: object
+    PriorityLevels:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevel'
+          maxItems: 16
+          minItems: 1
+          type: array
+        projectMaximum:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: The highest level a project may choose, unless it has its own.
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - levels
+      - defaults
+      - projectMaximum
+      - version
+      type: object
+    PriorityLevelsPut:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevelPut'
+          maxItems: 16
+          minItems: 1
+          type: array
+        projectMaximum:
+          $ref: '#/components/schemas/PriorityLevelId'
+        replace:
+          description: One entry for each removed level, with the level that takes its work over.
+          items:
+            $ref: '#/components/schemas/PriorityLevelReplacement'
+          maxItems: 16
+          type: array
+      required:
+      - levels
+      - defaults
+      - projectMaximum
+      type: object
+    PriorityMaximumPut:
+      additionalProperties: false
+      properties:
+        level:
+          anyOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          - type: 'null'
+          description: Null follows the cluster's maximum.
+      required:
+      - level
+      type: object
     Problem:
       additionalProperties: false
       properties:
@@ -6976,6 +7168,32 @@ components:
       - items
       - nextCursor
       - watchCursor
+      type: object
+    ProjectPriority:
+      additionalProperties: false
+      properties:
+        defaults:
+          $ref: '#/components/schemas/PriorityDefaults'
+        levels:
+          description: From high to low.
+          items:
+            $ref: '#/components/schemas/PriorityLevelOption'
+          maxItems: 16
+          type: array
+        maximum:
+          allOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          description: The highest level the project may choose.
+        work:
+          description: What was given a level of its own.
+          items:
+            $ref: '#/components/schemas/WorkPriority'
+          type: array
+      required:
+      - levels
+      - defaults
+      - maximum
+      - work
       type: object
     ProjectPut:
       additionalProperties: false
@@ -7779,6 +7997,20 @@ components:
       - observed
       - conditions
       type: object
+    ServiceSecretRef:
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
+      properties:
+        environmentVariable:
+          description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
+          maxLength: 128
+          minLength: 1
+          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+          type: string
+        id:
+          $ref: '#/components/schemas/Id'
+      required:
+      - id
+      type: object
     ServiceSpec:
       properties:
         name:
@@ -7886,6 +8118,245 @@ components:
       readOnly: true
       type: string
       writeOnly: false
+    Setting:
+      additionalProperties: false
+      properties:
+        allowed:
+          description: What can be chosen here, in words.
+          type: string
+        chosen:
+          anyOf:
+          - $ref: '#/components/schemas/SettingValue'
+          - type: 'null'
+          description: What was chosen at this level, or null.
+        default:
+          $ref: '#/components/schemas/SettingValue'
+          description: Our default in this version.
+        explanation:
+          type: string
+        key:
+          $ref: '#/components/schemas/SettingKey'
+        levels:
+          description: Where the setting can be changed. Never both per project and per machine.
+          items:
+            $ref: '#/components/schemas/SettingLevel'
+          type: array
+        limited:
+          description: The limits of the cluster changed the value.
+          type: boolean
+        limits:
+          anyOf:
+          - $ref: '#/components/schemas/SettingLimits'
+          - type: 'null'
+          description: The limits that the cluster chose, or null.
+        maximum:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          description: The largest number that can be chosen here, for a number.
+        minimum:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          description: The smallest number that can be chosen here, for a number.
+        name:
+          type: string
+        source:
+          description: Where the value in use comes from. The most specific choice wins.
+          enum:
+          - default
+          - cluster
+          - project
+          - machine
+          type: string
+        takesEffect:
+          description: new_joins works for machines that join after the change. not_used_yet means that the part of Canaveral that uses the setting is not there yet.
+          enum:
+          - new_joins
+          - not_used_yet
+          type: string
+        type:
+          enum:
+          - integer
+          - public_addresses
+          - node_roles
+          - node_budgets
+          type: string
+        unit:
+          enum:
+          - none
+          - millicores_and_bytes
+          - days
+          - percent
+          type: string
+        value:
+          $ref: '#/components/schemas/SettingValue'
+          description: The value in use here.
+      required:
+      - key
+      - name
+      - explanation
+      - type
+      - unit
+      - levels
+      - takesEffect
+      - default
+      - allowed
+      - minimum
+      - maximum
+      - value
+      - source
+      - limited
+      - chosen
+      - limits
+      type: object
+    SettingChange:
+      additionalProperties: false
+      properties:
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+          description: The server's wall clock when it proposed the change.
+        changedBy:
+          additionalProperties: false
+          properties:
+            accountId:
+              $ref: '#/components/schemas/Id'
+            displayName:
+              $ref: '#/components/schemas/Name'
+              description: The display name at the time of the change.
+          required:
+          - accountId
+          - displayName
+          type: object
+        from:
+          $ref: '#/components/schemas/SettingChoice'
+        id:
+          $ref: '#/components/schemas/Id'
+        key:
+          $ref: '#/components/schemas/SettingKey'
+        level:
+          $ref: '#/components/schemas/SettingLevel'
+        nodeId:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The machine, for a change at that level.
+        to:
+          $ref: '#/components/schemas/SettingChoice'
+      required:
+      - id
+      - key
+      - level
+      - nodeId
+      - changedBy
+      - from
+      - to
+      - changedAt
+      type: object
+    SettingChangePage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SettingChange'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    SettingChoice:
+      additionalProperties: false
+      description: What one level chose. Null means that it followed the level above.
+      properties:
+        limits:
+          anyOf:
+          - $ref: '#/components/schemas/SettingLimits'
+          - type: 'null'
+        value:
+          anyOf:
+          - $ref: '#/components/schemas/SettingValue'
+          - type: 'null'
+      required:
+      - value
+      - limits
+      type: object
+    SettingKey:
+      pattern: ^[a-z0-9_.]{1,64}$
+      type: string
+    SettingLevel:
+      enum:
+      - cluster
+      - project
+      - machine
+      type: string
+    SettingLimits:
+      additionalProperties: false
+      description: What the cluster allows projects or machines to choose. An open end keeps the range of the setting itself.
+      properties:
+        maximum:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+        minimum:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+      type: object
+    SettingList:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/Setting'
+          type: array
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - items
+      - version
+      type: object
+    SettingPatch:
+      additionalProperties: false
+      properties:
+        key:
+          $ref: '#/components/schemas/SettingKey'
+        limits:
+          $ref: '#/components/schemas/SettingLimits'
+          description: Only for a cluster, on a number that projects or machines can change too.
+        reset:
+          description: True goes back to the level above and in the end to our default. It also removes limits. Send it without value and limits.
+          type: boolean
+        value:
+          $ref: '#/components/schemas/SettingValue'
+      required:
+      - key
+      type: object
+    SettingValue:
+      description: A whole number, a list of public IPv4 addresses, node roles or node budgets, as the type of the setting says.
+      oneOf:
+      - maximum: 9007199254740991
+        minimum: 0
+        type: integer
+      - items:
+          type: string
+        type: array
+      - $ref: '#/components/schemas/NodeRoles'
+      - $ref: '#/components/schemas/NodeBudgets'
     SetupAudit:
       additionalProperties: false
       properties:
@@ -8882,6 +9353,11 @@ components:
           - $ref: '#/components/schemas/Id'
           - type: 'null'
           description: The snapshot the volume was filled from.
+        snapshotSchedule:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotSchedule'
+          - type: 'null'
+          description: The snapshots that the volume gets by itself. Null when it gets none.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
@@ -8904,6 +9380,7 @@ components:
       - observed
       - usage
       - restoredFrom
+      - snapshotSchedule
       - conditions
       type: object
     VolumeSnapshotBlock:
@@ -9002,6 +9479,21 @@ components:
       - maxPauseSeconds
       - measured
       type: object
+    VolumeSnapshotProblem:
+      additionalProperties: false
+      properties:
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        madeRoom:
+          description: The schedule removed its oldest snapshot to make room. It does that at most once until a new one is ready or the schedule is stopped.
+          type: boolean
+        reason:
+          $ref: '#/components/schemas/VolumeSnapshotFailure'
+      required:
+      - at
+      - reason
+      - madeRoom
+      type: object
     VolumeSnapshotResource:
       additionalProperties: false
       properties:
@@ -9021,6 +9513,9 @@ components:
           anyOf:
           - $ref: '#/components/schemas/VolumeSnapshotResult'
           - type: 'null'
+        scheduled:
+          description: The schedule of the volume made it and removes it in time.
+          type: boolean
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
         state:
@@ -9040,6 +9535,7 @@ components:
       - createdAt
       - result
       - failure
+      - scheduled
       type: object
     VolumeSnapshotResult:
       additionalProperties: false
@@ -9071,6 +9567,52 @@ components:
       - sharesData
       - pausedMilliseconds
       - tookSeconds
+      type: object
+    VolumeSnapshotSchedule:
+      additionalProperties: false
+      description: A next time in the past means that the node cannot make a snapshot now, for example because it is off. It then makes one later, and not one for each time it missed.
+      properties:
+        everyHours:
+          maximum: 720
+          minimum: 1
+          type: integer
+        keep:
+          description: How many of its own snapshots stay.
+          maximum: 90
+          minimum: 1
+          type: integer
+        lastReadyAt:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: When the last good snapshot was started.
+        nextAt:
+          $ref: '#/components/schemas/Timestamp'
+        problem:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotProblem'
+          - type: 'null'
+          description: Why the last snapshot did not work. It is tried again after an hour. When the service would have waited too long, the next try is at the next time.
+      required:
+      - everyHours
+      - keep
+      - nextAt
+      - lastReadyAt
+      - problem
+      type: object
+    VolumeSnapshotScheduleInput:
+      additionalProperties: false
+      properties:
+        everyHours:
+          default: 24
+          maximum: 720
+          minimum: 1
+          type: integer
+        keep:
+          default: 7
+          maximum: 90
+          minimum: 1
+          type: integer
       type: object
     VolumeSnapshotSource:
       additionalProperties: false
@@ -9135,7 +9677,7 @@ components:
       additionalProperties: false
       properties:
         position:
-          description: The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.
+          description: The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.
           maximum: 4294967295
           minimum: 1
           type: integer
@@ -9155,7 +9697,7 @@ components:
         since:
           allOf:
           - $ref: '#/components/schemas/Timestamp'
-          description: When it was requested. Absent for apps and virtual machines.
+          description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
         work:
           $ref: '#/components/schemas/WorkRef'
       required:
@@ -9319,6 +9861,55 @@ components:
       - resource
       - resourceVersion
       type: object
+    WorkLevel:
+      additionalProperties: false
+      description: The priority level that counts for this work.
+      properties:
+        id:
+          $ref: '#/components/schemas/PriorityLevelId'
+        name:
+          $ref: '#/components/schemas/PriorityLevelName'
+      required:
+      - id
+      - name
+      type: object
+    WorkPriority:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - app
+          - vm
+          - database
+        level:
+          $ref: '#/components/schemas/PriorityLevelId'
+      required:
+      - kind
+      - id
+      - level
+      type: object
+    WorkPriorityPut:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        kind:
+          enum:
+          - app
+          - vm
+          - database
+        level:
+          anyOf:
+          - $ref: '#/components/schemas/PriorityLevelId'
+          - type: 'null'
+          description: Null takes the default of its kind again.
+      required:
+      - kind
+      - id
+      - level
+      type: object
     WorkQueue:
       additionalProperties: false
       properties:
@@ -9331,7 +9922,7 @@ components:
           description: Whether more work exists than these lists hold.
           type: boolean
         waiting:
-          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
           items:
             $ref: '#/components/schemas/WaitingWork'
           maxItems: 400
@@ -9355,6 +9946,8 @@ components:
           - desktop
           - browser
           - simulator
+        level:
+          $ref: '#/components/schemas/WorkLevel'
         name:
           type: string
         organisationId:
@@ -9372,6 +9965,7 @@ components:
       - kind
       - organisationId
       - replica
+      - level
       - resources
       type: object
   securitySchemes:
@@ -10159,7 +10753,7 @@ paths:
         actors:
         - operator
         scope: installation
-      x-domain-binding: Mutation::SetNodeDefaults
+      x-domain-binding: Mutation::ChangeJoinDefaults
   /installation/recovery-key:
     get:
       description: Returns 404 until an operator registers a recovery key. Recovery by approval is refused until then (D124).
@@ -10300,6 +10894,146 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::RegisterRecoveryKey
+  /installation/setting-changes:
+    get:
+      description: There is no retention limit.
+      operationId: listSettingChanges
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingChangePage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the changes to settings of the cluster and its machines, newest first
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::List(SettingChanges)
+  /installation/settings:
+    get:
+      description: Every adjustable setting of Canaveral. Safety rules are not settings.
+      operationId: listSettings
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingList'
+          description: Success
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the settings of the cluster with the values in use
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::Settings
+    patch:
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      operationId: changeSetting
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingPatch'
+        required: true
+      responses:
+        '204':
+          description: Changed
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Change one setting of the cluster, or go back to the default
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::ChangeSetting
   /join-tokens:
     get:
       operationId: listJoinTokens
@@ -11477,6 +12211,106 @@ paths:
         - operator
         scope: installation
       x-domain-binding: Mutation::SetNodeDraining
+  /nodes/{nodeId}/settings:
+    get:
+      description: Only the settings that can differ per machine.
+      operationId: listNodeSettings
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingList'
+          description: Success
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the settings of one machine with the values in use
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::Settings
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    patch:
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      operationId: changeNodeSetting
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingPatch'
+        required: true
+      responses:
+        '204':
+          description: Changed
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Change one setting of one machine, or go back to the default
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::ChangeSetting
   /nodes/{nodeId}/shared-web-listeners:
     get:
       operationId: getSharedWebListeners
@@ -16077,6 +16911,175 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::SetIngressPermission
+  /organisations/{organisationId}/projects/{projectId}/priority:
+    get:
+      operationId: getProjectPriority
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectPriority'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read the priority levels a project may choose
+      x-authorization:
+      - action: read_permanent
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::ProjectPriority
+  /organisations/{organisationId}/projects/{projectId}/priority/maximum:
+    put:
+      description: A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.
+      operationId: setProjectPriorityMaximum
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriorityMaximumPut'
+        required: true
+      responses:
+        '204':
+          description: Set
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set the highest priority level a project may choose
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetProjectPriorityMaximum
+  /organisations/{organisationId}/projects/{projectId}/priority/work:
+    put:
+      description: The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.
+      operationId: setWorkPriority
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkPriorityPut'
+        required: true
+      responses:
+        '204':
+          description: Set
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set the priority level of an app, virtual machine or database
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetWorkPriority
   /organisations/{organisationId}/projects/{projectId}/role-changes:
     get:
       description: History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.
@@ -17970,6 +18973,156 @@ paths:
         - permanent_key
         scope: project
       x-domain-binding: Mutation::EditPermanent
+  /organisations/{organisationId}/projects/{projectId}/setting-changes:
+    get:
+      description: There is no retention limit.
+      operationId: listProjectSettingChanges
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingChangePage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the changes to settings of a project, newest first
+      x-authorization:
+      - action: manage_project_settings
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: QueryKind::List(SettingChanges)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - $ref: '#/components/parameters/projectId'
+  /organisations/{organisationId}/projects/{projectId}/settings:
+    get:
+      description: Only the settings that can differ per project.
+      operationId: listProjectSettings
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingList'
+          description: Success
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List the settings of a project with the values in use
+      x-authorization:
+      - action: read_project
+        actors:
+        - organisation_owner
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::Settings
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - $ref: '#/components/parameters/projectId'
+    patch:
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      operationId: changeProjectSetting
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingPatch'
+        required: true
+      responses:
+        '204':
+          description: Changed
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '422':
+          $ref: '#/components/responses/Problem422'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Change one setting of a project, or go back to the default
+      x-authorization:
+      - action: manage_project_settings
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ChangeSetting
   /organisations/{organisationId}/projects/{projectId}/system-images:
     get:
       description: Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.
@@ -19585,6 +20738,141 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule:
+    delete:
+      description: The snapshots that exist stay until somebody deletes them.
+      operationId: removeVolumeSnapshotSchedule
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Stop the snapshots that a volume gets by itself
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetVolumeSnapshotSchedule
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: The first snapshot is made as soon as the node of the volume can. Once a new one is ready, the oldest ones that the schedule made are removed until no more than keep remain. Snapshots that people made always stay. A project key cannot set a schedule, because one that keeps less removes snapshots.
+      operationId: setVolumeSnapshotSchedule
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotScheduleInput'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set how often a volume gets a snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetVolumeSnapshotSchedule
   /organisations/{organisationId}/projects/{projectId}/work-queue:
     get:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
@@ -19918,6 +21206,112 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::ExplainPlacement
+  /priority-levels:
+    get:
+      description: Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.
+      operationId: getPriorityLevels
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriorityLevels'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the priority levels
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::PriorityLevels
+    put:
+      description: Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.
+      operationId: setPriorityLevels
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PriorityLevelsPut'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PriorityLevels'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Replace the priority levels
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetPriorityLevels
   /projects/{projectId}/grant-candidates:
     get:
       description: Requires grant management on the project or ownership of its organisation. Project IDs are unique within an organisation, so organisationId is required. Results contain only active memberships, ordered by membership ID. Missing projects, foreign projects and callers without access have the same 404 body.

@@ -92,7 +92,7 @@ impl<H> ServiceVolumeSlot<H> {
     pub fn new(work: PermanentWork, volume_id: Uuid) -> Option<Self> {
         let Collection::Permanent {
             project,
-            resource_kind: PermanentKind::Service,
+            resource_kind: PermanentKind::Service | PermanentKind::Vm,
         } = work.object.collection
         else {
             return None;
@@ -103,6 +103,19 @@ impl<H> ServiceVolumeSlot<H> {
             expected: None,
             writer: None,
         })
+    }
+
+    /// The disk of a virtual machine takes all the room of its volume from the
+    /// first start. Only the guest knows how full it is.
+    #[cfg(target_os = "linux")]
+    fn holds_a_machine(&self) -> bool {
+        matches!(
+            self.work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Vm,
+                ..
+            }
+        )
     }
 }
 

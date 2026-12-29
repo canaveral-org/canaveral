@@ -26,7 +26,7 @@ use crate::{
 use uuid::Uuid;
 
 pub use crate::apply::compose::{
-    lost_vm_needs_release, promote_rejoined_node, rejoin_node, release_lost_vm,
+    lost_vm_needs_release, next_lost_vm, promote_rejoined_node, rejoin_node, release_lost_vm,
     replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
     RejoinCleanup, RejoinRequest, Superseded,
 };
@@ -149,6 +149,27 @@ pub fn check_snapshot_row(
             if valid_epoch_record(*epoch) => {}
         (RecordKey::InstallationEpoch, _) | (_, Record::InstallationEpoch(_)) => {
             return Err("invalid installation epoch row in snapshot");
+        }
+        (RecordKey::Settings(_), Record::Settings(choices)) if choices.valid() => {}
+        (RecordKey::Settings(_), _) | (_, Record::Settings(_)) => {
+            return Err("invalid settings row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                id,
+            })),
+            Record::Resource(Resource::SettingChange(change)),
+        ) if *id == change.id && change.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::SettingChange(_))) => {
+            return Err("invalid setting change row in snapshot");
         }
         (
             RecordKey::Subject(Subject::Object(Object {

@@ -12,8 +12,8 @@ use rustix::fs::{
 };
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    io,
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
     path::Path,
     time::Duration,
 };
@@ -24,6 +24,7 @@ const LOCK: &str = "disk.lock";
 const VARIABLES_PARTIAL: &str = "firmware-vars.partial";
 /// Partition tables and guests align to this. A disk is a multiple of it.
 const ALIGNMENT: u64 = 1 << 20;
+const COPY: usize = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LastingDisk {
@@ -97,10 +98,10 @@ fn write_disk(directory: &Path, image: File, bytes: u64) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let partial = directory.join(PARTIAL);
-    let mut file = fresh(&partial)?;
+    let file = fresh(&partial)?;
     let write = || -> io::Result<()> {
         fallocate(&file, FallocateFlags::empty(), 0, bytes)?;
-        copy_contents(image, &mut file, length)?;
+        copy_contents(image, &file, length)?;
         file.sync_all()?;
         renameat_with(
             CWD,
@@ -118,7 +119,10 @@ fn write_disk(directory: &Path, image: File, bytes: u64) -> io::Result<()> {
 
 /// Copy `length` bytes into a new file that reads as zeroes. Most of a system
 /// image is empty, and its empty parts are skipped.
-fn copy_contents(mut image: File, file: &mut File, length: u64) -> io::Result<()> {
+fn copy_contents(image: File, file: &File, length: u64) -> io::Result<()> {
+    // The kernel's own copy may share the blocks of the image. The guest's
+    // first writes would then need room that nothing reserved.
+    let mut buffer = vec![0; COPY];
     let mut at = 0;
     while at < length {
         at = match seek(&image, SeekFrom::Data(at)) {
@@ -131,12 +135,12 @@ fn copy_contents(mut image: File, file: &mut File, length: u64) -> io::Result<()
         if end <= at {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
-        image.seek(io::SeekFrom::Start(at))?;
-        file.seek(io::SeekFrom::Start(at))?;
-        if io::copy(&mut (&mut image).take(end - at), file)? != end - at {
-            return Err(io::ErrorKind::UnexpectedEof.into());
+        while at < end {
+            let part = &mut buffer[..COPY.min((end - at) as usize)];
+            image.read_exact_at(part, at)?;
+            file.write_all_at(part, at)?;
+            at += part.len() as u64;
         }
-        at = end;
     }
     Ok(())
 }
