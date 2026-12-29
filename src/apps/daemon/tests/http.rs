@@ -98,6 +98,8 @@ mod settings_routes;
 mod stack_cases;
 #[path = "http/unknown_callers.rs"]
 mod unknown_callers;
+#[path = "http/volume_move.rs"]
+mod volume_move;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -1826,6 +1828,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
         ("leaseId", id(2)),
+        ("moveId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
@@ -1930,6 +1933,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
+        "startVolumeMove" => Some(json!({"nodeId": f.node})),
         "createVolumeSnapshot" => {
             // One volume for each caller: it takes one snapshot at a time.
             let volume = volume_actor_id(actor);
@@ -2583,8 +2587,12 @@ async fn tenant_matrix() {
         // These use a lease-key fixture and the live agent in capability_routes.
         // A recovery key registers once and rotates only with a signature from
         // the current key, so recovery_key_routes checks those operations.
-        // The access table checks who may use either.
-        if access_table::SEPARATE.contains(&name) || uncovered_operations().contains(name) {
+        // The access table checks who may use either. A volume moves between two
+        // nodes, which volume_move sets up and checks against the table.
+        if access_table::SEPARATE.contains(&name)
+            || volume_move::OPERATIONS.contains(&name)
+            || uncovered_operations().contains(name)
+        {
             continue;
         }
         let name = operation["operationId"].as_str().unwrap();

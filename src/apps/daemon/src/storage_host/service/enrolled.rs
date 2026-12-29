@@ -113,15 +113,21 @@ impl ServiceWriters {
             return None;
         }
         let slots = self.slots.lock().ok()?;
-        measured.told.retain(|volume, _| slots.contains_key(volume));
-        measured.sent.retain(|volume, _| slots.contains_key(volume));
-        let turns = measured.in_turn(slots.keys().copied());
+        let writers: BTreeMap<_, _> = slots
+            .values()
+            .filter(|slot| !slot.holds_a_machine())
+            .filter_map(|slot| slot.writer.as_ref())
+            .map(|writer| (writer.volume, writer))
+            .collect();
+        measured
+            .told
+            .retain(|volume, _| writers.contains_key(volume));
+        measured
+            .sent
+            .retain(|volume, _| writers.contains_key(volume));
+        let turns = measured.in_turn(writers.keys().copied());
         let news = turns.into_iter().find_map(|volume| {
-            let slot = slots.get(&volume)?;
-            if slot.holds_a_machine() {
-                return None;
-            }
-            let writer = slot.writer.as_ref()?;
+            let writer = writers.get(&volume)?;
             let (copy, _, epoch) = writer.copy;
             let usage = (writer.state == WriterState::Mounted)
                 .then(|| writer.holder.usage().ok())
@@ -162,9 +168,14 @@ impl ServiceWriters {
         stop: &Arc<AtomicBool>,
     ) -> Option<Arc<dyn canaveral_volume::snapshot::Freeze + Send + Sync>> {
         let slots = self.slots.lock().ok()?;
-        let slot = slots.get(&floor.volume_id)?;
-        let writer = slot.writer.as_ref().filter(|writer| {
-            writer.state == WriterState::Mounted && writer.copy.0 == floor.copy_id
+        // The slots go by the volume's own name. The engine has another one for
+        // a volume that moved.
+        let (slot, writer) = slots.values().find_map(|slot| {
+            let writer = slot.writer.as_ref().filter(|writer| {
+                writer.state == WriterState::Mounted
+                    && (writer.volume, writer.copy.0) == (floor.volume_id, floor.copy_id)
+            })?;
+            Some((slot, writer))
         })?;
         let mounted = writer.holder.mounted_at()?;
         let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);

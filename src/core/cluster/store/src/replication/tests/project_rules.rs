@@ -307,7 +307,7 @@ async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
     let entry = serde_json::to_value(Prepared::local(change(8301, 1, Some(30)))).unwrap();
     assert_eq!(
         entry.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["service_folders"]
+        ["service_models"]
     );
     let mut last = 0;
     for (sequence, version, days) in [(8301, 1, Some(30)), (8302, 2, Some(7)), (8303, 3, None)] {
