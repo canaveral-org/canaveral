@@ -5098,6 +5098,59 @@ coverage:
           - http::tenant_matrix
           - http::ephemeral_http_hides_foreign_requests_and_reservations
   - capabilities:
+      - api:getPriorityLevels
+      - api:setPriorityLevels
+      - api:getProjectPriority
+      - api:setProjectPriorityMaximum
+      - api:setWorkPriority
+      - query:PriorityLevels
+      - query:ProjectPriority
+      - query:WaitingToNote
+      - command:SetPriorityLevels
+      - command:SetProjectPriorityMaximum
+      - command:SetWorkPriority
+      - command:NoteWaiting
+      - error:priority_level_not_allowed
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::vm_placement_tests::operator_drain::operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_reconciler
+          - http::tenant_matrix
+          - http::priority_levels_are_set_and_followed_over_http
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::an_operator_changes_the_levels_and_nothing_that_waits_is_lost
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_project_chooses_levels_up_to_its_maximum
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::only_a_project_admin_chooses_a_level_and_only_for_what_exists
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait
+  - capabilities:
+      - feature:priority-level-order-without-starvation
+      - feature:priority-numbers-become-levels
+      - feature:priority-admission-replay
+      - feature:priority-level-give-way
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::the_highest_level_goes_first_and_on_one_level_the_longest_waiting
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::work_on_a_level_does_not_wait_for_ever_behind_smaller_work_on_it
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::no_machine_is_kept_free_for_work_that_apps_leave_no_room_for
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::offered_work_goes_by_level
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::a_machine_is_kept_free_only_for_work_it_offers
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::work_that_no_machine_offers_does_not_take_the_place_of_other_work
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::one_organisation_does_not_fill_the_places_for_work_that_waited_too_long
+          - canaveral_store::replication::tests::kept_machine::leader_ticks_keep_a_machine_free_for_a_request_that_waited_too_long
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::requests_with_a_number_keep_waiting_as_levels
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::levels::an_admission_follows_the_order_it_was_logged_under
+          - canaveral_domain_cluster::levels::tests::every_kind_starts_on_its_default_level
+          - canaveral_domain_cluster::levels::tests::a_choice_counts_up_to_the_maximum_and_a_default_in_full
+          - canaveral_domain_cluster::levels::tests::the_old_numbers_keep_their_order_as_levels
+          - canaveral_domain_cluster::levels::tests::levels_can_be_renamed_moved_added_and_removed
+          - canaveral_domain_cluster::levels::tests::a_list_that_would_lose_work_is_refused
+          - canaveral_domain_cluster::levels::tests::apps_databases_and_machines_are_never_interrupted_as_shipped
+          - canaveral_domain_cluster::levels::tests::only_lower_work_gives_way_and_no_more_than_needed
+          - canaveral_domain_cluster::levels::tests::work_gives_way_only_as_far_as_its_level_allows
+  - capabilities:
       - feature:work-queue-order-and-reasons
       - feature:work-queue-tenant-isolation
       - feature:work-queue-smallest-room

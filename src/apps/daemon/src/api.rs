@@ -235,6 +235,10 @@ enum Endpoint {
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -907,6 +911,7 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -1263,6 +1268,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
         View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),

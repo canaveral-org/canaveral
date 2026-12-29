@@ -246,7 +246,8 @@
                         "recovery_key_signature_invalid",
                         "permission_denied",
                         "ingress_port_not_delegated",
-                        "client_port_closed"
+                        "client_port_closed",
+                        "priority_level_not_allowed"
                       ]
                     },
                     "status": {
@@ -4261,10 +4262,17 @@
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
           },
+          "level": {
+            "description": "The chosen priority level, or 0 for the default level of its kind.",
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
           "preemptible": {
             "type": "boolean"
           },
           "priority": {
+            "description": "A number from before there were levels. It counts when level is absent.",
             "maximum": 7,
             "minimum": 0,
             "type": "integer"
@@ -4340,10 +4348,18 @@
           "kind": {
             "$ref": "#/components/schemas/EphemeralKind"
           },
+          "level": {
+            "description": "A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
           "preemptible": {
             "type": "boolean"
           },
           "priority": {
+            "deprecated": true,
+            "description": "Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.",
             "maximum": 7,
             "minimum": 0,
             "type": "integer"
@@ -4374,7 +4390,6 @@
           "resources",
           "durationSeconds",
           "access",
-          "priority",
           "preemptible"
         ],
         "type": "object"
@@ -4541,6 +4556,7 @@
           "ephemeral_clock_unavailable",
           "service_clock_unavailable",
           "hostname_wrapping_key_unavailable",
+          "priority_level_not_allowed",
           "client_port_closed",
           "client_no_healthy_copy",
           "client_host_unreachable",
@@ -4916,6 +4932,15 @@
           "token"
         ],
         "type": "object"
+      },
+      "GivesWay": {
+        "description": "The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.",
+        "enum": [
+          "nothing",
+          "unload",
+          "pause",
+          "stop"
+        ]
       },
       "GrantCandidate": {
         "additionalProperties": false,
@@ -9699,6 +9724,232 @@
         ],
         "description": "Internal scheduler admission refusal. This schema is not returned by public routes."
       },
+      "PriorityDefaults": {
+        "additionalProperties": false,
+        "description": "The level of each kind of work that did not choose one.",
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "browser": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "database": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "desktop": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "model": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "simulator": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "vm": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          }
+        },
+        "required": [
+          "database",
+          "app",
+          "vm",
+          "model",
+          "sandbox",
+          "desktop",
+          "browser",
+          "simulator"
+        ],
+        "type": "object"
+      },
+      "PriorityLevel": {
+        "additionalProperties": false,
+        "properties": {
+          "givesWay": {
+            "$ref": "#/components/schemas/GivesWay"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/PriorityLevelName"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "givesWay"
+        ],
+        "type": "object"
+      },
+      "PriorityLevelId": {
+        "description": "Stays the same when a level is renamed or moved.",
+        "maximum": 10000,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "PriorityLevelName": {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+      },
+      "PriorityLevelOption": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "description": "Whether the project may choose it.",
+            "type": "boolean"
+          },
+          "givesWay": {
+            "$ref": "#/components/schemas/GivesWay"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/PriorityLevelName"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "givesWay",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "PriorityLevelPut": {
+        "additionalProperties": false,
+        "properties": {
+          "givesWay": {
+            "$ref": "#/components/schemas/GivesWay"
+          },
+          "id": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PriorityLevelId"
+              }
+            ],
+            "description": "Absent for a new level."
+          },
+          "name": {
+            "$ref": "#/components/schemas/PriorityLevelName"
+          }
+        },
+        "required": [
+          "name",
+          "givesWay"
+        ],
+        "type": "object"
+      },
+      "PriorityLevelReplacement": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          }
+        },
+        "required": [
+          "id",
+          "by"
+        ],
+        "type": "object"
+      },
+      "PriorityLevels": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/PriorityDefaults"
+          },
+          "levels": {
+            "description": "From high to low.",
+            "items": {
+              "$ref": "#/components/schemas/PriorityLevel"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "projectMaximum": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PriorityLevelId"
+              }
+            ],
+            "description": "The highest level a project may choose, unless it has its own."
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "levels",
+          "defaults",
+          "projectMaximum",
+          "version"
+        ],
+        "type": "object"
+      },
+      "PriorityLevelsPut": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/PriorityDefaults"
+          },
+          "levels": {
+            "description": "From high to low.",
+            "items": {
+              "$ref": "#/components/schemas/PriorityLevelPut"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "type": "array"
+          },
+          "projectMaximum": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "replace": {
+            "description": "One entry for each removed level, with the level that takes its work over.",
+            "items": {
+              "$ref": "#/components/schemas/PriorityLevelReplacement"
+            },
+            "maxItems": 16,
+            "type": "array"
+          }
+        },
+        "required": [
+          "levels",
+          "defaults",
+          "projectMaximum"
+        ],
+        "type": "object"
+      },
+      "PriorityMaximumPut": {
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriorityLevelId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null follows the cluster's maximum."
+          }
+        },
+        "required": [
+          "level"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "additionalProperties": false,
         "properties": {
@@ -10021,6 +10272,44 @@
           "items",
           "nextCursor",
           "watchCursor"
+        ],
+        "type": "object"
+      },
+      "ProjectPriority": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/PriorityDefaults"
+          },
+          "levels": {
+            "description": "From high to low.",
+            "items": {
+              "$ref": "#/components/schemas/PriorityLevelOption"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "maximum": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PriorityLevelId"
+              }
+            ],
+            "description": "The highest level the project may choose."
+          },
+          "work": {
+            "description": "What was given a level of its own.",
+            "items": {
+              "$ref": "#/components/schemas/WorkPriority"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "levels",
+          "defaults",
+          "maximum",
+          "work"
         ],
         "type": "object"
       },
@@ -13082,7 +13371,7 @@
         "additionalProperties": false,
         "properties": {
           "position": {
-            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.",
+            "description": "The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.",
             "maximum": 4294967295,
             "minimum": 1,
             "type": "integer"
@@ -13112,7 +13401,7 @@
                 "$ref": "#/components/schemas/Timestamp"
               }
             ],
-            "description": "When it was requested. Absent for apps and virtual machines."
+            "description": "When it was requested. For an app or virtual machine, since when it has no room, once that was noticed."
           },
           "work": {
             "$ref": "#/components/schemas/WorkRef"
@@ -13402,6 +13691,79 @@
         ],
         "type": "object"
       },
+      "WorkLevel": {
+        "additionalProperties": false,
+        "description": "The priority level that counts for this work.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/PriorityLevelName"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "WorkPriority": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "vm",
+              "database"
+            ]
+          },
+          "level": {
+            "$ref": "#/components/schemas/PriorityLevelId"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "level"
+        ],
+        "type": "object"
+      },
+      "WorkPriorityPut": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "enum": [
+              "app",
+              "vm",
+              "database"
+            ]
+          },
+          "level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriorityLevelId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null takes the default of its kind again."
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "level"
+        ],
+        "type": "object"
+      },
       "WorkQueue": {
         "additionalProperties": false,
         "properties": {
@@ -13417,7 +13779,7 @@
             "type": "boolean"
           },
           "waiting": {
-            "description": "Apps and virtual machines, then borrowed environments in the order their turn comes.",
+            "description": "Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.",
             "items": {
               "$ref": "#/components/schemas/WaitingWork"
             },
@@ -13449,6 +13811,9 @@
               "simulator"
             ]
           },
+          "level": {
+            "$ref": "#/components/schemas/WorkLevel"
+          },
           "name": {
             "type": "string"
           },
@@ -13472,6 +13837,7 @@
           "kind",
           "organisationId",
           "replica",
+          "level",
           "resources"
         ],
         "type": "object"
@@ -24398,6 +24764,285 @@
         "x-domain-binding": "Mutation::SetIngressPermission"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/priority": {
+      "get": {
+        "operationId": "getProjectPriority",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPriority"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read the priority levels a project may choose",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ProjectPriority"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/priority/maximum": {
+      "put": {
+        "description": "A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.",
+        "operationId": "setProjectPriorityMaximum",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriorityMaximumPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Set"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Set the highest priority level a project may choose",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetProjectPriorityMaximum"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/priority/work": {
+      "put": {
+        "description": "The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.",
+        "operationId": "setWorkPriority",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisationId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkPriorityPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Set"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Set the priority level of an app, virtual machine or database",
+        "x-authorization": [
+          {
+            "action": "manage_permanent",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetWorkPriority"
+      }
+    },
     "/organisations/{organisationId}/projects/{projectId}/role-changes": {
       "get": {
         "description": "History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.",
@@ -30773,6 +31418,181 @@
           }
         ],
         "x-domain-binding": "QueryKind::ExplainPlacement"
+      }
+    },
+    "/priority-levels": {
+      "get": {
+        "description": "Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.",
+        "operationId": "getPriorityLevels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriorityLevels"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the priority levels",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::PriorityLevels"
+      },
+      "put": {
+        "description": "Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.",
+        "operationId": "setPriorityLevels",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriorityLevelsPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriorityLevels"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Replace the priority levels",
+        "x-authorization": [
+          {
+            "action": "manage_cluster",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetPriorityLevels"
       }
     },
     "/projects/{projectId}/grant-candidates": {

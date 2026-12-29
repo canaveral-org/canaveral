@@ -162,6 +162,7 @@ mod tests {
             | "replace_node_enrolment_key"
             | "set_placement_hold"
             | "assign_permanent"
+            | "note_waiting"
             | "set_permanent_protection"
             | "permit_permanent_report"
             | "fence_permanent_execution"
@@ -191,6 +192,9 @@ mod tests {
             | "manage_volume"
             | "delete_volume"
             | "clear_volume_hold"
+            | "set_priority_levels"
+            | "set_project_priority_maximum"
+            | "set_work_priority"
             | "set_hostname_limits"
             | "set_shared_web_listeners"
             | "claim_hostname"
@@ -479,6 +483,7 @@ mod tests {
             | Mutation::ReplaceNodeEnrolmentKey { node, .. }
             | Mutation::RotateNodeIdentity { node, .. }
             | Mutation::AssignPermanent { node, .. }
+            | Mutation::NoteWaiting { node, .. }
             | Mutation::AllocateVolume { node, .. }
             | Mutation::Assign { node, .. }
             | Mutation::SetPlacementHold { node, .. }
@@ -522,7 +527,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 135, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 139, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
