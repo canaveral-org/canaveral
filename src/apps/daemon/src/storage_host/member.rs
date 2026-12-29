@@ -24,8 +24,10 @@ pub use disk::{Haste, EXTRA_PAUSE};
 mod moving;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use moving::{MoveNetwork, Moves};
+mod usage;
 mod writer;
 pub use super::service::WriterJob;
+pub use usage::UsageReport;
 pub use writer::WriterReceipt;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -55,6 +57,9 @@ pub enum Request {
         after: Option<Uuid>,
         id: Uuid,
         report: VolumeMoveReport,
+    },
+    Usage {
+        report: UsageReport,
     },
 }
 
@@ -188,6 +193,10 @@ impl Member<'_> {
             Request::MoveReport { after, id, report } => {
                 return self.moving(store, after, Some((id, report)), notify).await;
             }
+            // On the heap, so that it does not add to the stack of every request.
+            Request::Usage { report } => {
+                return Box::pin(self.usage(store, report, notify)).await;
+            }
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
                     after,
@@ -263,6 +272,18 @@ impl Member<'_> {
         }
         if matches!(request, Request::Report { .. }) && candidate.copy.dispatch.is_none() {
             return Err(ErrorCode::VolumeReportAuthority);
+        }
+        // The worker says so again on every try. Only the first is a change.
+        if candidate.copy.no_room
+            && matches!(
+                request,
+                Request::Report {
+                    event: VolumeEvent::NoRoom,
+                    ..
+                }
+            )
+        {
+            return Ok(Reply::Reported);
         }
         self.admitted(store, now()?, None).await?;
         let Ok(job) = owner

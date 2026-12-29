@@ -24,6 +24,8 @@ struct Model {
     away: BTreeSet<Uuid>,
     /// Every command that a node or the controller sends arrives twice.
     repeat: bool,
+    /// No node has room for a new copy.
+    full: bool,
 }
 
 impl Model {
@@ -58,6 +60,7 @@ impl Model {
             written: 0,
             away: BTreeSet::new(),
             repeat: false,
+            full: false,
         };
         model.settle();
         assert_eq!(model.writer(), Some(SECOND));
@@ -339,8 +342,12 @@ impl Model {
             return false;
         };
         let key = (node.node_id, copy.engine_volume(object));
-        if let Some(dispatch) = copy.dispatch {
+        let waits = copy.no_room && volume.state == VolumeState::Deleting;
+        if let Some(dispatch) = copy.dispatch.filter(|_| !waits) {
             let event = match dispatch.operation {
+                // The node says so once and then only tries again.
+                VolumeOperation::Provision if self.full && copy.no_room => return false,
+                VolumeOperation::Provision if self.full => VolumeEvent::NoRoom,
                 VolumeOperation::Provision => {
                     self.disks.entry(key).or_insert(0);
                     VolumeEvent::Provisioned {
@@ -1100,6 +1107,54 @@ fn a_full_target_ends_the_move_at_once() {
     assert_eq!(model.status().failure, Some(failure));
     assert_eq!(model.writer(), Some(SECOND), "the service never stopped");
     model.settle();
+    model.assert_at(SECOND);
+}
+
+/// The engine of the target finds its disk full when it makes the copy.
+#[test]
+fn a_target_without_room_for_the_copy_ends_the_move() {
+    let mut model = moved();
+    model.full = true;
+    while model.status().phase == VolumeMovePhase::Copying {
+        assert!(model.step(), "the move waits for room");
+    }
+    let failure = Some(VolumeMoveFailure::TargetFull);
+    assert_eq!(model.status().failure, failure);
+    // The node may say it again, and that is no news.
+    let (copy, version) = (model.other().unwrap(), model.volume().version);
+    let dispatch = copy.dispatch.unwrap();
+    let report = VolumeReport {
+        operation_id: dispatch.operation_id,
+        copy_id: copy.id,
+        generation: dispatch.generation,
+        epoch: dispatch.epoch,
+        sequence: copy.observed_sequence + 1,
+        consumer: dispatch.consumer,
+        event: VolumeEvent::NoRoom,
+    };
+    let object = model.f.volume;
+    let again = Mutation::ReportVolume { object, report };
+    assert_eq!(model.send(Actor::Node(HOST), None, again), Applied::Empty);
+    assert_eq!(model.volume().version, version);
+    model.settle();
+    assert!(model.record().is_none(), "the second copy holds the volume");
+    assert_eq!(model.status().phase, VolumeMovePhase::Ended);
+    model.assert_at(SECOND);
+}
+
+#[test]
+fn a_move_that_is_cancelled_while_its_copy_waits_for_room_ends() {
+    let mut model = moved();
+    model.full = true;
+    while model.other().unwrap().dispatch.is_none() {
+        assert!(model.step());
+    }
+    model.cancel();
+    assert_eq!(model.status().phase, VolumeMovePhase::Removing);
+    model.settle();
+    assert!(model.record().is_none(), "the second copy holds the volume");
+    let failure = Some(VolumeMoveFailure::Cancelled);
+    assert_eq!(model.status().failure, failure);
     model.assert_at(SECOND);
 }
 

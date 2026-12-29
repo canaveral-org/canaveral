@@ -50,6 +50,17 @@ pub const INTERVAL_FIELD: &str = "Seconds between two checks";
 pub const TIMEOUT_FIELD: &str = "Seconds to wait for an answer";
 pub const FAILURES_FIELD: &str = "Failures in a row before a copy gets no traffic";
 pub const SUCCESSES_FIELD: &str = "Successes in a row before a copy gets traffic";
+pub const INTERNET_ON_TITLE: &str = "Turn on internet access";
+pub const INTERNET_ON_INTRO: &str = "The service can then open connections to the internet.";
+pub const INTERNET_ON: &str = "Turn on";
+pub const INTERNET_OFF_TITLE: &str = "Turn off internet access";
+pub const INTERNET_OFF_INTRO: &str =
+    "The service can then open connections only inside its own project.";
+pub const INTERNET_OFF: &str = "Turn off";
+pub const INTERNET_ON_STOPS: &str = "The copies that run now stop first. If no machine has a checked internet connection, the service is down until one has.";
+pub const INTERNET_OFF_STOPS: &str =
+    "The copies that run now stop first. Then new ones start without internet access.";
+pub const INTERNET_LATER: &str = "The service has the new setting when it starts again.";
 pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
@@ -424,6 +435,9 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                 ImageSourceNotAllowed => {
                     "The limits of this project do not allow images from a registry. An admin of the project can see them on the Queue screen.".into()
                 }
+                InternetAccessUnavailable => {
+                    "It starts by itself once a machine has one. If it does not need the internet, choose Change and turn off its internet access.".into()
+                }
                 TenancyNotDedicated => {
                     "Services run only on a machine that is dedicated to their organisation. The operator can dedicate one.".into()
                 }
@@ -481,6 +495,21 @@ pub fn starting(service: &ServiceResource) -> Vec<String> {
         service.spec.name,
         count(copies)
     )]
+}
+
+/// What it means to turn the internet access of a service on or off.
+pub fn internet(service: &ServiceResource, on: bool) -> Vec<String> {
+    let lines = match (on, services::rest(service)) {
+        (true, None) => vec![new_service::INTERNET_HELP, INTERNET_ON_STOPS],
+        (false, None) => vec![INTERNET_OFF_STOPS],
+        (true, Some(_)) => vec![
+            new_service::INTERNET_HELP,
+            new_service::INTERNET_WAITS,
+            INTERNET_LATER,
+        ],
+        (false, Some(_)) => vec![INTERNET_LATER],
+    };
+    lines.into_iter().map(Into::into).collect()
 }
 
 /// What the removal of a service takes away, and what it leaves.
@@ -690,7 +719,11 @@ fn volumes(container: &PermanentContainer) -> String {
 /// The settings of a service, under plain labels.
 pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
     let config = &service.spec.workload.config;
-    let mut details = vec![(ARCHITECTURE, architecture(&config.architecture))];
+    let internet = new_service::internet(services::internet(&service.spec));
+    let mut details = vec![
+        (ARCHITECTURE, architecture(&config.architecture)),
+        (new_service::INTERNET, internet.into()),
+    ];
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
         details.push(match &container.image {
