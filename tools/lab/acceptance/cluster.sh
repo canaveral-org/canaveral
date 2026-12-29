@@ -56,13 +56,14 @@ note bootstrap
 
 # The CLI accepts membership change documents from disk. Give every request a
 # private remote file and destroy it after reading, including join offers.
+# Only `tee` may read the document: any other ssh would swallow it.
 request() {
   local file status
-  file=$("$CVL_SSH" "$seed" sudo -n -u canaveral-core mktemp "$base/operator/request.XXXXXXXX")
+  file=$("$CVL_SSH" "$seed" sudo -n -u canaveral-core mktemp "$base/operator/request.XXXXXXXX" </dev/null)
   "$CVL_SSH" "$seed" sudo -n -u canaveral-core tee "$file" >/dev/null
   status=0
-  cli "$@" "$file" || status=$?
-  "$CVL_SSH" "$seed" sudo -n -u canaveral-core rm -f -- "$file"
+  cli "$@" "$file" </dev/null || status=$?
+  "$CVL_SSH" "$seed" sudo -n -u canaveral-core rm -f -- "$file" </dev/null
   return "$status"
 }
 operator_cli() { cli "$@"; }
