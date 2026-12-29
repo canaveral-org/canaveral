@@ -112,7 +112,7 @@ struct Known {
     map: RefCell<Map>,
     things: RefCell<BTreeMap<BlockId, Thing>>,
     /// The connection to Canaveral is lost, so what shows may be old.
-    stale: Cell<bool>,
+    stale: Cell<Option<&'static str>>,
     /// The lines that were handed over to be made or removed, until it is known
     /// what came of it.
     sent: RefCell<BTreeMap<ConnectionId, SubmissionId>>,
@@ -168,8 +168,12 @@ impl Provider for Things {
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
+        let stale = self.0.stale.get();
         if self.0.map.borrow().planned.contains(&thing) {
-            return Some(Ok(()));
+            return Some(match action {
+                Action::Look | Action::Open => Ok(()),
+                _ => stale.map_or(Ok(()), |why| Err(Refusal::new(why))),
+            });
         }
         let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
         let map = self.0.map.borrow();
@@ -195,7 +199,7 @@ impl Provider for Things {
                 _ => Ok(()),
             },
             Action::Change | Action::Remove => return None,
-            _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
+            _ if stale.is_some() => stale.map_or(Ok(()), |why| Err(Refusal::new(why))),
             Action::Move => Ok(()),
             Action::ConnectFrom | Action::ConnectTo => {
                 if matches!(thing, Thing::Database(_)) {
@@ -352,7 +356,7 @@ impl ProjectBlocks {
     }
 
     /// Whether what shows may be old. Refresh the view after a change.
-    pub fn set_stale(&self, stale: bool) -> bool {
+    pub fn set_stale_reason(&self, stale: Option<&'static str>) -> bool {
         self.known.stale.replace(stale) != stale
     }
 

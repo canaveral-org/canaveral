@@ -35,6 +35,8 @@ pub const SECRET: &str = "Secret";
 pub const DATABASE: &str = "Database";
 pub const DATABASES: &str = "Databases";
 pub const DATABASES_LOADING: &str = "Loading databases…";
+pub const DATABASES_OLD: &str = "Showing the last known databases. Their state may have changed.";
+pub const VOLUME_DATABASE_UNKNOWN: &str = "It’s unknown whether a database uses this volume.";
 pub const DATABASES_UNKNOWN: &str =
     "The project’s databases are unknown. Try reading them again in Storage.";
 pub const EMPTY_WHILE_READING: &str = "No services yet.";

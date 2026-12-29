@@ -92,6 +92,7 @@ fn blocks(work: &Work) -> Map {
         vms: &work.vms,
         volumes: &work.volumes,
         databases: &[],
+        databases_unknown: false,
         routes: &work.routes,
         // Nothing of a secret ever needs a look.
         secrets: &[],

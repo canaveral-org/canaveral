@@ -111,7 +111,7 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
 
 /// What the server of a database does now, or nothing for one without a
 /// server.
-pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
+pub(crate) fn server_phase(database: &DatabaseResource) -> Option<(Tone, String)> {
     let status = database.status.as_ref()?;
     let (tone, phase) = match &status.phase {
         DatabaseStatusPhase::Declared => return None,
@@ -125,9 +125,15 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
             return Some((Tone::Idle, format!("Other state ({other})")))
         }
     };
+    Some((tone, phase.into()))
+}
+
+pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
+    let (tone, phase) = server_phase(database)?;
+    let status = database.status.as_ref()?;
     let phase = match &status.address {
         Some(address) => format!("{phase} at {address}"),
-        None => phase.into(),
+        None => phase,
     };
     let words = match status.reason.as_deref().and_then(reason) {
         Some(reason) => format!("{phase} ({reason})"),

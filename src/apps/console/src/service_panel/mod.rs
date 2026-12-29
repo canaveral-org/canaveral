@@ -20,10 +20,10 @@ mod secrets;
 mod view;
 mod volumes;
 
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 
 use canaveral_sdk::types::{
-    RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
+    Id, RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
@@ -81,6 +81,8 @@ pub struct ServicePanel {
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     take_over: Option<Close>,
+    change_unavailable: Option<&'static str>,
+    database_volumes: Option<Option<BTreeSet<Id>>>,
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
@@ -134,6 +136,8 @@ impl ServicePanel {
             measures: false,
             beside,
             take_over: None,
+            change_unavailable: None,
+            database_volumes: None,
             navigate,
             changing: false,
             logs: None,
@@ -157,6 +161,35 @@ impl ServicePanel {
     /// Dropping the reader cancels both a pending request and its timer.
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         if self.logs.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn pause_logs(&self, paused: bool, cx: &mut App) {
+        if let Some((logs, _)) = &self.logs {
+            logs.update(cx, |logs, cx| logs.set_paused(paused, cx));
+        }
+    }
+
+    pub(crate) fn set_change_unavailable(
+        &mut self,
+        why: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pause_logs(why.is_some(), cx);
+        if self.change_unavailable != why {
+            self.change_unavailable = why;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_database_volumes(
+        &mut self,
+        volumes: Option<BTreeSet<Id>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.database_volumes.as_ref() != Some(&volumes) {
+            self.database_volumes = Some(volumes);
             cx.notify();
         }
     }

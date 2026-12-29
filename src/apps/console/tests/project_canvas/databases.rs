@@ -72,8 +72,10 @@ async fn database_blocks_show_only_saved_connections_and_reuse_storage(cx: &mut 
     settle(cx);
     let orders_id = parsed(common::ORDERS);
     shop.answer_lists(&fixture);
+    assert!(!spoken(cx, window).contains("orders-primary.storage.example"));
     let details = choose(cx, window, &screen, Thing::Database(orders_id));
     for text in [
+        "Running at orders-primary.storage.example:5432",
         "Change service",
         "Disconnect",
         "Stop",
@@ -146,4 +148,104 @@ async fn only_blocks_with_a_project_arrangement_can_be_new(cx: &mut TestAppConte
     answer_again(&fixture, &shop);
     wait(cx);
     assert!(!spoken(cx, window).contains("New: No saved place"));
+}
+
+#[gpui_kit::test]
+async fn a_failed_database_read_keeps_the_blocks_and_protects_volumes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    let free = parsed(&shop.free_volume());
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = block(cx, &screen, "orders");
+    let storage = block(cx, &screen, "orders-data");
+    let databases = cx.update(|cx| api::live::databases(parsed(LAB), parsed(PROJECT), cx));
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    fixture.api.reply(
+        "listDatabases",
+        FakeResponse::problem(503, "service_unavailable"),
+    );
+    cx.update(|cx| databases.update(cx, |databases, cx| databases.reload(cx)));
+    settle(cx);
+
+    assert_eq!(block(cx, &screen, "orders"), orders);
+    assert_eq!(block(cx, &screen, "orders-data"), storage);
+    assert!(spoken(cx, window).contains("Showing the last known databases"));
+    let details = choose(cx, window, &screen, Thing::Volume(free));
+    assert!(
+        details.contains("unknown whether a database uses this volume"),
+        "{details}"
+    );
+    cx.update_window(window, |_, window, _| {
+        for action in ["grow", "rename", "remove"] {
+            assert_eq!(window.find(action).disabled(), Some(true), "{action}");
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn databases_stay_on_the_canvas_when_the_connection_is_lost(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3).with_databases();
+    shop.services.clear();
+    shop.volumes.clear();
+    shop.routes.clear();
+    shop.secrets.clear();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = block(cx, &screen, "orders");
+    fixture.api.disconnect("getMe");
+    ask_who(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Showing the last known databases"), "{tree}");
+    assert_eq!(block(cx, &screen, "orders"), orders);
+}
+
+#[gpui_kit::test]
+async fn disconnecting_a_database_keeps_its_details_open(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3).with_databases();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    let orders = parsed(common::ORDERS);
+    shop.answer_lists(&fixture);
+    choose(cx, window, &screen, Thing::Database(orders));
+    click(cx, window, format!("disconnect-{orders}"));
+    fixture.api.reply(
+        "bindDatabase",
+        FakeResponse::new(200, json!({ "version": 5 })),
+    );
+    let later = fixture.api.reply_later("listDatabases");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("submit", cx);
+    })
+    .unwrap();
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if volume_changes(&fixture, "listDatabases").len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(volume_changes(&fixture, "listDatabases").len(), 2);
+    let pending = spoken(cx, window);
+    assert!(pending.contains("Open orders in Storage"), "{pending}");
+    let mut items = shop.databases;
+    items[0]["version"] = json!(5);
+    items[0]["serviceId"] = Value::Null;
+    later.send(FakeResponse::new(
+        200,
+        json!({ "items": items, "nextCursor": null, "watchCursor": null }),
+    ));
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "bindDatabase").len(), 1);
+    let finished = spoken(cx, window);
+    assert!(finished.contains("Open orders in Storage"), "{finished}");
+    assert!(finished.contains("Not connected"), "{finished}");
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(format!("disconnect-{orders}")).is_none());
+    })
+    .unwrap();
 }

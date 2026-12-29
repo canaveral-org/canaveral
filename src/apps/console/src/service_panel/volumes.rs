@@ -48,8 +48,9 @@ impl ServicePanel {
             parts.push(quiet("full", words::full(containers.len() > 1)));
             return parts;
         }
-        let enabled =
-            self.service.read(cx).signed_in(cx) && self.managed_on_canvas(service).is_none();
+        let enabled = self.service.read(cx).signed_in(cx)
+            && self.managed_on_canvas(service).is_none()
+            && self.change_unavailable.is_none();
         let mut actions = Vec::new();
         match self.machine(service, volumes, cx) {
             Ok(_) => {
@@ -99,7 +100,15 @@ impl ServicePanel {
             vms,
             nodes: self.service.read(cx).nodes(cx),
         };
-        around.offers(service)
+        let mut offers = around.offers(service);
+        match &self.database_volumes {
+            Some(Some(database_volumes)) => {
+                offers.retain(|offer| !database_volumes.contains(&offer.id))
+            }
+            Some(None) => offers.clear(),
+            None => (),
+        }
+        offers
     }
 
     /// The machine for a new volume, or those to choose from.

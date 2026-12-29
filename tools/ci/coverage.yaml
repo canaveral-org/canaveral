@@ -8752,7 +8752,7 @@ coverage:
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
           - start::a_last_project_that_is_gone_is_a_start_at_all_projects
-          - start::a_remembered_project_with_lost_access_explains_the_refusal
+          - start::a_remembered_project_with_lost_access_starts_at_apps
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
           - start::only_the_window_of_the_application_keeps_the_place
@@ -20490,6 +20490,14 @@ coverage:
           - project_canvas::managed_blocks_leave_changes_off_and_can_be_taken_over
           - project_canvas::databases::database_blocks_show_only_saved_connections_and_reuse_storage
           - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
+          - project_canvas::databases::a_failed_database_read_keeps_the_blocks_and_protects_volumes
+          - project_canvas::databases::databases_stay_on_the_canvas_when_the_connection_is_lost
+          - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
+          - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
+          - project_canvas::returning_to_a_project_keeps_logs_open_without_reading_before_access
+          - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_version
+          - project_canvas::an_offline_move_returns_after_opening_another_project
+          - project_canvas::adding::planned_services_return_when_the_admin_role_returns
           - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
@@ -20527,6 +20535,7 @@ coverage:
           - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point
           - canaveral_console::project_canvas::places::tests::whoever_leaves_sends_only_what_is_not_on_its_way
           - canaveral_console::project_canvas::places::tests::a_cluster_that_keeps_no_places_gets_no_save
+          - canaveral_console::project_canvas::places::tests::a_local_move_draft_respects_the_latest_shared_place
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

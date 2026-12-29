@@ -177,6 +177,7 @@ impl Project {
             vms: &self.vms,
             volumes: &self.volumes,
             databases: &[],
+            databases_unknown: false,
             routes: &self.routes,
             secrets: &self.secrets,
             nodes: &self.nodes,
@@ -951,7 +952,7 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(disconnect(volume), Ok(()));
 
     // While Canaveral does not answer, a block can still be looked at.
-    assert!(blocks.set_stale(true));
+    assert!(blocks.set_stale_reason(Some(text::STALE)));
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));

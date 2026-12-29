@@ -395,7 +395,12 @@ impl Shell {
                     };
                     shell.restored = None;
                     if !can_restore && shell.route() == start {
-                        shell.leave_restored(window, cx);
+                        let destination = if canvas.read(cx).project_gone(cx) {
+                            Route::Projects
+                        } else {
+                            Route::Dashboard
+                        };
+                        shell.leave_restored(destination, window, cx);
                     }
                 });
                 self.restored = Some(restored);
@@ -405,8 +410,8 @@ impl Shell {
 
     /// Goes to all projects instead of one that is gone, or that the person may
     /// no longer look into. Back does not lead there.
-    fn leave_restored(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.history = History::new(Route::Projects);
+    fn leave_restored(&mut self, destination: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.history = History::new(destination);
         self.moved(true, window, cx);
     }
 

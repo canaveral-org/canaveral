@@ -51,6 +51,7 @@ pub struct Answers<'a> {
     pub vms: &'a [VmResource],
     pub volumes: &'a [VolumeResource],
     pub databases: &'a [DatabaseResource],
+    pub databases_unknown: bool,
     pub routes: &'a [RouteResource],
     /// Their names. The API never gives a value.
     pub secrets: &'a [SecretResource],
@@ -308,6 +309,7 @@ impl Map {
             _ if database.is_some() => Err(text::DATABASE_DATA.into()),
             (_, Some(manager)) => Err(text::changed_there(manager)),
             (Some(user), None) => Err(text::already_used(user)),
+            (None, None) if answers.databases_unknown => Err(text::VOLUME_DATABASE_UNKNOWN.into()),
             (None, None) => Ok(()),
         };
         self.joins.insert(thing, join);
@@ -325,7 +327,14 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = text::volume_state(volume, user.is_some());
+        let mut state = text::volume_state(volume, user.is_some() || database.is_some());
+        if answers.databases_unknown
+            && user.is_none()
+            && database.is_none()
+            && state.text == crate::model::text::volumes::UNUSED
+        {
+            state.text = text::VOLUME_DATABASE_UNKNOWN.into();
+        }
         let share = volumes::Space::of(volume).and_then(|space| space.share);
         let mut rows: Vec<_> = share
             .into_iter()
@@ -338,6 +347,9 @@ impl Map {
         if let Some(database) = database {
             rows.push(row(text::DATA_FOR, database.spec.name.clone()));
             self.fixed.insert(thing, text::DATABASE_DATA.into());
+        } else if answers.databases_unknown {
+            self.fixed
+                .insert(thing, text::VOLUME_DATABASE_UNKNOWN.into());
         }
         self.blocks.insert(
             thing,
@@ -355,7 +367,7 @@ impl Map {
 
     fn database(&mut self, database: &DatabaseResource) {
         let thing = Thing::Database(database.id);
-        let state = databases::server(database)
+        let state = databases::server_phase(database)
             .map(|(tone, text)| BlockState { tone, text })
             .unwrap_or_else(|| BlockState {
                 tone: Tone::Idle,

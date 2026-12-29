@@ -195,6 +195,9 @@ impl Screens {
 
     /// The screen of `route`, made now if this is its first visit.
     pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        if !matches!(route, Route::ProjectCanvas(..)) {
+            change_dialog::canvas_owner(window, None, cx);
+        }
         if let (Some((_, form)), false) =
             (&self.new_service, matches!(route, Route::NewService(..)))
         {
@@ -294,9 +297,11 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
-            Route::ProjectCanvas(organisation, project) => self
-                .open_canvas(organisation, project, cx)
-                .into_any_element(),
+            Route::ProjectCanvas(organisation, project) => {
+                let canvas = self.open_canvas(organisation, project, cx);
+                change_dialog::canvas_owner(window, Some(canvas.clone()), cx);
+                canvas.into_any_element()
+            }
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);

@@ -13,15 +13,16 @@
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     ops::Deref,
     rc::Rc,
 };
 
 use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    Entity, FocusHandle, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _,
-    Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, AnyWindowHandle, App, AppContext as _,
+    ClickEvent, Context, Entity, FocusHandle, Global, IntoElement, ParentElement as _, Render,
+    ScrollHandle, Styled as _, Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -221,7 +222,35 @@ pub enum Stage {
     Stale,
 }
 
+type Canvas = crate::project_canvas::screen::ProjectCanvas;
+
+#[derive(Default)]
+struct CanvasDialogs(HashMap<AnyWindowHandle, (WeakEntity<Canvas>, u64)>);
+
+impl Global for CanvasDialogs {}
+
+pub(crate) fn canvas_owner(window: &Window, canvas: Option<Entity<Canvas>>, cx: &mut App) {
+    let canvas = canvas.map(|canvas| (canvas.downgrade(), canvas.read(cx).access_generation()));
+    let owners = &mut cx.default_global::<CanvasDialogs>().0;
+    match canvas {
+        Some(canvas) => {
+            owners.insert(window.window_handle(), canvas);
+        }
+        None => {
+            owners.remove(&window.window_handle());
+        }
+    }
+}
+
+fn current_canvas(window: &Window, cx: &App) -> Option<(WeakEntity<Canvas>, u64)> {
+    cx.try_global::<CanvasDialogs>()?
+        .0
+        .get(&window.window_handle())
+        .cloned()
+}
+
 pub struct ChangeDialog {
+    canvas: Option<(WeakEntity<Canvas>, u64)>,
     fixed_version: bool,
     /// Whether the change takes something away for good.
     destructive: bool,
@@ -281,9 +310,10 @@ pub fn open_versioned(
 ) -> Entity<ChangeDialog> {
     let session = Session::global(cx);
     let epoch = session.read(cx).epoch();
+    let canvas_owned = current_canvas(window, cx).is_some();
     let send = change.send;
     change.send = Box::new(move |values, cx| {
-        if session.read(cx).epoch() != epoch {
+        if !canvas_owned && session.read(cx).epoch() != epoch {
             return Err(errors::REOPEN_CHANGED);
         }
         send(values, cx)
@@ -374,6 +404,10 @@ impl ChangeDialog {
             let drawn_again = |_: &mut Self, cx: &mut Context<Self>| cx.notify();
             subscriptions.extend(fields.iter().map(|field| field.on_change(cx, drawn_again)));
         }
+        let canvas = current_canvas(window, cx);
+        if let Some(owner) = canvas.as_ref().and_then(|(owner, _)| owner.upgrade()) {
+            subscriptions.push(cx.observe(&owner, |_, _, cx| cx.notify()));
+        }
         let mutations = Mutations::global(cx);
         subscriptions.push(cx.observe_in(&mutations, window, |this, _, window, cx| {
             this.mutation_changed(window, cx);
@@ -390,6 +424,7 @@ impl ChangeDialog {
             }
         }));
         Self {
+            canvas,
             fixed_version: false,
             destructive: false,
             cancel: cx.focus_handle(),
@@ -561,8 +596,17 @@ impl ChangeDialog {
         content.map_or(&[], |content| content.fields.as_slice())
     }
 
+    fn blocked(&self, cx: &App) -> bool {
+        self.canvas.as_ref().is_some_and(|(canvas, generation)| {
+            canvas.upgrade().is_none_or(|canvas| {
+                let canvas = canvas.read(cx);
+                canvas.access_generation() != *generation || !canvas.can_change(cx)
+            })
+        })
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.stage, Stage::Editing(_)) {
+        if !matches!(self.stage, Stage::Editing(_)) || self.blocked(cx) {
             return;
         }
         // The change sent before has settled: a new one replaces it.
@@ -587,6 +631,9 @@ impl ChangeDialog {
     }
 
     fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.blocked(cx) {
+            return;
+        }
         let (Stage::Uncertain(_), Some(id)) = (&self.stage, self.mutation) else {
             return;
         };
@@ -773,10 +820,11 @@ impl ChangeDialog {
 
     fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
         let sending = self.stage == Stage::Sending;
+        let blocked = self.blocked(cx);
         let dialog = dialog.downgrade();
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
             let retry = dialog.clone();
-            self.main_action("retry", text::TRY_AGAIN, true, move |_, _, cx| {
+            self.main_action("retry", text::TRY_AGAIN, !blocked, move |_, _, cx| {
                 let _ = retry.update(cx, |this, cx| this.retry(cx));
             })
         } else {
@@ -785,7 +833,7 @@ impl ChangeDialog {
             } else {
                 self.submit
             };
-            let ready = matches!(self.stage, Stage::Editing(_));
+            let ready = matches!(self.stage, Stage::Editing(_)) && !blocked;
             let submit = dialog.clone();
             self.main_action("submit", label, ready, move |_, window, cx| {
                 let _ = submit.update(cx, |this, cx| this.submit(window, cx));
@@ -870,6 +918,13 @@ impl Render for ChangeDialog {
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
+            .children(self.blocked(cx).then(|| {
+                kit::note(
+                    "project-access",
+                    vec!["Project access must be confirmed before sending this change.".into()],
+                    cx,
+                )
+            }))
             .children(self.render_fields(cx))
             .children(content)
             .children(choices)

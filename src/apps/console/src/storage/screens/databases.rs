@@ -767,7 +767,7 @@ fn card(
     let nothing = service.as_ref().err().copied().unwrap_or_default();
     let state = words::server(database).map(|(tone, words)| {
         let id = ElementId::Name(format!("database-state-{id}").into());
-        kit::status(id, tone, words, cx).into_any_element()
+        kit::status(id, tone, words, cx).wraps().into_any_element()
     });
     let mut parts = vec![kit::card_head(
         Symbol::Kind(Kind::Database),

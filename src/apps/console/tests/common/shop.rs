@@ -143,7 +143,8 @@ impl Shop {
 
     pub fn with_databases(mut self) -> Self {
         let web = self.services[0]["id"].as_str().unwrap();
-        let orders = super::fixture::served_orders("running", "running", Some(web));
+        let mut orders = super::fixture::served_orders("running", "running", Some(web));
+        orders["status"]["address"] = json!("orders-primary.storage.example:5432");
         let mut storage = self.volumes[0].clone();
         storage["id"] = orders["id"].clone();
         storage["spec"]["name"] = json!("orders-data");

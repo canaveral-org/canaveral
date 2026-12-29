@@ -263,6 +263,10 @@ impl<T: Send + 'static> Live<T> {
             .flatten()
     }
 
+    pub(crate) fn for_current_session(&self, cx: &App) -> bool {
+        self.epoch.is_some() && self.epoch == self.session.read(cx).epoch()
+    }
+
     /// Whether the last answer was that this person may not read it, or that it
     /// does not exist. What was read before is then no longer theirs to see. A
     /// read that failed in another way says nothing about that.
@@ -1353,7 +1357,7 @@ pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
         .get(&(organisation, project))
         .and_then(WeakEntity::upgrade);
     if let Some(read) = read {
-        read.update(cx, |read, cx| read.reload(cx));
+        read.update(cx, |read, cx| read.refresh(cx));
     }
 }
 

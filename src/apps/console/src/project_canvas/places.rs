@@ -14,6 +14,7 @@ const AT_ONCE: usize = 1_000;
 const EDGE: f32 = 1_000_000.;
 
 type At = BTreeMap<Thing, BlockPosition>;
+type MoveDraft = (CanvasPlace, Vec<(i64, i64)>);
 
 #[derive(Debug, Default)]
 enum Kept {
@@ -34,6 +35,7 @@ struct Move {
     seen: Vec<(i64, i64)>,
     /// It could not be saved at once, so others may have moved it later.
     late: bool,
+    from_draft: bool,
 }
 
 #[derive(Debug, Default)]
@@ -89,6 +91,44 @@ fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
 }
 
 impl Places {
+    pub fn draft(&self) -> Option<String> {
+        let moves: Vec<_> = self
+            .moved
+            .iter()
+            .map(|(thing, moved)| (place(*thing, moved.at), &moved.seen))
+            .collect();
+        (!moves.is_empty())
+            .then(|| serde_json::to_string(&moves).ok())
+            .flatten()
+    }
+
+    pub fn restore(&mut self, draft: &str) {
+        let Ok(moves) = serde_json::from_str::<Vec<MoveDraft>>(draft) else {
+            return;
+        };
+        for (place, seen) in moves {
+            if let Some(thing) = thing(&place) {
+                let at = BlockPosition {
+                    x: place.x as f32,
+                    y: place.y as f32,
+                };
+                self.moved.insert(
+                    thing,
+                    Move {
+                        at,
+                        seen,
+                        late: true,
+                        from_draft: true,
+                    },
+                );
+            }
+        }
+    }
+
+    pub fn waiting_for_layout(&self) -> bool {
+        matches!(self.kept, Kept::Unread)
+    }
+
     pub fn saved(&self) -> impl Iterator<Item = Thing> + '_ {
         let kept = match &self.kept {
             Kept::Here(kept) => Some(kept),
@@ -126,8 +166,11 @@ impl Places {
                 let Some(at) = kept.get(thing).map(|at| whole(*at)) else {
                     return true;
                 };
-                if first {
+                if first && !moved.from_draft {
                     moved.seen.push(at);
+                }
+                if moved.from_draft && at == whole(moved.at) {
+                    return false;
                 }
                 // Someone else moved it after a move that was never saved.
                 !moved.late || moved.seen.contains(&at) || self.sending.contains_key(thing)
@@ -155,7 +198,15 @@ impl Places {
             // A save may have taken it along while nobody had moved it.
             seen.extend(self.held.remove(&thing).map(whole));
             let late = false;
-            self.moved.insert(thing, Move { at, seen, late });
+            self.moved.insert(
+                thing,
+                Move {
+                    at,
+                    seen,
+                    late,
+                    from_draft: false,
+                },
+            );
         }
         self.hold(shown);
     }
@@ -496,5 +547,28 @@ mod tests {
         assert_eq!(places.all(), shown);
         assert_eq!(places.send(), None);
         assert!(places.only_here());
+    }
+    #[test]
+    fn a_local_move_draft_respects_the_latest_shared_place() {
+        let thing = service(1);
+        let mut places = Places::default();
+        let original = at(0., 0.);
+        let moved = at(40., 20.);
+        let shown = [(thing, moved)].into();
+        places.read(Some(&[place(thing, original)]), &shown);
+        places.moved([thing], &shown);
+        let draft = places.draft().unwrap();
+
+        for (latest, expected, waits) in [
+            (original, moved, true),
+            (at(90., 20.), at(90., 20.), false),
+            (moved, moved, false),
+        ] {
+            let mut reopened = Places::default();
+            reopened.restore(&draft);
+            reopened.read(Some(&[place(thing, latest)]), &At::new());
+            assert_eq!(reopened.all()[&thing], expected);
+            assert_eq!(reopened.unsaved(), waits);
+        }
     }
 }

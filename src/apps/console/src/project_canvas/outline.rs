@@ -42,6 +42,7 @@ impl Outline {
             vms: &things.vms,
             volumes: &things.volumes,
             databases: &[],
+            databases_unknown: false,
             routes: &things.routes,
             secrets: &[],
             hostnames: None,

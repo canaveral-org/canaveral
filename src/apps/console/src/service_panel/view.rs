@@ -677,7 +677,8 @@ impl ServicePanel {
         if volumes.is_empty() && adding.is_empty() {
             return None;
         }
-        let enabled = self.service.read(cx).signed_in(cx)
+        let enabled = self.change_unavailable.is_none()
+            && self.service.read(cx).signed_in(cx)
             && service.state != PermanentState::Deleting
             && self.managed_on_canvas(service).is_none();
         let colors = colors(cx);
@@ -782,7 +783,7 @@ impl ServicePanel {
             };
             screens::volume::grow(subject, window, cx);
         };
-        let enabled = self.service.read(cx).signed_in(cx);
+        let enabled = self.change_unavailable.is_none() && self.service.read(cx).signed_in(cx);
         let id = ElementId::Name(format!("grow-{id}").into());
         let button = kit::action(id, space_words::GROW, Some(label), enabled, grow);
         Some(button.into_any_element())
@@ -797,7 +798,9 @@ impl ServicePanel {
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let management = self.managed_on_canvas(service);
-        let enabled = service.state != PermanentState::Deleting && management.is_none();
+        let enabled = service.state != PermanentState::Deleting
+            && management.is_none()
+            && self.change_unavailable.is_none();
         let toggle: Act = |this, window, cx| {
             this.changing = !this.changing;
             this.change_button = window.focused(cx);
@@ -816,7 +819,10 @@ impl ServicePanel {
                 .update(cx, |service, cx| service.restart(window, cx))
         };
         let act = |id, label, act: Act| {
-            let name = management.as_ref().map(|why| format!("{label}. {why}"));
+            let name = management
+                .as_deref()
+                .or(self.change_unavailable)
+                .map(|why| format!("{label}. {why}"));
             kit::action(
                 id,
                 label,
@@ -847,8 +853,11 @@ impl ServicePanel {
                     kit::action(
                         "take-over",
                         crate::project_canvas::text::TAKE_OVER,
-                        None,
-                        service.state == PermanentState::Desired,
+                        self.change_unavailable.map(|why| {
+                            format!("{}. {why}", crate::project_canvas::text::TAKE_OVER)
+                        }),
+                        service.state == PermanentState::Desired
+                            && self.change_unavailable.is_none(),
                         move |_, window, cx| take_over(window, cx),
                     )
                     .into_any_element(),
@@ -955,8 +964,9 @@ impl ServicePanel {
 
     /// What only a few people need. [`kit::technical_in`] keeps it closed.
     fn technical(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
-        let enabled =
-            service.state != PermanentState::Deleting && self.managed_on_canvas(service).is_none();
+        let enabled = service.state != PermanentState::Deleting
+            && self.managed_on_canvas(service).is_none()
+            && self.change_unavailable.is_none();
         let edit: Act = |this, window, cx| {
             this.service
                 .update(cx, |service, cx| service.edit_as_json(window, cx))

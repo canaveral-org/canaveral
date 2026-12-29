@@ -153,7 +153,8 @@ impl ServicePanel {
     }
 
     fn changes_secrets(&self, service: &ServiceResource, cx: &App) -> bool {
-        self.service.read(cx).signed_in(cx)
+        self.change_unavailable.is_none()
+            && self.service.read(cx).signed_in(cx)
             && service.state != PermanentState::Deleting
             && self.managed_on_canvas(service).is_none()
     }

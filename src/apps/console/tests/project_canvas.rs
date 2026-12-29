@@ -1112,6 +1112,187 @@ async fn an_empty_project_says_so(cx: &mut TestAppContext) {
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
 }
 
+#[gpui_kit::test]
+async fn returning_to_the_project_keeps_the_selection_while_access_is_checked(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3).with_databases();
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_lists(&fixture);
+    let orders = parsed(common::ORDERS);
+    choose(cx, window, &screen, Thing::Database(orders));
+    let before = positions(cx, &screen);
+    let view = cx.update(|cx| screen.read(cx).view().unwrap().clone());
+    fixture.answer_home();
+    for _ in 0..8 {
+        fixture.answer_no_choice();
+    }
+    visit(cx, window, &shell, Route::Dashboard);
+    let access = fixture.api.reply_later("listProjectMembers");
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(canvas_route(), window, cx));
+    })
+    .unwrap();
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Checking project access"), "{tree}");
+    assert!(tree.contains("Open orders in Storage"), "{tree}");
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(
+            window.find(format!("disconnect-{orders}")).disabled(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    fixture.api.reply(
+        "getOpenApi",
+        FakeResponse::new(200, common::contract(common::known(""))),
+    );
+    access.send(FakeResponse::problem(503, "service_unavailable"));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Could not check project access"), "{tree}");
+    assert!(tree.contains("Open orders in Storage"), "{tree}");
+    assert_eq!(positions(cx, &screen), before);
+    cx.update(|cx| assert_eq!(screen.read(cx).view(), Some(&view)));
+
+    fixture.api.reply("listProjectMembers", admin());
+    click(cx, window, "check-access");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Could not check project access"), "{tree}");
+    assert!(tree.contains("Open orders in Storage"), "{tree}");
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(window.find(format!("disconnect-{orders}")).disabled(), None);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn an_open_takeover_waits_for_access_and_checks_the_latest_version(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "take-over");
+    let access = fixture.api.reply_later("listProjectMembers");
+    cx.update(|cx| screen.update(cx, |canvas, cx| canvas.reopened(cx)));
+    let disabled = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("submit").disabled()
+        })
+        .unwrap()
+    };
+    assert_eq!(disabled(cx), Some(true));
+    assert!(common::dialog_open(cx, window));
+    assert!(volume_changes(&fixture, "manageService").is_empty());
+    access.send(admin());
+    settle(cx);
+    assert_eq!(disabled(cx), None);
+
+    let old = shop.services[0]["version"].as_u64().unwrap();
+    shop.services[0]["version"] = json!(old + 1);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    click(cx, window, "submit");
+    assert_eq!(disabled(cx), Some(true));
+    assert!(spoken(cx, window).contains(errors::REOPEN_CHANGED.then.as_ref()));
+    assert!(volume_changes(&fixture, "manageService").is_empty());
+}
+
+#[gpui_kit::test]
+async fn an_offline_move_returns_after_opening_another_project(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(12);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    let place = |cx: &mut TestAppContext, screen: &Entity<ProjectCanvas>| {
+        cx.update(|cx| {
+            let canvas = screen.read(cx).view().unwrap().read(cx).canvas();
+            let block = canvas
+                .display_nodes(Zoom::Normal)
+                .find_map(|block| match block {
+                    canaveral_console::canvas::DisplayNode::Block {
+                        id,
+                        view: BlockView::Known(visual),
+                        ..
+                    } if visual.label == "web" => Some(id),
+                    _ => None,
+                })
+                .unwrap();
+            canvas.block_position(block).unwrap()
+        })
+    };
+    let before = place(cx, &screen);
+    move_web(cx, &fixture, window, &screen);
+    let moved = place(cx, &screen);
+    assert_ne!(before, moved);
+    fixture.api.disconnect("getMe");
+    ask_who(cx);
+    assert!(saves(&fixture).is_empty());
+    drop(screen);
+
+    let other = parsed(&id(0x1b, 9));
+    visit(cx, window, &shell, Route::ProjectCanvas(parsed(LAB), other));
+    visit(cx, window, &shell, canvas_route());
+    for _ in 0..3 {
+        answer_again(&fixture, &shop);
+    }
+    fixture
+        .api
+        .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
+    cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.retry_connection(cx)));
+    settle(cx);
+    let restored = cx.update(|cx| {
+        shell
+            .read(cx)
+            .screens()
+            .project_canvas(parsed(LAB), parsed(PROJECT))
+            .unwrap()
+            .clone()
+    });
+    let _ = spoken(cx, window);
+    assert_eq!(place(cx, &restored), moved);
+    assert_eq!(saves(&fixture)[0]["places"][0]["id"], id(0x2c, 1));
+}
+
+#[gpui_kit::test]
+async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    let logs = || FakeResponse::new(200, common::log_page("sample", false, vec![]));
+    fixture.api.reply("getServiceLogs", logs());
+    click(cx, window, "Logs");
+    assert!(spoken(cx, window).contains("Logs, shown now"));
+    fixture.answer_home();
+    for _ in 0..8 {
+        fixture.answer_no_choice();
+    }
+    visit(cx, window, &shell, Route::Dashboard);
+    let access = fixture.api.reply_later("listProjectMembers");
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(canvas_route(), window, cx));
+    })
+    .unwrap();
+    let pending = spoken(cx, window);
+    assert!(pending.contains("Logs, shown now"), "{pending}");
+    assert!(pending.contains("Checking project access"), "{pending}");
+    assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 1);
+    fixture.api.reply("getServiceLogs", logs());
+    access.send(admin());
+    settle(cx);
+    assert!(spoken(cx, window).contains("Logs, shown now"));
+    settle(cx);
+    assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 2);
+}
+
 #[cfg(feature = "daemon-integration")]
 #[path = "project_canvas/installed.rs"]
 mod installed;
