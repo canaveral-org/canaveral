@@ -16,6 +16,7 @@ use super::{
 };
 use crate::disk::{
     full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
+    MARGIN,
 };
 use rustix::{
     fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
@@ -64,8 +65,6 @@ const MAX_SNAPSHOTS: usize = 4096;
 const CHUNK: u64 = 4 << 20;
 /// Room is measured again after this many bytes were written.
 const ROOM_STEP: u64 = 16 * CHUNK;
-/// Part of the filesystem that no snapshot may use, as a divisor.
-const MARGIN: u64 = 20;
 /// Assumed speeds, those of a slow SD card, until a snapshot measured them.
 const WRITE_RATE: u64 = 15 << 20;
 const READ_RATE: u64 = 60 << 20;

@@ -638,6 +638,12 @@ async fn enrolled_container_sees_its_managed_volume_grow() {
     run(Case::VolumeGrowth).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_fills_its_managed_volume_and_goes_on() {
+    run(Case::VolumeFull).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -654,6 +660,8 @@ enum Case {
     /// Grows once under the running service, and once while its executor is
     /// dead.
     VolumeGrowth,
+    /// Fills its volume and goes on once there is room again.
+    VolumeFull,
 }
 
 impl Case {
@@ -1218,6 +1226,7 @@ async fn run(case: Case) {
                                     Case::VolumeAfterStop => "persist-term",
                                     Case::Restart => "count",
                                     Case::VolumeGrowth => "persist-grow",
+                                    Case::VolumeFull => "persist-full",
                                     _ => "persist",
                                 }
                                 .into()]
@@ -1456,6 +1465,7 @@ async fn run(case: Case) {
         }
         let let_go = Arc::<std::sync::atomic::AtomicBool>::default();
         let (mut paused, mut was_paused) = (None, false);
+        let mut told_full = false;
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1537,6 +1547,15 @@ async fn run(case: Case) {
         // Only the restart case takes one, while the service writes.
         let mut filled = case != Case::VolumeAfterRestart;
         let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let volume_state = async || {
+            let kind = QueryKind::Get(Subject::Object(pin));
+            let actor = fixture.operator;
+            let query = Query { actor, at: 0, kind };
+            match fixture.store.read(query).await.unwrap().unwrap().value {
+                View::Resource(Resource::Volume(volume)) => volume.state,
+                _ => panic!("expected a volume"),
+            }
+        };
         let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
@@ -1768,9 +1787,14 @@ async fn run(case: Case) {
                     .unwrap()
                     .value;
                 if let View::VolumeCopy {
-                    copy: Some(copy), ..
+                    copy: Some(copy),
+                    volume,
                 } = view
                 {
+                    if holds("full") && volume.conditions.contains(&VolumeCondition::NearlyFull) {
+                        let bulk = mounted_volume(&root).unwrap().join("bulk");
+                        told_full |= std::fs::remove_file(bulk).is_ok();
+                    }
                     assert_eq!(*copy_id.get_or_insert(copy.id), copy.id);
                     assert_eq!(copy.node, subject.actor());
                     confirmed_bytes = copy.observed_bytes;
@@ -1837,7 +1861,9 @@ async fn run(case: Case) {
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        assert_eq!(told_full, case == Case::VolumeFull);
+        let runs = if case == Case::VolumeFull { 1 } else { 2 };
+        assert_eq!(writers.len(), runs, "each run needs a writer of its own");
         let reader = exited.last().unwrap();
         let slot = Slot {
             object,
@@ -1917,6 +1943,7 @@ async fn run(case: Case) {
             stopped(worker.take().unwrap()).await;
             let kept = disk_blocks(local.path());
             assert!(kept > 0, "the volume went with its service");
+            assert_eq!(volume_state().await, VolumeState::Desired);
             let reply = delete_volume().await;
             assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
             assert_eq!(disk_blocks(local.path()), kept);
@@ -1930,7 +1957,7 @@ async fn run(case: Case) {
         drop(stop);
         server.await.unwrap();
         clock_worker.abort();
-        println!("enrolled host recovered the marker on one managed copy with two permits");
+        println!("enrolled host kept the marker on one managed copy with {runs} permits");
         return;
     }
 
