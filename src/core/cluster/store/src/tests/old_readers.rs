@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
-    before_settings as before_gate, before_volume_destinations, before_volume_names, ALPN,
-    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_folders as before_gate,
+    before_service_inputs, before_service_stop, before_volume_destinations, before_volume_names,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -138,6 +138,21 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
         |service| service.stopped = true,
     )
     .await;
+}
+
+/// The same for the paths, temporary folders and commands that schema 83
+/// allows.
+#[tokio::test]
+async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry() {
+    type Change = fn(&mut canaveral_domain::ServiceSpec);
+    let changes: [Change; 3] = [
+        |service| service.containers[0].volumes[0].destination = Some("/var/lib/data".into()),
+        |service| service.containers[0].temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |service| service.containers[0].command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+    }
 }
 
 /// The same for the ports that schema 67 opens to clients, and closes.

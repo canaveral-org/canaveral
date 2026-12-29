@@ -6191,7 +6191,7 @@ components:
     PermanentContainer:
       properties:
         args:
-          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.
+          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Its first item is a program, as for command.
           items:
             description: At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.
             maxLength: 4096
@@ -6200,7 +6200,7 @@ components:
           minItems: 0
           type: array
         command:
-          description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
+          description: Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item names the program, by its full, normalized path of at most 256 bytes or by a name that the container finds along its PATH. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.
           items:
             description: At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.
             maxLength: 4096
@@ -6240,6 +6240,16 @@ components:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           items:
             $ref: '#/components/schemas/ServiceSecretRef'
+          maxItems: 8
+          minItems: 0
+          type: array
+        temporaryFolders:
+          description: Folders in memory, for an image that writes outside its volumes, such as /var/cache/nginx. Each holds at most 64 MiB, counts against the memory limit and starts with the image's own files. What is written there is lost when the container stops. The same paths are allowed as for a volume.
+          items:
+            maxLength: 256
+            minLength: 2
+            pattern: ^(?:/[A-Za-z0-9._-]{1,63})+$
+            type: string
           maxItems: 8
           minItems: 0
           type: array
@@ -7977,6 +7987,11 @@ components:
           $ref: '#/components/schemas/ServiceSpec'
         state:
           $ref: '#/components/schemas/PermanentState'
+        unwritableFolders:
+          description: Present with replicaOutput when a container stopped and its last output names a folder it could not write to. Adding that folder to temporaryFolders, or a volume there, may help.
+          items:
+            $ref: '#/components/schemas/UnwritableFolder'
+          type: array
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -8047,10 +8062,10 @@ components:
       additionalProperties: false
       properties:
         destination:
-          description: A top-level directory inside this container, such as /data. System directories are reserved. Each destination must be unique within the container. Omitting it records only the volume ID and selects no default path.
-          maxLength: 64
+          description: A directory inside this container, such as /data or /var/lib/mysql. Each name in it is at most 63 letters, digits, dots, dashes and underscores. A system directory such as /var or /usr is refused as a whole, and /dev, /proc, /run, /sys and /tmp also below it. No volume or temporary folder is inside another one. Omitting it records only the volume ID and selects no default path.
+          maxLength: 256
           minLength: 2
-          pattern: ^/[a-z][a-z0-9-]{0,62}$
+          pattern: ^(?:/[A-Za-z0-9._-]{1,63})+$
           type: string
         id:
           $ref: '#/components/schemas/Id'
@@ -8898,6 +8913,25 @@ components:
       required:
       - transfer
       - manifest
+      type: object
+    UnwritableFolder:
+      properties:
+        folder:
+          maxLength: 256
+          minLength: 2
+          type: string
+        member:
+          maxLength: 63
+          minLength: 1
+          type: string
+        replica:
+          maximum: 31
+          minimum: 0
+          type: integer
+      required:
+      - replica
+      - member
+      - folder
       type: object
     Version:
       maximum: 9007199254740991

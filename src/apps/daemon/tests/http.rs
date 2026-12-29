@@ -1695,6 +1695,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
             internet_access: false,
@@ -6807,7 +6808,8 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
     for (command, args) in [
-        (json!(["wget"]), json!([])),
+        (json!(["../wget"]), json!([])),
+        (json!([""]), json!([])),
         (json!([]), json!(["/bin/wget"])),
         (json!(["/bin/../wget"]), json!([])),
         (json!(["/bin/wget"]), json!(["nul\u{0}"])),
@@ -6831,7 +6833,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
             .code(ErrorCode::InvalidRequest);
     }
     let target = spec.pointer_mut(container).unwrap();
-    target["command"] = json!(["/bin/wget"]);
+    target["command"] = json!(["wget"]);
     target["args"] = json!(["-q", "-O-", "http://svc.cvl:8080/"]);
     let created = server
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
@@ -6842,7 +6844,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
         .await
         .json();
     let shown_container = shown["spec"].pointer(container).unwrap().clone();
-    assert_eq!(shown_container["command"], json!(["/bin/wget"]));
+    assert_eq!(shown_container["command"], json!(["wget"]));
     assert_eq!(shown["generation"], 1);
     // Containers is an array, so a merge patch replaces it whole and a null
     // inside it is not a removal.
@@ -8488,7 +8490,12 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     assert_eq!(bound.pointer(path), Some(&references));
 
     let service_path = format!("{}/services/{service}", f.project_path());
-    for bad in [json!("/proc"), json!("/a/b"), json!(null)] {
+    for bad in [
+        json!("/proc"),
+        json!("/var"),
+        json!("/tmp/data"),
+        json!(null),
+    ] {
         let mut containers = service_spec["workload"]["config"]["containers"].clone();
         containers[0]["volumes"][0]["destination"] = bad;
         server

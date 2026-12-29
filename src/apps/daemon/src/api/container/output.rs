@@ -36,6 +36,8 @@ pub(super) async fn get<S: Store>(
         })
     })
     .await?;
+    // Before the escaping, which leaves one line without any breaks.
+    let unwritable = super::unwritable::folders(&tails);
     for entry in &mut tails {
         entry.tail.escape_controls();
     }
@@ -43,6 +45,9 @@ pub(super) async fn get<S: Store>(
     let mut body = Resource::Permanent(service)
         .api_body()
         .map_err(|_| ErrorCode::Internal)?;
+    if !unwritable.is_empty() {
+        body["unwritableFolders"] = unwritable.into();
+    }
     body["replicaOutput"] = serde_json::to_value(tails).map_err(|_| ErrorCode::Internal)?;
     let mut response = Json(body).into_response();
     set_etag(&mut response, version);
@@ -610,6 +615,67 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["replicaOutput"][0]["state"], "output_busy");
+    }
+
+    /// Only the line with the message names the folder, however many paths the
+    /// lines around it have.
+    #[tokio::test(start_paused = true)]
+    async fn the_last_exit_names_the_folder_from_the_line_with_the_message() {
+        let Placed {
+            store,
+            relay,
+            state,
+        } = placed().await;
+        let (object, reader, host) = (store.object, store.reader, store.host);
+        let printed = [
+            (
+                "Traceback (most recent call last):\n  File \"/usr/local/lib/app/main.py\", line 3\nOSError: [Errno 30] Read-only file system: '/srv/state/db.sqlite'\n",
+                Some("/srv/state"),
+            ),
+            (
+                "open /one/a: read-only file system\r\nopen /two/b: read-only file system\r\nstopped",
+                Some("/two"),
+            ),
+            (
+                "using the directory /srv/app\nopen /etc/passwd: read-only file system",
+                None,
+            ),
+        ];
+        for (text, folder) in printed {
+            let (response, ()) = tokio::join!(
+                get(&state, reader, object, Some("output=last_exit")),
+                async {
+                    let job = relay
+                        .take(host, true, crate::container_output::POLL_WAIT)
+                        .await
+                        .expect("routed host read");
+                    assert!(job.reads[0].prefer_exit);
+                    let stream = |text: &str| canaveral_container::StreamTail {
+                        text: text.into(),
+                        truncated: false,
+                    };
+                    job.answer
+                        .send(Ok(vec![Tail::Exited {
+                            members: vec![canaveral_container::MemberOutput {
+                                member: "web".into(),
+                                stdout: stream(""),
+                                stderr: stream(text),
+                            }],
+                        }]))
+                        .ok()
+                        .unwrap();
+                }
+            );
+            let bytes = to_bytes(response.unwrap().into_body(), 16 * 1024)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["replicaOutput"][0]["state"], "exited", "{text}");
+            let expected = folder.map(
+                |folder| serde_json::json!([{"replica": 0, "member": "web", "folder": folder}]),
+            );
+            assert_eq!(value.get("unwritableFolders"), expected.as_ref(), "{text}");
+        }
     }
 
     /// The same proof for lines, and the polling contract: the cursor of one
