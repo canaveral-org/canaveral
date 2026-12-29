@@ -950,6 +950,38 @@ fn a_busy_proven_detach_can_be_resolved_after_executor_restart() {
 }
 
 #[test]
+fn an_interrupted_busy_detach_retry_stays_recoverable() {
+    for position in 0..=4 {
+        let (_dir, engine) = fixture();
+        provision(&engine);
+        let mut holder = attach_as(&engine, req(2, 2), Exposure::Path);
+        let duplicate = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+        let request = req(3, 2);
+        assert!(matches!(
+            engine.detach(request, Some(&mut holder), Some(proof(2)), NO),
+            Err(Error::Busy)
+        ));
+        engine.trace.borrow_mut().clear();
+        engine.cut.set(Some(position));
+        assert!(engine.detach(request, None, Some(proof(2)), NO).is_err());
+        let restored = reopen(&engine).unwrap();
+        assert!(
+            matches!(
+                restored.resolve_detach(request, proof(2), NO),
+                Err(Error::Busy)
+            ),
+            "cut {position}"
+        );
+        drop(duplicate);
+        assert_eq!(
+            restored.resolve_detach(request, proof(2), NO).unwrap(),
+            resolved(2),
+            "cut {position}"
+        );
+    }
+}
+
+#[test]
 fn writer_handoff_preserves_data_and_requires_stop_proof() {
     let (_dir, engine) = fixture();
     provision(&engine);

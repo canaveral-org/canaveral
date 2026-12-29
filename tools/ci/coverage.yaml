@@ -14545,6 +14545,7 @@ coverage:
           - canaveral_volume::local::tests::writer_handoff_preserves_data_and_requires_stop_proof
           - canaveral_volume::local::tests::a_busy_detach_or_resolution_can_finish_with_the_same_operation
           - canaveral_volume::local::tests::a_busy_proven_detach_can_be_resolved_after_executor_restart
+          - canaveral_volume::local::tests::an_interrupted_busy_detach_retry_stays_recoverable
   - capabilities:
       - volume-exposure:Path
       - volume-attachment:path

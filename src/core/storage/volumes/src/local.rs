@@ -513,6 +513,10 @@ struct Intent {
     binding: Option<Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provision_nonce: Option<Uuid>,
+    /// An earlier attempt validated the release and closed its handle, then
+    /// found a remaining writer. Recovery may restore that retry evidence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    retry_release: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1056,7 +1060,11 @@ impl LocalVolumes {
                             )?;
                         }
                     }
-                    Outcome::Refused(Refusal::Interrupted)
+                    Outcome::Refused(if intent.retry_release {
+                        Refusal::Busy
+                    } else {
+                        Refusal::Interrupted
+                    })
                 }
                 Action::Provision(size) if intent.binding.is_none() => {
                     self.recover_provision(&mut journal, intent, size)?
@@ -1171,6 +1179,7 @@ impl LocalVolumes {
             action,
             binding: None,
             provision_nonce: None,
+            retry_release,
         };
         if let Action::Compact(through) = action {
             if through >= request.operation || journal.floor.is_some_and(|old| through <= old) {
@@ -1800,6 +1809,7 @@ mod golden {
                 })),
                 binding: Some(binding(1, 0x31)),
                 provision_nonce: Some(Uuid::from_u128(0x41)),
+                retry_release: false,
             }),
         };
 
