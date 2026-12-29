@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP66` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP67` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -728,6 +728,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP64"
             | b"CNVSNP65"
             | b"CNVSNP66"
+            | b"CNVSNP67"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1116,6 +1117,7 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP64",
         b"CNVSNP65",
         b"CNVSNP66",
+        b"CNVSNP67",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1451,6 +1453,7 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP64",
         b"CNVSNP65",
         b"CNVSNP66",
+        b"CNVSNP67",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)

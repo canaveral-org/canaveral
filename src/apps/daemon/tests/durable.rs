@@ -1485,9 +1485,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (79, 47));
+    assert_eq!((schema, raft), (80, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP67");
+    assert_eq!(snapshot, "CNVSNP68");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2916,6 +2916,7 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     );
     returning.kill().await.unwrap();
     let mut relay_endpoint = None;
+    let mut secrets_project = String::new();
     for (follower, _, _) in &replicas {
         timeout(TIMEOUT, async {
             loop {
@@ -2969,17 +2970,12 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
-        secrets::assert_refused_with_several_voters(
-            &client,
-            token,
-            organisation,
-            [follower.address, leader.address],
-        )
-        .await;
+        // The very first one goes to a control node that does not lead.
+        let project = secrets::project(&client, token, organisation, leader.address).await;
+        secrets::store(&client, token, &project, [follower.address, leader.address]).await;
+        secrets_project = project;
     }
-    for work in [&control, &hosts[0], &hosts[1]] {
-        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
-    }
+    secrets::assert_same_key([&control, &hosts[0], &hosts[1]]);
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
     verified["endpoints"] = json!([relay_endpoint]);
@@ -3120,6 +3116,9 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     })
     .await
     .expect("no live control leader");
+    // The machine that made the key is gone, and the others go on without it.
+    let survivors = [survivor.address, second.address];
+    secrets::store(&client, token, &secrets_project, survivors).await;
     let get = |relative: &str| {
         client
             .get(format!("http://{active}/api/v1{relative}"))

@@ -355,7 +355,9 @@ enum Operation {
         command: volume::Command,
     },
     /// Manage the passwords and keys a project keeps for its services.
-    /// Services cannot use them yet.
+    ///
+    /// A container of a service that names a secret reads it from a file, and
+    /// also from an environment variable if the service gives it one.
     Secret {
         #[command(flatten)]
         place: Place,
