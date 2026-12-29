@@ -89,7 +89,10 @@ fn create_service(object: Object, secrets: &[Uuid]) -> Mutation {
     let PermanentConfig::Service(config) = &mut spec.workload else {
         unreachable!()
     };
-    config.containers[0].secrets = secrets.iter().map(|id| SecretRef { id: *id }).collect();
+    config.containers[0].secrets = secrets
+        .iter()
+        .map(|id| SecretRef { id: *id }.into())
+        .collect();
     Mutation::CreatePermanent {
         object,
         manager: PermanentManager::Direct,
@@ -503,4 +506,75 @@ fn an_entry_logged_before_secrets_existed_keeps_its_result() {
         apply_under(&mut f.tx, Command::V2(logged), CommandRules::ServiceEdit).unwrap();
     let after = f.send(f.owner, Some(version(&renamed)), rename("after"));
     version(&after);
+}
+
+/// Before a secret could have an environment variable, an edit with one
+/// was refused as an unknown field. Its entry keeps that answer.
+#[test]
+fn an_edit_logged_before_secrets_had_variables_stays_refused() {
+    let mut f = with_key();
+    let (app, secret) = (service(f.project, 700), secret_object(f.project, id(701)));
+    version(&f.send(f.owner, None, create(secret, "database")));
+    let built = version(&f.send(f.owner, None, create_service(app, &[secret.id])));
+    let mut spec = serde_json::to_value(&permanent::row(&f.tx, app).ok().unwrap().spec).unwrap();
+    spec["workload"]["config"]["containers"][0]["secrets"][0]["environmentVariable"] =
+        "DATABASE_URL".into();
+    let edit = edit(app, spec);
+    let entry = command(f.owner, 30_000, Some(built), edit.clone());
+    for rules in [
+        CommandRules::MembersBuild,
+        CommandRules::OwnersBuild,
+        CommandRules::ServiceEdit,
+        CommandRules::AdminsBuild,
+        CommandRules::ServiceInputs,
+        CommandRules::ServiceStop,
+        CommandRules::RouteRedirects,
+        CommandRules::ServiceClients,
+        CommandRules::ServiceSecrets,
+        CommandRules::VmSettings,
+        CommandRules::HostDrain,
+        CommandRules::ServiceInternet,
+    ] {
+        let mut replayed = f.tx.clone();
+        let Outcome::V1(answer) =
+            apply_under(&mut replayed, Command::V2(entry.clone()), rules).unwrap();
+        assert_eq!(
+            answer,
+            Applied::Rejected(ErrorCode::InvalidRequest),
+            "{rules:?}"
+        );
+    }
+    version(&f.send(f.owner, Some(built), edit));
+}
+
+/// The canvas holds where a secret is, by its ID, and forgets it with the
+/// secret.
+#[test]
+fn a_secret_keeps_its_place_on_the_canvas_until_it_is_deleted() {
+    let mut f = with_key();
+    let object = secret_object(f.project, id(780));
+    let other = secret_object(f.project, id(782));
+    secret(f.send(f.owner, None, create(object, "api-token")));
+    secret(f.send(f.owner, None, create(other, "mail-token")));
+    let place = |number| CanvasPlace {
+        kind: CanvasKind::Secret,
+        id: id(number),
+        x: 340,
+        y: 20,
+    };
+    let put = |f: &mut Fixture, places: &[CanvasPlace]| {
+        let moved = Mutation::PlaceCanvasBlocks {
+            project: f.project,
+            places: places.to_vec(),
+        };
+        assert_eq!(f.send(f.owner, None, moved), Applied::Empty);
+        match read_as(&f.tx, f.owner, QueryKind::ProjectCanvas(f.project)) {
+            Ok(View::ProjectCanvas(canvas)) => canvas.places,
+            other => panic!("expected a canvas, got {other:?}"),
+        }
+    };
+    assert_eq!(put(&mut f, &[place(780), place(781)]), [place(780)]);
+    let delete = Mutation::DeleteSecret { object };
+    assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
+    assert_eq!(put(&mut f, &[place(782)]), [place(782)]);
 }

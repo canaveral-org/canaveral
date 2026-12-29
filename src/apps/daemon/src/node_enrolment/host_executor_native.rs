@@ -1306,7 +1306,10 @@ async fn run(case: Case) {
                                 .collect(),
                             secrets: secret
                                 .into_iter()
-                                .map(|secret| SecretRef { id: secret.id })
+                                .map(|secret| ServiceSecretRef {
+                                    id: secret.id,
+                                    environment_variable: Some("FIXTURE_SECRET".into()),
+                                })
                                 .collect(),
                             command: keeps.then(|| vec!["/hello".into()]),
                             args: keeps.then(|| {

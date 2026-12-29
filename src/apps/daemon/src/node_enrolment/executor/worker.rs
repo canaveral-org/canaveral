@@ -2128,7 +2128,7 @@ impl Host {
             network::Egress::None => None,
         };
         // Only services get the secrets that they name.
-        let (containers, secrets) = match driver.machine() {
+        let (mut containers, secrets) = match driver.machine() {
             Some(_) => (None, None),
             None => {
                 let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
@@ -2154,8 +2154,8 @@ impl Host {
         let work = intent.dispatch.work;
         // As late as possible, so a slow image download does not start the
         // containers with a value that was replaced meanwhile.
-        if let Some((directory, service)) = &secrets {
-            self.fill_secrets(directory, work, service)?;
+        if let (Some((directory, service)), Some((spec, _))) = (&secrets, &mut containers) {
+            self.fill_secrets(directory, work, service, spec)?;
             launch.reached("secrets_ready");
         }
         let op = |offset| driver.operation(offset).operation;
