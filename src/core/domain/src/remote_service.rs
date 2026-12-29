@@ -188,7 +188,8 @@ pub struct ServiceRollout {
 pub struct HomeTrial {
     pub replica: u16,
     pub earlier: Version,
-    pub until: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup: Option<StartupTrial>,
     pub phase: HomeTrialPhase,
 }
 

@@ -214,6 +214,9 @@ pub(in crate::apply) fn begin(
                 && moves::reported_ready(earlier, slot, copy.generation)
             {
                 needed.insert(copy.generation);
+                if let Some(seen) = before.settling.get(&slot) {
+                    next.settling.insert(slot, *seen);
+                }
             }
         }
         for generation in needed {
@@ -256,7 +259,8 @@ pub(in crate::apply) fn proof(
     work: PermanentWork,
     clock: Timestamp,
 ) -> StorageResult<Proof> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    let slot = permanent::slot_resource(reader, work.object, value, work.replica)?;
+    let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Err(StoreError::Corrupt);
     };
     if service
@@ -376,7 +380,6 @@ pub(in crate::apply) fn try_home(
     object: Object,
     replica: u16,
     earlier: Version,
-    now: Timestamp,
 ) -> Decision<()> {
     let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
     let mut state = rollout(reader, object)?;
@@ -386,10 +389,57 @@ pub(in crate::apply) fn try_home(
     state.home_trial = Some(HomeTrial {
         replica,
         earlier,
-        until: now.saturating_add(96),
+        startup: None,
         phase: HomeTrialPhase::Starting,
     });
     plan.stage(service.stage_rollout(state));
+    Ok(())
+}
+
+/// Start timing only when the old cover's room is free or an offer can use it.
+pub(super) fn start_home_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    generation: Version,
+    clock: Timestamp,
+) -> Decision<bool> {
+    let mut state = rollout(reader, object)?;
+    let Some(trial) = state
+        .home_trial
+        .as_mut()
+        .filter(|trial| trial.replica == replica && trial.phase == HomeTrialPhase::Starting)
+    else {
+        return Ok(false);
+    };
+    if trial.startup.is_none() {
+        trial.startup = Some(moves::startup_trial(generation, clock, false));
+        let service = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
+        plan.stage(service.stage_rollout(state));
+    }
+    Ok(true)
+}
+
+pub(super) fn progress_home_trial(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    work: PermanentWork,
+    clock: Timestamp,
+    downloading: bool,
+) -> Decision<()> {
+    let mut state = rollout(reader, work.object)?;
+    if let Some(startup) = state
+        .home_trial
+        .as_mut()
+        .filter(|trial| trial.replica == work.replica && trial.phase == HomeTrialPhase::Starting)
+        .and_then(|trial| trial.startup.as_mut())
+        .filter(|startup| startup.generation == work.generation())
+    {
+        moves::advance_startup(startup, clock, downloading);
+        let service = ServiceView::of(work.object).ok_or(StoreError::Corrupt)?;
+        plan.stage(service.stage_rollout(state));
+    }
     Ok(())
 }
 

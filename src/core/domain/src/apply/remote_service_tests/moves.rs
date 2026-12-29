@@ -20,7 +20,17 @@ pub(super) struct Cluster {
     pub(super) broken_until: Version,
     /// Delay starting a newly accepted launch by this many committed seconds.
     pub(super) launch_delay: Option<(Version, Timestamp)>,
+    /// Copies of this generation start, then exit at the next host pass.
+    pub(super) crashing: Option<Version>,
+    pub(super) launches: BTreeMap<Version, Launch>,
     accepted_at: BTreeMap<Version, Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Launch {
+    Hang,
+    Crash,
+    Slow(Timestamp),
 }
 
 impl Cluster {
@@ -35,6 +45,8 @@ impl Cluster {
             broken_from: Version::MAX,
             broken_until: 0,
             launch_delay: None,
+            crashing: None,
+            launches: BTreeMap::new(),
             accepted_at: BTreeMap::new(),
         };
         cluster.settle(0);
@@ -252,10 +264,19 @@ impl Cluster {
                         continue;
                     }
                     let generation = work.work.generation();
-                    let broken = generation >= self.broken_from || generation < self.broken_until;
+                    let launch = self.launches.get(&generation).copied();
+                    let broken = generation >= self.broken_from
+                        || generation < self.broken_until
+                        || matches!(launch, Some(Launch::Hang));
                     let now = maintenance::clock(&self.tx).unwrap().at;
-                    let delay = self.launch_delay.filter(|(first, _)| generation >= *first);
-                    let waiting = delay.is_some_and(|(_, delay)| {
+                    let delay = match launch {
+                        Some(Launch::Slow(delay)) => Some(delay),
+                        _ => self
+                            .launch_delay
+                            .filter(|(first, _)| generation >= *first)
+                            .map(|(_, delay)| delay),
+                    };
+                    let waiting = delay.is_some_and(|delay| {
                         let at = self.accepted_at.entry(work.work.permit.id).or_insert(now);
                         now.saturating_sub(*at) < delay
                     });
@@ -264,6 +285,15 @@ impl Cluster {
                         None => Some(RemoteResult::Accepted),
                         // It never comes up, so there is nothing to report.
                         Some(RemoteResult::Accepted) if broken || waiting => None,
+                        Some(RemoteResult::Started)
+                            if self.crashing == Some(generation)
+                                || matches!(launch, Some(Launch::Crash)) =>
+                        {
+                            Some(RemoteResult::Exited {
+                                container: 0,
+                                exit_status: 1,
+                            })
+                        }
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
                             Some(RemoteResult::Started)
                         }
@@ -392,13 +422,13 @@ impl Cluster {
             return true;
         }
         let rollout = container::rollout::rollout(&self.tx, self.service()).unwrap();
-        rollout
-            .home_trial
-            .is_some_and(|trial| trial.phase == HomeTrialPhase::Starting && now < trial.until)
-            || rollout
-                .settling
-                .values()
-                .any(|copy| now < copy.since + SETTLE_SECONDS)
+        rollout.home_trial.is_some_and(|trial| {
+            trial.phase == HomeTrialPhase::Starting
+                && trial.startup.is_some_and(|startup| now < startup.until)
+        }) || rollout
+            .settling
+            .values()
+            .any(|copy| now < copy.since + SETTLE_SECONDS)
     }
 
     pub(super) fn tick(&mut self, elapsed_seconds: u8) {
@@ -1055,6 +1085,8 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         broken_from: Version::MAX,
         broken_until: 0,
         launch_delay: None,
+        crashing: None,
+        launches: BTreeMap::new(),
         accepted_at: BTreeMap::new(),
     };
     cluster.settle(0);

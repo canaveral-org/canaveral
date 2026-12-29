@@ -226,6 +226,33 @@ pub(in crate::apply) fn cover(
 const STARTUP_GRACE: Timestamp = 90;
 const STARTUP_LIMIT: Timestamp = 240;
 
+pub(super) fn startup_trial(
+    generation: Version,
+    clock: Timestamp,
+    downloading: bool,
+) -> StartupTrial {
+    let limit = clock.saturating_add(STARTUP_LIMIT);
+    StartupTrial {
+        generation,
+        until: if downloading {
+            limit
+        } else {
+            clock.saturating_add(STARTUP_GRACE)
+        },
+        limit,
+    }
+}
+
+pub(super) fn advance_startup(trial: &mut StartupTrial, clock: Timestamp, downloading: bool) {
+    if clock < trial.until {
+        trial.until = if downloading {
+            trial.limit
+        } else {
+            trial.limit.min(clock.saturating_add(STARTUP_GRACE))
+        };
+    }
+}
+
 /// The trial starts when the drain first needs the room. Preparation and
 /// download work from before then do not spend any of its time.
 pub(in crate::apply) fn start_trial(
@@ -235,16 +262,12 @@ pub(in crate::apply) fn start_trial(
     slot: u16,
     generation: Version,
     clock: Timestamp,
+    downloading: bool,
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
-    moves.trials.insert(
-        slot,
-        StartupTrial {
-            generation,
-            until: clock.saturating_add(STARTUP_GRACE),
-            limit: clock.saturating_add(STARTUP_LIMIT),
-        },
-    );
+    moves
+        .trials
+        .insert(slot, startup_trial(generation, clock, downloading));
     save(plan, reader, object, moves)
 }
 
@@ -255,15 +278,49 @@ pub(in crate::apply) fn progress_trial(
     reader: &impl Reader,
     work: PermanentWork,
     clock: Timestamp,
+    downloading: bool,
 ) -> Decision<()> {
     let mut moves = moves(reader, work.object)?;
     if let Some(trial) = moves.trials.get_mut(&work.replica) {
         if trial.generation == work.generation() && clock < trial.until {
-            trial.until = trial.limit.min(clock.saturating_add(STARTUP_GRACE));
+            advance_startup(trial, clock, downloading);
             save(plan, reader, work.object, moves)?;
         }
     }
     Ok(())
+}
+
+/// Gives back a desired slot's reservation before its cover can claim room.
+pub(super) fn yield_home(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    cover: u16,
+    generation: Version,
+) -> Decision<()> {
+    let held = held(reader, object, replica)?.ok_or(ErrorCode::PermanentReportStale)?;
+    let mut moves = moves(reader, object)?;
+    moves.trials.remove(&replica);
+    moves.withdrawn.insert(replica, held);
+    let yielded = Some(YieldedCopy {
+        replica,
+        generation,
+    });
+    moves
+        .standins
+        .get_mut(&cover)
+        .ok_or(StoreError::Corrupt)?
+        .yielded = yielded;
+    // The change's healthy extra now serves in lieu of the home that gave
+    // up its room. It must keep serving until that generation can retry.
+    let change = moves
+        .standins
+        .values_mut()
+        .find(|copy| copy.reason == MoveReason::Change && !copy.retiring && copy.replaces.is_none())
+        .ok_or(StoreError::Corrupt)?;
+    change.yielded = yielded;
+    save(plan, reader, object, moves)
 }
 
 /// Starts a replacement for an extra copy that still serves from its host.

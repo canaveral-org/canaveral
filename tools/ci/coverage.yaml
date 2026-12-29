@@ -17944,6 +17944,13 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::draining_a_healthy_extra_copy_allows_its_starting_home_copy_to_finish
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_slow_start_keeps_the_room_it_needs_to_complete_a_change
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_retiring_cover_returns_its_room_before_a_starting_slot_yields
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_broken_home_gives_room_to_the_drain_that_covers_the_other_home
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_draining_extra_can_borrow_room_after_the_last_old_home_stops
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::backoff_does_not_make_an_ample_cluster_take_room_from_a_healthy_cover
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_home_trial_can_finish_a_download_after_ninety_seconds
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::editing_while_the_extra_copy_is_briefly_up_keeps_the_old_permits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_retiring_cover_cannot_keep_a_home_from_claiming_free_room
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::shuffled_rollout_events_recover
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::rollout_moves_keep_the_rule_that_was_logged
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::mixed_rollout_events_recover_with_tight_and_spare_room
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_healthy_extra_copy_moves_while_a_later_change_is_stuck

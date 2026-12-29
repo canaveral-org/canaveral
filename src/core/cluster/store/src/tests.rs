@@ -4683,7 +4683,11 @@ async fn service_rollout_survives_snapshot_install() {
         home_trial: Some(canaveral_domain::HomeTrial {
             replica: 1,
             earlier: 40,
-            until: AT + 120,
+            startup: Some(canaveral_domain::StartupTrial {
+                generation: 41,
+                until: AT + 90,
+                limit: AT + 240,
+            }),
             phase: canaveral_domain::HomeTrialPhase::Starting,
         }),
         in_place_failed: false,
