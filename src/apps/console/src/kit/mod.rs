@@ -3,6 +3,7 @@
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
 pub mod app_menu;
+mod app_tile;
 mod arrows;
 mod bars;
 pub mod card;
@@ -20,6 +21,7 @@ mod miniature;
 mod paint;
 pub mod ring;
 mod said;
+pub mod screen;
 pub mod search;
 pub mod system;
 pub mod text_size;
@@ -51,12 +53,13 @@ use gpui_kit::{
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
+pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
     most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
-    side_panel_of, small_cards, spoken, technical, ticks, uneven_cards,
+    side_panel_of, small_cards, spoken, technical, technical_in, ticks, uneven_cards,
 };
 pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -390,6 +393,19 @@ impl Field {
         })
     }
 
+    /// Calls `changed` whenever what the field holds changes.
+    pub fn on_change<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        changed: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        cx.subscribe(&self.state, move |view, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                changed(view, cx);
+            }
+        })
+    }
+
     pub fn render(&self, cx: &App) -> impl IntoElement {
         div()
             .id(self.id)
@@ -407,10 +423,14 @@ impl Field {
     }
 }
 
+/// More options than this stand side by side.
+const MANY_OPTIONS: usize = 8;
+
 /// One of a few choices, such as a role, with a visible name that is also
 /// its name for a screen reader. Each option is an id and its words. The
 /// choices are one Tab stop: the arrow keys move between them and choose,
-/// and Space chooses the one with the focus.
+/// and Space chooses the one with the focus. Many short ones stand side by
+/// side, so that they do not push the rest of a form away.
 pub fn choice(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -419,7 +439,12 @@ pub fn choice(
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let group = RadioGroup::vertical("options")
+    let group = if options.len() > MANY_OPTIONS {
+        RadioGroup::horizontal("options")
+    } else {
+        RadioGroup::vertical("options")
+    };
+    let group = group
         .selected_index(selected)
         .on_click(move |index, window, cx| on_change(*index, window, cx))
         .children(
@@ -631,7 +656,7 @@ pub fn section(
 
 /// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
-    id: &'static str,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
@@ -663,7 +688,7 @@ pub fn section_with(
     part(id, title.into()).child(head).child(content)
 }
 
-fn part(id: &'static str, title: SharedString) -> Stateful<Div> {
+fn part(id: impl Into<ElementId>, title: SharedString) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)

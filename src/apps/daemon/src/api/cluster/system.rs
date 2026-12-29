@@ -1,12 +1,13 @@
 //! getNodeSystem and what an operator can ask of the operating system of one
 //! machine: restartNode, shutDownNode, updateNodeSystem, setNodeUpdateSettings,
-//! goBackNodeSystem and restartNodeService. listNodeServices, readNodeLog and
-//! getNodeHardware ask it to look.
+//! goBackNodeSystem, restartNodeService, setNodeNetwork and keepNodeNetwork.
+//! listNodeServices, readNodeLog, getNodeHardware and getNodeNetwork ask it to
+//! look.
 
 use super::*;
 use crate::node_system::{
-    details::LogRequest, Answer, GoBack, Hours, Hub, Install, Order, Outcome, ServiceOrder, System,
-    Track, UpdateSettings, CURRENT,
+    details::LogRequest, network, Answer, GoBack, Hours, Hub, Install, Order, Outcome,
+    ServiceOrder, System, Track, UpdateSettings, CURRENT,
 };
 use axum::{response::IntoResponse, Json};
 use serde::Serialize;
@@ -37,6 +38,11 @@ input!(Named {
     service: String,
     start_id: Option<String>,
 });
+input!(NewNetwork {
+    boot_id: Uuid,
+    settings: Option<network::Settings>,
+});
+input!(KeptNetwork { change_id: Uuid });
 input!(Previous {
     boot_id: Uuid,
     version: String,
@@ -82,20 +88,52 @@ pub(super) async fn look<S: Store>(
     ids: &Ids,
     query: Option<&str>,
 ) -> ApiResult<Response> {
-    use crate::node_system::Request as Ask;
     diagnostics::require_operator(state, actor, Action::ReadNode).await?;
     let node = existing(state, actor, ids).await?;
-    let request = match endpoint {
-        Endpoint::NodeServices => Ask::Services {},
-        Endpoint::NodeLog => Ask::Log(log_request(query)?),
-        Endpoint::NodeHardware => Ask::Hardware {},
-        _ => return Err(ErrorCode::Internal.into()),
-    };
+    let request = wants(endpoint, query)?;
     let outcome = match hub(state) {
         Some(hub) => hub.ask(node, request, crate::now()).await,
         None => Outcome::Unknown,
     };
-    let mut reply = serde_json::json!({ "nodeId": node.node_id, "outcome": "answered" });
+    Ok(looked(node.node_id, outcome))
+}
+
+/// The report of the machine that answers this itself.
+pub(super) fn own(node_id: Uuid, system: Option<System>) -> Response {
+    let now = crate::now();
+    Json(Report {
+        node_id,
+        now,
+        state: if system.is_some() { "current" } else { "none" },
+        reported_at: system.is_some().then_some(now),
+        message: match system {
+            Some(_) => None,
+            None => Some("The operating system of this machine does not answer."),
+        },
+        system,
+    })
+    .into_response()
+}
+
+/// What a read asks of a machine.
+pub(super) fn wants(
+    endpoint: Endpoint,
+    query: Option<&str>,
+) -> ApiResult<crate::node_system::Request> {
+    use crate::node_system::Request as Ask;
+    Ok(match endpoint {
+        Endpoint::NodeSystem => Ask::Status {},
+        Endpoint::NodeServices => Ask::Services {},
+        Endpoint::NodeLog => Ask::Log(log_request(query)?),
+        Endpoint::NodeHardware => Ask::Hardware {},
+        Endpoint::NodeNetwork => Ask::Network {},
+        _ => return Err(ErrorCode::Internal.into()),
+    })
+}
+
+/// What a machine showed, as an answer of the API.
+pub(super) fn looked(node_id: Uuid, outcome: Outcome) -> Response {
+    let mut reply = serde_json::json!({ "nodeId": node_id, "outcome": "answered" });
     match outcome {
         Outcome::Answered(Answer::Services(services)) => {
             reply["services"] = serde_json::json!(services);
@@ -103,6 +141,9 @@ pub(super) async fn look<S: Store>(
         Outcome::Answered(Answer::Log(log)) => reply["lines"] = serde_json::json!(log.lines),
         Outcome::Answered(Answer::Hardware(hardware)) => {
             reply["hardware"] = serde_json::json!(hardware);
+        }
+        Outcome::Answered(Answer::Network(network)) => {
+            reply["network"] = serde_json::json!(network);
         }
         outcome => {
             let (outcome, message) = match outcome {
@@ -126,7 +167,7 @@ pub(super) async fn look<S: Store>(
             reply["message"] = message.into();
         }
     }
-    Ok(Json(reply).into_response())
+    Json(reply).into_response()
 }
 
 fn log_request(query: Option<&str>) -> ApiResult<LogRequest> {
@@ -173,13 +214,19 @@ pub(in crate::api) async fn change<S: Store>(
         Some(hub) => hub.ask(node, request, crate::now()).await,
         None => Outcome::Unknown,
     };
-    let (outcome, message) = describe(&outcome);
-    tracing::info!(node_id = %node.node_id, %operation_id, outcome, "a machine was asked");
-    Ok(Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response())
+    let word = describe(&outcome).0;
+    tracing::info!(node_id = %node.node_id, %operation_id, outcome = word, "a machine was asked");
+    Ok(replied(&outcome))
+}
+
+/// What became of a request, as an answer of the API.
+pub(super) fn replied(outcome: &Outcome) -> Response {
+    let (outcome, message) = describe(outcome);
+    Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response()
 }
 
 /// What the body of this request asks of a machine.
-async fn asked(
+pub(super) async fn asked(
     endpoint: Endpoint,
     operation_id: Uuid,
     request: Request,
@@ -237,6 +284,24 @@ async fn asked(
             }
             Ask::RestartService(order)
         }
+        Endpoint::SetNodeNetwork => {
+            let NewNetwork { boot_id, settings } = body(request).await?;
+            if settings.as_ref().is_some_and(|new| !new.valid()) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::TryNetwork(network::Try {
+                boot_id,
+                operation_id,
+                settings,
+            })
+        }
+        Endpoint::KeepNodeNetwork => {
+            let KeptNetwork { change_id } = body(request).await?;
+            Ask::KeepNetwork(network::Keep {
+                operation_id,
+                change_id,
+            })
+        }
         _ => return Err(ErrorCode::Internal.into()),
     })
 }
@@ -258,7 +323,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         ),
         Outcome::Answered(Answer::Busy) => (
             "busy",
-            "The machine is about to restart or shut down already. Nothing was added.",
+            "The machine is about to restart or shut down, or still tries other network settings. Nothing was added.",
         ),
         Outcome::Answered(Answer::Refused) => {
             ("refused", "The machine could not start it. Nothing was done.")
@@ -270,7 +335,11 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         // A machine never answers such a request with what it looks like.
         Outcome::Unanswered
         | Outcome::Answered(
-            Answer::Status(_) | Answer::Services(_) | Answer::Log(_) | Answer::Hardware(_),
+            Answer::Status(_)
+            | Answer::Services(_)
+            | Answer::Log(_)
+            | Answer::Hardware(_)
+            | Answer::Network(_),
         ) => (
             "unknown",
             "The machine collected the request and did not answer. It may do it.",

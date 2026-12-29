@@ -28,6 +28,7 @@ impl Resource {
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
             Self::Database(value) => serde_json::to_value(value),
+            Self::VolumeSnapshot(value) => serde_json::to_value(value),
             Self::Model(value) => serde_json::to_value(value),
             Self::Secret(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
@@ -232,6 +233,7 @@ impl From<Object> for WireSubject {
             Collection::JoinTokens => "join_token",
             Collection::Volumes { .. } => "volume",
             Collection::Databases { .. } => "database",
+            Collection::VolumeSnapshots { .. } => "volume_snapshot",
             Collection::Secrets { .. } => "secret",
             Collection::Permanent {
                 resource_kind: kind,
@@ -244,11 +246,14 @@ impl From<Object> for WireSubject {
             Collection::Ephemeral { .. } => "ephemeral",
             Collection::SettingChanges { .. }
             | Collection::ProjectRoleChanges { .. }
+            | Collection::ShownApps { .. }
             | Collection::Models
             | Collection::Operators
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
+            | Collection::LiveVolumeSnapshots { .. }
+            | Collection::VolumeSnapshotWork { .. }
             | Collection::PermanentLive { .. }
             | Collection::PermanentRuns { .. }
             | Collection::PermanentReconcile

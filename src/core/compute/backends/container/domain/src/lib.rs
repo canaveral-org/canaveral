@@ -22,8 +22,9 @@ mod visit;
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
     RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
-    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE,
-    SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_SECRETS_FEATURE,
 };
 pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
@@ -302,6 +303,10 @@ pub struct ServiceSpec {
     /// No replica runs, and every setting stays, including `replicas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Its containers may open connections to the internet. Without it they
+    /// reach only their project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet_access: bool,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -527,7 +532,7 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can host a remote service.
+/// Whether an enrolled dedicated Linux node can take a new service copy.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
     eligible_as(node, project, HostRole::Container)
 }
@@ -537,8 +542,14 @@ pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     serves_as(node, project, role) && !node.cluster.placement.draining
 }
 
-/// Whether the node may finish what it already holds. A draining node takes
-/// nothing new, but it still has to let go of the old.
+/// Whether the node may finish what it already holds: keep running, starting
+/// again and reporting its service copies, and let go of them. A draining node
+/// takes nothing new, but each copy leaves only once control withdraws it.
+pub fn serves(node: &Node, project: ProjectScope) -> bool {
+    serves_as(node, project, HostRole::Container)
+}
+
+/// The same for a workload that needs `role` on its host.
 pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy

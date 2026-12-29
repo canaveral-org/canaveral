@@ -8,8 +8,11 @@
 //! checkpoint and control-request protocols are not part of the contract and
 //! are not served here.
 
+mod direct;
 mod metrics;
 pub(super) mod system;
+
+pub use direct::machine_router;
 
 use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
 use crate::{auth::token_verifier, diagnostics, ApiResult};
@@ -38,6 +41,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListNodes, Endpoint::Nodes),
     (OperationId::GetNodeUsage, Endpoint::NodeUsage),
     (OperationId::GetWorkQueue, Endpoint::WorkQueue),
+    (OperationId::GetNodeMaintenance, Endpoint::NodeMaintenance),
     (OperationId::GetProjectWorkQueue, Endpoint::ProjectWorkQueue),
     (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
     (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
@@ -57,6 +61,9 @@ pub(super) const BINDINGS: &[Binding] = &[
     ),
     (OperationId::ReadNodeLog, Endpoint::NodeLog),
     (OperationId::GetNodeHardware, Endpoint::NodeHardware),
+    (OperationId::GetNodeNetwork, Endpoint::NodeNetwork),
+    (OperationId::SetNodeNetwork, Endpoint::SetNodeNetwork),
+    (OperationId::KeepNodeNetwork, Endpoint::KeepNodeNetwork),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -101,6 +108,9 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::RestartNodeService,
     Endpoint::NodeLog,
     Endpoint::NodeHardware,
+    Endpoint::NodeNetwork,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::Settings,
@@ -131,6 +141,8 @@ pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::GoBackNodeSystem,
     Endpoint::ShutDownNode,
     Endpoint::RestartNodeService,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
 ];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and
@@ -153,6 +165,7 @@ pub(super) async fn query<S: Store>(
         Endpoint::RecoveryKey => Read::Query(QueryKind::RecoveryKey),
         Endpoint::Placement => Read::Query(QueryKind::ExplainPlacement(placement_request(query)?)),
         Endpoint::WorkQueue => Read::Query(QueryKind::WorkQueue),
+        Endpoint::NodeMaintenance => Read::Query(QueryKind::NodeMaintenance),
         Endpoint::ProjectWorkQueue => Read::Query(QueryKind::ProjectWorkQueue(ids.project()?)),
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
@@ -160,7 +173,10 @@ pub(super) async fn query<S: Store>(
         Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
         Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
         Endpoint::NodeSystem => Read::Response(system::read(state, actor, ids).await?),
-        Endpoint::NodeServices | Endpoint::NodeLog | Endpoint::NodeHardware => {
+        Endpoint::NodeServices
+        | Endpoint::NodeLog
+        | Endpoint::NodeHardware
+        | Endpoint::NodeNetwork => {
             Read::Response(system::look(state, endpoint, actor, ids, query).await?)
         }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
