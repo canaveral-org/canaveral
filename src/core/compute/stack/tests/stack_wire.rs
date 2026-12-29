@@ -119,7 +119,7 @@ fn a_nested_folder_and_a_named_program_survive_an_export() {
         .unwrap();
     container["volumes"][0]["destination"] = json!("/var/lib/mysql");
     container["command"] = json!(["server", "--quiet"]);
-    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let live = Live::from_api(&[volume], &[service], &[route], Some(&secrets())).unwrap();
     let mut stack = shop().stack;
     let web = live.services[0].spec.clone().unwrap();
     assert_eq!(web.containers["web"].volumes["uploads"], "/var/lib/mysql");
