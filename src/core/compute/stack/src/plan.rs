@@ -369,7 +369,7 @@ impl Planner<'_> {
                     let line = Some(file.line(&path));
                     let why =
                         "names a secret, and you may not see which secrets this project has. \
-                               A project admin may, and a key with secret:write";
+                               A project admin may";
                     self.block(Reason::SecretsHidden, Kind::Service, name, line, why);
                 }
                 continue;

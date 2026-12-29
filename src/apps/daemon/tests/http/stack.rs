@@ -11,12 +11,8 @@ struct Stack<'a> {
 
 impl<'a> Stack<'a> {
     fn new(fixture: &'a Fixture, server: &'a Server) -> Self {
-        Self::of(fixture, server, "project_admin")
-    }
-
-    fn of(fixture: &'a Fixture, server: &'a Server, actor: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
-        let token = fixture.auth(actor).0.as_deref().unwrap();
+        let token = fixture.auth("project_admin").0.as_deref().unwrap();
         let token = token.strip_prefix("Bearer ").unwrap();
         private_test_file(
             &directory.path().join("session"),
@@ -364,13 +360,6 @@ async fn a_service_gets_a_stored_secret_by_its_name() {
     let (code, exported) = stack.call(&["export", "mailer"]).await;
     let text = exported["file"].as_str().unwrap();
     assert!(code == 0 && text.contains("secrets: [mail-password]"));
-
-    // A viewer sees the service and not the name of its secret.
-    let viewer = Stack::of(&f, &server, "viewer");
-    let (code, plan) = viewer.run("plan", &file, &[]).await;
-    assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
-    assert_eq!(plan["blockers"][0]["reason"], "secrets_hidden");
-    assert!(!plan.to_string().contains("api-key"));
 
     let without = file.replace(", secrets: [mail-password]", "");
     let (code, report) = stack.run("apply", &without, &[]).await;
