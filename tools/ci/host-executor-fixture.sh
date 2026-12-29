@@ -72,7 +72,8 @@ do
     *::enrolled_container_fills_its_managed_volume_and_goes_on)
       namespace=org-00000000000000000000000000000009 ;;
   esac
-  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
+  # The calls of these cases nest deeper than the 2 MiB of a test thread.
+  sudo -n env RUST_MIN_STACK=4194304 "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
     sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0
     if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then
