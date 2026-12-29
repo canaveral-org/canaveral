@@ -5,7 +5,8 @@ use super::{
     super::renewal_tests::{
         fixture_node,
         project_endpoint_tests::{
-            container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
+            attest_host, container_host, container_inventory, fixture_service, offer_service,
+            MESH_KEY,
         },
     },
     *,
@@ -30,8 +31,10 @@ use canaveral_vm::{
     testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, VmSpec,
     VmState,
 };
-use canaverald::control_renewal::{
-    roster_from_verified_checkpoint, AuthorityEpoch, HostRenewalTrust,
+use canaverald::{
+    control_membership::{self, ServicesAtRisk},
+    control_renewal::{roster_from_verified_checkpoint, AuthorityEpoch, HostRenewalTrust},
+    ControlMembershipRequest, MembershipRefusal,
 };
 
 const EPOCH: AuthorityEpoch = AuthorityEpoch::BOOTSTRAP;
@@ -43,6 +46,9 @@ const PATIENCE: Duration = Duration::from_secs(45);
 struct Container<'a> {
     directory: &'a Path,
     key: &'a KeyPair,
+    features: BTreeSet<String>,
+    /// When it last reported. Control takes only a newer report.
+    reported_at: u64,
     member: MemberState,
     executor: Identity,
     contact: Result<(), String>,
@@ -80,10 +86,28 @@ impl Container<'_> {
 
     /// Reads the voters again, as the member loop does every report interval.
     async fn refresh(&mut self) {
-        let inventory = container_inventory();
+        self.reported_at += 1;
+        let inventory = NodeInventory {
+            features: self.features.clone(),
+            reported_at: self.reported_at,
+            ..container_inventory()
+        };
         self.contact = member::report_once(&mut self.member, self.directory, self.key, inventory)
             .await
             .map_err(|error| error.to_string());
+    }
+
+    /// Reports until control accepts it. It takes one report in five seconds.
+    async fn report(&mut self) {
+        tokio::time::timeout(PATIENCE, async {
+            self.refresh().await;
+            while self.contact.is_err() {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                self.refresh().await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("seed {SEED}: control took no report: {:?}", self.contact));
     }
 
     /// Reports as the daemon does, until control knows that the executor of
@@ -453,6 +477,56 @@ fn rogue_grant(
     VerifiedEnvelope::verify(&bytes, &signature, roster).ok()
 }
 
+/// Asks control for `change` as an operator does, up to its intent. A busy
+/// machine can hold up the leader for longer than its lease, and it then has
+/// no quorum for a moment.
+async fn request(
+    store: &SqliteStore,
+    sequence: u128,
+    change: MembershipChange,
+) -> Result<serde_json::Value, MembershipRefusal> {
+    let id = Uuid::from_u128(sequence);
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            let expected_revision = store.view().await.unwrap().committed.revision.unwrap();
+            let request = ControlMembershipRequest::Prepare {
+                expected_revision,
+                change: change.clone(),
+            };
+            let answer =
+                control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()));
+            match answer.await {
+                Err(refused)
+                    if matches!(
+                        refused.code,
+                        ErrorCode::ControlQuorumUnavailable | ErrorCode::Unavailable
+                    ) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                answer => return answer,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("seed {SEED}: no quorum for change {sequence}"))
+}
+
+/// Asks for `change`, after which machines could not find `voter`.
+async fn refuse_unknown_address(
+    store: &SqliteStore,
+    sequence: u128,
+    change: MembershipChange,
+    voter: &TestVoter,
+) {
+    let refused = request(store, sequence, change).await;
+    let refused = refused.expect_err("machines cannot find this voter");
+    assert_eq!(refused.code, ErrorCode::ParentNotEmpty);
+    let node = fixture_node(store, voter.subject.node_id).await;
+    let machine = format!("{} ({})", node.name, node.id);
+    assert_eq!(refused.services, Some(ServicesAtRisk::NoAddress(machine)));
+}
+
 /// One voter becomes three, the first leader is cut off, and the cluster goes
 /// back to one voter without it. The container keeps running through all of it
 /// on leases from the current voters. The cut-off and removed voters can
@@ -694,6 +768,8 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let mut container = Container {
         directory: &state,
         key: &key,
+        features: BTreeSet::new(),
+        reported_at: container_inventory().reported_at,
         member,
         executor: Identity::pinned(state.clone(), account, &queue),
         contact: Ok(()),
@@ -708,25 +784,54 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.renew("under the only voter").await;
     container.read(work, "under the only voter").await;
 
-    // One voter becomes three.
+    // One voter becomes three. The last one joins without an address, and
+    // without one it gets no vote.
+    let identities: Vec<_> = voters.iter().map(|voter| voter.peer().identity).collect();
+    let announce = |index: usize, enrolment| MembershipChange::UpdateEndpoints {
+        identity: identities[index],
+        endpoints: ControlEndpoints {
+            replication: vec![],
+            enrolment,
+            api: Some(endpoints[index]),
+        },
+        leaf_spki: None,
+    };
+    let all_vote = MembershipChange::Transition {
+        voters: voters.iter().map(|voter| voter.subject.node_id).collect(),
+        departing: BTreeMap::new(),
+    };
     for (index, voter) in voters.iter().enumerate().skip(1) {
         enrol_voter(&stores[0], operator, &voters[0], voter, index as u128).await;
         let change = MembershipChange::AddLearner {
             peer: voter.peer(),
             ca: voter.ca.certificate.clone(),
-            endpoints: vec![endpoints[index]],
+            endpoints: match index {
+                1 => vec![endpoints[index]],
+                _ => vec![],
+            },
             leaf_spki: Some(voter.leaf_key.subject_public_key_info()),
         };
+        if index == 1 {
+            // The host's first software would lose the container.
+            let refused = request(&stores[0], 201, change.clone()).await;
+            let refused = refused.expect_err("the host cannot follow this");
+            assert_eq!(refused.code, ErrorCode::ParentNotEmpty);
+            let node = fixture_node(&stores[0], issued.subject.node_id).await;
+            let machine = format!("{} ({})", node.name, node.id);
+            assert_eq!(
+                refused.services,
+                Some(ServicesAtRisk::EarlierVersion(machine))
+            );
+            container.features = [canaverald::CONTROL_CHANGE_FEATURE.to_owned()].into();
+            container.report().await;
+            let accepted = request(&stores[0], 201, change.clone()).await;
+            assert!(accepted.is_ok(), "{:?}", accepted.err().map(|e| e.code));
+        }
         commit_membership(&stores[0], change, 200 + index as u128, &voters).await;
-        let change = MembershipChange::UpdateEndpoints {
-            identity: voter.peer().identity,
-            endpoints: ControlEndpoints {
-                replication: vec![],
-                enrolment: vec![endpoints[index]],
-                api: Some(endpoints[index]),
-            },
-            leaf_spki: None,
-        };
+        if index == 2 {
+            refuse_unknown_address(&stores[0], 220, all_vote.clone(), voter).await;
+        }
+        let change = announce(index, vec![endpoints[index]]);
         commit_membership(&stores[0], change, 210 + index as u128, &voters).await;
     }
     for (voter, options) in voters[1..].iter().zip(options) {
@@ -746,11 +851,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     }
     let learners = control_proof::current(&stores[0]).await.unwrap();
     wait_applied(&stores, learners.position.index).await;
-    let change = MembershipChange::Transition {
-        voters: voters.iter().map(|voter| voter.subject.node_id).collect(),
-        departing: BTreeMap::new(),
-    };
-    commit_membership(&stores[0], change, 220, &voters).await;
+    commit_membership(&stores[0], all_vote, 220, &voters).await;
 
     // The old list no longer renews. That refusal leaves the lease alone.
     let old = elected(&voters, &stores, None).await;
@@ -772,6 +873,8 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.follow(three.position.index).await;
     container.renew("under three voters").await;
     container.read(work, "under three voters").await;
+    // A voter keeps an address while the container runs.
+    refuse_unknown_address(&stores[old], 221, announce(1, vec![]), &voters[1]).await;
     // Only the leader answers what changes a container. Another voter works as
     // it should, so it logs no fault.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -784,16 +887,21 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         }
         assert!(!failed);
     }
-    // The leader looks into it. Its service clock cannot take a report beside
-    // other voters, which it logs, and this host takes no volumes.
-    let (answers, failed) = container.change(work, endpoints[old]).await;
-    assert!(failed);
-    let volumes = answers.iter().find(|(name, _)| *name == "volumes").unwrap();
-    assert!(
-        matches!(volumes.1, Err(Failure::Api(ErrorCode::VolumeNotReady))),
-        "{:?}",
-        volumes.1
-    );
+    // The leader looks into each of them, once it has its lease.
+    tokio::time::timeout(PATIENCE, async {
+        let refused = |answer: &Result<(), Failure>| {
+            matches!(answer, Err(Failure::Api(ErrorCode::Unavailable)))
+        };
+        loop {
+            let (answers, _) = container.change(work, endpoints[old]).await;
+            if !answers.iter().any(|(_, answer)| refused(answer)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the leader takes changes beside other voters");
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -812,6 +920,16 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         .start(later, issued.subject, "after a failover")
         .await;
     assert_eq!(granted, ids[new]);
+    // The new leader places another service on the host by itself.
+    let controller = voters[new].subject.actor();
+    attest_host(&stores[new], controller, issued.subject.actor(), time).await;
+    let service = Object {
+        id: Uuid::from_u128(101),
+        ..later.object
+    };
+    let store = &stores[new];
+    let late = offer_service(store, operator, controller, &issued, time, service, "late").await;
+    assert_eq!(late.node(), issued.subject.actor());
 
     // The voter that the host asks first now accepts connections and then says
     // nothing. The host does not wait for it to give up.

@@ -21,6 +21,7 @@ mod ingress;
 mod internet;
 mod machine;
 mod routed;
+mod secrets;
 mod takeover;
 mod volumes;
 use driver::{Engine, ExecutionDriver, Phase};
@@ -31,7 +32,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
-/// `images_ready`, `created`, `network_attached` and `task_started`, each
+/// `images_ready`, `secrets_ready` when it has any, `created`, `network_attached` and `task_started`, each
 /// with the milliseconds since it was taken.
 const LAUNCH_PHASE: &str = "host_executor_launch_phase";
 /// How an execution's end was reported: `exited` for a natural exit, which
@@ -623,6 +624,9 @@ impl Worker {
     }
 
     fn run_separately(self) -> Result<(), Failure> {
+        // This process handles the values of service secrets.
+        crate::service_secrets::keep_out_of_dumps()
+            .map_err(|_| local("host_executor_dumps_not_disabled"))?;
         let served = match (&self.socket, &self.daemon_account) {
             (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
             _ => None,
@@ -2073,14 +2077,37 @@ impl Host {
             network::Egress::Outbound => Some(self.internet.ask()?),
             network::Egress::None => None,
         };
-        let containers = match driver.machine() {
-            Some(_) => None,
-            None => Some(self.ready_images(intent, scope, driver.execution, launch)?),
+        // Only services get the secrets that they name.
+        let (containers, secrets) = match driver.machine() {
+            Some(_) => (None, None),
+            None => {
+                let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
+                    return Err(local("host_executor_workload_unsupported"));
+                };
+                let (directory, mounts) = self
+                    .secrets_directory(service, scope, driver.execution, private)?
+                    .unzip();
+                let ready = self.ready_images(
+                    intent,
+                    service,
+                    scope,
+                    driver.execution,
+                    mounts.unwrap_or_default(),
+                    launch,
+                )?;
+                (Some(ready), directory.map(|directory| (directory, service)))
+            }
         };
         if let Some(asking) = &asking {
             asking.opened(internet::OPENING)?;
         }
         let work = intent.dispatch.work;
+        // As late as possible, so a slow image download does not start the
+        // containers with a value that was replaced meanwhile.
+        if let Some((directory, service)) = &secrets {
+            self.fill_secrets(directory, work, service)?;
+            launch.reached("secrets_ready");
+        }
         let op = |offset| driver.operation(offset).operation;
         let attachment = intent.generation.try_into().map_err(engine_unavailable)?;
         let subnet = {
@@ -2669,11 +2696,15 @@ impl Host {
     fn ready_images(
         &self,
         intent: &Intent,
+        service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
+        secrets: secrets::Mounts,
         launch: &LaunchClock,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
-        let (spec, images) = self.io.block_on(self.pull(intent, scope, execution))?;
+        let (spec, images) = self
+            .io
+            .block_on(self.pull(intent, service, scope, execution, secrets))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
@@ -2723,12 +2754,11 @@ impl Host {
     async fn pull(
         &self,
         intent: &Intent,
+        service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
+        secrets: secrets::Mounts,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
-        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-            return Err(local("host_executor_workload_unsupported"));
-        };
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
         let mounted = if service
@@ -2756,11 +2786,12 @@ impl Host {
         // not yet pulled, so each image is pulled only once every earlier
         // member has been checked.
         let replica = loop {
-            match containers::launch::replica_spec_with_volumes(
+            match containers::launch::replica_spec_with_inputs(
                 service,
                 &pulled,
                 self.settings.process_limit,
                 mounted.clone(),
+                secrets.clone(),
             ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
@@ -3273,7 +3304,14 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             }
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
-        Ok(())
+        // A start that was refused before create still pins its directories.
+        self.host
+            .runtime
+            .try_lock()
+            .map_err(engine_unavailable)?
+            .discard_unused_directory_bindings(self.execution)
+            .map_err(engine_unavailable)?;
+        secrets::remove(self.private)
     }
 }
 

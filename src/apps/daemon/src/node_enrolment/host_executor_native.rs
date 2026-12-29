@@ -331,7 +331,11 @@ fn reports_executor(inventory: &NodeInventory) -> bool {
     let software = NodeSoftware::from_features(&inventory.features);
     assert!(software.daemon.is_some());
     let reported = software.executor.is_some();
-    let others = [canaverald::CONTROL_CHANGE_FEATURE, VOLUME_SNAPSHOT_FEATURE];
+    let others = [
+        canaverald::CONTROL_CHANGE_FEATURE,
+        VOLUME_SNAPSHOT_FEATURE,
+        VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    ];
     for feature in SERVICE_FEATURES.into_iter().chain(others) {
         assert_eq!(inventory.features.contains(feature), reported, "{feature}");
     }
@@ -684,7 +688,8 @@ enum Case {
     VolumeAfterKeeperLoss,
     /// A virtual machine beside the service.
     Machine,
-    /// A service without a volume, whose executor is killed and started.
+    /// A service without a volume or a secret, whose executor is killed and
+    /// started.
     Restart,
     /// Grows once under the running service, and once while its executor is
     /// dead.
@@ -940,6 +945,42 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     Some(mount)
 }
 
+/// What the managed service reads at `/run/secrets/fixture-token`.
+const SECRET: &[u8] = b"synthetic fixture secret";
+
+/// Fail when a file on the disk holds the secret. Returns how many
+/// directories in memory it left out.
+fn search_for_the_secret(directory: &Path) -> usize {
+    use rustix::fs::{fstatfs, open, Mode, OFlags};
+    let Ok(handle) = open(
+        directory,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        return 0;
+    };
+    if fstatfs(&handle).unwrap().f_type == canaveral_container::RAMFS_MAGIC {
+        return 1;
+    }
+    let mut in_memory = 0;
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            in_memory += search_for_the_secret(&entry.path());
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            assert!(
+                !bytes.windows(SECRET.len()).any(|part| part == SECRET),
+                "the secret is on the disk in {}",
+                entry.path().display()
+            );
+        }
+    }
+    in_memory
+}
+
 /// The space that the data files of all volumes take on the node's disk.
 fn disk_blocks(local: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -990,8 +1031,13 @@ async fn run(case: Case) {
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let custody = Arc::new(crate::service_secrets::Custody::new(
+        fixture.store.clone(),
+        fixture.directory.path().join("service-secrets-key"),
+    ));
     let changes = ChangeSignal::default();
     let serve = |socket| {
+        let custody = Arc::clone(&custody);
         let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
@@ -1008,6 +1054,7 @@ async fn run(case: Case) {
                 ..Listener::new(None)
             };
             listener.set_replicated();
+            listener.set_secrets(custody);
             listener
                 .enable_ordinary_renewal(&control_store, OrdinaryRenewal::FixedEpoch)
                 .await
@@ -1161,6 +1208,7 @@ async fn run(case: Case) {
         }
     };
     let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1256,7 +1304,10 @@ async fn run(case: Case) {
                                     destination: Some("/data".into()),
                                 })
                                 .collect(),
-                            secrets: vec![],
+                            secrets: secret
+                                .into_iter()
+                                .map(|secret| SecretRef { id: secret.id })
+                                .collect(),
                             command: keeps.then(|| vec!["/hello".into()]),
                             args: keeps.then(|| {
                                 vec![match case {
@@ -1286,6 +1337,38 @@ async fn run(case: Case) {
             None,
         ),
     ] {
+        if let (Some(object), Mutation::CreatePermanent { .. }) = (secret, &mutation) {
+            use canaverald::SecretCustody as _;
+            let operation_id = Uuid::new_v4();
+            let name = "fixture-token";
+            let (sealed, fingerprint) = custody
+                .seal(canaverald::SecretIntent {
+                    project,
+                    secret_id: object.id,
+                    operation_id,
+                    revision: 1,
+                    name: Some(name),
+                    value: SECRET,
+                })
+                .await
+                .unwrap();
+            propose(
+                fixture.store.as_ref(),
+                None,
+                fixture.operator,
+                Mutation::CreateSecret {
+                    object,
+                    name: name.into(),
+                    sealed,
+                },
+                Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+            )
+            .await
+            .unwrap();
+        }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
             propose(
                 fixture.store.as_ref(),
@@ -1788,6 +1871,9 @@ async fn run(case: Case) {
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    // While it runs, the value is in one directory in memory
+                    // and in no file of the executor or of containerd.
+                    assert_eq!(search_for_the_secret(&root), 1);
                     if case == Case::VolumeAfterRestart {
                         println!(
                             "killed the executor of a service that waits to write to its paused volume"
@@ -1900,8 +1986,8 @@ async fn run(case: Case) {
                                     work.permit.id
                                 );
                             }
-                            RemoteResult::Refused { .. } => {
-                                panic!("worker refused the mounted service")
+                            RemoteResult::Refused { reason } => {
+                                panic!("worker refused the mounted service: {reason:?}")
                             }
                             _ => {}
                         }
@@ -1956,6 +2042,8 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
+        assert_eq!(search_for_the_secret(&root), 0, "a directory stayed behind");
+        assert_eq!(search_for_the_secret(fixture.directory.path()), 0);
         if case == Case::VolumeAfterRestart {
             let name = format!("volume-{}-", volume_engine_id(restored));
             let disk = std::fs::read_dir(local.path().join("disks"))

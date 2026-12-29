@@ -5,7 +5,7 @@
 
 use canaveral_volume::{
     linux,
-    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots},
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
     Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
     Request, VolumeId,
 };
@@ -14,9 +14,11 @@ use rustix::{
     mount::{mount, unmount, MountFlags, UnmountFlags},
 };
 use std::{
+    collections::BTreeSet,
     fs::File,
     io::{self, Write},
     num::NonZeroU64,
+    ops::Range,
     os::{
         fd::{AsFd, AsRawFd},
         unix::fs::{DirBuilderExt, FileExt, MetadataExt},
@@ -25,7 +27,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -88,6 +90,49 @@ struct Mounted {
     direct: bool,
     frozen: Mutex<Option<File>>,
     before_pause: Box<dyn Fn() + Send + Sync>,
+    /// What the disk holds at the end of each pause, when a test asks for it.
+    at_pause: Option<Mutex<Vec<u8>>>,
+    followed: Arc<Followed>,
+}
+
+/// How a snapshot followed the volume.
+#[derive(Default)]
+struct Followed {
+    /// The parts of 64 KiB that were named before the pause.
+    before: Mutex<BTreeSet<u64>>,
+    complete: AtomicBool,
+}
+
+struct Watched {
+    writes: linux::DiskWrites,
+    followed: Arc<Followed>,
+}
+
+impl Writes for Watched {
+    fn begin(&self) -> io::Result<()> {
+        self.writes.begin()
+    }
+    fn read(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
+        let mut before = self.followed.before.lock().unwrap();
+        self.writes.read(&mut |range| {
+            before.extend(range.start >> 16..(range.end + 0xffff) >> 16);
+            seen(range);
+        })
+    }
+    fn finish(self: Box<Self>, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
+        Box::new(self.writes)
+            .finish(seen)
+            .inspect_err(|error| println!("{error}"))?;
+        self.followed.complete.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+fn content(writer: &Attachment) -> Vec<u8> {
+    let disk = File::from(writer.disk().unwrap().try_clone_to_owned().unwrap());
+    let mut bytes = vec![0; disk.metadata().unwrap().len() as usize];
+    disk.read_exact_at(&mut bytes, 0).unwrap();
+    bytes
 }
 
 impl Mounted {
@@ -120,6 +165,8 @@ impl Mounted {
             direct: direct.unwrap().trim() == "1",
             frozen: Mutex::default(),
             before_pause: Box::new(|| {}),
+            at_pause: None,
+            followed: Arc::default(),
         }
     }
 
@@ -153,7 +200,17 @@ impl Freeze for Mounted {
         Ok(())
     }
     fn thaw(&self) -> io::Result<()> {
+        if let Some(kept) = &self.at_pause {
+            *kept.lock().unwrap() = content(&self.writer);
+        }
         linux::thaw(self.frozen.lock().unwrap().take().unwrap().as_fd())
+    }
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        let writes = linux::DiskWrites::new(File::open(&self.path)?.as_fd());
+        Ok(Box::new(Watched {
+            writes: writes.expect("the kernel of this guest can trace a disk"),
+            followed: self.followed.clone(),
+        }))
     }
 }
 
@@ -267,6 +324,242 @@ fn a_busy_ext4_volume_is_copied_with_a_pause() {
 fn a_busy_volume_is_cloned_where_the_filesystem_can() {
     snapshot_under_load("xfs", true);
     snapshot_under_load("btrfs", true);
+}
+
+/// Write in every way that a service can, for two seconds.
+fn write_in_every_way(path: &Path) {
+    use rustix::mm::{mmap, msync, munmap, MapFlags, MsyncFlags, ProtFlags};
+    const MAPPED: usize = 1 << 20;
+    let open = |name: &str, flags| {
+        let flags = flags | fs::OFlags::CREATE | fs::OFlags::RDWR;
+        File::from(fs::open(path.join(name), flags, fs::Mode::RWXU).unwrap())
+    };
+    let (buffered, mapped) = (
+        open("buffered", fs::OFlags::empty()),
+        open("mapped", fs::OFlags::empty()),
+    );
+    let direct = open("direct", fs::OFlags::DIRECT);
+    mapped.set_len(MAPPED as u64).unwrap();
+    let (protection, null) = (ProtFlags::READ | ProtFlags::WRITE, std::ptr::null_mut());
+    // SAFETY: Only this function uses the mapping, inside its length.
+    let memory = unsafe { mmap(null, MAPPED, protection, MapFlags::SHARED, &mapped, 0) }.unwrap();
+    let mut blocks = vec![0_u8; 3 * 4096];
+    let aligned = blocks.as_ptr().align_offset(4096);
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    for round in 1_u64.. {
+        let (byte, at) = (round as u8 | 1, round * 7919 % 256 * 4096);
+        buffered.write_all_at(&[byte; 5000], at).unwrap();
+        blocks.fill(byte);
+        direct
+            .write_all_at(&blocks[aligned..aligned + 4096], at)
+            .unwrap();
+        // SAFETY: `at` is below the length of the mapping.
+        unsafe { memory.cast::<u8>().add(at as usize).write_volatile(byte) };
+        let gone = path.join("gone");
+        std::fs::write(&gone, &blocks).unwrap();
+        if round.is_multiple_of(16) {
+            // SAFETY: The whole mapping is still there.
+            unsafe { msync(memory, MAPPED, MsyncFlags::SYNC) }.unwrap();
+            buffered.sync_all().unwrap();
+        }
+        std::fs::remove_file(gone).unwrap();
+        if std::time::Instant::now() > until {
+            break;
+        }
+    }
+    // SAFETY: Nothing uses the mapping any more.
+    unsafe { munmap(memory, MAPPED) }.unwrap();
+    // The space of the removed files goes back to the disk.
+    let trim = Command::new("fstrim").arg(path).status().unwrap();
+    assert!(trim.success());
+}
+
+/// At the start of every block that `write_from_many_sides` writes. The number
+/// of the write to that block follows.
+const COUNTED: u64 = 0x4e55_4d42_4552_4544;
+
+/// Many writes of `size` bytes at once to all of a file, so that some are
+/// always on their way. The kernel keeps only so many records for a slow
+/// reader, so each writer rests after a write.
+fn write_from_many_sides(
+    path: &Path,
+    size: usize,
+    rest: Duration,
+    going: impl Fn() -> bool + Sync,
+) {
+    let writers = 8;
+    let flags = fs::OFlags::DIRECT | fs::OFlags::WRONLY;
+    let file = File::from(fs::open(path, flags, fs::Mode::empty()).unwrap());
+    // Each writer has places of its own.
+    let own = file.metadata().unwrap().len() / size as u64 / writers;
+    std::thread::scope(|scope| {
+        for writer in 0..writers {
+            let (file, going) = (&file, &going);
+            scope.spawn(move || {
+                let mut data = vec![0_u8; size + 4096];
+                let aligned = data.as_ptr().align_offset(4096);
+                let data = &mut data[aligned..aligned + size];
+                for round in (0_u64..).take_while(|_| going()) {
+                    for block in data.chunks_mut(4096) {
+                        block[..8].copy_from_slice(&COUNTED.to_le_bytes());
+                        block[8..16].copy_from_slice(&(round / own + 1).to_le_bytes());
+                    }
+                    let at = round % own * 7919 % own * writers + writer;
+                    file.write_all_at(data, at * size as u64).unwrap();
+                    std::thread::sleep(rest);
+                }
+            });
+        }
+    });
+}
+
+/// A write that is not named, or is named before it reached the disk, would be
+/// missing from a snapshot.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
+    let root = fixture("traced");
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let volume = Mounted::new(&engine, 2, 1, true);
+    std::fs::write(volume.path.join("old"), vec![7; 8 << 20]).unwrap();
+    let many = volume.path.join("many");
+    std::fs::write(&many, vec![7; 16 << 20]).unwrap();
+    let disk = File::from(volume.writer.disk().unwrap().try_clone_to_owned().unwrap());
+    // As a process that ended while it followed the disk.
+    std::mem::forget(volume.follow().unwrap());
+    let mut writes = volume.follow().unwrap();
+    volume.freeze().unwrap();
+    writes.begin().unwrap();
+    let before = content(&volume.writer);
+    let mut copy = before.clone();
+    volume.thaw().unwrap();
+    let mut named = vec![0; SIZE as usize / 4096];
+    let mut early = 0_u64;
+    let mut take = |ranges: &mut Vec<Range<u64>>| {
+        for range in ranges.iter() {
+            let blocks = range.start as usize / 4096..(range.end as usize).div_ceil(4096);
+            named[blocks].iter_mut().for_each(|times| *times += 1);
+        }
+        // The newest first, before it can get to the disk after all.
+        for range in ranges.drain(..).rev() {
+            let bytes = &mut copy[range.start as usize..range.end as usize];
+            disk.read_exact_at(bytes, range.start).unwrap();
+            let first = range.start as usize / 4096;
+            for (block, times) in bytes.chunks(4096).zip(&named[first..]) {
+                let word = |at: usize| u64::from_le_bytes(block[at..at + 8].try_into().unwrap());
+                early += u64::from(word(0) == COUNTED && word(8) < *times);
+            }
+        }
+    };
+    let mut ranges = Vec::new();
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    std::thread::scope(|scope| {
+        let every_way = scope.spawn(|| write_in_every_way(&volume.path));
+        let many = scope.spawn(|| {
+            let rest = Duration::from_micros(200);
+            write_from_many_sides(&many, 4096, rest, || std::time::Instant::now() < until);
+        });
+        while !(every_way.is_finished() && many.is_finished()) {
+            writes.read(&mut |range| ranges.push(range)).unwrap();
+            take(&mut ranges);
+        }
+        every_way.join().unwrap();
+        many.join().unwrap();
+    });
+    volume.freeze().unwrap();
+    writes.finish(&mut |range| ranges.push(range)).unwrap();
+    take(&mut ranges);
+    let after = content(&volume.writer);
+    volume.thaw().unwrap();
+    let mut changed = 0;
+    let blocks = before.chunks(4096).zip(after.chunks(4096));
+    for (index, (old, new)) in blocks.enumerate() {
+        if old != new {
+            changed += 1;
+            assert!(
+                named[index] > 0,
+                "block {index} changed, and nothing said so"
+            );
+        }
+    }
+    let blocks = copy.chunks(4096).zip(after.chunks(4096));
+    let old = blocks.filter(|(copy, disk)| copy != disk).count();
+    assert_eq!((early, old), (0, 0), "named before it reached the disk");
+    // Each block says how often it was written.
+    for (index, block) in after.chunks(4096).enumerate() {
+        let word = |at: usize| u64::from_le_bytes(block[at..at + 8].try_into().unwrap());
+        assert!(
+            word(0) != COUNTED || word(8) == named[index],
+            "block {index}"
+        );
+    }
+    let named = named.iter().filter(|times| **times > 0).count();
+    println!("{changed} blocks changed, {named} of {} named", SIZE / 4096);
+    // The trim names all free space, and what the filesystem keeps for itself
+    // was not touched.
+    assert!(
+        changed > 300 && named < SIZE as usize / 4096,
+        "{changed} {named}"
+    );
+}
+
+/// More changes than may wait for the pause, so the copy goes over them while
+/// the service writes on.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_snapshot_of_a_very_busy_volume_holds_what_the_disk_held_at_the_pause() {
+    const BIG: u64 = 192 << 20;
+    let limits = Limits {
+        max_logical_bytes: BIG,
+        ..LIMITS
+    };
+    let root = fixture("busy");
+    let engine = LocalVolumes::open(&root, limits, NO).unwrap();
+    provision_sized(&engine, 1, 1, BIG);
+    let mut volume = Mounted::new(&engine, 2, 1, true);
+    volume.at_pause = Some(Mutex::default());
+    let many = volume.path.join("many");
+    std::fs::write(&many, vec![7; 128 << 20]).unwrap();
+    let snapshots = Snapshots::open(&root, limits).unwrap();
+    let id = SnapshotId::try_from(Uuid::from_u128(9)).unwrap();
+    let stop = AtomicBool::new(false);
+    let snapshot = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let rest = Duration::from_millis(1);
+            write_from_many_sides(&many, 256 << 10, rest, || !stop.load(Ordering::Relaxed));
+        });
+        let snapshot = volume.snapshot(&engine, &snapshots, id);
+        stop.store(true, Ordering::Relaxed);
+        snapshot.unwrap()
+    });
+    let before = volume.followed.before.lock().unwrap().len() << 16;
+    println!(
+        "paused {} ms of {} ms, {} MiB written before",
+        snapshot.pause_ms.unwrap(),
+        snapshot.elapsed_ms,
+        before >> 20
+    );
+    // The snapshot did not have to read everything during the pause, and more
+    // than 32 MiB had to be copied again before it.
+    assert!(volume.followed.complete.load(Ordering::Relaxed));
+    assert!(before > 32 << 20);
+    provision_sized(&engine, 3, 2, BIG);
+    let target = engine
+        .restore_target(request(3, 2, 1).identity, NO)
+        .unwrap();
+    snapshots.restore(id, &target, &RUN).unwrap();
+    drop(target);
+    let restored = engine
+        .attach(request(4, 2, 2), Exposure::Path, NO)
+        .unwrap()
+        .attachment
+        .unwrap();
+    let expected = volume.at_pause.as_ref().unwrap().lock().unwrap();
+    let restored = content(&restored);
+    let blocks = restored.chunks(4096).zip(expected.chunks(4096));
+    let other = blocks.filter(|(restored, disk)| restored != disk).count();
+    assert_eq!((restored.len(), other), (expected.len(), 0));
 }
 
 /// Take every block that the filesystem still has.

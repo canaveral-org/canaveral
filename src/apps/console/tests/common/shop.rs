@@ -3,10 +3,10 @@
 
 use std::{thread, time::Duration};
 
-use canaveral_sdk::testing::{FakeReply, FakeResponse};
+use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
 use serde_json::{json, Value};
 
-use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{app, no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -104,6 +104,8 @@ pub struct Shop {
     pub routes: Vec<Value>,
     /// Where the project keeps its blocks.
     pub places: Vec<Value>,
+    /// What the project shows to its members, for someone who chooses that.
+    pub apps: Option<Value>,
 }
 
 impl Shop {
@@ -305,6 +307,28 @@ impl Shop {
         fixture
             .api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_apps(fixture);
+    }
+
+    fn answer_apps(&self, fixture: &Fixture) {
+        match &self.apps {
+            Some(apps) => {
+                let apps = FakeResponse::new(200, apps.clone());
+                fixture.api.reply("listShownApps", apps);
+            }
+            None => fixture.answer_no_choice(),
+        }
+    }
+
+    /// Shows a service to the members, of whom one says that it does not work.
+    pub fn report(&mut self, service: usize) {
+        let id = self.services[service]["id"].as_str().expect("an ID");
+        let mut app = app(id, "Lunch list", "works");
+        app["reportedAt"] = json!(1_880);
+        app["reportedBy"] = json!("Lin Example");
+        self.apps = Some(json!({
+            "items": [app], "manages": true, "admins": ["Ada Example"], "clock": 2_000,
+        }));
     }
 
     /// Takes in the service that the Console asked for, healthy at once.
@@ -321,7 +345,14 @@ impl Shop {
             thread::sleep(Duration::from_millis(1));
             request()
         });
-        let request = request.expect("a service is created");
+        let service = self.take_in(&request.expect("a service is created"));
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
+    }
+
+    /// Takes in the service of this request, healthy at once.
+    pub fn take_in(&mut self, request: &FakeRequest) -> Value {
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
         let mut service = Self::new(1).services.remove(0);
@@ -338,9 +369,7 @@ impl Shop {
             all.truncate(copies.unwrap() as usize);
         }
         self.services.push(service.clone());
-        self.answer(fixture);
-        self.answer_panel(fixture, self.services.len() - 1);
-        answer.send(FakeResponse::new(201, service));
+        service
     }
 
     /// Answers the reads of the panel of one service, which are its own.
@@ -360,6 +389,7 @@ impl Shop {
             fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
+        self.answer_apps(fixture);
     }
 
     /// Answers the lists that the panel shares with other screens. The Console

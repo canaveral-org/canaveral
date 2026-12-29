@@ -28,7 +28,7 @@ use crate::{
         route::Route,
         services::{self, Copy, CopyState, Rest},
         text::{
-            new_service as form, permanent as shared, services as list_words,
+            apps, new_service as form, permanent as shared, services as list_words,
             volume_use as volume_words, volumes as space_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
@@ -746,6 +746,18 @@ impl ServicePanel {
         Some(kit::wide_section("volumes", words::VOLUMES, content, cx).into_any_element())
     }
 
+    /// Whether members see it on their dashboard, for who chooses that, and
+    /// whether one of them reported that it does not work.
+    fn members(&self, cx: &App) -> (bool, Option<AnyElement>) {
+        let tile = self.service.read(cx).tile().clone();
+        let reported = tile.read(cx).is_reported(cx);
+        let part = tile.read(cx).is_offered(cx).then(|| {
+            let content = div().text_size(kit::points(14.)).child(tile);
+            kit::wide_section("members", apps::MEMBERS_SECTION, content, cx).into_any_element()
+        });
+        (reported, part)
+    }
+
     /// Makes a volume, called `name`, larger.
     fn grow(&self, volume: &VolumeResource, name: String, cx: &App) -> Option<AnyElement> {
         let volumes = self.volumes.clone().filter(|_| grows(volume))?;
@@ -1028,6 +1040,14 @@ impl ServicePanel {
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
+                // Someone may have come for what a member reported.
+                let (reported, members) = self.members(cx);
+                let (first, later) = if reported {
+                    (members, None)
+                } else {
+                    (None, members)
+                };
+                body.extend(first);
                 body.extend(self.conditions(&service, &copies, cx));
                 let (first, last) = match self.filling(&service, cx) {
                     true => (self.volumes(&service, cx), None),
@@ -1038,6 +1058,7 @@ impl ServicePanel {
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
+                body.extend(later);
                 body.extend(last);
                 body.extend(technical);
                 let foot = div()
@@ -1114,9 +1135,19 @@ impl ServicePanel {
         };
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
-        let mut reached = vec![self.addresses(&service, cx)];
-        let first = if self.filling(&service, cx) { 0 } else { 1 };
-        reached.splice(first..first, self.volumes(&service, cx));
+        let (reported, mut members) = self.members(cx);
+        let mut reached = vec![];
+        if reported {
+            reached.extend(members.take());
+        }
+        let mut volumes = self.volumes(&service, cx);
+        // What asks for a look comes first.
+        if self.filling(&service, cx) {
+            reached.extend(volumes.take());
+        }
+        reached.push(self.addresses(&service, cx));
+        reached.extend(members);
+        reached.extend(volumes);
         div()
             .id("service-panel")
             .test_support()

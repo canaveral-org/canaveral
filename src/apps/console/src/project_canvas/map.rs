@@ -27,9 +27,6 @@ pub enum Thing {
     Service(Id),
     Vm(Id),
     Volume(Id),
-    /// The service that the form beside the canvas is about to make. It is not
-    /// in the project yet.
-    New,
 }
 
 /// A line that exists: what is at its start uses what is at its end.
@@ -98,6 +95,8 @@ pub struct Map {
     pub joins: BTreeMap<Thing, Result<(), String>>,
     /// Why the lines of a service to its volumes stay as they are.
     pub fixed: BTreeMap<Thing, String>,
+    /// What is only planned here, and not in the project yet.
+    pub planned: BTreeSet<Thing>,
 }
 
 /// The block of a service that is not made yet: what it will be called, the
@@ -132,6 +131,22 @@ impl Map {
             map.route(route, &answers);
         }
         map
+    }
+
+    /// Marks a service that a member said does not work. It can do so while its
+    /// copies run, so what they do stays beside it.
+    pub fn report(&mut self, service: Id) {
+        let Some(block) = self.blocks.get_mut(&Thing::Service(service)) else {
+            return;
+        };
+        block
+            .rows
+            .push(row(text::REPORTED, text::NOT_WORKING.into()));
+        if let Some(state) = &mut block.state {
+            if state.tone == Tone::Active {
+                state.tone = Tone::Warning;
+            }
+        }
     }
 
     fn service(&mut self, service: &ServiceResource, answers: &Answers) {
