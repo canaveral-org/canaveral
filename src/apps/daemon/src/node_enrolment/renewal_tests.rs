@@ -324,7 +324,7 @@ pub(super) fn host_vm(subject: SubjectId, slot: u128) -> Object {
 
 /// Proposes a fixture command, resending the same operation if a busy
 /// replica loses the reply.
-async fn settle(store: &SqliteStore, command: Command) -> Applied {
+pub(super) async fn settle(store: &SqliteStore, command: Command) -> Applied {
     tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {
@@ -461,7 +461,7 @@ async fn read_settled(
     .expect("fixture read did not settle")
 }
 
-async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
+pub(super) async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
     let read = read_settled(store, || Query {
         actor: Actor::Internal,
         at: now(),
@@ -2368,6 +2368,9 @@ mod hostname_challenge_tests;
 
 #[path = "project_endpoint_tests.rs"]
 pub(super) mod project_endpoint_tests;
+
+#[path = "superseded_tests.rs"]
+mod superseded_tests;
 
 #[path = "client_stream_tests.rs"]
 mod client_stream_tests;

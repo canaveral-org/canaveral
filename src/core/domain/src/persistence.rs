@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 pub use crate::apply::compose::{
     lost_vm_needs_release, promote_rejoined_node, rejoin_node, release_lost_vm,
-    replace_stateless_vm, replacement_receipt, RejoinCertificate, RejoinCleanup, RejoinRequest,
+    replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
+    RejoinCleanup, RejoinRequest, Superseded,
 };
 pub use crate::apply::{
     PruneTarget, Reader, ReceiptBudget, ReceiptKey, ReceiptPrincipal, Record, RecordKey,
@@ -47,9 +48,9 @@ pub struct RenewalRosterEvidence {
 /// The sealed keys of Cluster's protected-execution records. Only Cluster
 /// builds them; the persistence adapter decodes and reads them.
 pub use crate::cluster_records::{
-    lab_loss_timing, lookup_protected_host_loss, protected_host_authority_closed,
-    protected_host_failover, protected_host_loss, protected_host_loss_target,
-    record_protected_host_loss, AdmissionId, ContactId, PermitId,
+    lab_loss_timing, lookup_protected_host_loss, moves_protected_vms,
+    protected_host_authority_closed, protected_host_failover, protected_host_loss,
+    protected_host_loss_target, record_protected_host_loss, AdmissionId, ContactId, PermitId,
 };
 pub use canaveral_domain_cluster::LeaseLedger;
 
@@ -258,10 +259,47 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::Model(_))) => {
             return Err("invalid model row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection:
+                    Collection::VolumeSnapshots { project }
+                    | Collection::LiveVolumeSnapshots { project },
+                id,
+            })),
+            Record::Resource(Resource::VolumeSnapshot(snapshot)),
+        ) if *project == snapshot.project
+            && *id == snapshot.id
+            && !id.is_nil()
+            && snapshot.version > 0
+            && !snapshot.node_id.is_nil()
+            && !snapshot.volume.id.is_nil() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::VolumeSnapshots { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection:
+                    Collection::VolumeSnapshots { .. } | Collection::LiveVolumeSnapshots { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::VolumeSnapshot(_))) => {
+            return Err("invalid volume snapshot row in snapshot");
+        }
         (RecordKey::DatabaseName(_, name), Record::DatabaseName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {
             return Err("invalid database name row in snapshot");
+        }
+        (RecordKey::VolumeName(_, name), Record::VolumeName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::VolumeName(..), _) | (_, Record::VolumeName(_)) => {
+            return Err("invalid volume name row in snapshot");
         }
         (
             RecordKey::DatabaseService(Object {

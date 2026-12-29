@@ -1,14 +1,17 @@
 //! What the Nodes and Node screens say: the nodes, their capacity, their
 //! configuration and the defaults for joining nodes.
 
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use canaveral_sdk::types::{
     BucketUsage, Id, Node, NodeBudgets, NodeDefaults, NodeInventoryPlatform, NodeRoles, NodeState,
     NodeTenancy, NodeUsage, ResourceAmounts,
 };
 
-use super::{super::format, NO, YES};
+use super::{
+    super::{errors::Wording, format},
+    NO, YES,
+};
 
 pub const LOADING_NODE: &str = "Loading the machine…";
 pub const LOADING_USAGE: &str = "Loading the room…";
@@ -159,7 +162,7 @@ pub fn facts(node: &Node) -> Vec<(&'static str, String)> {
 }
 
 /// The kind of processor, which decides what images run there.
-fn processor(architecture: &str) -> String {
+pub fn processor(architecture: &str) -> String {
     match architecture {
         "x86_64" | "amd64" => "Intel or AMD, 64-bit".into(),
         "aarch64" | "arm64" => "ARM, 64-bit".into(),
@@ -409,9 +412,34 @@ pub fn about(node: &Node) -> String {
     format!("Machine: {}", node.name)
 }
 
+pub const EMPTY: &str = "Empty this machine";
+pub const EMPTY_INTRO: &str =
+    "Nothing new starts here. An app moves once another machine has room for it.";
+pub const MOVES: &str = "Moves without stopping";
+/// An app that is not well has nothing to keep up while it moves.
+pub const MOVES_UNWELL: &str = "Moves, but is not healthy now";
+pub const STOPS: &str = "Stops, because its data is here";
+pub const VMS_STOP: &str =
+    "Virtual machines here stop at once. To start again, they need room on another machine.";
+pub const VMS_WITH_DISKS_STOP: &str = "Virtual machines here stop at once. One with a disk here starts again only when this machine is used again. Others need room on another machine.";
+pub const USE_AGAIN: &str = "Use this machine again";
+pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts again.";
+/// The installation did not say that it empties the machine. It never does
+/// while it can have protected virtual machines that not every control node can
+/// move.
+pub const EMPTY_UNAVAILABLE: Wording = Wording {
+    what: Cow::Borrowed("The installation did not confirm this."),
+    then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
+};
+/// An earlier version empties only machines that have nothing but virtual
+/// machines.
+pub const EMPTY_NEEDS_UPDATE: Wording = Wording {
+    what: Cow::Borrowed("This installation cannot empty a machine with apps yet."),
+    then: Cow::Borrowed("Update the installation, then try again."),
+};
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";
-pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. The installation refuses while work is reserved on it.";
+pub const REMOVE_INTRO: &str = "The machine leaves the installation and must join again to come back. While something runs on it, it cannot be removed: empty it first.";
 pub const FORCE_REMOVE: &str = "Remove with reservations";
 pub const FORCE_REMOVE_TITLE: &str = "Remove the machine with its reservations";
 pub const FORCE_REMOVE_INTRO: &str = "The machine leaves the installation even though work is reserved on it. Its apps lose their permission to run and stop within minutes, but nothing here confirms that they did. What they have reserved stays recorded until it is released, and the copies of volumes on it count as outdated. The machine can join again only when neither is left.";

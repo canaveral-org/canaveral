@@ -1,10 +1,17 @@
 //! What the Virtual machines screens say: the permanent virtual machines of a
 //! project, one of them, and what the API cannot do with them yet.
 
-use canaveral_sdk::types::{PermanentVmConfigArchitecture, VmResource};
+use canaveral_sdk::types::{
+    PermanentConditionType, PermanentReplicaReport, PermanentReplicaState, PermanentState,
+    PermanentVmConfigArchitecture, PlacementBlockReason, VmResource,
+};
 
 use super::permanent;
-use crate::model::specs::{self, Platform};
+use crate::model::{
+    format,
+    look::Tone,
+    specs::{self, Platform},
+};
 
 pub const LIST: &str = "Virtual machines";
 pub const LOADING: &str = "Loading virtual machines…";
@@ -14,7 +21,7 @@ pub const NEW_INTRO: &str =
     "The virtual machine is permanent: the installation keeps it as described until it is deleted.";
 pub const NEW_JSON_TITLE: &str = "New virtual machine from JSON";
 pub const EDIT_TITLE: &str = "Edit virtual machine";
-pub const EDIT_INTRO: &str = "Saving sends the whole spec on the version shown. Fields that this form does not show are kept as they are.";
+pub const EDIT_INTRO: &str = "What this form does not show stays as it is.";
 pub const EDIT_JSON_TITLE: &str = "Edit virtual machine as JSON";
 pub const DELETE_TITLE: &str = "Delete virtual machine";
 pub const DELETE_INTRO: &str = "The virtual machine is marked for deletion, and the installation removes it. Its volumes stay.";
@@ -41,14 +48,25 @@ pub const VOLUMES_LABEL: &str = "Volumes";
 pub const NONE: &str = "None";
 pub const GAPS_SECTION: &str = "Not offered yet";
 
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub fn gaps() -> Vec<String> {
-    vec![
-        "No operation of the API starts or stops a virtual machine, so there is no Start or Stop here.".into(),
-        "The installation does not start permanent virtual machines yet: it keeps what is described here.".into(),
-        "Permanent virtual machines have no capability routes yet, so there is no screen, terminal or logs here.".into(),
-    ]
+/// Said below those of a project while no machine reported any of them.
+pub const NONE_RUN: &str = "These are saved, but no machine runs any of them yet.";
+/// Said of one that no machine reported.
+pub const NOT_RUN: &str = "It is saved, but no machine runs it yet.";
+
+/// Whether any machine ever reported that it runs one of these.
+pub fn any_reported(vms: &[VmResource]) -> bool {
+    vms.iter().any(|vm| !vm.observed.is_empty())
+}
+
+/// What a person may look for on the page of a virtual machine and not find,
+/// because the Console does not offer it yet.
+pub fn gaps(vm: &VmResource) -> Vec<String> {
+    let unrun = vm.observed.is_empty().then(|| NOT_RUN.into());
+    let missing = [
+        "It cannot be started or stopped from here yet.".into(),
+        "Its screen, terminal and logs are not available yet.".into(),
+    ];
+    unrun.into_iter().chain(missing).collect()
 }
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {
@@ -101,17 +119,70 @@ pub fn boots(vm: &VmResource) -> String {
     }
 }
 
-pub fn row_detail(vm: &VmResource) -> String {
-    format!(
-        "{}, {}, {}",
-        permanent::state(&vm.state),
-        architecture(&vm.spec.workload.config.architecture),
-        permanent::placement(&vm.conditions, &vm.observed)
-    )
+/// How a virtual machine does, in the words that a service has for the same.
+pub fn standing(vm: &VmResource) -> (Tone, String) {
+    if vm.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into());
+    }
+    let mut conditions = vm.conditions.iter();
+    let blocked =
+        conditions.find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked);
+    if let Some(blocked) = blocked {
+        let reason = PlacementBlockReason::from(blocked.reason.as_str());
+        let reason = permanent::block_reason(&reason);
+        let mut letters = reason.chars();
+        let first = letters.next().into_iter().flat_map(char::to_uppercase);
+        return (Tone::Warning, first.chain(letters).collect());
+    }
+    // An edit leaves the report of the version before it until the new one runs.
+    let newest = vm
+        .observed
+        .iter()
+        .max_by_key(|report| (report.generation, report.permit_id, report.sequence));
+    let current = newest.filter(|report| report.generation == vm.generation);
+    let stopped = |report: &PermanentReplicaReport| report.state == PermanentReplicaState::Stopped;
+    let (tone, words) = match current.map(|report| &report.state) {
+        None if newest.is_some_and(|report| !stopped(report)) => (Tone::Busy, permanent::REPLACING),
+        None => (Tone::Idle, permanent::NOT_REPORTED),
+        Some(PermanentReplicaState::Starting) => (Tone::Busy, "Starting"),
+        Some(PermanentReplicaState::Ready) => (Tone::Active, "Running"),
+        Some(PermanentReplicaState::NotReady) => (Tone::Warning, "Not ready yet"),
+        Some(PermanentReplicaState::Stopped) => (Tone::Danger, "Stopped"),
+        Some(PermanentReplicaState::Uncertain) => (Tone::Warning, "Its machine does not answer"),
+        Some(PermanentReplicaState::Unknown(other)) => {
+            return (Tone::Idle, format!("Other state ({other})"))
+        }
+    };
+    (tone, words.into())
 }
 
-pub fn row_name(vm: &VmResource) -> String {
-    format!("{}, {}", vm.spec.name, row_detail(vm))
+/// What a virtual machine runs, such as "Linux".
+pub fn system(vm: &VmResource) -> &'static str {
+    platform(Platform::of(&vm.spec.workload.config.boot).0)
+}
+
+/// What it runs and for which processors, such as "Linux, ARM, 64-bit".
+pub fn runs(vm: &VmResource) -> String {
+    let processors = architecture(&vm.spec.workload.config.architecture);
+    format!("{}, {processors}", system(vm))
+}
+
+/// How large it is: what each size is of, and the size.
+pub fn sizes(vm: &VmResource) -> [(&'static str, String); 3] {
+    let size = &vm.spec.workload.config.resources;
+    [
+        ("Processor", format::cpu(size.cpu_millicores)),
+        ("Memory", format::bytes(size.memory_bytes)),
+        ("Disk", format::bytes(size.disk_bytes)),
+    ]
+}
+
+/// Its card, as it is read out.
+pub fn card_name(vm: &VmResource) -> String {
+    let mut parts = vec![open(vm), standing(vm).1, runs(vm)];
+    let sizes = sizes(vm).into_iter();
+    parts.extend(sizes.map(|(name, size)| format!("{name} {size}")));
+    parts.join(", ")
 }
 
 pub fn open(vm: &VmResource) -> String {
@@ -130,7 +201,7 @@ fn ids(ids: impl Iterator<Item = canaveral_sdk::types::Id>) -> String {
 /// Every part of a virtual machine, under a plain label.
 pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     let config = &vm.spec.workload.config;
-    vec![
+    let mut details = vec![
         (super::NAME, vm.spec.name.clone()),
         (permanent::STATE, permanent::state(&vm.state)),
         (ARCHITECTURE, architecture(&config.architecture)),
@@ -144,18 +215,14 @@ pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
             VOLUMES_LABEL,
             ids(config.volumes.iter().map(|item| item.id)),
         ),
-        (permanent::MANAGED_BY, permanent::manager(&vm.managed_by)),
-        (
-            permanent::DRIFT,
-            vm.drift
-                .as_ref()
-                .map(permanent::manager)
-                .unwrap_or_else(|| NONE.into()),
-        ),
+    ];
+    details.extend(permanent::management(&vm.managed_by, vm.drift.as_ref()));
+    details.extend([
         (permanent::CONDITIONS, permanent::conditions(&vm.conditions)),
         (permanent::REPLICAS, permanent::replicas(&vm.observed)),
         (permanent::VERSION, vm.version.to_string()),
         (permanent::GENERATION, vm.generation.to_string()),
         (permanent::ID, vm.id.to_string()),
-    ]
+    ]);
+    details
 }

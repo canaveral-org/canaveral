@@ -61,6 +61,7 @@ createSecret                      401   401   401   404   404   404   404   403 
 createService                     401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 createVm                          401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 createVolume                      401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
+createVolumeSnapshot              401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 deleteOrganisationMember          401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 deleteProject                     401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 deleteProjectKey                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
@@ -70,6 +71,7 @@ deleteSecret                      401   401   401   404   404   404   404   404 
 deleteService                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 deleteVm                          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 deleteVolume                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
+deleteVolumeSnapshot              401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 discardVolumeCopy                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 editInstallation                  401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
 editMe                            401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
@@ -81,6 +83,7 @@ editProjectMember                 401   401   401   404   404   404   404   404 
 editRoute                         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 editService                       401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 editVm                            401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
+editVolume                        401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 explainEphemeral                  401   401   401   404   404   404   404   ok    ok    404   404   404   404   ok    404   404   404   404
 explainPlacement                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getCapabilities                   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
@@ -102,7 +105,9 @@ getMe                             401   401   401   ok    403   ok    ok    ok  
 getModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNode                           401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+getNodeHardware                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeMetrics                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+getNodeSystem                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getNodeUsage                      404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getOpenApi                        401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 getOperator                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -119,6 +124,13 @@ getProjectWorkQueue               401   401   401   404   404   404   404   403 
 getRecoveryKey                    401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
 getRoute                          401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getSecret                         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
+getVolumeSnapshot                 401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
+listNodeServices                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+listVolumeSnapshots               401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
+previewVolumeSnapshot             401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
+readNodeLog                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+restartNodeService                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+shutDownNode                      404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getService/read_permanent         401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getService/read_service_output    401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getServiceLogs                    401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
@@ -129,7 +141,7 @@ getVm                             401   401   401   404   404   404   404   404 
 getVolume                         401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
 getVolumeRecovery                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getWorkQueue                      401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
-growVolume                        401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
+goBackNodeSystem                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 hideApp                           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 inviteOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 invokeCapability                  404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
@@ -138,6 +150,7 @@ issueLeaseKey                     401   401   401   404   404   404   404   404 
 issueSetupCredential              401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 listDatabases                     401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 listEphemeral                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+listEphemeralChoices              401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 listGrantCandidates               404   404   404   404   404   404   404   404   ok    ok    404   404   404   404   404   404   404   404
 listJoinTokens                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listModels                        401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -154,7 +167,7 @@ listRoutes                        401   401   401   404   404   404   404   403 
 listSecrets                       401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   ok    404
 listServices                      401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listSetupAudit                    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
-listShownApps                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
+listSystemImages                  401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listVms                           401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listVolumes                       401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 lookUpModel                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -162,7 +175,9 @@ lookupImage                       401   401   401   404   404   404   404   403 
 manageControlMembership           404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 manageRoute                       401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 manageService                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+manageVolume                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 manageVm                          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+listShownApps                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
 placeCanvasBlocks                 401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 publishIngress                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 redeemSetup                       401   401   401   ok    401   ok    ok    ok    ok    ok    ok    401   401   401   401   401   401   401
@@ -173,6 +188,8 @@ removeNode                        404   404   404   404   404   404   404   404 
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 replaceSecret                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
+restartNode                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+restartService                    401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 reportApp                         401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
 revokeJoinToken                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 rotateNodeIdentity                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -186,6 +203,7 @@ setIngressPermission              401   401   401   404   404   404   404   404 
 setModelNodes                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setNodePlacement                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setNodeUpdateSettings             404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 setProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
@@ -195,6 +213,7 @@ signIn                            ok    401   401   401   401   401   401   401 
 signOut                           401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 streamCapabilities                404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 submitEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+updateNodeSystem                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 verifyHostname                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 watchResources/watch_installation 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 watchResources/watch_organisation 401   401   401   404   404   404   ok    ok    ok    ok    404   404   404   404   404   404   404   404
@@ -534,11 +553,11 @@ async fn lease_and_recovery_key_answers() {
         // Refusals come before the accepted change.
         actors.sort_by_key(|actor| answers.answer(operation, policy, actor) == Some("ok"));
         // A server that just started issues no lease key before it has seen the
-        // clock move.
+        // clock move. It tells that to someone signed in who gets no key.
         let deadline = Instant::now() + Duration::from_secs(20);
         while *name == "issueLeaseKey"
             && server
-                .send(method.clone(), &path, &Auth::default(), body.clone(), None)
+                .send(method.clone(), &path, f.auth("member"), body.clone(), None)
                 .await
                 .status
                 == ErrorCode::EphemeralClockUnavailable.status()

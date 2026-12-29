@@ -7,7 +7,7 @@ use canaveral_console::{
     api::Session,
     kit,
     model::{
-        palette::Appearance,
+        palette::{Appearance, Contrast},
         route::{Area, Route, AREAS},
         text,
     },
@@ -24,7 +24,7 @@ use gpui_kit::{
 /// The menus at the top of the window, which come first for Tab. macOS shows
 /// them at the top of the screen instead.
 const MENUS: &[&str] = if cfg!(target_os = "linux") {
-    &[text::APP_NAME, text::GO_MENU]
+    &[text::APP_NAME, text::GO_MENU, text::VIEW_MENU]
 } else {
     &[]
 };
@@ -177,8 +177,8 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
         press(window, cx, &["down", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         press(window, cx, &["home", "up", "enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Projects);
-        assert_eq!(focus(window), "Projects", "the focus stays in place");
+        assert_eq!(shell.read(cx).route(), Route::Home);
+        assert_eq!(focus(window), "Home", "the focus stays in place");
         press(window, cx, &["end"]);
         assert_eq!(focus(window), "Account");
     })
@@ -205,7 +205,7 @@ async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn back_and_forward_retrace_the_screens(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-2", "secondary-3"]);
+        press(window, cx, &["secondary-3", "secondary-4"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
 
         window.click("back", cx);
@@ -255,8 +255,8 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
         assert_eq!(focus(window), "Account");
 
         // Something behind and something ahead enables both.
-        press(window, cx, &["secondary-3", "secondary-2", "secondary-["]);
-        let bar = [text::BACK, text::FORWARD, text::TRY_AGAIN];
+        press(window, cx, &["secondary-4", "secondary-3", "secondary-["]);
+        let bar = [text::BACK, text::FORWARD, text::GO_TO_SIGN_IN];
         for expected in bar.iter().chain(MENUS).chain(&["Storage"]) {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
@@ -277,7 +277,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_focus_survives_the_ends_of_the_history(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-3", "shift-tab"]);
+        press(window, cx, &["secondary-4", "shift-tab"]);
         assert_eq!(focus(window), text::BACK);
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
@@ -296,12 +296,12 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         // A tab, on the way to a place without tabs.
         press(window, cx, &["shift-tab", "right", "right", "enter"]);
         assert_eq!(focus(window), "Organisations");
-        press(window, cx, &["secondary-3"]);
+        press(window, cx, &["secondary-4"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
         assert_eq!(focus(window), "content");
 
         // A tab, on the way to a place with other tabs.
-        press(window, cx, &["secondary-2", "shift-tab"]);
+        press(window, cx, &["secondary-3", "shift-tab"]);
         assert_eq!(focus(window), Route::Nodes.tab());
         press(window, cx, &["secondary-["]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
@@ -311,10 +311,10 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         press(window, cx, &["secondary-[", "secondary-[", "tab"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
         assert_eq!(focus(window), text::ACCOUNT_ID);
-        press(window, cx, &["secondary-2"]);
+        press(window, cx, &["secondary-3"]);
         assert_eq!(shell.read(cx).route(), Route::Nodes);
         assert_eq!(focus(window), "content");
-        press(window, cx, &["secondary-5"]);
+        press(window, cx, &["secondary-6"]);
         assert_eq!(shell.read(cx).route(), Route::Account);
     })
     .await;
@@ -332,7 +332,7 @@ async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) 
         press(window, cx, &["enter"]);
         window.render_frame(cx);
         assert_eq!(focus(window), "content", "the nearest place left");
-        press(window, cx, &["secondary-2"]);
+        press(window, cx, &["secondary-3"]);
         assert_ne!(shell.read(cx).route(), Route::Connection, "keys still work");
     })
     .await;
@@ -345,6 +345,22 @@ async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
         for appearance in [Appearance::Dark, Appearance::Light] {
             kit::theme::apply(appearance, cx);
             window.render_frame(cx);
+            assert_eq!(shell.read(cx).route(), Route::Databases);
+            assert_eq!(focus(window), "Storage");
+        }
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn asking_for_more_contrast_keeps_the_place(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        press(window, cx, &["shift-tab", "shift-tab", "up", "up", "enter"]);
+        let usual = kit::colors(cx).quiet;
+        for contrast in [Contrast::More, Contrast::Usual] {
+            kit::system::set_contrast(contrast, cx);
+            window.render_frame(cx);
+            assert_eq!(kit::colors(cx).quiet == usual, contrast == Contrast::Usual);
             assert_eq!(shell.read(cx).route(), Route::Databases);
             assert_eq!(focus(window), "Storage");
         }
@@ -472,4 +488,12 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
         4,
         "{tree}"
     );
+}
+
+#[gpui_kit::test]
+async fn a_signed_out_screen_leads_to_the_sign_in(cx: &mut TestAppContext) {
+    let (window, shell) = open(cx).await;
+    common::visit(cx, window, &shell, Route::Projects);
+    common::click(cx, window, "try-again");
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Connection);
 }

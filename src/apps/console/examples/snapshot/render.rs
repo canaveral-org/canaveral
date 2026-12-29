@@ -16,7 +16,11 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route, text::new_service as words},
+    model::{
+        palette::{Appearance, Contrast},
+        route::Route,
+        text::new_service as words,
+    },
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -77,6 +81,8 @@ pub enum FakeService {
     /// One copy does well, one starts, one is broken and one has no node.
     Mixed,
     Healthy,
+    /// Its one copy does well, and it has a volume.
+    Single,
     Starting,
     Broken,
     /// No node can take its copies.
@@ -92,6 +98,14 @@ impl FakeService {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
             Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            Self::Single => {
+                let volume =
+                    serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
+                [
+                    fixture::single_service(volume.clone()),
+                    fixture::single_service(volume),
+                ]
+            }
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
@@ -107,8 +121,9 @@ impl FakeService {
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
-            // One that is stopped has no copies, so the API names none.
-            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+            // One that is stopped has no copies, so the API names none. Of the
+            // single one nothing is measured.
+            Self::Single | Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
@@ -117,6 +132,7 @@ impl FakeService {
 pub struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
+    pub contrast: Contrast,
     pub session: FakeSession,
     pub service: FakeService,
     /// Draw only the panel of the service, as it is beside a canvas.
@@ -136,6 +152,10 @@ pub struct Snapshot {
     pub blocks: usize,
     /// A member said that one of its services does not work.
     pub reported: bool,
+    /// The virtual machines beside them.
+    pub vms: usize,
+    /// Also a service without a volume, and a volume that nothing uses.
+    pub lone: bool,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -202,6 +222,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
     }
+    if snapshot.lone {
+        shop.service("notes", 1);
+        shop.free_volume();
+    }
+    for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
+        shop.vm(name, state, None);
+    }
     let creates = snapshot
         .steps
         .iter()
@@ -227,6 +254,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            if snapshot.route == Route::Home {
+                // Its project cards read what is in the projects once more.
+                fixture.answer_cluster(count);
+                for _ in 0..2 {
+                    let routes = FakeResponse::new(200, fixture::routes());
+                    fixture.api.reply("listRoutes", routes);
+                }
+                let claim = FakeResponse::new(200, fixture::hostname());
+                fixture.api.reply("getHostname", claim);
+                let places = FakeResponse::new(200, serde_json::json!({ "places": [] }));
+                fixture.api.reply("getProjectCanvas", places);
+            }
         }
         FakeSession::SignedIn if snapshot.projects.is_some() => {
             answer_projects(&fixture, snapshot.projects.unwrap_or(1));
@@ -255,6 +294,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            // The details of a key and of an invitation, once someone opens them.
+            for (operation, body) in [
+                ("getProjectKey", &fixture::project_keys()["items"][0]),
+                ("getSetupAudit", &fixture::setup_audit()["items"][0]),
+            ] {
+                let answer = FakeResponse::new(200, body.clone());
+                fixture.api.reply(operation, answer);
+            }
             if snapshot.route == Route::Projects {
                 fixture.answer_empty_projects();
             }
@@ -321,6 +368,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 .reply("getService", FakeResponse::new(200, fixture::api_service()));
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
+            // The Console asks for it when it does not understand an answer.
+            fixture
+                .api
+                .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));
@@ -414,6 +465,13 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 /// So many projects in Example Lab, from an empty one to a large shop. The
 /// seventh may not be looked into.
+/// Virtual machines and how they do.
+const VMS: [(&str, &str); 3] = [
+    ("builder", "ready"),
+    ("desktop", "starting"),
+    ("tester", "stopped"),
+];
+
 fn answer_projects(fixture: &Fixture, count: usize) {
     const NAMES: [&str; 8] = [
         "Website",
@@ -442,7 +500,25 @@ fn answer_projects(fixture: &Fixture, count: usize) {
         if index == 6 {
             reply("listRoutes", FakeResponse::problem(403, "forbidden"));
         } else {
-            shop::Shop::new(BLOCKS[index % BLOCKS.len()]).answer(fixture);
+            let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            if index % 4 == 1 {
+                shop.vm("builder", "ready", None);
+            }
+            if shop.services.is_empty() {
+                // There is nothing to place, so nobody asks for the places.
+                shop.answer_lists(fixture);
+                continue;
+            }
+            // Somebody put the services of every other project under each other.
+            if index % 2 == 0 {
+                let below = |(row, service): (usize, &serde_json::Value)| {
+                    serde_json::json!({
+                        "kind": "service", "id": service["id"], "x": 400, "y": 160 * row,
+                    })
+                };
+                shop.places = shop.services.iter().enumerate().map(below).collect();
+            }
+            shop.answer(fixture);
         }
     }
 }
@@ -504,7 +580,10 @@ fn open<V: Render>(
     settle(&mut cx);
 
     cx.simulate_window_scale_factor_change(window, snapshot.scale);
-    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    cx.update(|cx| {
+        kit::system::set_contrast(snapshot.contrast, cx);
+        kit::theme::apply(snapshot.appearance, cx);
+    });
     Ok((cx, window, view))
 }
 

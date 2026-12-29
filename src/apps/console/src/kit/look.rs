@@ -8,23 +8,19 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     px, App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    ParentElement as _, Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
 
-use super::mark::mark;
+use super::{mark::mark, points};
 use crate::model::{
     look::{Kind, Tone},
-    palette::{Appearance, Palette, Rgb},
+    palette::{Palette, Rgb},
 };
 
 /// The palette in use.
 pub fn palette(cx: &App) -> &'static Palette {
-    Palette::of(if cx.theme().is_dark() {
-        Appearance::Dark
-    } else {
-        Appearance::Light
-    })
+    Palette::of(super::theme::shown(cx), super::system::contrast(cx))
 }
 
 pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
@@ -36,7 +32,7 @@ icon_assets!(
     Pictures,
     [
         House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        AppWindow, Braces
+        AppWindow, Braces, Building2, Users, KeyRound, Mail
     ]
 );
 
@@ -71,8 +67,15 @@ pub enum Symbol {
     Storage,
     Apps,
     Account,
+    Organisation,
+    /// The people of something.
+    People,
     /// Something that this person may not look into.
     Locked,
+    /// What a program uses to get in.
+    Key,
+    /// What someone needs to join.
+    Invitation,
     /// The text that a resource is written in.
     Json,
     Kind(Kind),
@@ -88,7 +91,11 @@ impl Symbol {
             Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
             Symbol::Apps => IconName::AppWindow,
             Symbol::Account => IconName::CircleUser,
+            Symbol::Organisation => IconName::Building2,
+            Symbol::People => IconName::Users,
             Symbol::Locked => IconName::Lock,
+            Symbol::Key => IconName::KeyRound,
+            Symbol::Invitation => IconName::Mail,
             Symbol::Json => IconName::Braces,
             Symbol::Kind(Kind::Service) => IconName::Box,
             Symbol::Kind(Kind::Volume) => IconName::HardDrive,
@@ -140,7 +147,7 @@ pub fn status(
         tone,
         word: word.into(),
         color: hsla(tone.text(palette(cx))),
-        size: px(12.),
+        size: points(12.),
         wraps: false,
     }
 }
@@ -151,7 +158,7 @@ pub struct Status {
     tone: Tone,
     word: SharedString,
     color: Hsla,
-    size: Pixels,
+    size: Rems,
     wraps: bool,
 }
 
@@ -164,7 +171,7 @@ impl Status {
         }
     }
 
-    pub fn text_size(self, size: Pixels) -> Self {
+    pub fn text_size(self, size: Rems) -> Self {
         Self { size, ..self }
     }
 }

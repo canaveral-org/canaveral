@@ -2,6 +2,8 @@
 
 #[path = "project_canvas/adding.rs"]
 mod adding;
+#[path = "project_canvas/changing.rs"]
+mod changing;
 mod common;
 
 use std::time::Duration;
@@ -17,7 +19,7 @@ use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
     click, open, press, project, project_members, settle,
     shop::{id, Shop},
-    spoken, visit, Fixture, LAB, PROJECT,
+    spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
@@ -46,6 +48,16 @@ async fn on_canvas(
     members: FakeResponse,
 ) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     fixture.answer_me();
+    open_canvas(cx, fixture, shop, members).await
+}
+
+/// The same for someone whose account is answered already.
+async fn open_canvas(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    shop: &Shop,
+    members: FakeResponse,
+) -> (AnyWindowHandle, Entity<Shell>, Entity<ProjectCanvas>) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     shop.answer(fixture);
@@ -247,6 +259,9 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
     fixture.api.reply("getRoute", FakeResponse::new(200, route));
     let status = FakeResponse::problem(404, "not_found");
     fixture.api.reply("getHostname", status);
+    // The screen names the service that the address leads to.
+    let services = FakeResponse::new(200, common::services());
+    fixture.api.reply("listServices", services);
     click(cx, window, format!("open-{address}"));
     let route = Route::RouteDetail(parsed(LAB), parsed(PROJECT), address);
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
@@ -664,6 +679,11 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    // A list that is gone could also mean an older installation. It is not one.
+    let contract = common::contract(common::known(""));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
     fixture.answer_me();
     fixture.answer_projects();
     wait(cx);

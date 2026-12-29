@@ -2,8 +2,11 @@
 //! and back to one, over real stores and the real renewal listener.
 
 use super::{
-    super::renewal_tests::project_endpoint_tests::{
-        container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
+    super::renewal_tests::{
+        fixture_node,
+        project_endpoint_tests::{
+            container_host, container_inventory, fixture_service, offer_service, MESH_KEY,
+        },
     },
     *,
 };
@@ -20,8 +23,8 @@ use crate::{
 };
 use canaveral_supervisor::{
     self as ss,
-    renewal::{LeaseDuration, LogId, RenewalGrant, Roster, VerifiedEnvelope},
-    BootClock,
+    renewal::{Execution, LeaseDuration, LogId, RenewalGrant, Roster, VerifiedEnvelope},
+    BootClock, ClockOrigin, Request as LeaseRequest,
 };
 use canaveral_vm::{
     testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, VmSpec,
@@ -81,6 +84,41 @@ impl Container<'_> {
         self.contact = member::report_once(&mut self.member, self.directory, self.key, inventory)
             .await
             .map_err(|error| error.to_string());
+    }
+
+    /// Reports as the daemon does, until control knows that the executor of
+    /// `host` serves its volumes.
+    async fn report_volumes(&mut self, store: &SqliteStore, host: Uuid) {
+        let (observed, _latest) = tokio::sync::watch::channel(self.member.clone());
+        // Control refuses a report soon after the last one.
+        let (early, soon) = tokio::sync::watch::channel(());
+        early.send(()).unwrap();
+        let reporting = member::report_inventory(
+            &mut self.member,
+            self.directory,
+            self.key,
+            0,
+            true,
+            observed,
+            soon,
+        );
+        let known = async {
+            loop {
+                let node = fixture_node(store, host).await;
+                if node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, async {
+            tokio::select! {
+                () = reporting => unreachable!("the reports ended"),
+                () = known => {}
+            }
+        })
+        .await
+        .expect("control does not know who serves the volumes");
     }
 
     /// Follows the voters to `position`. That alone never moves the deadline.
@@ -233,6 +271,124 @@ impl Container<'_> {
         answers
     }
 
+    /// Asks for the first lease of `work`, as the worker does for a container
+    /// that it was offered. Answers who granted it.
+    async fn start(&self, work: PermanentWork, host: SubjectId, step: &str) -> Uuid {
+        let member = self.executor.member().unwrap();
+        let roster = self.trust.configuration().roster;
+        let (spec, images) = fixture_service("api");
+        let (boot, now) = self.clock.sample().unwrap();
+        let claim = || first_placement::Claim {
+            nonce: Uuid::new_v4(),
+            work,
+            launch: container_launch_digest(&spec, &images),
+            heartbeat: Heartbeat {
+                execution: Execution {
+                    target: ss::Target {
+                        installation: host.installation_id,
+                        host: host.node_id,
+                        workload: permanent_assignment(work.object, work.replica),
+                    },
+                    placement: ss::Placement {
+                        epoch: EPOCH.get(),
+                        incarnation: host.incarnation,
+                        generation: work.generation(),
+                    },
+                    generation: Uuid::from_u128(100),
+                },
+                request: LeaseRequest {
+                    origin: ClockOrigin {
+                        boot,
+                        supervisor: 1,
+                    },
+                    challenge: 1,
+                    sent: now,
+                },
+                policy: roster.policy(LeaseDuration(LEASE_DURATION_NS)),
+                term_floor: roster.id.term,
+            },
+            retry: false,
+        };
+        let mut last = None;
+        let granted = tokio::time::timeout(PATIENCE, async {
+            loop {
+                let claim = Box::new(claim());
+                let request = placement::Request::Authorize { claim };
+                let (probe, _unused) = mesh::probe_channel();
+                match member::contact_placement(&member, self.key, request, probe).await {
+                    Ok(placement::Reply::Authority { grant }) => break grant,
+                    Ok(_) => panic!("{step}: another reply"),
+                    Err(error) => last = Some(error.to_string()),
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("seed {SEED}: no voter starts a container: {step}: {last:?}"));
+        granted.issuer().unwrap()
+    }
+
+    /// What the voter at `endpoint` alone answers to requests that change
+    /// what a container has, and whether it logs that its store failed.
+    async fn change(
+        &self,
+        work: PermanentWork,
+        endpoint: SocketAddr,
+    ) -> (Vec<(&'static str, Result<(), Failure>)>, bool) {
+        let member = self.executor.member().unwrap().only_at(endpoint);
+        let nonce = Uuid::new_v4();
+        let Collection::Permanent { project, .. } = work.object.collection else {
+            panic!("a service belongs to a project");
+        };
+        let requests = [
+            ("offers", placement::Request::Poll { nonce, after: None }),
+            (
+                "report",
+                placement::Request::Report {
+                    nonce,
+                    progress: RemoteProgress {
+                        work,
+                        sequence: 1,
+                        result: RemoteResult::Accepted,
+                    },
+                },
+            ),
+            (
+                "volumes",
+                placement::Request::Volume {
+                    nonce,
+                    organisation_id: project.organisation_id,
+                    action: Box::new(canaverald::member_volumes::Request::Next { after: None }),
+                },
+            ),
+            (
+                "networks",
+                placement::Request::NetworkSync {
+                    nonce,
+                    change: Some(placement::NetworkChange::Cleanup {
+                        project,
+                        generation: work.generation(),
+                        retirement: None,
+                    }),
+                    member: None,
+                },
+            ),
+        ];
+        let (subscriber, log) = mesh::tests::condition_log();
+        let _log = tracing::subscriber::set_default(subscriber);
+        let mut answers = vec![];
+        for (name, request) in requests {
+            let (probe, _unused) = mesh::probe_channel();
+            let reply = member::contact_placement(&member, self.key, request, probe).await;
+            answers.push((name, reply.map(drop)));
+        }
+        let failed = log
+            .events()
+            .iter()
+            .any(|(_, condition)| condition == "control_store_unavailable");
+        (answers, failed)
+    }
+
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
         let heartbeat = self.heartbeat();
@@ -335,7 +491,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         .unwrap(),
     )];
     let operator = tests::bootstrap_operator(&stores[0], voters[0].directory.path()).await;
-    propose(
+    tests::setup_write(
         stores[0].as_ref(),
         None,
         Actor::Node(first.actor()),
@@ -346,8 +502,7 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         },
         operation(105),
     )
-    .await
-    .unwrap();
+    .await;
     let mut servers = vec![voters[0].serve_with(stores[0].clone(), feature)];
 
     let time = PlacementTime {
@@ -367,39 +522,40 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         time,
     )
     .await;
-    let work = offer_service(
-        &stores[0],
-        operator,
-        first.actor(),
-        &issued,
-        time,
-        Object {
+    // The second one starts later, under other voters.
+    let mut offered = Vec::new();
+    for (id, name) in [(96, "web"), (99, "api")] {
+        let service = Object {
             collection: Collection::Permanent {
                 project,
                 resource_kind: PermanentKind::Service,
             },
-            id: Uuid::from_u128(96),
-        },
-        "web",
-    )
-    .await;
-    submit_at(
-        &stores[0],
-        true,
-        first.actor(),
-        RemotePlacement::Report {
+            id: Uuid::from_u128(id),
+        };
+        let work = offer_service(
+            &stores[0],
+            operator,
+            first.actor(),
+            &issued,
+            time,
+            service,
+            name,
+        )
+        .await;
+        let accepted = RemotePlacement::Report {
             enrolment_key: public_key(&key),
             progress: RemoteProgress {
                 work,
                 sequence: 1,
                 result: RemoteResult::Accepted,
             },
-        },
-        None,
-        time,
-    )
-    .await
-    .unwrap();
+        };
+        submit_at(&stores[0], true, first.actor(), accepted, None, time)
+            .await
+            .unwrap();
+        offered.push(work);
+    }
+    let (work, later) = (offered[0], offered[1]);
 
     // Start the container under the only voter, as the worker does.
     let checkpoint = control_proof::current(&stores[0]).await.unwrap();
@@ -616,6 +772,28 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.follow(three.position.index).await;
     container.renew("under three voters").await;
     container.read(work, "under three voters").await;
+    // Only the leader answers what changes a container. Another voter works as
+    // it should, so it logs no fault.
+    for index in (0..voters.len()).filter(|index| *index != old) {
+        let (answers, failed) = container.change(work, endpoints[index]).await;
+        for (name, answer) in answers {
+            assert!(
+                matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))),
+                "{name}: {answer:?}"
+            );
+        }
+        assert!(!failed);
+    }
+    // The leader looks into it. Its service clock cannot take a report beside
+    // other voters, which it logs, and this host takes no volumes.
+    let (answers, failed) = container.change(work, endpoints[old]).await;
+    assert!(failed);
+    let volumes = answers.iter().find(|(name, _)| *name == "volumes").unwrap();
+    assert!(
+        matches!(volumes.1, Err(Failure::Api(ErrorCode::VolumeNotReady))),
+        "{:?}",
+        volumes.1
+    );
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -629,6 +807,11 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     assert_eq!(container.due(), due);
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
+    // The host still asks the cut-off voter first when that one led.
+    let granted = container
+        .start(later, issued.subject, "after a failover")
+        .await;
+    assert_eq!(granted, ids[new]);
 
     // The voter that the host asks first now accepts connections and then says
     // nothing. The host does not wait for it to give up.
@@ -685,6 +868,13 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         let refused = container.binding.dispatch(ss::Event::Renewal(&grant));
         assert_eq!(refused.outcome, Some(ss::Outcome::WrongRenewalPolicy));
         assert_eq!(container.due(), due);
+    }
+
+    // The fixture is a Linux host, and the daemon reports the real platform.
+    if cfg!(target_os = "linux") {
+        container
+            .report_volumes(&stores[new], issued.subject.node_id)
+            .await;
     }
 
     // It outlives its first lease and ends with its last one.

@@ -134,6 +134,22 @@ fn unavailable(service: &PermanentResource) -> Vec<ReplicaOutput> {
 
 pub(super) type Routes = BTreeMap<u16, (NodeActor, Slot)>;
 
+/// This node as it reads what control knows of a service. The caller has to
+/// be allowed first.
+pub(super) async fn control<S: Store>(state: &State<S>) -> Option<Actor> {
+    let node_id = state.diagnostics.as_ref()?.node_id;
+    let local = QueryKind::LocalNode { node_id };
+    let View::Resource(Resource::Node(local)) =
+        state.read(Actor::Internal, local).await.ok()?.value
+    else {
+        return None;
+    };
+    Some(Actor::Node(NodeActor {
+        node_id,
+        incarnation: local.cluster.incarnation,
+    }))
+}
+
 pub(super) async fn placement_routes<S: Store>(
     state: &State<S>,
     object: Object,
@@ -146,22 +162,9 @@ pub(super) async fn placement_routes<S: Store>(
     {
         return BTreeMap::new();
     }
-    let Some(node_id) = state.diagnostics.as_ref().map(|d| d.node_id) else {
+    let Some(control) = control(state).await else {
         return BTreeMap::new();
     };
-    let Ok(local) = state
-        .read(Actor::Internal, QueryKind::LocalNode { node_id })
-        .await
-    else {
-        return BTreeMap::new();
-    };
-    let View::Resource(Resource::Node(local)) = local.value else {
-        return BTreeMap::new();
-    };
-    let control = Actor::Node(NodeActor {
-        node_id,
-        incarnation: local.cluster.incarnation,
-    });
     let mut routes = BTreeMap::new();
     for step in &service.replica_steps {
         let RemotePlacementStep::Placed { node_id } = step.remote_placement else {
@@ -379,6 +382,8 @@ mod tests {
                         restart_reserved: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,
+                        standin: false,
+                        withdrawn: false,
                         restart_due: false,
                         granted_volumes: vec![],
                         volumes: VolumeRequirements {
@@ -459,6 +464,7 @@ mod tests {
                         replicas: 1,
                         containers: vec![],
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 replica_steps: vec![ReplicaSteps {
@@ -495,6 +501,8 @@ mod tests {
                 clients: None,
                 secrets: None,
                 metrics: Arc::default(),
+                systems: Arc::default(),
+                offers: Arc::default(),
                 images: None,
                 models: None,
             }),

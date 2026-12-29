@@ -344,6 +344,8 @@ pub enum ErrorCode {
     VolumeContribution,
     /// `volume_detach_held`
     VolumeDetachHeld,
+    /// `volume_name_taken`
+    VolumeNameTaken,
     /// `volume_not_ready`
     VolumeNotReady,
     /// `volume_quota`
@@ -358,6 +360,14 @@ pub enum ErrorCode {
     VolumeShrink,
     /// `volume_size_invalid`
     VolumeSizeInvalid,
+    /// `volume_snapshot_in_progress`
+    VolumeSnapshotInProgress,
+    /// `volume_snapshot_in_use`
+    VolumeSnapshotInUse,
+    /// `volume_snapshot_not_ready`
+    VolumeSnapshotNotReady,
+    /// `volume_snapshot_unsupported`
+    VolumeSnapshotUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -538,6 +548,7 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VolumeContribution,
         Self::VolumeDetachHeld,
+        Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
         Self::VolumeReferenced,
@@ -545,6 +556,10 @@ impl ErrorCode {
         Self::VolumeReportStale,
         Self::VolumeShrink,
         Self::VolumeSizeInvalid,
+        Self::VolumeSnapshotInProgress,
+        Self::VolumeSnapshotInUse,
+        Self::VolumeSnapshotNotReady,
+        Self::VolumeSnapshotUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -720,6 +735,7 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::VolumeContribution => "volume_contribution",
             Self::VolumeDetachHeld => "volume_detach_held",
+            Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
             Self::VolumeReferenced => "volume_referenced",
@@ -727,6 +743,10 @@ impl ErrorCode {
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeShrink => "volume_shrink",
             Self::VolumeSizeInvalid => "volume_size_invalid",
+            Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
+            Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
+            Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
+            Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -905,6 +925,7 @@ impl From<&str> for ErrorCode {
             "version_conflict" => Self::VersionConflict,
             "volume_contribution" => Self::VolumeContribution,
             "volume_detach_held" => Self::VolumeDetachHeld,
+            "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,
             "volume_referenced" => Self::VolumeReferenced,
@@ -912,6 +933,10 @@ impl From<&str> for ErrorCode {
             "volume_report_stale" => Self::VolumeReportStale,
             "volume_shrink" => Self::VolumeShrink,
             "volume_size_invalid" => Self::VolumeSizeInvalid,
+            "volume_snapshot_in_progress" => Self::VolumeSnapshotInProgress,
+            "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
+            "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
+            "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,

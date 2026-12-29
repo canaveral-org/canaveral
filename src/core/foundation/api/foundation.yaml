@@ -120,6 +120,7 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
 components:
@@ -147,6 +148,7 @@ components:
             - service
             - route
             - volume
+            - volume_snapshot
             - database
             - secret
         id: {$ref: '#/components/schemas/Id'}
@@ -185,6 +187,7 @@ components:
             - {$ref: '#/components/schemas/ServiceResource'}
             - {$ref: '#/components/schemas/RouteResource'}
             - {$ref: '#/components/schemas/VolumeResource'}
+            - {$ref: '#/components/schemas/VolumeSnapshotResource'}
             - {$ref: '#/components/schemas/DatabaseResource'}
             - {$ref: '#/components/schemas/SecretResource'}
         resourceVersion:

@@ -207,6 +207,11 @@ pub fn standing_with(
 
 const NOT_YET: &str = "Not healthy yet";
 
+/// How a copy does, as the whole service does by its worst one.
+pub fn copy_tone(copy: &CopyState) -> Tone {
+    copy_standing(copy).1
+}
+
 /// How bad a state of a copy is next to the others, and what it is.
 fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
     let (rank, tone, words) = match copy {
@@ -217,7 +222,7 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
         CopyState::Starting => (2, Tone::Busy, "Starting"),
         CopyState::Waiting => (2, Tone::Busy, "Choosing a machine"),
-        CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
+        CopyState::Replacing => (2, Tone::Busy, permanent::REPLACING),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
         CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
         // It never ends for an image that is gone or private.

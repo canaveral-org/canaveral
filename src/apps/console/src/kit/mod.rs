@@ -4,6 +4,7 @@
 
 pub mod app_menu;
 mod app_tile;
+mod arrows;
 mod bars;
 pub mod card;
 mod cards;
@@ -21,6 +22,8 @@ mod paint;
 pub mod ring;
 mod said;
 pub mod search;
+pub mod system;
+pub mod text_size;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
@@ -42,7 +45,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     px, AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, RenderOnce, Role,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
     TestSupportExt as _, Toggled, Window,
 };
@@ -50,17 +53,20 @@ use gpui_kit::{
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use app_tile::{open_button, star, AppTile};
+pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
-    side_panel, side_panel_of, small_cards, spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
+    most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
+    side_panel_of, small_cards, spoken, technical, ticks, uneven_cards,
 };
-pub use charts::{copies, count, joined, meter, ring, sparkline};
+pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
 pub use menu::{more, pick, pick_field, Pick};
 pub use miniature::{miniature, Picture};
 pub use said::{announce, announced, announcement, problem, Announced};
+pub use text_size::{in_points, points};
 
 pub use colors::colors;
 
@@ -93,9 +99,26 @@ pub fn icon_button(
         .on_click(on_click)
 }
 
-/// The narrowest window where the bar above a screen has room for the words of
-/// a second button.
-const ROOM_FOR_WORDS: Pixels = px(900.);
+/// The narrowest window, in points of the usual text, where the bar above a
+/// screen has room for the words of a second button.
+const ROOM_FOR_WORDS: f32 = 900.;
+
+/// The lowest window, in points of the usual text, where the bars above a
+/// screen leave enough room for the screen itself. Only larger text gets there.
+const ROOM_FOR_BARS: f32 = 400.;
+
+/// The same for its width, and for a panel beside the work.
+const ROOM_FOR_PANEL: f32 = 640.;
+
+/// Whether a panel takes the place of the work and does not stand beside it.
+pub fn is_narrow(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().width, cx) < ROOM_FOR_PANEL
+}
+
+/// Whether what is around a screen has to scroll with it.
+pub fn is_low(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().height, cx) < ROOM_FOR_BARS
+}
 
 /// A button for the bar above a screen, beside the main one. In a small window
 /// it shows only its icon, and its words on hover, so that the names of the
@@ -109,12 +132,12 @@ pub struct Tool {
 }
 
 impl RenderOnce for Tool {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_press = self.on_press;
         let button = Button::new(self.id)
             .outline()
             .on_click(move |_, window, cx| on_press(window, cx));
-        let button = if window.viewport_size().width < ROOM_FOR_WORDS {
+        let button = if in_points(window.viewport_size().width, cx) < ROOM_FOR_WORDS {
             button.icon(self.symbol.icon()).tooltip(self.label)
         } else {
             button.label(self.label)
@@ -222,6 +245,25 @@ pub fn action(
     )
 }
 
+/// The same without a name of its own, for a button that code gives the focus
+/// through `focus`.
+pub fn focus_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .outline()
+            .label(label)
+            .track_focus(focus)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A button that is only words until someone points at it, for what is seldom
 /// done and should not be done by mistake.
 pub fn quiet_action(
@@ -272,6 +314,22 @@ pub fn named_main_action(
             .primary()
             .label(label)
             .accessibility_label(name)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
+/// The [`main_action`] of a form that takes something away for good.
+pub fn danger_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .danger()
+            .label(label)
             .disabled(!enabled)
             .on_click(on_click),
     )
@@ -567,6 +625,8 @@ pub fn check(
     div().flex().child(
         Checkbox::new(id)
             .label(label)
+            // Its words wrap where they do not fit on one line.
+            .min_w_0()
             .checked(checked)
             .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
     )
@@ -601,21 +661,48 @@ pub fn wide_section(
     cx: &App,
 ) -> Stateful<Div> {
     let title = title.into();
+    part(id, title.clone())
+        .child(heading(title, cx))
+        .child(content)
+}
+
+/// The same with what can be done to it, such as adding one more, in the line
+/// of its title. It goes on below the title where there is no room.
+pub fn section_with(
+    id: &'static str,
+    title: &'static str,
+    action: impl IntoElement,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .child(heading(title, cx))
+        .child(action);
+    part(id, title.into()).child(head).child(content)
+}
+
+fn part(id: impl Into<ElementId>, title: SharedString) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title.clone())
+        .aria_label(title)
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            Label::new(title)
-                .id("title")
-                .text_sm()
-                .font_semibold()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(content)
+}
+
+fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(title)
+        .id("title")
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// The work, with its details at the right of it when there are any.
@@ -712,6 +799,7 @@ pub fn rows(
     let quiet = cx.theme().muted_foreground;
     let tone = cx.theme().sidebar_accent;
     let dot = cx.theme().sidebar_accent_foreground;
+    let large = text_size::percent(cx) > 100;
     let rows = rows.into_iter().enumerate().map(move |(index, row)| {
         div()
             .id(index)
@@ -725,6 +813,8 @@ pub fn rows(
             .py_2()
             .rounded_md()
             .when(row.current, |this| this.bg(tone))
+            // Larger text puts the buttons below what they are for.
+            .when(large, |this| this.flex_wrap())
             .child(
                 div()
                     .flex()
@@ -748,7 +838,15 @@ pub fn rows(
                             ),
                     ),
             )
-            .child(div().flex().flex_none().gap_2().children(row.actions))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .max_w_full()
+                    .when(large, |this| this.flex_wrap())
+                    .gap_2()
+                    .children(row.actions),
+            )
     });
     div()
         .id(id)
@@ -803,8 +901,8 @@ pub fn live<T>(
 /// why, and Try again when connecting again could help.
 pub fn signed_out(
     texts: Vec<String>,
-    can_retry: bool,
-    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    action: Option<&'static str>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     div()
@@ -812,10 +910,13 @@ pub fn signed_out(
         .flex_col()
         .gap_4()
         .child(paragraphs("unavailable", texts, cx))
-        .when(can_retry, move |this| {
-            this.child(button("try-again", TRY_AGAIN, retry))
+        .when_some(action, move |this, label| {
+            this.child(button("try-again", label, on_click))
         })
 }
+
+/// How wide a dialog is, in points of the usual text.
+const DIALOG: f32 = 448.;
 
 /// Opens a dialog over the window, named by `title`, with `content` inside.
 /// Focus stays inside it, and returns to where it was when the dialog closes.
@@ -845,13 +946,19 @@ pub fn open_dialog_while(
     window.open_dialog(cx, move |dialog, _, cx| {
         let dismissable = dismissable(cx);
         dialog
+            // It is never wider than the window.
+            .w(px(DIALOG * text_size::scale(cx)))
             .title(title)
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
-            // Enter is for what has the focus. From a choice, which does
-            // nothing with it, it would close the dialog without an answer.
-            .on_ok(|_, _, _| false)
+            // Enter is for what has the focus, so it goes on to a button.
+            // From a choice, which does nothing with it, it would close the
+            // dialog without an answer.
+            .on_ok(|_, _, cx| {
+                cx.propagate();
+                false
+            })
             .child(content.clone())
     });
 }

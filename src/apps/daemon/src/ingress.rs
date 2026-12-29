@@ -9,7 +9,7 @@ use canaveral_domain::{
 };
 use canaveral_supervisor::BootClock;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     io,
     net::SocketAddr,
@@ -38,6 +38,7 @@ pub use https::{
     AdmittedSocket, Certificates, HostnameWorker, HttpWorker, HttpsHostnameStatus, HttpsRefusal,
     HttpsStatus,
 };
+use upstream::Rotation;
 pub use upstream::{Activity, DialError, Lease, Tracked, Upstream};
 #[cfg(test)]
 mod tests;
@@ -54,7 +55,7 @@ pub fn descriptor_budget_allows(limit: Option<u64>, listeners: u16, connections:
     const EXECUTOR_RESERVE: u64 = 1_024;
     let demand = EXECUTOR_RESERVE
         + ACCEPT_QUEUE as u64
-        + http::ACCEPT_QUEUE as u64
+        + (http::ACCEPT_QUEUE + http::MAX_WAITING) as u64
         + https::MAX_WAITING as u64
         + 2 * u64::from(listeners)
         + 2 * u64::from(connections);

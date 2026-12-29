@@ -1,4 +1,5 @@
 use super::{
+    completion,
     context::{self, Reference},
     render::{self, Cell, Listing, Tone},
     token, Api, Failure,
@@ -124,10 +125,12 @@ pub(super) enum Org {
     List(Page),
     Show {
         /// Organisation, by name or ID.
+        #[arg(add = completion::organisations())]
         id: Reference,
     },
     Update {
         /// Organisation, by name or ID.
+        #[arg(add = completion::organisations())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -281,7 +284,7 @@ pub(super) enum Member {
 /// Says what someone can do in the project from now on, given the member that
 /// the API answered with.
 pub(super) fn role_note(member: &Value) -> Option<String> {
-    let name = member["displayName"].as_str().unwrap_or("This person");
+    let name = render::safe(member["displayName"].as_str().unwrap_or("This person"));
     let (role, allows) = match member["role"].as_str()? {
         "admin" => ("an admin", "They can build in it, read its logs, and manage its people, secrets and keys, including who may publish addresses."),
         "member" => ("a member", "They can use its apps, borrow environments and see what runs in it. They cannot build in it, read its logs, or manage its people and keys. Project keys keep working until someone deletes them."),
@@ -439,10 +442,12 @@ pub(super) enum Project {
     List(Page),
     Show {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
     },
     Update {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -450,6 +455,7 @@ pub(super) enum Project {
     },
     Delete {
         /// Project, by name or ID.
+        #[arg(add = completion::projects())]
         id: Reference,
         #[arg(long)]
         version: u64,

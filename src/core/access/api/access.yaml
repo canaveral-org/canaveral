@@ -68,6 +68,11 @@ paths:
         display.open: {$ref: '#/components/schemas/DisplayViewId'}
         display.frames: {$ref: '#/components/schemas/CapabilityEmpty'}
         display.close: {$ref: '#/components/schemas/CapabilityEmpty'}
+        display.record:
+          steps:
+            start: {$ref: '#/components/schemas/DisplayRecordingId'}
+            stop: {$ref: '#/components/schemas/DisplayRecordingReady'}
+            read: {$ref: '#/components/schemas/CapabilityByteRange'}
         input.pointer: {$ref: '#/components/schemas/CapabilityEmpty'}
         input.keys: {$ref: '#/components/schemas/CapabilityEmpty'}
         input.text: {$ref: '#/components/schemas/CapabilityEmpty'}
@@ -79,6 +84,12 @@ paths:
         apps.launch: {$ref: '#/components/schemas/CapabilityEmpty'}
         apps.terminate: {$ref: '#/components/schemas/CapabilityEmpty'}
         apps.list: {$ref: '#/components/schemas/AppPage'}
+        apps.remove: {$ref: '#/components/schemas/CapabilityEmpty'}
+        apps.open: {$ref: '#/components/schemas/CapabilityEmpty'}
+        apps.notify: {$ref: '#/components/schemas/CapabilityEmpty'}
+        apps.log: {$ref: '#/components/schemas/AppLogPage'}
+        apps.crashes: {$ref: '#/components/schemas/AppCrashPage'}
+        apps.crash: {$ref: '#/components/schemas/CapabilityByteRange'}
         network.tunnel: {$ref: '#/components/schemas/CapabilityEmpty'}
         network.forward: {$ref: '#/components/schemas/CapabilityEmpty'}
         lifecycle.start: {$ref: '#/components/schemas/CapabilityEmpty'}
@@ -86,6 +97,9 @@ paths:
         lifecycle.restart: {$ref: '#/components/schemas/CapabilityEmpty'}
         lifecycle.snapshot: {$ref: '#/components/schemas/LifecycleSnapshotId'}
         lifecycle.restore: {$ref: '#/components/schemas/CapabilityEmpty'}
+        device.controls: {$ref: '#/components/schemas/DeviceControls'}
+        device.press: {$ref: '#/components/schemas/CapabilityEmpty'}
+        device.set: {$ref: '#/components/schemas/CapabilityEmpty'}
       summary: Invoke a target operation
       description: |
         CapabilityRequest defines the typed arguments of each operation and x-capability-results its
@@ -116,7 +130,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore]
+            enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, display.record, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, apps.remove, apps.open, apps.notify, apps.log, apps.crashes, apps.crash, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore, device.controls, device.press, device.set]
         - in: header
           name: Operation-Id
           required: false
@@ -160,7 +174,8 @@ paths:
         acknowledged cursor when reconnecting on the same channel. A disconnected in-flight
         mutation may have completed. Retry it with its original channel and mutation number.
         Only text requests refresh the five-minute idle deadline. The daemon accepts at most
-        four sockets per lease and 32 in total. Remote targets are refused before upgrading.
+        four sockets per lease, 16 per organisation and 32 in total. Remote targets are
+        refused before upgrading.
         Server-initiated ends send a problem frame and then Close. Code 4400 means correct the
         request or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop
         using the ended or revoked credential. Code 4412 means rediscover the channel before
@@ -175,8 +190,9 @@ paths:
         its tickets and waits for the guest to close the listener and its connections.
         Close on a data stream cancels it. Problem frames precede abnormal closes, including
         cancellation and channel loss. Tickets are single use and scoped to their live lease and channel.
-        Network shares the same socket admission and live lease checks. Network streams
-        have no Operation-Id, resume cursor, or replay.
+        Network has the same live lease checks and socket limits of its own: twelve sockets
+        per lease, 32 per organisation and 128 in total. Network streams have no
+        Operation-Id, resume cursor, or replay.
         For Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame
         within five seconds. Wait for open and grant 4194304 bytes to receive one current
         image. Buffer the binary chunks after frame and present the PNG only after frame_end
@@ -549,7 +565,7 @@ components:
         clock: {$ref: '#/components/schemas/Timestamp'}
     CapabilityOperation:
       type: string
-      enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, files.mkdir, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore]
+      enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, files.mkdir, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, display.record, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, apps.remove, apps.open, apps.notify, apps.log, apps.crashes, apps.crash, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore, device.controls, device.press, device.set]
     CapabilityRequest:
       description: |
         One call of the version 1 capability contract, identical for every kind of target. The
@@ -590,6 +606,7 @@ components:
             - {required: [arguments], properties: {operation: {const: commands.cancel}, arguments: {$ref: '#/components/schemas/CommandId'}}}
             - {required: [arguments], properties: {operation: {const: display.open}, arguments: {$ref: '#/components/schemas/DisplayOpen'}}}
             - {required: [arguments], properties: {operation: {const: display.close}, arguments: {$ref: '#/components/schemas/DisplayViewId'}}}
+            - {required: [arguments], properties: {operation: {const: display.record}, arguments: {$ref: '#/components/schemas/DisplayRecordingChange'}}}
             - {required: [arguments], properties: {operation: {const: input.pointer}, arguments: {$ref: '#/components/schemas/InputPointer'}}}
             - {required: [arguments], properties: {operation: {const: input.keys}, arguments: {$ref: '#/components/schemas/InputKeys'}}}
             - {required: [arguments], properties: {operation: {const: input.text}, arguments: {$ref: '#/components/schemas/InputText'}}}
@@ -598,6 +615,11 @@ components:
             - {required: [arguments], properties: {operation: {const: apps.install}, arguments: {$ref: '#/components/schemas/AppInstall'}}}
             - {required: [arguments], properties: {operation: {const: apps.launch}, arguments: {$ref: '#/components/schemas/AppId'}}}
             - {required: [arguments], properties: {operation: {const: apps.terminate}, arguments: {$ref: '#/components/schemas/AppId'}}}
+            - {required: [arguments], properties: {operation: {const: apps.remove}, arguments: {$ref: '#/components/schemas/AppId'}}}
+            - {required: [arguments], properties: {operation: {const: apps.open}, arguments: {$ref: '#/components/schemas/AppLink'}}}
+            - {required: [arguments], properties: {operation: {const: apps.notify}, arguments: {$ref: '#/components/schemas/AppMessage'}}}
+            - {required: [arguments], properties: {operation: {const: device.press}, arguments: {$ref: '#/components/schemas/DevicePress'}}}
+            - {required: [arguments], properties: {operation: {const: device.set}, arguments: {$ref: '#/components/schemas/DeviceSetting'}}}
     CapabilityUnnumberedRequest:
       description: A call that refuses a mutation number. Omit mutation or send null. Lifecycle changes use Operation-Id, and Network uses its stream.
       allOf:
@@ -618,9 +640,13 @@ components:
             - {required: [arguments], properties: {operation: {const: terminal.attach}, arguments: {$ref: '#/components/schemas/TerminalRead'}}}
             - {required: [arguments], properties: {operation: {const: commands.inspect}, arguments: {$ref: '#/components/schemas/CommandInspect'}}}
             - {required: [arguments], properties: {operation: {const: display.frames}, arguments: {$ref: '#/components/schemas/DisplayFrames'}}}
+            - {required: [arguments], properties: {operation: {const: display.record}, arguments: {$ref: '#/components/schemas/DisplayRecordingRead'}}}
             - {required: [arguments], properties: {operation: {const: accessibility.tree}, arguments: {$ref: '#/components/schemas/AccessibilityTree'}}}
             - {required: [arguments], properties: {operation: {const: accessibility.query}, arguments: {$ref: '#/components/schemas/AccessibilityQuery'}}}
             - {required: [arguments], properties: {operation: {const: apps.list}, arguments: {$ref: '#/components/schemas/AppList'}}}
+            - {required: [arguments], properties: {operation: {const: apps.log}, arguments: {$ref: '#/components/schemas/AppLog'}}}
+            - {required: [arguments], properties: {operation: {const: apps.crashes}, arguments: {$ref: '#/components/schemas/AppList'}}}
+            - {required: [arguments], properties: {operation: {const: apps.crash}, arguments: {$ref: '#/components/schemas/AppCrashRead'}}}
             - {required: [arguments], properties: {operation: {const: network.tunnel}, arguments: {$ref: '#/components/schemas/NetworkTunnel'}}}
             - {required: [arguments], properties: {operation: {const: network.forward}, arguments: {$ref: '#/components/schemas/NetworkForward'}}}
             - {required: [arguments], properties: {operation: {const: lifecycle.start}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
@@ -628,6 +654,7 @@ components:
             - {required: [arguments], properties: {operation: {const: lifecycle.restart}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
             - {required: [arguments], properties: {operation: {const: lifecycle.snapshot}, arguments: {$ref: '#/components/schemas/LifecycleSnapshot'}}}
             - {required: [arguments], properties: {operation: {const: lifecycle.restore}, arguments: {$ref: '#/components/schemas/LifecycleSnapshotId'}}}
+            - {required: [arguments], properties: {operation: {const: device.controls}, arguments: {$ref: '#/components/schemas/CapabilityEmpty'}}}
     CapabilityError:
       description: |
         Stable errors of the capability contract. A refused call returns the matching problem
@@ -984,6 +1011,43 @@ components:
           properties:
             bytes: {type: integer, minimum: 1, maximum: 4194304}
             sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+    DisplayRecordingChange:
+      description: Start a recording of the screen, or stop it. A device keeps one, until the next starts.
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [step]
+          properties:
+            step: {const: start}
+        - type: object
+          additionalProperties: false
+          required: [step, recording]
+          properties:
+            step: {const: stop}
+            recording: {$ref: '#/components/schemas/CapabilityHandle'}
+    DisplayRecordingRead:
+      type: object
+      additionalProperties: false
+      required: [step, recording, offset, limit]
+      properties:
+        step: {const: read}
+        recording: {$ref: '#/components/schemas/CapabilityHandle'}
+        offset: {$ref: '#/components/schemas/CapabilityOffset'}
+        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+    DisplayRecordingId:
+      type: object
+      additionalProperties: false
+      required: [recording]
+      properties:
+        recording: {$ref: '#/components/schemas/CapabilityHandle'}
+    DisplayRecordingReady:
+      description: A finished recording, as an MP4 file with H.264 video.
+      type: object
+      additionalProperties: false
+      required: [recording, manifest]
+      properties:
+        recording: {$ref: '#/components/schemas/CapabilityHandle'}
+        manifest: {$ref: '#/components/schemas/TransferManifest'}
     InputPointer:
       description: |
         Position in display pixels. A position outside the display is refused. Button bits 0 to 2
@@ -1094,6 +1158,141 @@ components:
         entries: {type: array, items: {$ref: '#/components/schemas/AppId'}}
         cursor: {type: [string, "null"], description: Null on the last page.}
         skipped: {type: integer, minimum: 0, maximum: 4294967295}
+    AppLink:
+      type: object
+      additionalProperties: false
+      required: [link]
+      properties:
+        link: {type: string, description: 'A web address or a link of an installed app, with its scheme.'}
+    AppMessage:
+      description: Deliver a push message to an app, as Apple's service would.
+      type: object
+      additionalProperties: false
+      required: [app, payload]
+      properties:
+        app: {type: string}
+        payload: {type: string, description: The message as JSON text with an aps object.}
+    AppLog:
+      description: Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.
+      type: object
+      additionalProperties: false
+      required: [app, limit]
+      properties:
+        app: {type: string}
+        cursor: {$ref: '#/components/schemas/CapabilityPageCursor'}
+        limit: {$ref: '#/components/schemas/CapabilityPageLimit'}
+    AppLogLine:
+      type: object
+      additionalProperties: false
+      required: [at, level, text]
+      properties:
+        at: {type: string}
+        level: {type: string}
+        text: {type: string}
+    AppLogPage:
+      type: object
+      additionalProperties: false
+      required: [entries, cursor, skipped]
+      properties:
+        entries: {type: array, items: {$ref: '#/components/schemas/AppLogLine'}}
+        cursor: {type: [string, "null"], description: Reads the lines that come after these. Null before the first line.}
+        skipped: {type: integer, minimum: 0, maximum: 4294967295, description: Lines between the cursor and the first line here that no longer fit.}
+    AppCrash:
+      type: object
+      additionalProperties: false
+      required: [crash, app, at]
+      properties:
+        crash: {type: string}
+        app: {type: string}
+        at: {type: string}
+    AppCrashPage:
+      type: object
+      additionalProperties: false
+      required: [entries, cursor, skipped]
+      properties:
+        entries: {type: array, items: {$ref: '#/components/schemas/AppCrash'}}
+        cursor: {type: [string, "null"], description: Null on the last page.}
+        skipped: {type: integer, minimum: 0, maximum: 4294967295}
+    AppCrashRead:
+      description: Read a part of a crash report, which is JSON text without anything about the machine that ran the device.
+      type: object
+      additionalProperties: false
+      required: [crash, offset, limit]
+      properties:
+        crash: {type: string}
+        offset: {$ref: '#/components/schemas/CapabilityOffset'}
+        limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
+    DeviceButton:
+      type: string
+      enum: [home, lock, siri, volume_up, volume_down]
+    DevicePermission:
+      type: string
+      enum: [camera, contacts, location, microphone, notifications, photos]
+    DeviceControls:
+      description: What this device has. Anything else returns capability_unsupported.
+      type: object
+      additionalProperties: false
+      required: [buttons, settings, permissions]
+      properties:
+        buttons: {type: array, items: {$ref: '#/components/schemas/DeviceButton'}}
+        settings: {type: array, items: {type: string, enum: [rotation, appearance, language, location, permission]}}
+        permissions: {type: array, items: {$ref: '#/components/schemas/DevicePermission'}}
+    DevicePress:
+      type: object
+      additionalProperties: false
+      required: [button, hold_ms]
+      properties:
+        button: {$ref: '#/components/schemas/DeviceButton'}
+        hold_ms: {type: integer, minimum: 0, maximum: 4294967295, description: How long to hold it. The adapter limits this.}
+    DeviceSetting:
+      description: |
+        Set up the device for a test. A language counts for apps that are opened after it, as a
+        BCP 47 tag such as nl and a region such as NL.
+      oneOf:
+        - {$ref: '#/components/schemas/DeviceRotation'}
+        - {$ref: '#/components/schemas/DeviceAppearance'}
+        - {$ref: '#/components/schemas/DeviceLanguage'}
+        - {$ref: '#/components/schemas/DeviceLocation'}
+        - {$ref: '#/components/schemas/DevicePermit'}
+    DeviceRotation:
+      type: object
+      additionalProperties: false
+      required: [setting, value]
+      properties:
+        setting: {const: rotation}
+        value: {type: string, enum: [portrait, portrait_upside_down, landscape_left, landscape_right]}
+    DeviceAppearance:
+      type: object
+      additionalProperties: false
+      required: [setting, value]
+      properties:
+        setting: {const: appearance}
+        value: {type: string, enum: [light, dark]}
+    DeviceLanguage:
+      type: object
+      additionalProperties: false
+      required: [setting, language]
+      properties:
+        setting: {const: language}
+        language: {type: string}
+        region: {type: [string, "null"]}
+    DeviceLocation:
+      type: object
+      additionalProperties: false
+      required: [setting, latitude, longitude]
+      properties:
+        setting: {const: location}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+    DevicePermit:
+      type: object
+      additionalProperties: false
+      required: [setting, app, permission, allowed]
+      properties:
+        setting: {const: permission}
+        app: {type: string}
+        permission: {$ref: '#/components/schemas/DevicePermission'}
+        allowed: {type: boolean}
     NetworkTunnel:
       description: The node allocates stream on the target channel. API clients send NetworkOpen instead.
       type: object

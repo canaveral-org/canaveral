@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![doc = include_str!("../README.md")]
 
+pub mod backup;
 mod database;
 mod format;
 mod raft;
@@ -911,7 +912,11 @@ impl Store for SqliteStore {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }
         // The lookup before a proposal names the same remedy as the proposal.
-        if let (Some(lane), QueryKind::Replay(command)) = (&self.replication, &query.kind) {
+        if let (
+            Some(lane),
+            QueryKind::Replay(command) | QueryKind::ReplayWithRoom { command, .. },
+        ) = (&self.replication, &query.kind)
+        {
             use replication::ProposalRoute;
             let command = Command::V2(command.as_ref().clone());
             let route = replication::timeout(lane, lane.proposal_route(&command)).await?;

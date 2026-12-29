@@ -13,6 +13,7 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -20,16 +21,23 @@ use uuid::Uuid;
 
 #[path = "access/apps.rs"]
 mod apps;
+#[path = "cluster/backup.rs"]
+mod backup;
 #[path = "networking/client_connect.rs"]
 mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+pub mod completion;
 #[path = "access/context.rs"]
 mod context;
 #[path = "storage/database.rs"]
 mod database;
+#[path = "cluster/direct.rs"]
+mod direct;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
+#[path = "compute/image.rs"]
+mod image;
 #[path = "networking/ingress_client.rs"]
 mod ingress_client;
 #[path = "cluster/installation.rs"]
@@ -44,7 +52,11 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
+#[path = "cluster/overview.rs"]
+mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
@@ -60,6 +72,8 @@ mod run;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/simulator.rs"]
+mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
 #[path = "access/upgrade_preview.rs"]
@@ -68,6 +82,8 @@ mod upgrade_preview;
 mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
+#[path = "compute/wait.rs"]
+mod wait;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
@@ -130,6 +146,12 @@ enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
     Node {
+        /// Reach a machine with Canaveral OS itself at this address, for
+        /// example when its cluster is down. This needs the keys that its
+        /// installation left on this computer, and the id of the machine from
+        /// then instead of the node id.
+        #[arg(long, value_name = "ADDRESS", value_parser = direct::address)]
+        direct: Option<std::net::SocketAddr>,
         #[command(subcommand)]
         command: cluster::Node,
     },
@@ -140,6 +162,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    /// Make an install medium for Canaveral OS.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
     },
     Setup {
         #[arg(long)]
@@ -169,6 +196,11 @@ enum Operation {
     RecoveryKey {
         #[command(subcommand)]
         command: recovery_key::RecoveryKey,
+    },
+    #[command(about = "Unlock a backup of the cluster state with the recovery key")]
+    Backup {
+        #[command(subcommand)]
+        command: backup::Backup,
     },
     Login {
         account_id: Uuid,
@@ -201,10 +233,10 @@ enum Operation {
     /// Without a project this shows the whole cluster, for operators.
     Work {
         /// Organisation of the project, by name or ID [default: the one set with `use`]
-        #[arg(long, short, requires = "project")]
+        #[arg(long, short, requires = "project", add = completion::organisations())]
         organisation: Option<Reference>,
         /// Show only this project, by name or ID
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
     },
     /// Request, follow and give back ephemeral environments in a project.
@@ -214,6 +246,13 @@ enum Operation {
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Borrow an iPhone or iPad simulator on a Mac, and give it back.
+    Simulator {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: simulator::Simulator,
+    },
     /// Choose the organisation and project that commands use when none is named.
     #[command(after_help = "Example:\n  canaveral use acme shop")]
     Use(context::Use),
@@ -222,6 +261,11 @@ enum Operation {
         #[command(subcommand)]
         command: link::Cluster,
     },
+    /// Show the machines, every service with its ready copies, and what waits.
+    ///
+    /// In a pipe or with --json it prints the installation, its nodes and the
+    /// daemon's diagnostics.
+    #[command(after_help = "Example:\n  canaveral status")]
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
     ///
@@ -233,23 +277,34 @@ enum Operation {
     },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
+    /// Print the script that completes commands and names in your shell.
+    ///
+    /// Names come from the cluster and the project that the command would use.
+    #[command(after_help = "Add the line for your shell to its settings file:\n  \
+        bash  eval \"$(canaveral completion bash)\"\n  \
+        zsh   eval \"$(canaveral completion zsh)\"   (after compinit)\n  \
+        fish  canaveral completion fish | source")]
+    Completion {
+        #[arg(value_enum)]
+        shell: completion::Shell,
+    },
     Org {
         #[command(subcommand)]
         command: resources::Org,
     },
     Member {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         /// Project, by name or ID, for its members instead of the organisation's
-        #[arg(long, short, global = true)]
+        #[arg(long, short, global = true, add = completion::projects())]
         project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
@@ -265,6 +320,13 @@ enum Operation {
     Model {
         #[command(subcommand)]
         command: model::Command,
+    },
+    /// See the system images that VMs start from.
+    Image {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: image::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -291,6 +353,7 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Command,
     },
+    /// Create, list, change and delete services.
     Service {
         #[command(flatten)]
         scope: Place,
@@ -302,6 +365,7 @@ enum Operation {
     /// The port has to be open to clients: set "clients": true on it in the
     /// service's spec. It stays reachable until you stop the command, and
     /// only for programs on this computer.
+    #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
@@ -314,7 +378,7 @@ enum Operation {
         #[arg(value_enum)]
         kind: permanent::Kind,
         #[command(subcommand)]
-        command: permanent::Command,
+        command: permanent::Stored,
     },
     Key {
         #[command(flatten)]
@@ -337,12 +401,14 @@ impl Args {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
+            Operation::Status => return View::Text(overview::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
-            Operation::Node { command } => command.listing(),
+            Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
+            Operation::Simulator { command, .. } => command.listing(),
             Operation::Org { command } => command.listing(),
             Operation::Member {
                 project, command, ..
@@ -350,7 +416,15 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
-            Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Permanent {
+                kind,
+                command: permanent::Stored::Common(command),
+                ..
+            } => command.listing(*kind),
+            Operation::Service {
+                command: ingress_client::Service::Common(command),
+                ..
+            } => command.listing(permanent::Kind::Service),
             Operation::Key { command, .. } => command.listing(),
             _ => None,
         };
@@ -450,6 +524,27 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// The start of a machine or of a service that a change was for. A repeat must
+/// name it, or it would be a new change after a restart.
+#[derive(Clone, Debug)]
+pub enum Start {
+    Machine(Uuid),
+    /// A service that never started has none.
+    Service(Option<String>),
+}
+
+impl fmt::Display for Start {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Machine(id) => write!(out, "--boot-id {id}"),
+            Self::Service(id) => write!(out, "--start-id {}", id.as_deref().unwrap_or(NO_START)),
+        }
+    }
+}
+
+/// What --start-id takes for a service without a start.
+pub(crate) const NO_START: &str = "none";
+
 #[derive(Debug)]
 pub enum Failure {
     Api(Refusal),
@@ -457,12 +552,17 @@ pub enum Failure {
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
+    /// A machine did not do what was asked. Holds its receipt.
+    Machine(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// Why a machine cannot be reached without its cluster.
+    Direct(String),
+    Unreachable(std::net::SocketAddr),
     /// A local refusal that names what the person gave.
     Guide(String),
     /// No resource of the project has the name that the command gave.
@@ -476,21 +576,33 @@ pub enum Failure {
         name: String,
         ids: Vec<Uuid>,
     },
+    /// `--wait` ended before the change to this service was finished. Says
+    /// where it stands, and what ended it if that was not the time.
+    Unsettled {
+        id: Uuid,
+        message: String,
+        cause: Option<Box<Failure>>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
     Command(u8),
+    /// No Mac lends the simulator. Says which ones there are.
+    Simulator(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
-    /// The API answered a mutation with 408 or a 5xx, so the change may have
-    /// been applied.
+    /// The API answered a mutation with 408 or a 5xx, or its answer was lost, so
+    /// the change may have been applied.
     Uncertain {
         operation_id: Option<Uuid>,
+        start: Option<Start>,
         status: Option<u16>,
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
         named: Option<Uuid>,
+        /// The version that it was for, when the command looked it up.
+        version: Option<u64>,
         /// Where it was, when the command gave no ID for that.
         led: Led,
     },
@@ -510,6 +622,9 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// What has to be deleted by hand, because the next run cannot find it,
+        /// and what that run must then leave out.
+        delete: Option<(Uuid, Option<String>)>,
         /// The service may be stopped now.
         down: bool,
         cause: Option<Box<Failure>>,
@@ -518,9 +633,10 @@ pub enum Failure {
 
 impl Failure {
     /// The same failure of a change to the resource that a name led to.
-    fn of(mut self, resource: Option<Uuid>) -> Self {
-        if let Self::Uncertain { named, .. } = &mut self {
+    fn of(mut self, resource: Option<Uuid>, looked_up: Option<u64>) -> Self {
+        if let Self::Uncertain { named, version, .. } = &mut self {
             *named = resource;
+            *version = looked_up;
         }
         self
     }
@@ -537,12 +653,21 @@ impl Failure {
         match self {
             Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::Machine(receipt) => match receipt["outcome"].as_str() {
+                Some("undelivered") => 7,
+                _ => 5,
+            },
             Self::UnknownName { .. } => 4,
-            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Network
+            | Self::Certificate(_)
+            | Self::ControlLeader(_)
+            | Self::Unreachable(_) => 7,
             Self::Local(_)
             | Self::Guide(_)
             | Self::Image(_)
+            | Self::Direct(_)
             | Self::SharedName { .. }
+            | Self::Simulator(_)
             | Self::StackFile { .. } => 2,
             Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
             Self::StackMissing(_) => 4,
@@ -550,6 +675,7 @@ impl Failure {
                 cause: Some(cause), ..
             } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
+            Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal)
@@ -570,6 +696,9 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Machine(receipt) => json!({
+                "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
+            }),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -582,21 +711,36 @@ impl Failure {
             Self::SharedName { ids, .. } => {
                 json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
-            Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Unsettled { id, cause, .. } => json!({
+                "code": "wait_ended",
+                "title": self.to_string(),
+                "resourceId": id,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
+            Self::Network | Self::Unreachable(_) => {
+                json!({"code": "network_error", "title": self.to_string()})
+            }
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
             }
             Self::Uncertain {
                 operation_id,
+                start,
                 status,
                 refusal,
                 named,
                 led,
+                version,
             } => {
                 let mut problem = json!({
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                     "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
                 });
+                match start {
+                    Some(Start::Machine(id)) => problem["bootId"] = json!(id),
+                    Some(Start::Service(id)) => problem["startId"] = json!(id),
+                    None => {}
+                }
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
                 }
@@ -605,6 +749,9 @@ impl Failure {
                 }
                 if let Some(id) = led.project {
                     problem["projectId"] = json!(id);
+                }
+                if let Some(version) = version {
+                    problem["version"] = json!(version);
                 }
                 problem
             }
@@ -624,6 +771,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                delete,
                 down,
                 cause,
                 ..
@@ -632,6 +780,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "deleteById": delete.as_ref().map(|(id, _)| id),
                 "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
@@ -648,6 +797,11 @@ impl fmt::Display for Failure {
                 let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
                 out.write_str(&pretty)
             }
+            Self::Machine(receipt) => out.write_str(
+                receipt["message"]
+                    .as_str()
+                    .unwrap_or("the machine gave an answer that this version does not know"),
+            ),
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
@@ -665,7 +819,12 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Guide(message) => out.write_str(message),
+            Self::Unreachable(address) => write!(
+                out,
+                "no answer from {address} that proves to be this machine. It may be off or have \
+                 another address, or it no longer knows the key on this computer"
+            ),
+            Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
                 "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
@@ -678,7 +837,9 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Direct(message) | Self::Simulator(message) => {
+                out.write_str(message)
+            }
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -692,19 +853,32 @@ impl fmt::Display for Failure {
             Self::StackBlocked => out.write_str("Nothing was changed."),
             Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
-                "Nothing was changed. This removes something, or stops it for a while. Look at the \
-                 plan, and add --yes to do it.",
+                "Nothing was changed. This removes something, stops it for a while, or takes \
+                 a volume from it. Look at the plan, and add --yes to do it.",
             ),
             Self::StackStopped {
                 item,
                 reason,
                 remove,
+                delete,
                 down,
                 ..
             } => {
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
+                }
+                if let Some((id, without)) = delete {
+                    write!(
+                        out,
+                        "What was done before it stays. Nothing manages the {item} now, and the \
+                         next run cannot remove it. Look at {id} and delete it by that ID. Then \
+                         run the same command again"
+                    )?;
+                    if let Some(flag) = without {
+                        write!(out, " without {flag}")?;
+                    }
+                    return out.write_str(" to continue.");
                 }
                 out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
@@ -730,10 +904,12 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
+                start,
                 status,
                 refusal,
                 named,
                 led,
+                version,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -741,16 +917,25 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named) {
-                    (Some(operation), Some(id)) => write!(
+                let Some(operation) = operation_id else {
+                    return out.write_str("Read the current state before you repeat it.");
+                };
+                out.write_str("Repeat the same command with ")?;
+                if let Some(id) = named {
+                    write!(out, "the ID {id} instead of a name, ")?;
+                }
+                if let Some(version) = version {
+                    write!(out, "--version {version}, ")?;
+                }
+                match start {
+                    Some(start) => write!(
                         out,
-                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                        "--operation-id {operation} {start}: the machine then does it at most once."
                     ),
-                    (Some(id), None) => write!(
+                    None => write!(
                         out,
-                        "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                        "--operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (None, _) => return out.write_str("Read the current state before you repeat it."),
                 }?;
                 match (led.organisation, led.project) {
                     (Some(organisation), Some(project)) => write!(
@@ -833,23 +1018,42 @@ fn refusal(error: &Error) -> Option<Refusal> {
     })
 }
 
+/// Whether the address refused the connection, so the request never left.
+fn nothing_listens(error: &Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        let io = error.downcast_ref::<std::io::Error>();
+        if io.is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused) {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         if let Some(problem) = error.certificate_problem() {
             return Self::Certificate(problem);
         }
         if let Error::UncertainMutation(uncertain) = &error {
-            if matches!(
-                uncertain.reason,
-                UncertainReason::Server | UncertainReason::Timeout
-            ) {
+            let lost = uncertain.reason == UncertainReason::Transport
+                && !nothing_listens(&uncertain.cause);
+            if lost
+                || matches!(
+                    uncertain.reason,
+                    UncertainReason::Server | UncertainReason::Timeout
+                )
+            {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
+                    start: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
                     led: Led::default(),
+                    version: None,
                 };
             }
         }
@@ -903,6 +1107,8 @@ struct Api {
     led: Arc<Mutex<Led>>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
+    /// This is one machine, which knows the key of the operator.
+    direct: bool,
 }
 
 /// The profile that a command signs in to.
@@ -961,6 +1167,7 @@ impl Api {
             context: None,
             led: Arc::default(),
             person: false,
+            direct: false,
         })
     }
 
@@ -970,6 +1177,9 @@ impl Api {
 
     /// Send a call with the stored session.
     async fn send<R: 'static>(&self, call: Call<R>) -> Result<Value, Failure> {
+        if self.direct {
+            return self.send_signed_out(call).await;
+        }
         self.send_signed_out(call.credentials(self.session()?))
             .await
     }
@@ -1011,33 +1221,24 @@ fn token(kind: CredentialKind) -> Result<Secret, Failure> {
     generate_credential(kind).map_err(|_| local("could not generate credentials"))
 }
 
-pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
-    if let Operation::Mcp(options) = args.command {
-        let url = args.api.unwrap_or_else(local_api);
-        let api = connect(url, args.ca_cert.as_deref(), None, mcp::limits)?;
-        mcp::run(api, options).await?;
-        return Ok(None);
-    }
-    if let Operation::RecoveryKey { command } = &args.command {
-        if let Some(result) = command.run_offline() {
-            return result.map(Some);
-        }
-    }
-    if let Operation::Cluster {
-        command: link::Cluster::Connect(connect),
-    } = args.command
-    {
-        return connect.run().await.map(Some);
-    }
-    let (store, url, signing) = match (args.session_file, args.profile) {
-        (Some(file), _) => (SessionStore::new(file), args.api, None),
-        (None, named) => {
+/// The API as a command reaches it, with the stored sign-in, and the profile
+/// that holds it. A single session file has none.
+fn open(
+    url: Option<Url>,
+    session_file: Option<PathBuf>,
+    profile: Option<&str>,
+    ca_cert: Option<&Path>,
+    operation_id: Option<Uuid>,
+) -> Result<(Api, Option<Signing>), Failure> {
+    let (store, url, signing) = match session_file {
+        Some(file) => (SessionStore::new(file), url, None),
+        None => {
             let profiles = ProfileStore::shared()?;
-            let name = match &named {
+            let name = match profile {
                 Some(name) => ProfileName::new(name)?,
                 None => ProfileName::default_profile(),
             };
-            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
+            let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
             (signing.profiles.session(&signing.name), url, Some(signing))
         }
     };
@@ -1045,22 +1246,66 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         .as_ref()
         .and_then(|signing| signing.ca_certificate.clone());
     let url = url.unwrap_or_else(local_api);
-    let mut api = Api::open(
-        url,
-        store,
-        args.operation_id,
-        args.ca_cert.as_deref(),
-        saved,
-    )?;
+    let mut api = Api::open(url, store, operation_id, ca_cert, saved)?;
     api.context = signing
         .as_ref()
         .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
+    Ok((api, signing))
+}
+
+pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
+    if let Operation::Mcp(options) = args.command {
+        let url = args.api.unwrap_or_else(local_api);
+        let api = connect(url, args.ca_cert.as_deref(), None, mcp::limits)?;
+        mcp::run(api, options).await?;
+        return Ok(None);
+    }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
+    if let Operation::RecoveryKey { command } = &args.command {
+        if let Some(result) = command.run_offline() {
+            return result.map(Some);
+        }
+    }
+    if let Operation::Completion { shell } = args.command {
+        return shell.print().map(|()| None);
+    }
+    if let Operation::Backup { command } = &args.command {
+        return command.run().map(Some);
+    }
+    if let Operation::Cluster {
+        command: link::Cluster::Connect(connect),
+    } = args.command
+    {
+        return connect.run().await.map(Some);
+    }
+    if let Operation::Node {
+        direct: Some(address),
+        command,
+    } = args.command
+    {
+        return command
+            .run_direct(address, args.operation_id)
+            .await
+            .map(Some);
+    }
+    let (mut api, signing) = open(
+        args.api,
+        args.session_file,
+        args.profile.as_deref(),
+        args.ca_cert.as_deref(),
+        args.operation_id,
+    )?;
     api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) => unreachable!(),
-        Operation::Node { command } => command.run(&api).await?,
+        Operation::Mcp(_)
+        | Operation::Backup { .. }
+        | Operation::Completion { .. }
+        | Operation::Os { .. } => unreachable!(),
+        Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Setup {
@@ -1203,6 +1448,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             api.send(client.get_project_work_queue(scope.organisation, scope.project))
                 .await?
         }
+        Operation::Simulator { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
@@ -1219,6 +1468,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 .await?
         }
         Operation::Cluster { .. } => unreachable!(),
+        Operation::Status if api.person => overview::read(&api).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
             let nodes = api.send(client.list_nodes(ListOptions::default())).await?;
@@ -1257,6 +1507,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Model { command } => command.run(&api).await?,
+        Operation::Image { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Database { place, command } => {
             let scope = place.resolve(&api).await?;
             command.run(&api, scope.organisation, scope.project).await?
@@ -1282,8 +1536,19 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 .await?;
             return Ok(None);
         }
-        Operation::Service { scope, command } => {
-            command.run(&api, scope.resolve(&api).await?).await?
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Common(command),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            command
+                .run(
+                    &api,
+                    scope.organisation,
+                    scope.project,
+                    permanent::Kind::Service,
+                )
+                .await?
         }
         Operation::Connect(connect) => {
             connect.run(&api, args.output).await?;
@@ -1296,7 +1561,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command,
         } => {
             let scope = place.resolve(&api).await?;
-            command
+            permanent::Command::from(command)
                 .run(&api, scope.organisation, scope.project, kind)
                 .await?
         }
@@ -1376,6 +1641,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         context: None,
         led: Arc::default(),
         person: false,
+        direct: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();
@@ -1593,23 +1859,23 @@ mod run_tests {
 #[cfg(test)]
 mod input_tests {
     use super::decode_known;
-    use canaveral_sdk::types::{IngressLimits, VolumeSpec};
+    use canaveral_sdk::types::{IngressLimits, VolumeCreate};
     use serde_json::json;
 
     #[test]
     fn inputs_decode_into_generated_types_and_refuse_unknown_fields() {
         let node = "00000000-0000-0000-0000-000000000001";
         let spec = json!({"sizeBytes": 1024, "placement": {"kind": "local", "nodeId": node}});
-        let decoded: VolumeSpec = decode_known(&spec).unwrap();
+        let decoded: VolumeCreate = decode_known(&spec).unwrap();
         assert_eq!(json!(decoded), spec);
         // A field the type does not declare is refused, also inside a union.
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         unknown = spec.clone();
         unknown["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
-        assert!(decode_known::<VolumeSpec>(&json!({"sizeBytes": 1024})).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
         // An optional field may be left out or be null.
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});

@@ -230,12 +230,15 @@ pub(in crate::apply) fn authorize<'r>(
                                 // an earlier member's edit replays as it was.
                                 Collection::Permanent { .. }
                                 | Collection::Volumes { .. }
-                                | Collection::Databases { .. } => project_role
+                                | Collection::Databases { .. }
+                                | Collection::VolumeSnapshots { .. } => project_role
                                     .is_some_and(|role| identity.rules().may_build(role)),
                                 Collection::Ephemeral { .. } => project_role.is_some(),
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
+                                | Collection::LiveVolumeSnapshots { .. }
+                                | Collection::VolumeSnapshotWork { .. }
                                 | Collection::PermanentLive { .. }
                                 | Collection::PermanentReconcile
                                 | Collection::HostnameReconcile

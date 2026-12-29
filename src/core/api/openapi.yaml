@@ -232,6 +232,7 @@ components:
                   - image_access_denied
                   - image_unsupported
                   - volume_shrink
+                  - volume_name_taken
                   - volume_topology_unsupported
                   - volume_quota
                   - volume_contribution
@@ -264,8 +265,6 @@ components:
                   - membership_fanout_exceeded
                   - last_owner
                   - last_admin
-                  - app_limit
-                  - app_target_invalid
                   - last_operator
                   - stale_incarnation
                   - last_control_node
@@ -310,6 +309,12 @@ components:
                   - shared_web_listener_required
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
+                  - volume_snapshot_in_progress
+                  - volume_snapshot_in_use
+                  - volume_snapshot_not_ready
+                  - volume_snapshot_unsupported
+                  - app_limit
+                  - app_target_invalid
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -648,6 +653,59 @@ components:
       required:
       - displayName
       type: object
+    AppCrash:
+      additionalProperties: false
+      properties:
+        app:
+          type: string
+        at:
+          type: string
+        crash:
+          type: string
+      required:
+      - crash
+      - app
+      - at
+      type: object
+    AppCrashPage:
+      additionalProperties: false
+      properties:
+        cursor:
+          description: Null on the last page.
+          type:
+          - string
+          - 'null'
+        entries:
+          items:
+            $ref: '#/components/schemas/AppCrash'
+          type: array
+        skipped:
+          maximum: 4294967295
+          minimum: 0
+          type: integer
+      required:
+      - entries
+      - cursor
+      - skipped
+      type: object
+    AppCrashRead:
+      additionalProperties: false
+      description: Read a part of a crash report, which is JSON text without anything about the machine that ran the device.
+      properties:
+        crash:
+          type: string
+        limit:
+          description: Maximum bytes to return, up to the advertised chunk_bytes.
+          maximum: 4294967295
+          minimum: 1
+          type: integer
+        offset:
+          $ref: '#/components/schemas/CapabilityOffset'
+      required:
+      - crash
+      - offset
+      - limit
+      type: object
     AppFavourite:
       additionalProperties: false
       properties:
@@ -693,6 +751,15 @@ components:
       required:
       - path
       type: object
+    AppLink:
+      additionalProperties: false
+      properties:
+        link:
+          description: A web address or a link of an installed app, with its scheme.
+          type: string
+      required:
+      - link
+      type: object
     AppList:
       additionalProperties: false
       properties:
@@ -702,6 +769,69 @@ components:
           $ref: '#/components/schemas/CapabilityPageLimit'
       required:
       - limit
+      type: object
+    AppLog:
+      additionalProperties: false
+      description: Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.
+      properties:
+        app:
+          type: string
+        cursor:
+          $ref: '#/components/schemas/CapabilityPageCursor'
+        limit:
+          $ref: '#/components/schemas/CapabilityPageLimit'
+      required:
+      - app
+      - limit
+      type: object
+    AppLogLine:
+      additionalProperties: false
+      properties:
+        at:
+          type: string
+        level:
+          type: string
+        text:
+          type: string
+      required:
+      - at
+      - level
+      - text
+      type: object
+    AppLogPage:
+      additionalProperties: false
+      properties:
+        cursor:
+          description: Reads the lines that come after these. Null before the first line.
+          type:
+          - string
+          - 'null'
+        entries:
+          items:
+            $ref: '#/components/schemas/AppLogLine'
+          type: array
+        skipped:
+          description: Lines between the cursor and the first line here that no longer fit.
+          maximum: 4294967295
+          minimum: 0
+          type: integer
+      required:
+      - entries
+      - cursor
+      - skipped
+      type: object
+    AppMessage:
+      additionalProperties: false
+      description: Deliver a push message to an app, as Apple's service would.
+      properties:
+        app:
+          type: string
+        payload:
+          description: The message as JSON text with an aps object.
+          type: string
+      required:
+      - app
+      - payload
       type: object
     AppPage:
       additionalProperties: false
@@ -1071,6 +1201,13 @@ components:
           - arguments
         - properties:
             arguments:
+              $ref: '#/components/schemas/DisplayRecordingChange'
+            operation:
+              const: display.record
+          required:
+          - arguments
+        - properties:
+            arguments:
               $ref: '#/components/schemas/InputPointer'
             operation:
               const: input.pointer
@@ -1125,6 +1262,41 @@ components:
               const: apps.terminate
           required:
           - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppId'
+            operation:
+              const: apps.remove
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppLink'
+            operation:
+              const: apps.open
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppMessage'
+            operation:
+              const: apps.notify
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/DevicePress'
+            operation:
+              const: device.press
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/DeviceSetting'
+            operation:
+              const: device.set
+          required:
+          - arguments
       description: A call the target records under its mutation number, so that a retry returns the first reply.
     CapabilityOffset:
       description: Byte offset or cursor.
@@ -1153,6 +1325,7 @@ components:
       - display.open
       - display.frames
       - display.close
+      - display.record
       - input.pointer
       - input.keys
       - input.text
@@ -1164,6 +1337,12 @@ components:
       - apps.launch
       - apps.terminate
       - apps.list
+      - apps.remove
+      - apps.open
+      - apps.notify
+      - apps.log
+      - apps.crashes
+      - apps.crash
       - network.tunnel
       - network.forward
       - lifecycle.start
@@ -1171,6 +1350,9 @@ components:
       - lifecycle.restart
       - lifecycle.snapshot
       - lifecycle.restore
+      - device.controls
+      - device.press
+      - device.set
       type: string
     CapabilityPageCursor:
       description: Cursor of the previous page. Null or omitted for the first page.
@@ -1278,6 +1460,13 @@ components:
           - arguments
         - properties:
             arguments:
+              $ref: '#/components/schemas/DisplayRecordingRead'
+            operation:
+              const: display.record
+          required:
+          - arguments
+        - properties:
+            arguments:
               $ref: '#/components/schemas/AccessibilityTree'
             operation:
               const: accessibility.tree
@@ -1295,6 +1484,27 @@ components:
               $ref: '#/components/schemas/AppList'
             operation:
               const: apps.list
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppLog'
+            operation:
+              const: apps.log
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppList'
+            operation:
+              const: apps.crashes
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/AppCrashRead'
+            operation:
+              const: apps.crash
           required:
           - arguments
         - properties:
@@ -1344,6 +1554,13 @@ components:
               $ref: '#/components/schemas/LifecycleSnapshotId'
             operation:
               const: lifecycle.restore
+          required:
+          - arguments
+        - properties:
+            arguments:
+              $ref: '#/components/schemas/CapabilityEmpty'
+            operation:
+              const: device.controls
           required:
           - arguments
       description: A call that refuses a mutation number. Omit mutation or send null. Lifecycle changes use Operation-Id, and Network uses its stream.
@@ -1936,6 +2153,154 @@ components:
       - name
       - engine
       type: object
+    DeviceAppearance:
+      additionalProperties: false
+      properties:
+        setting:
+          const: appearance
+        value:
+          enum:
+          - light
+          - dark
+          type: string
+      required:
+      - setting
+      - value
+      type: object
+    DeviceButton:
+      enum:
+      - home
+      - lock
+      - siri
+      - volume_up
+      - volume_down
+      type: string
+    DeviceControls:
+      additionalProperties: false
+      description: What this device has. Anything else returns capability_unsupported.
+      properties:
+        buttons:
+          items:
+            $ref: '#/components/schemas/DeviceButton'
+          type: array
+        permissions:
+          items:
+            $ref: '#/components/schemas/DevicePermission'
+          type: array
+        settings:
+          items:
+            enum:
+            - rotation
+            - appearance
+            - language
+            - location
+            - permission
+            type: string
+          type: array
+      required:
+      - buttons
+      - settings
+      - permissions
+      type: object
+    DeviceLanguage:
+      additionalProperties: false
+      properties:
+        language:
+          type: string
+        region:
+          type:
+          - string
+          - 'null'
+        setting:
+          const: language
+      required:
+      - setting
+      - language
+      type: object
+    DeviceLocation:
+      additionalProperties: false
+      properties:
+        latitude:
+          maximum: 90
+          minimum: -90
+          type: number
+        longitude:
+          maximum: 180
+          minimum: -180
+          type: number
+        setting:
+          const: location
+      required:
+      - setting
+      - latitude
+      - longitude
+      type: object
+    DevicePermission:
+      enum:
+      - camera
+      - contacts
+      - location
+      - microphone
+      - notifications
+      - photos
+      type: string
+    DevicePermit:
+      additionalProperties: false
+      properties:
+        allowed:
+          type: boolean
+        app:
+          type: string
+        permission:
+          $ref: '#/components/schemas/DevicePermission'
+        setting:
+          const: permission
+      required:
+      - setting
+      - app
+      - permission
+      - allowed
+      type: object
+    DevicePress:
+      additionalProperties: false
+      properties:
+        button:
+          $ref: '#/components/schemas/DeviceButton'
+        hold_ms:
+          description: How long to hold it. The adapter limits this.
+          maximum: 4294967295
+          minimum: 0
+          type: integer
+      required:
+      - button
+      - hold_ms
+      type: object
+    DeviceRotation:
+      additionalProperties: false
+      properties:
+        setting:
+          const: rotation
+        value:
+          enum:
+          - portrait
+          - portrait_upside_down
+          - landscape_left
+          - landscape_right
+          type: string
+      required:
+      - setting
+      - value
+      type: object
+    DeviceSetting:
+      description: |
+        Set up the device for a test. A language counts for apps that are opened after it, as a
+        BCP 47 tag such as nl and a region such as NL.
+      oneOf:
+      - $ref: '#/components/schemas/DeviceRotation'
+      - $ref: '#/components/schemas/DeviceAppearance'
+      - $ref: '#/components/schemas/DeviceLanguage'
+      - $ref: '#/components/schemas/DeviceLocation'
+      - $ref: '#/components/schemas/DevicePermit'
     DisplayControl:
       oneOf:
       - additionalProperties: false
@@ -2075,6 +2440,66 @@ components:
       - max_width
       - max_height
       type: object
+    DisplayRecordingChange:
+      description: Start a recording of the screen, or stop it. A device keeps one, until the next starts.
+      oneOf:
+      - additionalProperties: false
+        properties:
+          step:
+            const: start
+        required:
+        - step
+        type: object
+      - additionalProperties: false
+        properties:
+          recording:
+            $ref: '#/components/schemas/CapabilityHandle'
+          step:
+            const: stop
+        required:
+        - step
+        - recording
+        type: object
+    DisplayRecordingId:
+      additionalProperties: false
+      properties:
+        recording:
+          $ref: '#/components/schemas/CapabilityHandle'
+      required:
+      - recording
+      type: object
+    DisplayRecordingRead:
+      additionalProperties: false
+      properties:
+        limit:
+          description: Maximum bytes to return, up to the advertised chunk_bytes.
+          maximum: 4294967295
+          minimum: 1
+          type: integer
+        offset:
+          $ref: '#/components/schemas/CapabilityOffset'
+        recording:
+          $ref: '#/components/schemas/CapabilityHandle'
+        step:
+          const: read
+      required:
+      - step
+      - recording
+      - offset
+      - limit
+      type: object
+    DisplayRecordingReady:
+      additionalProperties: false
+      description: A finished recording, as an MP4 file with H.264 video.
+      properties:
+        manifest:
+          $ref: '#/components/schemas/TransferManifest'
+        recording:
+          $ref: '#/components/schemas/CapabilityHandle'
+      required:
+      - recording
+      - manifest
+      type: object
     DisplaySubscribe:
       additionalProperties: false
       properties:
@@ -2143,6 +2568,49 @@ components:
       required:
       - count
       - resources
+      type: object
+    EphemeralChoice:
+      additionalProperties: false
+      properties:
+        access:
+          $ref: '#/components/schemas/EphemeralNetworkAccess'
+          description: The network access that this image always has. A request has to name exactly this.
+        architecture:
+          maxLength: 64
+          minLength: 1
+          type: string
+        image:
+          maxLength: 512
+          minLength: 1
+          type: string
+        kind:
+          $ref: '#/components/schemas/EphemeralKind'
+        minimum:
+          $ref: '#/components/schemas/ResourceAmounts'
+          description: The least resources that a request for this image may ask for.
+        workloadKind:
+          enum:
+          - general
+          - macos_guest
+          - ios_simulator
+      required:
+      - kind
+      - workloadKind
+      - image
+      - architecture
+      - access
+      - minimum
+      type: object
+    EphemeralChoices:
+      additionalProperties: false
+      properties:
+        items:
+          description: 'What machines offer to this project now, such as an iPhone model with an iOS version. A machine without room still counts: a request for its images waits.'
+          items:
+            $ref: '#/components/schemas/EphemeralChoice'
+          type: array
+      required:
+      - items
       type: object
     EphemeralGeneration:
       additionalProperties: false
@@ -2506,6 +2974,7 @@ components:
       - ingress_claim_stale
       - volume_size_invalid
       - volume_shrink
+      - volume_name_taken
       - volume_topology_unsupported
       - volume_quota
       - volume_contribution
@@ -2515,6 +2984,10 @@ components:
       - volume_detach_held
       - volume_report_stale
       - volume_report_authority
+      - volume_snapshot_in_progress
+      - volume_snapshot_in_use
+      - volume_snapshot_not_ready
+      - volume_snapshot_unsupported
       - secret_quota
       - secret_in_use
       - secret_unresolved
@@ -4396,6 +4869,105 @@ components:
       - roles
       - budgets
       type: object
+    NodeDisk:
+      additionalProperties: false
+      properties:
+        bytes:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        model:
+          maxLength: 256
+          type: string
+        name:
+          maxLength: 256
+          type: string
+        removable:
+          type: boolean
+      required:
+      - name
+      - bytes
+      - removable
+      type: object
+    NodeGoBackRequest:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+        version:
+          description: The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.
+          maxLength: 64
+          minLength: 1
+          type: string
+      required:
+      - bootId
+      - version
+      type: object
+    NodeHardware:
+      additionalProperties: false
+      properties:
+        hardware:
+          $ref: '#/components/schemas/NodeHardwareReport'
+        message:
+          description: What a person should know when outcome is not answered.
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        outcome:
+          $ref: '#/components/schemas/NodeLookOutcome'
+      required:
+      - nodeId
+      - outcome
+      type: object
+    NodeHardwareReport:
+      additionalProperties: false
+      properties:
+        disks:
+          items:
+            $ref: '#/components/schemas/NodeDisk'
+          maxItems: 256
+          type: array
+        firmware:
+          maxLength: 256
+          type: string
+        freeBytes:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        memoryBytes:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        model:
+          maxLength: 512
+          type: string
+        networks:
+          description: Empty when the machine could not read them. Its log says why then.
+          items:
+            $ref: '#/components/schemas/NodeNetworkPort'
+          maxItems: 256
+          type: array
+        processor:
+          maxLength: 256
+          type: string
+        spaceBytes:
+          description: The room for everything that the machine keeps, used and free.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        threads:
+          maximum: 4294967295
+          minimum: 0
+          type: integer
+      required:
+      - threads
+      - memoryBytes
+      - spaceBytes
+      - freeBytes
+      - disks
+      - networks
+      type: object
     NodeIdentityPatch:
       additionalProperties: false
       properties:
@@ -4499,6 +5071,55 @@ components:
       - memoryBytes
       - reportedAt
       type: object
+    NodeLog:
+      additionalProperties: false
+      properties:
+        lines:
+          description: The oldest first.
+          items:
+            $ref: '#/components/schemas/NodeLogLine'
+          maxItems: 500
+          type: array
+        message:
+          description: What a person should know when outcome is not answered.
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        outcome:
+          $ref: '#/components/schemas/NodeLookOutcome'
+      required:
+      - nodeId
+      - outcome
+      type: object
+    NodeLogLine:
+      additionalProperties: false
+      properties:
+        at:
+          $ref: '#/components/schemas/Timestamp'
+        from:
+          description: The service, or the program when it is none.
+          maxLength: 256
+          type: string
+        level:
+          description: From 0 for an emergency to 7 for a detail.
+          maximum: 7
+          minimum: 0
+          type: integer
+        text:
+          maxLength: 2000
+          type: string
+      required:
+      - at
+      - text
+      type: object
+    NodeLookOutcome:
+      description: answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.
+      enum:
+      - answered
+      - unsupported
+      - refused
+      - undelivered
+      - unknown
     NodeMetrics:
       additionalProperties: false
       properties:
@@ -4551,6 +5172,66 @@ components:
           type: array
       required:
       - nodes
+      type: object
+    NodeNetworkPort:
+      additionalProperties: false
+      properties:
+        addresses:
+          description: With the length of the prefix.
+          items:
+            maxLength: 256
+            type: string
+          maxItems: 256
+          type: array
+        gateways:
+          items:
+            maxLength: 256
+            type: string
+          maxItems: 256
+          type: array
+        hardwareAddress:
+          maxLength: 256
+          type: string
+        kind:
+          description: The word of systemd-networkd, for example ether or wlan.
+          maxLength: 256
+          type: string
+        name:
+          maxLength: 256
+          type: string
+        nameServers:
+          items:
+            maxLength: 256
+            type: string
+          maxItems: 256
+          type: array
+        state:
+          description: The word of systemd-networkd, for example routable, carrier or no-carrier.
+          maxLength: 256
+          type: string
+      required:
+      - name
+      - kind
+      - state
+      - addresses
+      - gateways
+      - nameServers
+      type: object
+    NodeNightHours:
+      additionalProperties: false
+      description: Full hours in UTC. They can cross midnight, and must differ.
+      properties:
+        from:
+          maximum: 23
+          minimum: 0
+          type: integer
+        to:
+          maximum: 23
+          minimum: 0
+          type: integer
+      required:
+      - from
+      - to
       type: object
     NodePage:
       additionalProperties: false
@@ -4610,12 +5291,218 @@ components:
       - control
       - host
       type: object
+    NodeService:
+      additionalProperties: false
+      properties:
+        description:
+          maxLength: 256
+          type: string
+        name:
+          maxLength: 128
+          type: string
+        reason:
+          description: Why it failed, in the word of systemd, for example exit-code.
+          maxLength: 256
+          type: string
+        restartable:
+          description: Whether restartNodeService takes it.
+          type: boolean
+        startId:
+          description: Names the last start of the service.
+          maxLength: 256
+          type: string
+        startedAt:
+          $ref: '#/components/schemas/Timestamp'
+        state:
+          description: The word of systemd, for example active, inactive or failed.
+          maxLength: 256
+          type: string
+      required:
+      - name
+      - description
+      - state
+      - restartable
+      type: object
+    NodeServiceRequest:
+      additionalProperties: false
+      properties:
+        service:
+          description: The name that listNodeServices returned, for example canaveral-core.service.
+          maxLength: 128
+          minLength: 9
+          type: string
+        startId:
+          description: The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one.
+          maxLength: 64
+          type: string
+      required:
+      - service
+      type: object
+    NodeServices:
+      additionalProperties: false
+      properties:
+        message:
+          description: What a person should know when outcome is not answered.
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        outcome:
+          $ref: '#/components/schemas/NodeLookOutcome'
+        services:
+          items:
+            $ref: '#/components/schemas/NodeService'
+          maxItems: 256
+          type: array
+      required:
+      - nodeId
+      - outcome
+      type: object
     NodeState:
       enum:
       - joining
       - active
       - removed
       type: string
+    NodeSystem:
+      additionalProperties: false
+      properties:
+        message:
+          description: What a person should know when state is not current.
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        now:
+          $ref: '#/components/schemas/Timestamp'
+        reportedAt:
+          $ref: '#/components/schemas/Timestamp'
+        state:
+          description: current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.
+          enum:
+          - current
+          - outdated
+          - none
+        system:
+          $ref: '#/components/schemas/NodeSystemReport'
+      required:
+      - nodeId
+      - now
+      - state
+      type: object
+    NodeSystemReceipt:
+      additionalProperties: false
+      properties:
+        message:
+          description: The outcome in plain words.
+          type: string
+        outcome:
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          enum:
+          - accepted
+          - changed
+          - unsupported
+          - busy
+          - refused
+          - undelivered
+          - unknown
+      required:
+      - outcome
+      - message
+      type: object
+    NodeSystemReport:
+      additionalProperties: false
+      properties:
+        actions:
+          description: What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.
+          items:
+            maxLength: 64
+            type: string
+          maxItems: 32
+          type: array
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing.
+        health:
+          additionalProperties: false
+          properties:
+            message:
+              maxLength: 512
+              type: string
+            state:
+              description: What the check after the last start of the machine found. checking means that it has not finished.
+              enum:
+              - checking
+              - healthy
+              - failed
+          required:
+          - state
+          type: object
+        name:
+          description: The operating system.
+          maxLength: 64
+          type: string
+        restarting:
+          description: True when the machine is about to restart or to shut down.
+          type: boolean
+        updates:
+          $ref: '#/components/schemas/NodeSystemUpdates'
+          description: Absent when this version of the system cannot update itself.
+        version:
+          maxLength: 64
+          type: string
+      required:
+      - name
+      - version
+      - bootId
+      - health
+      - restarting
+      - actions
+      type: object
+    NodeSystemRequest:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+      required:
+      - bootId
+      type: object
+    NodeSystemUpdates:
+      additionalProperties: false
+      properties:
+        checkedAt:
+          $ref: '#/components/schemas/Timestamp'
+        install:
+          description: When a new version is installed, for example at-once, night or approval.
+          maxLength: 64
+          type: string
+        message:
+          description: The last result in plain words.
+          maxLength: 512
+          type: string
+        nightHours:
+          $ref: '#/components/schemas/NodeNightHours'
+        onTrial:
+          description: True until the present version has proved that it works.
+          type: boolean
+        pendingVersion:
+          description: The version that waits to be installed or started.
+          maxLength: 64
+          type: string
+        previousVersion:
+          description: The version that the machine can return to.
+          maxLength: 64
+          type: string
+        state:
+          description: What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added.
+          maxLength: 64
+          type: string
+        track:
+          description: Where new versions come from, for example dev, nightly or stable.
+          maxLength: 64
+          type: string
+      required:
+      - state
+      type: object
     NodeTenancy:
       oneOf:
       - additionalProperties: false
@@ -4635,6 +5522,35 @@ components:
         - kind
         - organisationId
         type: object
+    NodeUpdateSettings:
+      additionalProperties: false
+      properties:
+        bootId:
+          $ref: '#/components/schemas/Id'
+          description: The bootId that getNodeSystem returned.
+        install:
+          description: When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.
+          enum:
+          - at-once
+          - night
+          - approval
+        nightHours:
+          $ref: '#/components/schemas/NodeNightHours'
+          description: Only with the install rule night. Without this, the machine uses its own hours.
+        takeOlder:
+          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
+          type: boolean
+        track:
+          description: Where new versions come from. With none, the machine looks for no new version.
+          enum:
+          - none
+          - dev
+          - nightly
+          - stable
+      required:
+      - bootId
+      - track
+      type: object
     NodeUsage:
       additionalProperties: false
       properties:
@@ -5338,6 +6254,9 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        internetAccess:
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
+          type: boolean
         replicas:
           description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
@@ -5424,6 +6343,18 @@ components:
           maxItems: 8
           minItems: 0
           type: array
+        sshKeys:
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.
+          items:
+            maxLength: 2048
+            minLength: 1
+            type: string
+          maxItems: 16
+          minItems: 0
+          type: array
+        stopped:
+          description: While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.
+          type: boolean
         volumes:
           items:
             $ref: '#/components/schemas/VolumeRef'
@@ -5463,7 +6394,7 @@ components:
       - version
       type: object
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
       - no_eligible_host
       - tenancy_not_dedicated
@@ -5476,6 +6407,7 @@ components:
       - host_not_enrolled
       - host_outdated
       - mesh_admission_missing
+      - internet_access_unavailable
       - project_network_pool_exhausted
       - project_host_slices_exhausted
       - project_host_addresses_exhausted
@@ -6922,6 +7854,87 @@ components:
       - admins
       - clock
       type: object
+    SystemImage:
+      additionalProperties: false
+      description: One exact image. A VM names it by its ID.
+      properties:
+        architecture:
+          enum:
+          - aarch64
+          - x86_64
+        build:
+          anyOf:
+          - maxLength: 64
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The publisher's own name for this build, or null when it has none.
+        checksum:
+          pattern: ^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$
+          type: string
+        downloadBytes:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 1
+            type: integer
+          - type: 'null'
+          description: The size of the download, or null when it is not known yet.
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          maxLength: 128
+          minLength: 1
+          type: string
+        source:
+          anyOf:
+          - maxLength: 2048
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The address a node downloads it from, or null when it has none.
+        superseded:
+          description: A newer build of the same system is listed.
+          type: boolean
+        system:
+          maxLength: 64
+          minLength: 1
+          type: string
+        usedBy:
+          description: The VMs of this project that start from it. A VM whose image is not in the list appears nowhere here.
+          items:
+            $ref: '#/components/schemas/Id'
+          type: array
+        version:
+          anyOf:
+          - maxLength: 64
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The version of the system, or null when it is not known.
+      required:
+      - id
+      - system
+      - version
+      - name
+      - build
+      - architecture
+      - downloadBytes
+      - source
+      - checksum
+      - superseded
+      - usedBy
+      type: object
+    SystemImageList:
+      additionalProperties: false
+      properties:
+        images:
+          description: The whole list, the newest build of each system first.
+          items:
+            $ref: '#/components/schemas/SystemImage'
+          type: array
+      required:
+      - images
+      type: object
     TargetCapabilities:
       additionalProperties: false
       properties:
@@ -7217,6 +8230,13 @@ components:
           type: array
         project:
           $ref: '#/components/schemas/PermanentProjectScope'
+        replicaSteps:
+          description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
+          items:
+            $ref: '#/components/schemas/ServiceReplicaSteps'
+          maxItems: 1
+          minItems: 1
+          type: array
         spec:
           $ref: '#/components/schemas/VmSpec'
         state:
@@ -7275,7 +8295,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.
       enum:
       - allocation_pending
       - provision_pending
@@ -7286,15 +8306,46 @@ components:
       - unavailable
       - engine_refused
       - stale_copy
+      - management_drift
+      - nearly_full
+      - restore_pending
       type: string
-    VolumeGrow:
+    VolumeCreate:
       additionalProperties: false
       properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        placement:
+          $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
+        snapshotId:
+          $ref: '#/components/schemas/Id'
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
       required:
       - sizeBytes
+      - placement
       type: object
+    VolumeEdit:
+      additionalProperties: false
+      description: Give a name, a size or both.
+      minProperties: 1
+      properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+      type: object
+    VolumeName:
+      description: Unique among the volumes of the project, including one that is being deleted.
+      maxLength: 63
+      minLength: 1
+      pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+      type: string
     VolumeObservation:
       additionalProperties: false
       properties:
@@ -7405,20 +8456,35 @@ components:
           items:
             $ref: '#/components/schemas/VolumeCondition'
           type: array
+        drift:
+          anyOf:
+          - $ref: '#/components/schemas/PermanentManager'
+          - type: 'null'
         generation:
           $ref: '#/components/schemas/Version'
         id:
           $ref: '#/components/schemas/Id'
+        managedBy:
+          $ref: '#/components/schemas/PermanentManager'
         observed:
           anyOf:
           - $ref: '#/components/schemas/VolumeObservation'
           - type: 'null'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        restoredFrom:
+          anyOf:
+          - $ref: '#/components/schemas/Id'
+          - type: 'null'
+          description: The snapshot the volume was filled from.
         spec:
           $ref: '#/components/schemas/VolumeSpec'
         state:
           $ref: '#/components/schemas/VolumeState'
+        usage:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeUsage'
+          - type: 'null'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -7428,17 +8494,208 @@ components:
       - generation
       - spec
       - state
+      - managedBy
+      - drift
       - observed
+      - usage
+      - restoredFrom
       - conditions
       type: object
+    VolumeSnapshotBlock:
+      description: Volume unused means that nothing has used the volume yet. Node outdated means that the software on the node cannot take snapshots.
+      enum:
+      - volume_not_ready
+      - volume_unused
+      - snapshot_in_progress
+      - node_unavailable
+      - node_outdated
+      - node_full
+      - over_quota
+      type: string
+    VolumeSnapshotCreate:
+      additionalProperties: false
+      properties:
+        volumeId:
+          $ref: '#/components/schemas/Id'
+      required:
+      - volumeId
+      type: object
+    VolumeSnapshotFailure:
+      description: Pause too long means that writes to the volume would have waited longer than allowed. Volume changed means that another writer or a new size came during the copy. Node lost means that the node and its data are gone.
+      enum:
+      - no_room
+      - pause_too_long
+      - volume_unused
+      - volume_changed
+      - node_failed
+      - node_lost
+      type: string
+    VolumeSnapshotPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/VolumeSnapshotResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    VolumeSnapshotPreview:
+      additionalProperties: false
+      properties:
+        block:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotBlock'
+          - type: 'null'
+          description: Why the volume cannot get a snapshot now.
+        copySeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        maxPauseSeconds:
+          description: A snapshot that holds back writes for longer than this gives up. With the service stopped nothing has to wait.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        measured:
+          description: The times come from an earlier snapshot on that node and not from a careful assumption.
+          type: boolean
+        neededBytes:
+          description: What the copy can take.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        pauseSeconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes would wait. Null when nothing uses the volume.
+        reservedBytes:
+          description: What it counts for until it is ready. There has to be room for this.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - block
+      - neededBytes
+      - reservedBytes
+      - copySeconds
+      - pauseSeconds
+      - maxPauseSeconds
+      - measured
+      type: object
+    VolumeSnapshotResource:
+      additionalProperties: false
+      properties:
+        createdAt:
+          $ref: '#/components/schemas/Timestamp'
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotFailure'
+          - type: 'null'
+        id:
+          $ref: '#/components/schemas/Id'
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        result:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeSnapshotResult'
+          - type: 'null'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+        state:
+          $ref: '#/components/schemas/VolumeSnapshotState'
+        version:
+          $ref: '#/components/schemas/Version'
+        volume:
+          $ref: '#/components/schemas/VolumeSnapshotSource'
+      required:
+      - id
+      - project
+      - version
+      - volume
+      - nodeId
+      - sizeBytes
+      - state
+      - createdAt
+      - result
+      - failure
+      type: object
+    VolumeSnapshotResult:
+      additionalProperties: false
+      properties:
+        pausedMilliseconds:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: How long writes waited. Null when nothing used the volume.
+        sharesData:
+          description: It shares its blocks with the volume until either one changes.
+          type: boolean
+        storedBytes:
+          description: The room it counts for.
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        takenAt:
+          $ref: '#/components/schemas/Timestamp'
+        tookSeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+      required:
+      - takenAt
+      - storedBytes
+      - sharesData
+      - pausedMilliseconds
+      - tookSeconds
+      type: object
+    VolumeSnapshotSource:
+      additionalProperties: false
+      description: The volume, with the name it had then. It may no longer exist.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+      required:
+      - id
+      - name
+      type: object
+    VolumeSnapshotState:
+      enum:
+      - creating
+      - ready
+      - failed
+      - deleting
+      type: string
     VolumeSpec:
       additionalProperties: false
       properties:
+        name:
+          $ref: '#/components/schemas/VolumeName'
         placement:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
+      - name
       - sizeBytes
       - placement
       type: object
@@ -7447,6 +8704,27 @@ components:
       - desired
       - deleting
       type: string
+    VolumeUsage:
+      additionalProperties: false
+      description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
+      properties:
+        availableBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        totalBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        usedBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - totalBytes
+      - usedBytes
+      - availableBytes
+      type: object
     WaitingWork:
       additionalProperties: false
       properties:
@@ -7583,6 +8861,7 @@ components:
           - service
           - route
           - volume
+          - volume_snapshot
           - database
           - secret
           type: string
@@ -7614,6 +8893,7 @@ components:
           - $ref: '#/components/schemas/ServiceResource'
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
+          - $ref: '#/components/schemas/VolumeSnapshotResource'
           - $ref: '#/components/schemas/DatabaseResource'
           - $ref: '#/components/schemas/SecretResource'
         resourceVersion:
@@ -7984,6 +9264,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8279,6 +9561,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8493,6 +9777,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8781,6 +10067,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9291,6 +10579,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9383,6 +10673,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9547,6 +10839,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9668,14 +10962,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -9825,6 +11123,455 @@ paths:
         - operator
         scope: installation
       x-domain-binding: Mutation::SetSharedWebListeners
+  /nodes/{nodeId}/system:
+    get:
+      description: The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.
+      operationId: getNodeSystem
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystem'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the operating system of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/go-back:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.
+      operationId: goBackNodeSystem
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeGoBackRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Start the previous version of one machine again
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/hardware:
+    get:
+      description: What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.
+      operationId: getNodeHardware
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeHardware'
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the hardware, disks and network ports of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/log:
+    get:
+      description: The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.
+      operationId: readNodeLog
+      parameters:
+      - description: Only the lines of this service, for example canaveral-core.service.
+        in: query
+        name: service
+        schema:
+          maxLength: 128
+          minLength: 9
+          type: string
+      - description: How many lines at most, 100 when absent.
+        in: query
+        name: lines
+        schema:
+          maximum: 500
+          minimum: 1
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLog'
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the newest lines of the system log of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/restart:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.
+      operationId: restartNode
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSystemRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Restart one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/restart-service:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.
+      operationId: restartNodeService
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeServiceRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Restart one system service of one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/services:
+    get:
+      description: The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.
+      operationId: listNodeServices
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeServices'
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read the system services of one machine
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: visible
+      x-domain-binding: NodeLocal::NodeSystem
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+  /nodes/{nodeId}/system/shut-down:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.
+      operationId: shutDownNode
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSystemRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Shut down one machine
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/update:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    post:
+      description: Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.
+      operationId: updateNodeSystem
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeSystemRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Install the newest version on one machine now
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
+  /nodes/{nodeId}/system/update-settings:
+    parameters:
+    - $ref: '#/components/parameters/nodeId'
+    put:
+      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.
+      operationId: setNodeUpdateSettings
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeUpdateSettings'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeSystemReceipt'
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose which versions one machine installs and when
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: NodeLocal::NodeSystem
   /nodes/{nodeId}/usage:
     get:
       operationId: getNodeUsage
@@ -9885,6 +11632,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9934,6 +11683,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10019,6 +11770,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10126,6 +11879,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10172,6 +11927,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10625,6 +12382,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10711,6 +12470,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10880,6 +12641,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10968,6 +12731,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -11441,6 +13206,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -11756,6 +13523,66 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::CreateDatabase
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-choices:
+    get:
+      operationId: listEphemeralChoices
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EphemeralChoices'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List what an ephemeral request can name
+      x-authorization:
+      - action: read_ephemeral
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::EphemeralChoices
   /organisations/{organisationId}/projects/{projectId}/ephemeral-policy:
     get:
       operationId: getProjectEphemeralPolicy
@@ -12308,6 +14135,7 @@ paths:
           - display.open
           - display.frames
           - display.close
+          - display.record
           - input.pointer
           - input.keys
           - input.text
@@ -12319,6 +14147,12 @@ paths:
           - apps.launch
           - apps.terminate
           - apps.list
+          - apps.remove
+          - apps.open
+          - apps.notify
+          - apps.log
+          - apps.crashes
+          - apps.crash
           - network.tunnel
           - network.forward
           - lifecycle.start
@@ -12326,6 +14160,9 @@ paths:
           - lifecycle.restart
           - lifecycle.snapshot
           - lifecycle.restore
+          - device.controls
+          - device.press
+          - device.set
           type: string
       - description: Required for Lifecycle start, stop and restart.
         in: header
@@ -12392,12 +14229,24 @@ paths:
           $ref: '#/components/schemas/AccessibilityPage'
         accessibility.tree:
           $ref: '#/components/schemas/AccessibilityPage'
+        apps.crash:
+          $ref: '#/components/schemas/CapabilityByteRange'
+        apps.crashes:
+          $ref: '#/components/schemas/AppCrashPage'
         apps.install:
           $ref: '#/components/schemas/AppId'
         apps.launch:
           $ref: '#/components/schemas/CapabilityEmpty'
         apps.list:
           $ref: '#/components/schemas/AppPage'
+        apps.log:
+          $ref: '#/components/schemas/AppLogPage'
+        apps.notify:
+          $ref: '#/components/schemas/CapabilityEmpty'
+        apps.open:
+          $ref: '#/components/schemas/CapabilityEmpty'
+        apps.remove:
+          $ref: '#/components/schemas/CapabilityEmpty'
         apps.terminate:
           $ref: '#/components/schemas/CapabilityEmpty'
         commands.cancel:
@@ -12406,12 +14255,26 @@ paths:
           $ref: '#/components/schemas/CommandStatus'
         commands.run:
           $ref: '#/components/schemas/CommandId'
+        device.controls:
+          $ref: '#/components/schemas/DeviceControls'
+        device.press:
+          $ref: '#/components/schemas/CapabilityEmpty'
+        device.set:
+          $ref: '#/components/schemas/CapabilityEmpty'
         display.close:
           $ref: '#/components/schemas/CapabilityEmpty'
         display.frames:
           $ref: '#/components/schemas/CapabilityEmpty'
         display.open:
           $ref: '#/components/schemas/DisplayViewId'
+        display.record:
+          steps:
+            read:
+              $ref: '#/components/schemas/CapabilityByteRange'
+            start:
+              $ref: '#/components/schemas/DisplayRecordingId'
+            stop:
+              $ref: '#/components/schemas/DisplayRecordingReady'
         files.delete:
           $ref: '#/components/schemas/CapabilityEmpty'
         files.download:
@@ -12487,7 +14350,8 @@ paths:
         acknowledged cursor when reconnecting on the same channel. A disconnected in-flight
         mutation may have completed. Retry it with its original channel and mutation number.
         Only text requests refresh the five-minute idle deadline. The daemon accepts at most
-        four sockets per lease and 32 in total. Remote targets are refused before upgrading.
+        four sockets per lease, 16 per organisation and 32 in total. Remote targets are
+        refused before upgrading.
         Server-initiated ends send a problem frame and then Close. Code 4400 means correct the
         request or framing. Code 4408 means reconnect after idle timeout. Code 4410 means stop
         using the ended or revoked credential. Code 4412 means rediscover the channel before
@@ -12502,8 +14366,9 @@ paths:
         its tickets and waits for the guest to close the listener and its connections.
         Close on a data stream cancels it. Problem frames precede abnormal closes, including
         cancellation and channel loss. Tickets are single use and scoped to their live lease and channel.
-        Network shares the same socket admission and live lease checks. Network streams
-        have no Operation-Id, resume cursor, or replay.
+        Network has the same live lease checks and socket limits of its own: twelve sockets
+        per lease, 32 per organisation and 128 in total. Network streams have no
+        Operation-Id, resume cursor, or replay.
         For Display negotiate canaveral.display.v1 and send one DisplaySubscribe frame
         within five seconds. Wait for open and grant 4194304 bytes to receive one current
         image. Buffer the binary chunks after frame and present the PNG only after frame_end
@@ -13014,6 +14879,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13113,6 +14980,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13200,6 +15069,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13302,6 +15173,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13389,6 +15262,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13548,6 +15423,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13653,6 +15530,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -14378,6 +16257,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -15301,6 +17182,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -15440,6 +17323,130 @@ paths:
         minLength: 1
         pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
         type: string
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    post:
+      description: Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.
+      operationId: restartService
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The restart is recorded. The new copies start when the old ones have ended.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Replace every copy of a service
+      x-authorization:
+      - action: write_permanent
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::EditPermanent
+  /organisations/{organisationId}/projects/{projectId}/system-images:
+    get:
+      description: Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.
+      operationId: listSystemImages
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemImageList'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List the systems a VM can start from
+      x-authorization:
+      - action: read_permanent
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::List(Permanent)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/vms:
     get:
       operationId: listVms
@@ -15831,6 +17838,252 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ManagePermanent
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots:
+    get:
+      operationId: listVolumeSnapshots
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List volume snapshots
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::List(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}:
+    delete:
+      description: Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
+      operationId: deleteVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Deletion recorded. The snapshot remains visible until its node has removed the data.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The snapshot had failed or lost its node and was deleted.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a volume snapshot
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteVolumeSnapshot
+    get:
+      operationId: getVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read a volume snapshot
+      x-authorization:
+      - action: read_volume
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::Get(VolumeSnapshots)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume.
+      operationId: createVolumeSnapshot
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeSnapshotCreate'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeSnapshotResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Take a snapshot of a volume
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::CreateVolumeSnapshot
   /organisations/{organisationId}/projects/{projectId}/volumes:
     get:
       operationId: listVolumes
@@ -16018,8 +18271,8 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
-      operationId: growVolume
+      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
+      operationId: editVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
       - $ref: '#/components/parameters/IfMatch'
@@ -16027,7 +18280,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeGrow'
+              $ref: '#/components/schemas/VolumeEdit'
         required: true
       responses:
         '200':
@@ -16079,15 +18332,16 @@ paths:
       - sessionCookie: []
       - sessionBearer: []
       - projectKey: []
-      summary: Grow a volume
+      summary: Rename or grow a volume
       x-authorization:
       - action: write_volume
         actors:
         - project_admin
         - permanent_key
         scope: project
-      x-domain-binding: Mutation::GrowVolume
+      x-domain-binding: Mutation::EditVolume
     put:
+      description: Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.
       operationId: createVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -16095,7 +18349,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeSpec'
+              $ref: '#/components/schemas/VolumeCreate'
         required: true
       responses:
         '201':
@@ -16271,6 +18525,82 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::DiscardVolumeCopy
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      operationId: manageVolume
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PermanentManagement'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set who manages a volume
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ManageVolume
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     get:
       operationId: getVolumeRecovery
@@ -16315,6 +18645,66 @@ paths:
         - operator
         scope: visible
       x-domain-binding: QueryKind::VolumeRecovery
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview:
+    get:
+      operationId: previewVolumeSnapshot
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeSnapshotPreview'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Say what a snapshot of a volume would take
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: QueryKind::VolumeSnapshotPreview
     parameters:
     - $ref: '#/components/parameters/organisationId'
     - in: path
@@ -16409,6 +18799,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -16459,6 +18851,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':

@@ -16,6 +16,7 @@ use canaveral_sdk::types::AppIcon;
 use super::{
     cards::card,
     look::{hsla, palette, status},
+    points,
 };
 use crate::model::{errors::Wording, look::Tone};
 
@@ -123,7 +124,7 @@ impl AppTile {
             .children(corner);
         let state = status("state", self.tone, self.state, cx)
             .wraps()
-            .text_size(px(14.));
+            .text_size(points(14.));
         let notes = self.notes.into_iter().enumerate().map(|(index, note)| {
             Label::new(note)
                 .id(("note", index))

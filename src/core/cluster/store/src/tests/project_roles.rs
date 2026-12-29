@@ -54,6 +54,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
         manager: PermanentManager::Direct,
@@ -252,9 +253,9 @@ pub(crate) fn logged(path: &Path, id: u128) -> Option<String> {
 }
 
 /// The state a member left at schema 57 is kept: what they built, their
-/// receipts and their role. From schema 58 on they can borrow, from schema 69
-/// on they no longer see what was built. Neither a retry of an earlier build
-/// nor a new one is accepted from them.
+/// receipts and their role. From schema 58 on they can borrow, and
+/// since `before_shown_apps` they no longer see what was built. Neither a retry
+/// of an earlier build nor a new one is accepted from them.
 #[tokio::test]
 async fn an_upgrade_keeps_a_members_work_and_ends_their_right_to_build() {
     let directory = tempdir().unwrap();
@@ -477,7 +478,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("service_secrets"));
+    assert!(logged(&lost, 822).unwrap().contains("service_internet"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);

@@ -3,7 +3,7 @@
 mod common;
 
 use canaveral_console::{
-    model::{route::Route, text, text::projects as words},
+    model::{errors, route::Route, text, text::projects as words},
     screens::{change_dialog::Stage, project::ProjectScreen},
     shell::Shell,
 };
@@ -245,6 +245,7 @@ async fn a_project_without_keys_says_so(cx: &mut TestAppContext) {
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     assert!(tree.contains(words::KEYS_EMPTY), "{tree}");
+    assert!(tree.contains("Keys: 0"), "{tree}");
     assert!(tree.contains(words::NEW_KEY), "{tree}");
 }
 
@@ -263,10 +264,32 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
     assert!(requests(&fixture, "getProjectKey")[0].path.ends_with(KEY));
     let tree = spoken(cx, window);
     for expected in [
-        words::KEY_SECTION,
         "Read the project, Change permanent workloads",
-        KEY,
+        "Name: Deploy",
+        &format!("Key ID: {KEY}"),
+        "Hide the details of key Deploy",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    // The same button closes them again.
+    click(cx, window, format!("key-details-{KEY}"));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Key ID"), "{tree}");
+    assert_eq!(requests(&fixture, "getProjectKey").len(), 1);
+}
+
+#[gpui_kit::test]
+async fn a_key_that_may_do_nothing_is_not_made(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_project();
+    let (window, shell) = on_website(cx, &fixture).await;
+    new_key(cx, window, &shell, "CI");
+    // The helper ticks one thing; this clears it.
+    click(cx, window, "key-may-read");
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&*errors::KEY_ACTION_MISSING.what), "{tree}");
+    let asked = common::operations(&fixture);
+    assert!(!asked.contains(&"createProjectKey".to_owned()), "{asked:?}");
 }

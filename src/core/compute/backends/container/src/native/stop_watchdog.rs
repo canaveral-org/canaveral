@@ -49,13 +49,36 @@ impl StopWatchdog {
     ) -> Result<Self, Error> {
         // Check the kernel interfaces and initial ownership before any
         // start can consume the guard.
-        if !cgroup::empty(&group)?
-            || cgroup::read(&group, "cgroup.freeze")?.trim() != "0"
+        if !cgroup::empty(&group)? {
+            return Err(Error::NoEffect);
+        }
+        Self::check(&group, deadline)?;
+        cgroup::write(&group, "cgroup.kill", "1")?;
+        Self::watch(group, root, execution, deadline)
+    }
+
+    /// Guard a replica that an earlier process started and still guarded
+    /// with this deadline. Its processes go on.
+    pub(super) fn resume(
+        group: File,
+        root: Uuid,
+        execution: Execution,
+        deadline: u64,
+    ) -> Result<Self, Error> {
+        Self::check(&group, deadline)?;
+        Self::watch(group, root, execution, deadline)
+    }
+
+    fn check(group: &File, deadline: u64) -> Result<(), Error> {
+        if cgroup::read(group, "cgroup.freeze")?.trim() != "0"
             || now().is_none_or(|now| now >= deadline)
         {
             return Err(Error::NoEffect);
         }
-        cgroup::write(&group, "cgroup.kill", "1")?;
+        Ok(())
+    }
+
+    fn watch(group: File, root: Uuid, execution: Execution, deadline: u64) -> Result<Self, Error> {
         let shared = Arc::new(Shared {
             group,
             root,
@@ -130,6 +153,13 @@ impl StopWatchdog {
         state.fenced = true;
         self.shared.changed.notify_one();
         cutoffs
+    }
+
+    /// Whether nothing has asked the group to end yet, neither this guard nor
+    /// the keeper. Both freeze it before they kill, and it stays frozen. So a
+    /// task that had exited before this call says yes has exited by itself.
+    pub fn unfenced(&self) -> bool {
+        cgroup::read(&self.shared.group, "cgroup.freeze").is_ok_and(|value| value.trim() == "0")
     }
 
     /// Kernel evidence only. The caller also waits for pending engine calls

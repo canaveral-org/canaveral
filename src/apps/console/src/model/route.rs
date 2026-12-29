@@ -5,6 +5,8 @@ use canaveral_sdk::types::{Id, Me};
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
+    /// How everything does, and the way to what needs a look.
+    Home,
     Connection,
     Account,
     Installation,
@@ -80,6 +82,10 @@ pub struct Area {
 /// The main places, in the order they are shown, read and stepped through.
 pub const AREAS: &[Area] = &[
     Area {
+        title: "Home",
+        routes: &[Route::Home],
+    },
+    Area {
         title: "Projects",
         routes: &[
             Route::Projects,
@@ -147,18 +153,15 @@ impl Route {
         }
     }
 
-    /// Where a person starts once signed in: with their projects or the apps that
-    /// are shown to them, else with the machines they look after. Someone who has
-    /// neither yet starts at their account, which is where they accept an
-    /// invitation.
+    /// Where a person starts once signed in: with the apps that are shown to
+    /// them, or at Home, which says how what they run and the machines they look
+    /// after do. Someone who has neither yet starts at their account, which is
+    /// where they accept an invitation.
     pub fn home(me: &Me, audience: Audience) -> Route {
-        if !me.memberships.is_empty() {
-            match audience {
-                Audience::Members => Route::Dashboard,
-                Audience::Builders | Audience::Operators => Route::Projects,
-            }
-        } else if me.account.operator {
-            Route::Nodes
+        if audience == Audience::Members && !me.memberships.is_empty() {
+            Route::Dashboard
+        } else if Route::Home.is_open_to(me, audience) {
+            Route::Home
         } else {
             Route::Account
         }
@@ -184,6 +187,9 @@ impl Route {
             }
             route if route.area().main() == Route::Projects => !me.memberships.is_empty(),
             Route::Databases => !me.memberships.is_empty(),
+            Route::Home => {
+                audience != Audience::Members && (me.account.operator || !me.memberships.is_empty())
+            }
             route => route.is_offered(audience),
         }
     }
@@ -222,6 +228,7 @@ impl Route {
     /// The name of the screen, the same wherever it appears.
     pub fn title(self) -> &'static str {
         match self {
+            Route::Home => "Home",
             Route::Connection => "Connection",
             Route::Account => "Account",
             Route::Installation => "Installation",
@@ -308,13 +315,13 @@ mod tests {
     fn a_person_starts_with_what_they_have() {
         use Audience::{Builders, Members, Operators};
         let member = me(false, Some("member"));
-        assert_eq!(Route::home(&member, Builders), Route::Projects);
+        assert_eq!(Route::home(&member, Builders), Route::Home);
         assert_eq!(Route::home(&member, Members), Route::Dashboard);
         assert_eq!(
             Route::home(&me(true, Some("member")), Operators),
-            Route::Projects
+            Route::Home
         );
-        assert_eq!(Route::home(&me(true, None), Operators), Route::Nodes);
+        assert_eq!(Route::home(&me(true, None), Operators), Route::Home);
         assert_eq!(Route::home(&me(false, None), Members), Route::Account);
     }
 
@@ -326,7 +333,8 @@ mod tests {
         let member = &(me(false, Some("member")), Audience::Members);
         let operator = &(me(true, None), Audience::Operators);
         for ((me, audience), left, start) in [
-            (builder, None, Route::Projects),
+            (builder, None, Route::Home),
+            (builder, Some(Route::Projects), Route::Projects),
             (builder, Some(Route::Services), Route::Services),
             (builder, Some(Route::Databases), Route::Databases),
             (
@@ -338,17 +346,18 @@ mod tests {
             (
                 builder,
                 Some(Route::ProjectCanvas(other, project)),
-                Route::Projects,
+                Route::Home,
             ),
             // They are no longer an operator.
-            (builder, Some(Route::Nodes), Route::Projects),
+            (builder, Some(Route::Nodes), Route::Home),
             (operator, Some(Route::Placement), Route::Placement),
             // They belong to no organisation any more.
-            (operator, Some(Route::Services), Route::Nodes),
-            (operator, Some(Route::Databases), Route::Nodes),
+            (operator, Some(Route::Services), Route::Home),
+            (operator, Some(Route::Databases), Route::Home),
             // They no longer build anything, or never did.
             (member, None, Route::Dashboard),
             (member, Some(Route::Dashboard), Route::Dashboard),
+            (member, Some(Route::Home), Route::Dashboard),
             (member, Some(Route::Services), Route::Dashboard),
             (
                 member,
@@ -419,6 +428,7 @@ mod tests {
         assert_eq!(
             entrances(Audience::Builders),
             [
+                Route::Home,
                 Route::Projects,
                 Route::Databases,
                 Route::Dashboard,

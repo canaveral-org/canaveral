@@ -136,6 +136,7 @@ mod tests {
             copies,
             bytes: None,
             room,
+            keeps_data: false,
             removing: false,
             tone: Tone::Active,
             project: None,
@@ -158,6 +159,7 @@ mod tests {
             control: false,
             cpus: 4,
             memory_bytes: 8 * GIB,
+            reported_at: 100,
             condition: Condition::Working,
             takes_apps: true,
             only_control: false,
@@ -166,6 +168,9 @@ mod tests {
             unmeasured: None,
             disk: None,
             tiles,
+            unseen: false,
+            vms: false,
+            vm_disks: false,
             empty: false,
         }
     }

@@ -114,7 +114,7 @@ pub(crate) use control::{
     node_write_rejection, MembershipEffect,
 };
 pub(crate) use control::{
-    applied_departure, control_state, rebase_for_recovery, save_control_state,
+    applied_departure, control_state, extend_for_restore, rebase_for_recovery, save_control_state,
     valid_control_endpoints, valid_pin, ControlState,
 };
 pub use control::{
@@ -1294,6 +1294,11 @@ impl Replication {
         if commands.iter().any(vm_dispatch::dispatch_command) {
             self.require_vm_dispatch().await?;
         }
+        for prepared in &commands {
+            if let Prepared::Command { command, .. } = prepared {
+                self.check_vm_dispatch(command).await?;
+            }
+        }
         if commands
             .iter()
             .any(|command| matches!(command, Prepared::MembershipIntent(_)))
@@ -1946,9 +1951,7 @@ impl Replication {
         command: Command,
     ) -> Result<Outcome, StoreError> {
         deadline(self.clock(), RPC_TIMEOUT, async {
-            if vm_dispatch::new_command(&command) {
-                self.require_vm_dispatch().await?;
-            }
+            self.check_vm_dispatch(&command).await?;
             let leader = self.known_leader().await?;
             let response = self
                 .rpc(&leader, Request::Propose(command), RPC_TIMEOUT)

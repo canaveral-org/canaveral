@@ -3,12 +3,12 @@
 
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
-use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
+use super::facts::{NameUse, Reach, Shown, Volume, Where};
 use crate::model::{
     format,
     ingress::Open,
     service_create::typed,
-    services::{CopyState, Rest},
+    services::Rest,
     text::{new_service as form, services as words},
     usage::Measure,
 };
@@ -26,13 +26,13 @@ pub const CLOSE_TO_LIMIT: &str = "Close to its limit";
 pub const COPIES: &str = "Copies";
 pub const ADDRESSES: &str = "Addresses";
 pub const VOLUMES: &str = "Volumes";
-pub const TECHNICAL: &str = "Technical details";
 pub const ACTIONS: &str = "What you can do";
 pub const CHANGE: &str = "Change";
 pub const CHANGES: &str = "What do you want to change?";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
+pub const READING_AGAIN: &str = "Reading how it does now…";
 pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
 pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
 pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
@@ -136,27 +136,6 @@ pub fn restarts(count: u64) -> Option<String> {
     }
 }
 
-/// How the service does, in a word or two.
-pub fn glance(glance: &Glance) -> String {
-    match glance {
-        Glance::Removing => "Being removed".into(),
-        Glance::Rest(Rest::Stopping) => words::STOPPING.into(),
-        Glance::Rest(Rest::Stopped(_)) => words::STOPPED.into(),
-        Glance::Partly(state) => match state {
-            CopyState::Starting | CopyState::Waiting | CopyState::Replacing => {
-                "Working, more copies on the way".into()
-            }
-            CopyState::Unreported | CopyState::Other(_) => "Working".into(),
-            _ => "Working, but not all copies".into(),
-        },
-        Glance::All(state) => match state {
-            CopyState::Blocked(_) => "Waiting for a machine".into(),
-            CopyState::Broken => "Broken".into(),
-            state => words::copy_state(state),
-        },
-    }
-}
-
 /// Since when the service is stopped, where the API says so.
 pub fn since(rest: Rest) -> Option<String> {
     match rest {
@@ -240,18 +219,5 @@ pub fn volume(volume: &Volume) -> String {
     match &volume.folder {
         Some(folder) => folder.clone(),
         None => format!("Volume {}", short(volume.id)),
-    }
-}
-
-pub fn volume_health(health: VolumeHealth) -> &'static str {
-    match health {
-        VolumeHealth::InUse => "In use",
-        VolumeHealth::Unattached => "Not attached",
-        VolumeHealth::Preparing => "Being prepared",
-        VolumeHealth::Growing => "Growing",
-        VolumeHealth::Removing => "Being removed",
-        VolumeHealth::Held => "Its old machine still holds it",
-        VolumeHealth::Unavailable => "Not available",
-        VolumeHealth::Gone => "No longer exists",
     }
 }

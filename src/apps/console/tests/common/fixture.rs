@@ -10,8 +10,24 @@ use canaveral_sdk::{
     testing::{FakeApi, FakeResponse},
     ApiOrigin, CredentialKind,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use tempfile::TempDir;
+
+/// The contract of an installation with these operations.
+pub fn contract(operations: impl IntoIterator<Item = String>) -> Value {
+    let paths: Map<_, _> = operations
+        .into_iter()
+        .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
+        .collect();
+    json!({ "openapi": "3.1.0", "paths": paths })
+}
+
+/// Every operation of this Console but `without`.
+pub fn known(without: &str) -> impl Iterator<Item = String> + '_ {
+    canaveral_sdk::routes()
+        .map(|route| route.operation_id.to_owned())
+        .filter(move |operation| operation != without)
+}
 
 /// A fake installation and profiles in a folder of their own. `store` is the
 /// session of the profile `default`.
@@ -259,6 +275,7 @@ pub fn node(id: &str, name: &str, control: bool) -> Value {
             "memoryBytes": 17_179_869_184_u64, "reportedAt": 1_765_756_800,
             "osName": "Debian", "osVersion": "12",
             "disk": { "availableBytes": 107_374_182_400_u64, "totalBytes": 214_748_364_800_u64 },
+            "health": { "healthy": true, "reportedAt": 1_765_756_800 },
         },
         "cluster": {
             "budgets": budgets(), "controlCa": null,
@@ -451,6 +468,17 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_unmeasured();
+    }
+
+    /// The last hour of Node One, which does not measure what it uses.
+    pub fn answer_unmeasured(&self) {
+        let none = json!({
+            "nodeId": NODE_ONE, "now": 1_798_412_345, "state": "none", "reason": "not_measured",
+            "capacity": { "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30 },
+        });
+        self.api
+            .reply("getNodeMetrics", FakeResponse::new(200, none));
     }
 
     /// What an owner of Example Lab reads on its screen, once each: its
@@ -543,11 +571,46 @@ impl Fixture {
     /// Nothing is in the projects of [`projects`], as their cards read it once.
     pub fn answer_empty_projects(&self) {
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
-        for list in ["listRoutes", "listServices", "listVolumes"] {
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             for _ in 0..2 {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
             }
+        }
+    }
+
+    /// What Home reads for a member of the two organisations, in which nothing
+    /// runs: whether they build something, its own look at everything, and the
+    /// cards of the projects.
+    pub fn answer_home(&self) {
+        let mut chooses = no_apps(&[]);
+        chooses["manages"] = json!(true);
+        self.answer_every_choice(&chooses);
+        self.answer_home_of_operator();
+    }
+
+    /// Each project of the two organisations answers what it shows with `apps`.
+    pub fn answer_every_choice(&self, apps: &Value) {
+        self.answer_organisations();
+        for _ in 0..2 {
+            self.answer_projects();
+        }
+        for _ in 0..4 {
+            self.api
+                .reply("listShownApps", FakeResponse::new(200, apps.clone()));
+        }
+    }
+
+    /// The same for an operator, whom nothing has to say what they build.
+    pub fn answer_home_of_operator(&self) {
+        self.answer_organisations();
+        // The two reads can come in any order, so every organisation has the
+        // same two projects.
+        for _ in 0..3 {
+            self.answer_projects();
+        }
+        for _ in 0..3 {
+            self.answer_empty_projects();
         }
     }
 
@@ -797,12 +860,25 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to and what they publish, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
+        self.answer_published();
+    }
+
+    /// What the cards of the routes of Example Website ask for, once each.
+    pub fn answer_published(&self) {
+        self.api
+            .reply("getHostname", FakeResponse::new(200, hostname()));
+        self.api.reply(
+            "getIngressPublication",
+            FakeResponse::new(200, publication()),
+        );
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
@@ -1033,7 +1109,8 @@ fn volume_with(id: &str, bytes: u64, conditions: Value, observed: Value) -> Valu
     json!({
         "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
         "observed": observed, "project": scope(),
-        "spec": { "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": if id == INDEX { "index" } else { "uploads" }, "sizeBytes": bytes, "placement": { "kind": "local", "nodeId": NODE_ONE } },
     })
 }
 
@@ -1072,6 +1149,15 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api with one healthy copy on Node One, and these volumes.
+pub fn single_service(volumes: Value) -> Value {
+    let copies = vec![copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![placed(0, NODE_ONE)]);
+    let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
 }
 
 /// example-api after someone stopped it, with a copy on a node that does not
@@ -1197,7 +1283,12 @@ pub fn machines(count: usize) -> Value {
                 "memoryBytes": memory << 30,
                 "osName": if platform == "macos" { "macOS" } else { "Debian" },
                 "osVersion": if platform == "macos" { "26" } else { "12" },
-                "reportedAt": if index == 3 { seen - 7_500 } else { seen },
+                // Of many machines it went away just now, with its memory full.
+                "reportedAt": match (index, count) {
+                    (3, ..=5) => seen - 7_500,
+                    (3, _) => seen - 740,
+                    _ => seen,
+                },
                 "health": { "healthy": true, "reportedAt": seen },
                 "disk": { "totalBytes": (cpus * 32) << 30,
                           "availableBytes": (cpus * (30 - index as u64 * 7 % 27)) << 30 },
@@ -1249,7 +1340,8 @@ pub fn volume(id: usize, node: usize, gib: u64) -> Value {
         "state": "desired", "project": scope(), "conditions": [],
         "observed": { "attached": true, "sizeBytes": gib << 30,
                       "copyId": "7b000000-0000-4000-8000-000000000001" },
-        "spec": { "sizeBytes": gib << 30,
+        "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+        "spec": { "name": format!("volume-{id}"), "sizeBytes": gib << 30,
                   "placement": { "kind": "local", "nodeId": machine_id(node) } },
     })
 }
@@ -1269,9 +1361,13 @@ fn machine_metrics(count: usize) -> Vec<Value> {
             "nodeId": machine["id"], "now": newest, "state": "current",
             "capacity": { "cpuMillicores": cpu, "memoryBytes": memory },
         });
-        let part = |salt: u64| 4 + (index as u64 * 53 + salt) % 84;
+        let part = |salt: u64| match (index, count, salt) {
+            (3, 6.., 40) => 97,
+            _ => 4 + (index as u64 * 53 + salt) % 84,
+        };
+        let at = inventory["reportedAt"].as_u64().unwrap();
         let latest = json!({
-            "at": newest, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
+            "at": if index == 0 { newest } else { at }, "cpuMillicores": cpu / 100 * part(17), "memoryBytes": memory / 100 * part(40),
         });
         let mut not = |state: &str, reason: &str, message: &str| {
             metrics["state"] = json!(state);
@@ -1313,6 +1409,10 @@ impl Fixture {
         }
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.api.reply(
+            "getNodeMetrics",
+            FakeResponse::new(200, machine_hour(count, id)),
+        );
         for used in app_uses(count, id) {
             self.api
                 .reply("getServiceMetrics", FakeResponse::new(200, used));
@@ -1387,14 +1487,13 @@ impl Fixture {
             service.as_object_mut().unwrap().remove("replicaSteps");
         }
         reply("listServices", page(services));
-        reply(
-            "listVms",
-            if count > 1 {
-                page(vec![builder()])
-            } else {
-                page(Vec::new())
-            },
-        );
+        let mut vms = vec![builder()];
+        vms.truncate(count - 1);
+        if count == 40 {
+            // The disk of this one keeps it on its machine.
+            vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
+        }
+        reply("listVms", page(vms));
         let mut volumes = vec![volume(1, 2 % count, 10)];
         if count == 4 {
             let mut going = volume(2, 1, 5);
@@ -1425,6 +1524,38 @@ fn app_homes(count: usize) -> Vec<(&'static str, Vec<usize>)> {
         (*name, nodes.collect())
     });
     homes.collect()
+}
+
+/// What the machine `id` among `count` used in the last hour, up to its last
+/// numbers. Memory only rises where the machine went away with it full.
+fn machine_hour(count: usize, id: &str) -> Value {
+    let metrics = machine_metrics(count);
+    let mut metrics = metrics.into_iter().find(|of| of["nodeId"] == id).unwrap();
+    let Some(latest) = metrics.get("latest").cloned() else {
+        return metrics;
+    };
+    let last = |name: &str| latest[name].as_u64().unwrap();
+    let whole = |name: &str| metrics["capacity"][name].as_u64().unwrap();
+    let (processor, memory) = (last("cpuMillicores"), last("memoryBytes"));
+    let silent = metrics["now"].as_u64().unwrap() - last("at");
+    if silent >= 3600 {
+        return metrics;
+    }
+    let points = (3600 - silent) / 10;
+    let processor = curve(points, processor, whole("cpuMillicores") / 14, 3);
+    let memory: Vec<_> = if silent > 0 {
+        let rise = |index: u64| memory / 100 * (38 + index * 62 / (points - 1));
+        (0..points).map(rise).collect()
+    } else {
+        curve(points, memory, whole("memoryBytes") / 40, 8)
+    };
+    let nothing = vec![0; points as usize];
+    metrics["points"] = json!({
+        "start": last("at") - (points - 1) * 10, "stepSeconds": 10,
+        "cpuMillicores": processor, "memoryBytes": memory,
+        "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing,
+    });
+    metrics
 }
 
 /// What `getServiceMetrics` answers for each app on the machine `id` among
@@ -1483,7 +1614,6 @@ impl Fixture {
             self.answer_project();
             self.answer_vms();
             self.answer_queue(true);
-            self.answer_routes();
             // The dashboard reads four projects, and the panel of a service one.
             // One of each four shows apps, so an app is there once.
             for body in [&apps, &none, &none, &none] {
@@ -1495,13 +1625,18 @@ impl Fixture {
                 self.api
                     .reply(operation, FakeResponse::new(204, Value::Null));
             }
+            self.answer_projects();
             for (operation, body) in [
+                ("listRoutes", routes()),
                 ("getOrganisation", organisation()),
                 ("getSetupAudit", setup_audit()["items"][0].clone()),
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
+                // Whole, as the API sends them: several screens read them.
+                ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
+                ("listVms", vms()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
@@ -1515,7 +1650,10 @@ impl Fixture {
                 ),
                 (
                     "explainPlacement",
-                    json!({ "kind": "blocked", "reason": "insufficient_budget" }),
+                    json!({
+                        "decision": { "kind": "blocked", "reason": "insufficient_cpu" },
+                        "nodes": [],
+                    }),
                 ),
             ] {
                 self.api.reply(operation, FakeResponse::new(200, body));
