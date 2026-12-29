@@ -36,6 +36,8 @@ pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
 pub use layout::{Layout, Platform, SETUP_FILE};
 use layout::{KEEPER_UNIT, NETWORK_UNIT};
+#[cfg(unix)]
+pub use ledger::installation_pending;
 pub use semver::Version;
 pub use state_format::StateFormat;
 
@@ -398,7 +400,13 @@ impl<'a, H: Host> Installer<'a, H> {
         if image.is_empty() || image.len() > MAX_BINARY {
             return Err(Error::Invalid("invalid running daemon image size"));
         }
-        let manifest = match self.load()? {
+        let manifest = self.load()?;
+        self.sync_pending(
+            manifest
+                .as_ref()
+                .is_some_and(|data| data.operation.is_some()),
+        )?;
+        let manifest = match manifest {
             Some(mut manifest) => {
                 if options
                     .deployment
@@ -687,6 +695,7 @@ impl<'a, H: Host> Installer<'a, H> {
         self.recover_scratch()?;
         let Some(mut manifest) = self.load()? else {
             self.check_unclaimed()?;
+            self.sync_pending(false)?;
             self.release_scratch()?;
             return Ok(());
         };
@@ -1268,6 +1277,7 @@ impl<'a, H: Host> Installer<'a, H> {
             }
             self.remove_empty(self.layout.assets)?;
             self.host.remove_file(self.layout.manifest)?;
+            self.sync_pending(false)?;
             self.release_scratch()?;
         } else {
             self.remove_empty(self.layout.assets)?;
