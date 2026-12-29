@@ -362,6 +362,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
+        | Mutation::AddOwnImage { .. }
+        | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }

@@ -13655,13 +13655,34 @@ coverage:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
       - api:listSystemImages
+      - api:addSystemImage
+      - api:removeSystemImage
+      - command:AddOwnImage
+      - command:RemoveOwnImage
+      - error:system_image_quota
+      - error:system_image_in_use
       - cli:image
       - cli:image list
+      - cli:image add
+      - cli:image remove
     checks:
       - job: core/foundation
         tests:
           - http::tenant_matrix
           - http::system_images_show_which_vms_of_the_project_use_them
+          - http::a_project_adds_its_own_image_by_address_and_removes_it
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain_storage::own_images::tests::an_own_image_names_one_exact_file
+          - canaveral_domain::apply::cluster_tests::own_image_tests::who_builds_adds_images_and_sees_them
+          - canaveral_store::snapshot::an_own_image_its_count_and_receipt_survive_restart_and_snapshot
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_removed_image_keeps_its_id_and_frees_its_place
+          - canaveral_domain::apply::cluster_tests::own_image_tests::an_image_stays_while_a_vm_of_its_project_starts_from_it
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_project_with_an_image_stays_until_the_image_is_removed
+          - canaveral_domain::apply::cluster_tests::own_image_tests::only_who_builds_in_the_project_hears_of_its_images
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_snapshot_with_a_broken_image_is_refused
       - job: core/sdk
         tests:
           - types::a_system_image_is_read_with_and_without_a_publisher

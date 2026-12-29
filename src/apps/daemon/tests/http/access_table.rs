@@ -41,6 +41,7 @@ const CALLERS: &[(&str, &str)] = &[
 /// empty project, which the people and keys of the other project cannot see.
 const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld  kref  ksec  kcon
+addSystemImage                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 bindDatabase                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
@@ -202,6 +203,7 @@ releaseEphemeral                  401   401   401   404   404   404   404   ok  
 removeModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeNode                        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+removeSystemImage                 401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
 removeVolumeSnapshotSchedule      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 replaceSecret                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
