@@ -39,6 +39,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => serde_json::to_value(value),
             Self::Model(value) => serde_json::to_value(value),
             Self::Secret(value) => serde_json::to_value(value),
+            Self::OwnImage(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
                 let object = body.as_object_mut().expect("ephemeral request object");
@@ -243,6 +244,7 @@ impl From<Object> for WireSubject {
             Collection::Databases { .. } => "database",
             Collection::VolumeSnapshots { .. } => "volume_snapshot",
             Collection::Secrets { .. } => "secret",
+            Collection::OwnImages { .. } => "system_image",
             Collection::Permanent {
                 resource_kind: kind,
                 ..

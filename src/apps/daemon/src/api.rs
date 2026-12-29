@@ -227,6 +227,7 @@ enum Endpoint {
     ServiceRestart,
     ImageLookup,
     SystemImages,
+    SystemImage,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -721,6 +722,9 @@ impl Endpoint {
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
+            Self::SystemImage => Collection::OwnImages {
+                project: ids.project()?,
+            },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
             Self::SettingChanges => Collection::SettingChanges { project: None },
@@ -770,6 +774,7 @@ impl Endpoint {
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
+            | Self::SystemImage
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
@@ -1796,6 +1801,7 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
+                    "addSystemImage",
                     "createVm",
                     "deleteVm",
                     "editVm",
@@ -1803,6 +1809,7 @@ mod tests {
                     "listSystemImages",
                     "listVms",
                     "manageVm",
+                    "removeSystemImage",
                 ],
             ),
             (

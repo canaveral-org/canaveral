@@ -7,6 +7,7 @@ pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
+pub(super) mod own_images;
 pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
