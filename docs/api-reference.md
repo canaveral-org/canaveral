@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 173 operations.
+There are 174 operations.
 
 ## Operations
 
@@ -2728,6 +2728,34 @@ Errors:
 | `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeMaintenance`
+
+Read whether each node can go down now, and whether it is back
+
+`GET /node-maintenance`
+
+SDK: `CanaveralClient::get_node_maintenance`.
+
+Success: `200`: `NodeMaintenanceReport`.
+
+SDK response type: `canaveral_sdk::types::NodeMaintenanceReport`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -7434,8 +7462,12 @@ Messages: to the API none, from the API none.
 | `JoinTokenPut` | `canaveral_sdk::types::JoinTokenPut` |
 | `JoinTokenState` | `canaveral_sdk::types::JoinTokenState` |
 | `KeyAction` | `canaveral_sdk::types::KeyAction` |
+| `LeavingHow` | `canaveral_sdk::types::LeavingHow` |
+| `LeavingWork` | `canaveral_sdk::types::LeavingWork` |
 | `LifecycleSnapshot` | `canaveral_sdk::types::LifecycleSnapshot` |
 | `LifecycleSnapshotId` | `canaveral_sdk::types::LifecycleSnapshotId` |
+| `MaintenanceBlockReason` | `canaveral_sdk::types::MaintenanceBlockReason` |
+| `MaintenanceBlocker` | `canaveral_sdk::types::MaintenanceBlocker` |
 | `Me` | `canaveral_sdk::types::Me` |
 | `MetricsPoints` | `canaveral_sdk::types::MetricsPoints` |
 | `MetricsReason` | `canaveral_sdk::types::MetricsReason` |
@@ -7476,6 +7508,8 @@ Messages: to the API none, from the API none.
 | `NodeLog` | `canaveral_sdk::types::NodeLog` |
 | `NodeLogLine` | `canaveral_sdk::types::NodeLogLine` |
 | `NodeLookOutcome` | `canaveral_sdk::types::NodeLookOutcome` |
+| `NodeMaintenance` | `canaveral_sdk::types::NodeMaintenance` |
+| `NodeMaintenanceReport` | `canaveral_sdk::types::NodeMaintenanceReport` |
 | `NodeMetrics` | `canaveral_sdk::types::NodeMetrics` |
 | `NodeMetricsList` | `canaveral_sdk::types::NodeMetricsList` |
 | `NodeNetwork` | `canaveral_sdk::types::NodeNetwork` |
@@ -7493,6 +7527,7 @@ Messages: to the API none, from the API none.
 | `NodeService` | `canaveral_sdk::types::NodeService` |
 | `NodeServiceRequest` | `canaveral_sdk::types::NodeServiceRequest` |
 | `NodeServices` | `canaveral_sdk::types::NodeServices` |
+| `NodeSoftware` | `canaveral_sdk::types::NodeSoftware` |
 | `NodeState` | `canaveral_sdk::types::NodeState` |
 | `NodeSystem` | `canaveral_sdk::types::NodeSystem` |
 | `NodeSystemReceipt` | `canaveral_sdk::types::NodeSystemReceipt` |
@@ -7502,6 +7537,7 @@ Messages: to the API none, from the API none.
 | `NodeTenancy` | `canaveral_sdk::types::NodeTenancy` |
 | `NodeUpdateSettings` | `canaveral_sdk::types::NodeUpdateSettings` |
 | `NodeUsage` | `canaveral_sdk::types::NodeUsage` |
+| `NotBackReason` | `canaveral_sdk::types::NotBackReason` |
 | `Operator` | `canaveral_sdk::types::Operator` |
 | `OperatorPage` | `canaveral_sdk::types::OperatorPage` |
 | `OperatorPut` | `canaveral_sdk::types::OperatorPut` |
@@ -7577,6 +7613,7 @@ Messages: to the API none, from the API none.
 | `RouteResource` | `canaveral_sdk::types::RouteResource` |
 | `RouteSpec` | `canaveral_sdk::types::RouteSpec` |
 | `RouteWrite` | `canaveral_sdk::types::RouteWrite` |
+| `RunningProgram` | `canaveral_sdk::types::RunningProgram` |
 | `RunningWork` | `canaveral_sdk::types::RunningWork` |
 | `SecretName` | `canaveral_sdk::types::SecretName` |
 | `SecretPage` | `canaveral_sdk::types::SecretPage` |
