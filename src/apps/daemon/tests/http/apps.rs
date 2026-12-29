@@ -285,6 +285,23 @@ async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
         assert!(shown["items"][0].get("port").is_none());
     }
 
+    let closed = json!({"kind": "port", "port": "maintenance"});
+    put(SHOWN, opening(closed.clone())).await.assert_status(204);
+    let member = f.auth("member");
+    let shown = apps(&server, &base, member).await;
+    assert!(!shown.to_string().contains("maintenance"));
+    assert!(shown["items"][0].get("port").is_none());
+    let shown = apps(&server, &base, admin).await;
+    assert_eq!(shown["items"][0]["opens"], closed);
+    assert!(shown["items"][0].get("port").is_none());
+    server
+        .connect_request(
+            &format!("{base}/services/{}/ports/maintenance/connect", id(SHOWN)),
+            member,
+        )
+        .await
+        .code(ErrorCode::ClientPortClosed);
+
     put(SHOWN, tile("Chat")).await.assert_status(204);
     let PermanentConfig::Service(mut spec) = service("team-chat").workload else {
         unreachable!()

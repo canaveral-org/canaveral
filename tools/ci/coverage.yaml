@@ -20295,6 +20295,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_works_until_its_service_stops_and_says_since_when
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_shown_app_lists_its_port_only_while_it_accepts_clients
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_on_a_silent_host_stopped_when_the_host_was_last_heard
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_is_an_update_for_a_while_and_then_broken
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_that_does_not_help_keeps_saying_since_when

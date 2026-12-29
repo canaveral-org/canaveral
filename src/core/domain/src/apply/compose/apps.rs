@@ -3,7 +3,7 @@
 //! Identity the people.
 
 use crate::apply::container::ServiceView;
-use crate::apply::endpoint_projection::ComposedEndpoints;
+use crate::apply::endpoint_projection::{client_port, ComposedEndpoints};
 use crate::apply::*;
 use crate::apps::{AppHealth, AppTurn};
 use crate::RouteBackend;
@@ -255,11 +255,12 @@ pub(in crate::apply) fn read(
             &health(reader, service_object(project, id), &value, now)?,
             now,
         );
+        let PermanentConfig::Service(spec) = &value.spec.workload else {
+            return Err(StoreError::Corrupt.into());
+        };
         let mut url = None;
         let port = match &app.tile.opens {
-            AppTarget::Port { port } if opens(reader, project, id, &app.tile.opens)? => {
-                Some(port.clone())
-            }
+            AppTarget::Port { port } if client_port(spec, port).is_some() => Some(port.clone()),
             _ => None,
         };
         if let AppTarget::Address { route_id } = &app.tile.opens {
