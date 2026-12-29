@@ -31,12 +31,13 @@ pub const MANAGED_BY: &str = "Managed by";
 pub const SERVICE: &str = "Service";
 pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
+/// Said on the block of a service that a member said does not work.
+pub const REPORTED: &str = "Reported";
+pub const NOT_WORKING: &str = "Does not work";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
-/// Why the next service waits for the last one.
-pub const ARRIVING: &str = "The service you just created is not on the canvas yet. Try again soon.";
 /// Why a line stays that leads from an address.
 pub const LINE_OF_ADDRESS: &str =
     "An address always leads somewhere. Open the address to send it somewhere else.";
@@ -159,6 +160,44 @@ pub fn not_applied(service: &str, why: &Wording) -> String {
     format!("{service} did not change. {} {}", why.what, why.then)
 }
 
+/// What happens to a service that is planned here.
+pub fn creates(image: Option<&str>, copies: u64) -> String {
+    let image = image.map_or_else(String::new, |image| format!(" from {image}"));
+    let copies = match copies {
+        0 => ", with no copies yet".into(),
+        1 => String::new(),
+        copies => format!(", with {copies} copies"),
+    };
+    format!("This service is made{image}{copies}.")
+}
+
+/// Why a planned service cannot be made as it is.
+pub fn not_ready(why: &Wording) -> String {
+    format!("It is not ready. {} {}", why.what, why.then)
+}
+
+/// Why a planned service was not made.
+pub fn not_created(service: &str, why: &Wording) -> String {
+    format!("{service} was not made. {} {}", why.what, why.then)
+}
+
+/// The answer to a new service was lost. It has the same ID the next time.
+pub fn maybe_created(service: &str) -> String {
+    format!(
+        "{service} may be made already, because the answer was lost. Applying this again does not \
+         make it twice."
+    )
+}
+
+/// A service whose answer was lost was changed here after that, and turned out
+/// to be made. Which of both it is, nobody knows.
+pub fn made_before(service: &str) -> String {
+    format!(
+        "{service} may have been made before its last changes here, so they may be missing. Open \
+         it to check its settings."
+    )
+}
+
 /// The answer to the changes of a service was lost.
 pub fn maybe_applied(service: &str) -> String {
     format!(
@@ -267,6 +306,15 @@ pub fn not_made(copies: usize) -> BlockState {
         false => "Not created yet".into(),
     };
     state(Tone::Idle, text)
+}
+
+/// A planned service that was refused, or whose answer was lost. Its form says
+/// more.
+pub fn not_made_yet(lost: bool) -> BlockState {
+    match lost {
+        true => state(Tone::Warning, "May be made already"),
+        false => state(Tone::Danger, "Was not made"),
+    }
 }
 
 /// A service that was made a moment ago, and was not read since.
@@ -431,7 +479,7 @@ pub fn copy_address(address: &str) -> String {
 pub fn what(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => "Address",
-        Thing::Service(_) | Thing::New => SERVICE,
+        Thing::Service(_) => SERVICE,
         Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
     }

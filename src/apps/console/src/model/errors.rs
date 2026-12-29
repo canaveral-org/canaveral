@@ -130,6 +130,24 @@ pub const INVITATION_REFUSED: Wording = w(
     "It may be used, expired or meant to set up a new account. Ask for a new invitation, or set up an account on the Connection screen.",
 );
 
+/// A tile that lacks what members read.
+pub const TILE_INCOMPLETE: Wording = w(
+    "The tile needs a name and a sentence.",
+    "Fill in both, so members know what the app is for.",
+);
+
+/// A tile of a service that has neither a port nor a public address.
+pub const NOTHING_TO_OPEN: Wording = w(
+    "This service has nothing to open.",
+    "Give it a port first. Then you can show it to members.",
+);
+
+/// What the tile opened is gone, and there is something else that it can open.
+pub const NOTHING_CHOSEN: Wording = w(
+    "This tile does not open anything yet.",
+    "Choose what it opens. What it opened before may be gone.",
+);
+
 /// An edit on a version that someone changed meanwhile. The Console has read
 /// it again.
 pub const REOPEN_CHANGED: Wording = w(
@@ -154,6 +172,12 @@ pub const CHANGE_UNCERTAIN: Wording = w(
 pub const SERVICE_MAY_EXIST: Wording = w(
     "The service may have been made, but its answer was lost.",
     "Look for it in the list of services. If it is not there, make it again.",
+);
+
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
 );
 
 /// A role that the installation does not define. The command line tool
@@ -1817,6 +1841,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

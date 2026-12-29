@@ -104,6 +104,7 @@ impl<H> ServiceVolumeSlot<H> {
 
     /// The disk of a virtual machine takes all the room of its volume from the
     /// first start. Only the guest knows how full it is.
+    #[cfg(target_os = "linux")]
     fn holds_a_machine(&self) -> bool {
         matches!(
             self.work.object.collection,

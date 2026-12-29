@@ -19,7 +19,6 @@ use canaveral_console::{
     model::{
         palette::{Appearance, Contrast},
         route::Route,
-        text::new_service as words,
     },
     screens::Navigate,
     service_panel::{self, ServicePanel},
@@ -48,6 +47,10 @@ pub enum FakeSession {
     SignedOut,
     /// Ada Example, a member of two organisations.
     SignedIn,
+    /// Ben Example, who only uses apps.
+    Member,
+    /// Ben Example, as an admin of one of the two projects.
+    ProjectAdmin,
     /// The API is still answering.
     Connecting,
     /// The API no longer accepts the saved session.
@@ -67,7 +70,7 @@ pub enum Step {
     Click(String),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
-    /// Creates the service of the form beside the canvas.
+    /// Applies the changes in the review, which make one service.
     Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
@@ -153,6 +156,8 @@ pub struct Snapshot {
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// A member said that one of its services does not work.
+    pub reported: bool,
     /// The virtual machines beside them.
     pub vms: usize,
     /// Also a service without a volume, and a volume that nothing uses.
@@ -222,6 +227,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.reported {
+        shop.report(1.min(shop.services.len() - 1));
+    }
     if snapshot.lone {
         shop.service("notes", 1);
         shop.free_volume();
@@ -359,9 +367,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
+            fixture.answer_routes();
             if !creates {
                 fixture.answer_databases();
             }
+            fixture.api.reply(
+                "listShownApps",
+                FakeResponse::new(200, fixture::shown_apps(true)),
+            );
+            // The dialog that changes the tile of the service.
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, fixture::api_service()));
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
             // The Console asks for it when it does not understand an answer.
@@ -391,6 +408,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     serde_json::json!({ "fits": false, "reason": "ephemeral_quota" }),
                 ),
             );
+        }
+        FakeSession::Member => fixture.answer_member([
+            fixture::shown_apps(false),
+            fixture::no_apps(&["Ada Example", "Lin Example"]),
+        ]),
+        FakeSession::ProjectAdmin => {
+            let mut apps = fixture::shown_apps(true);
+            apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
+            apps["items"][2]["reportedBy"] = serde_json::json!("Lin Example");
+            fixture.answer_member([apps, fixture::other_apps()]);
         }
         FakeSession::Connecting => fixture.api.hang("getMe"),
         FakeSession::Expired => fixture
@@ -438,7 +465,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         if let Some(answer) = created {
             cx.run_until_parked();
             shop.create(&fixture, answer);
-            // The form leaves when it is drawn again, and then all is read.
+            // The dialog leaves when it is drawn again, and then all is read.
             for _ in 0..2 {
                 settle(&mut cx);
                 cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
@@ -629,7 +656,7 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
         Step::RightClick(x, y) => {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
-        Step::Create => take(&Step::Click(words::CREATE.into()), window, cx),
+        Step::Create => take(&Step::Click("Apply".into()), window, cx),
         Step::Click(name) => {
             let target = window
                 .elements()
