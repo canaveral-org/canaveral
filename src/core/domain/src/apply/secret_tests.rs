@@ -508,7 +508,7 @@ fn an_entry_logged_before_secrets_existed_keeps_its_result() {
     version(&after);
 }
 
-/// Before schema 89 a secret had no environment variable, so an edit with one
+/// Before a secret could have an environment variable, an edit with one
 /// was refused as an unknown field. Its entry keeps that answer.
 #[test]
 fn an_edit_logged_before_secrets_had_variables_stays_refused() {
@@ -531,6 +531,8 @@ fn an_edit_logged_before_secrets_had_variables_stays_refused() {
         CommandRules::RouteRedirects,
         CommandRules::ServiceClients,
         CommandRules::ServiceSecrets,
+        CommandRules::VmSettings,
+        CommandRules::HostDrain,
         CommandRules::ServiceInternet,
     ] {
         let mut replayed = f.tx.clone();
