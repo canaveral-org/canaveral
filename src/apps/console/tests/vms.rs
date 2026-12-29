@@ -374,6 +374,22 @@ async fn a_virtual_machine_is_created_from_json(cx: &mut TestAppContext) {
     assert_eq!(count(&fixture, "createVm"), 0);
 
     spec.as_object_mut().unwrap().remove("future");
+    for name in ["with a space", "-edge", "trailing "] {
+        spec["name"] = json!(name);
+        retype(cx, window, &spec_field, &spec.to_string());
+        click(cx, window, "submit");
+        assert_eq!(
+            stage(cx, &dialog),
+            Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+        );
+        assert_eq!(
+            common::focused(cx, window),
+            canaveral_console::model::text::permanent::SPEC_JSON
+        );
+    }
+    assert_eq!(count(&fixture, "createVm"), 0);
+    spec["name"] = json!("example-builder");
+
     retype(cx, window, &spec_field, &spec.to_string());
     fixture
         .api

@@ -1345,6 +1345,19 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     click_far(cx, window, "edit-json");
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();
+    let mut invalid = spec.clone();
+    invalid["name"] = json!("name with a space");
+    fill(cx, window, &open, 0, &invalid.to_string());
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &open),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
+    assert!(sent(&fixture, "editService").is_empty());
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::permanent::SPEC_JSON
+    );
     spec["later"] = json!({ "kept": true });
     // What is taken out has to go, and an edit keeps what it leaves out.
     spec.as_object_mut().unwrap().remove("future");

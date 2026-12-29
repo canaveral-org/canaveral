@@ -64,7 +64,7 @@ pub struct ContainerEntry {
 }
 
 /// Whether `name` is one that the contract takes for a service or a port.
-pub(super) fn label(name: &str) -> bool {
+pub(crate) fn label(name: &str) -> bool {
     let ends = |character: Option<char>| character.is_some_and(|one| one != '-');
     name.len() <= MAX_NAME
         && name

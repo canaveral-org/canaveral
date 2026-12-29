@@ -29,7 +29,7 @@ use super::{
 use crate::model::{
     errors::{self, Wording},
     service_create::{ServiceEntry, SizeEntry},
-    service_forms::{CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
+    service_forms::{label, CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
 
@@ -308,6 +308,13 @@ fn spec_object(text: &str) -> Result<Value, Wording> {
     }
 }
 
+fn check_json_name(kind: Kind, spec: &Value) -> Result<(), Wording> {
+    if matches!(kind, Kind::Service | Kind::Vm) && !spec["name"].as_str().is_some_and(label) {
+        return Err(errors::SERVICE_NAME_INVALID.at(0));
+    }
+    Ok(())
+}
+
 /// Creates a resource of `kind` from a spec typed as JSON, with a new ID. As
 /// the command line tool does, a spec that does not decode into the kind's
 /// spec, names another kind or has a field this version does not know is
@@ -320,15 +327,16 @@ pub fn create_from_json(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let spec = spec_object(text)?;
+    let spec = spec_object(text).map_err(|error| error.at(0))?;
     let workload = match kind {
         Kind::Vm => known_vm(&spec).map(|spec| spec.workload.kind),
         Kind::Service => known_service(&spec).map(|spec| spec.workload.kind),
         Kind::Route => known_route(&spec).map(|spec| spec.workload.kind),
     };
     if workload.as_deref() != Some(kind.name()) {
-        return Err(errors::SPEC_UNKNOWN);
+        return Err(errors::SPEC_UNKNOWN.at(0));
     }
+    check_json_name(kind, &spec)?;
     let client = client(cx)?;
     let body = json!({ "spec": spec });
     let id = Uuid::new_v4();
@@ -743,8 +751,12 @@ pub fn edit_from_json(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let mut spec = spec_object(text)?;
-    take_out(&spec_object(read)?, &mut spec);
+    let read = spec_object(read)?;
+    let mut spec = spec_object(text).map_err(|error| error.at(0))?;
+    if spec["name"] != read["name"] {
+        check_json_name(kind, &spec)?;
+    }
+    take_out(&read, &mut spec);
     edit(kind, place, version, spec, reload, cx)
 }
 
