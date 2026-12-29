@@ -152,24 +152,27 @@ impl LocalPorts {
             .map(|entry| &entry.state)
     }
 
-    /// Drops dashboard connections whose tile no longer offers the port.
+    /// Drops dashboard connections whose tile no longer offers the port, and
+    /// returns the names of their apps. `shown` tells whether an app that
+    /// still offers it works. A connection that failed is forgotten when its
+    /// app does not, so that the failure does not come back as a new one.
     pub(crate) fn keep_apps(
         &mut self,
-        mut shown: impl FnMut(Place, &str) -> bool,
+        mut shown: impl FnMut(Place, &str) -> Option<bool>,
         cx: &mut Context<Self>,
     ) -> Vec<String> {
         let mut closed = Vec::new();
         let before = self.entries.len();
         self.entries.retain(|(service, name), entry| {
-            if let Some(app) = &entry.app {
-                if !shown(*service, name) {
-                    if !matches!(entry.state, LocalPortState::Closed(_)) {
-                        closed.push(app.clone());
-                    }
-                    return false;
-                }
+            let Some(app) = &entry.app else {
+                return true;
+            };
+            let failed = matches!(entry.state, LocalPortState::Closed(_));
+            let shown = shown(*service, name);
+            if shown.is_none() && !failed {
+                closed.push(app.clone());
             }
-            true
+            shown.is_some_and(|works| works || !failed)
         });
         if self.entries.len() != before {
             cx.notify();

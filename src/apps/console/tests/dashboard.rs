@@ -281,11 +281,16 @@ async fn a_private_app_connects_retries_reuses_and_closes_by_keyboard(cx: &mut T
     lacks(&said, &["Try again", "could not connect"]);
     fixture.answer_apps([private_apps(), no_apps(&[])]);
     read_again(cx);
-    expect(&spoken(cx, window), &["Try again: Board games"]);
+    let said = spoken(cx, window);
+    expect(&said, &["Open: Board games"]);
+    lacks(&said, &["Try again", "could not connect"]);
+    assert!(!said_aloud(cx, window)
+        .iter()
+        .any(|said| said.contains("could not connect")));
 
     let accepted = fixture.api.accept_service_connection();
     accepted.open();
-    tab_to(cx, window, "Try again: Board games");
+    tab_to(cx, window, "Open: Board games");
     press(cx, window, &["enter"]);
     let address = opened_address(cx);
     assert!(said_aloud(cx, window)
@@ -428,6 +433,53 @@ async fn a_private_app_keeps_live_connections_when_a_new_one_waits(cx: &mut Test
     }
     click(cx, window, format!("close-connection-{BOARD}"));
     assert_listener_closed(cx, address);
+}
+
+#[gpui_kit::test]
+async fn a_private_app_that_is_updating_says_when_its_connection_ends(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [private_apps(), no_apps(&[])]).await;
+    let probe = fixture.api.accept_service_connection();
+    probe.open();
+    click(cx, window, format!("open-{BOARD}"));
+    let address = opened_address(cx);
+    let mut updating = private_apps();
+    updating["items"][0]["state"] = json!("updating");
+    fixture.answer_apps([updating.clone(), no_apps(&[])]);
+    read_again(cx);
+    expect(
+        &spoken(cx, window),
+        &[words::CONNECTED, "Close connection: Board games"],
+    );
+
+    fixture
+        .api
+        .reply("connectService", FakeResponse::problem(404, "not_found"));
+    // The listener may reset the connection before this returns.
+    let _refused = TcpStream::connect(address);
+    wait_for_private_connection(cx, |state| matches!(state, LocalPortState::Closed(_)));
+    let said = spoken(cx, window);
+    expect(&said, &["Board games. Connection closed."]);
+    lacks(
+        &said,
+        &[
+            words::CONNECTED,
+            "Open: Board games",
+            "Try again: Board games",
+            "Close connection: Board games",
+        ],
+    );
+    let aloud = said_aloud(cx, window);
+    let about = aloud.iter().filter(|said| said.contains("Board games"));
+    assert_eq!(
+        about.collect::<Vec<_>>(),
+        ["Board games. Connection closed."]
+    );
+    assert_listener_closed(cx, address);
+
+    fixture.answer_apps([updating, no_apps(&[])]);
+    read_again(cx);
+    assert!(private_connection(cx).is_none());
+    lacks(&spoken(cx, window), &[words::DISCONNECTED]);
 }
 
 #[gpui_kit::test]

@@ -9589,6 +9589,7 @@ coverage:
           - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
           - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
           - dashboard::a_private_app_keeps_live_connections_when_a_new_one_waits
+          - dashboard::a_private_app_that_is_updating_says_when_its_connection_ends
           - dashboard::closing_or_hiding_a_private_app_cancels_the_connection_in_progress
           - dashboard::signing_out_cancels_a_private_app_connection_in_progress
           - dashboard::private_app_listeners_close_when_the_tile_or_project_goes

@@ -121,13 +121,17 @@ impl DashboardScreen {
                 .flat_map(|project| {
                     project.apps.items.iter().filter_map(|app| {
                         let port = app.port.clone()?;
-                        Some((place(Tile { project, app }), port))
+                        let works = matches!(apps::opening(app), Opening::Private(_));
+                        Some((place(Tile { project, app }), (port, works)))
                     })
                 })
                 .collect();
             let closed = LocalPorts::global(cx).update(cx, |ports, cx| {
                 ports.keep_apps(
-                    |place, port| shown.get(&place).is_some_and(|shown| shown == port),
+                    |place, port| {
+                        let (shown, works) = shown.get(&place)?;
+                        (shown == port).then_some(*works)
+                    },
                     cx,
                 )
             });
@@ -218,7 +222,9 @@ impl DashboardScreen {
             Some(LocalPortState::Closed(why)) if works => {
                 (Some(crate::model::text::TRY_AGAIN), None, Some(why))
             }
-            _ => (Some(words::OPEN), None, None),
+            // Trying again has no use until the app works.
+            Some(LocalPortState::Closed(_)) => (None, Some(words::DISCONNECTED), None),
+            None => (Some(words::OPEN), None, None),
         };
         let may_open = works
             || matches!(
@@ -241,7 +247,10 @@ impl DashboardScreen {
                 .into_any_element(),
             );
         }
-        if status.is_some() {
+        if matches!(
+            state,
+            Some(LocalPortState::Opening | LocalPortState::Open { .. })
+        ) {
             let port = port.to_owned();
             let app = tile.app.name.clone();
             actions.push(
