@@ -411,18 +411,6 @@ impl Proxy {
             StatusCode::NOT_FOUND,
             "This address does not serve that name.",
         );
-        if self.peer.is_none() {
-            let mut hosts = request.headers().get_all(header::HOST).iter();
-            if hosts.next() != Some(&self.host)
-                || hosts.next().is_some()
-                || request
-                    .uri()
-                    .authority()
-                    .is_some_and(|authority| authority.as_str() != self.hostname)
-            {
-                return Err(NOT_FOUND);
-            }
-        }
         let invalid = (StatusCode::BAD_REQUEST, "This request is not valid.");
         if request.method() == Method::CONNECT {
             return Err((
@@ -445,7 +433,11 @@ impl Proxy {
                 .authority()
                 .is_some_and(|authority| !self.names(authority))
         {
-            return Err(OTHER);
+            return Err(if self.peer.is_none() {
+                NOT_FOUND
+            } else {
+                OTHER
+            });
         }
         Ok(())
     }
@@ -471,7 +463,7 @@ impl Proxy {
         // The server side already answers an expected 100 when the replica
         // starts to take the body.
         headers.remove(header::EXPECT);
-        drop_claims_of_origin(headers);
+        drop_claims_of_origin(headers, self.peer.is_none());
         headers.insert(header::HOST, self.host.clone());
         if let Some(peer) = self.peer {
             let peer =
@@ -591,12 +583,19 @@ fn strip_connection_headers(headers: &mut HeaderMap) {
 
 /// What a client claims about its own origin is not evidence. Some servers
 /// read `_` in a name as `-`, so either form counts.
-fn drop_claims_of_origin(headers: &mut HeaderMap) {
+fn drop_claims_of_origin(headers: &mut HeaderMap, from_connector: bool) {
     let claims: Vec<HeaderName> = headers
         .keys()
         .filter(|name| {
             let name = name.as_str().replace('_', "-");
-            name == "forwarded" || name == "x-real-ip" || name.starts_with("x-forwarded-")
+            name == "forwarded"
+                || name == "x-real-ip"
+                || name.starts_with("x-forwarded-")
+                || (from_connector
+                    && matches!(
+                        name.as_str(),
+                        "cf-connecting-ip" | "cf-connecting-ipv6" | "true-client-ip"
+                    ))
         })
         .cloned()
         .collect();

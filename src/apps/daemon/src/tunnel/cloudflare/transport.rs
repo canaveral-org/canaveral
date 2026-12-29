@@ -24,10 +24,22 @@ pub(super) struct Client {
 }
 
 #[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 struct Envelope<T> {
     success: bool,
+    #[serde(default, deserialize_with = "present_result")]
     result: Option<T>,
     result_info: Option<Page>,
+}
+
+// Distinguish an explicit JSON null (valid for an empty connection list)
+// from an envelope which omitted its result.
+fn present_result<'de, D, T>(value: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Deserialize)]

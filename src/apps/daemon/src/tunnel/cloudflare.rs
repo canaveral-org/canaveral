@@ -105,6 +105,19 @@ impl Cloudflare {
             .ok_or(Error::MissingTunnel)
     }
 
+    async fn zone_name(&self) -> Result<String, Error> {
+        #[derive(Deserialize)]
+        struct Zone {
+            name: String,
+        }
+        let zone: Zone = self
+            .api
+            .expect(Method::GET, &format!("/zones/{}", self.zone), None)
+            .await?;
+        validate_hostname(&zone.name).map_err(|_| Error::BadReply)?;
+        Ok(zone.name)
+    }
+
     async fn named_records(&self, hostname: &str) -> Result<Vec<Record>, Error> {
         validate_hostname(hostname)?;
         let path = format!("{}?name.exact={hostname}", self.records());
@@ -118,10 +131,17 @@ impl Cloudflare {
         Ok(records)
     }
 
-    async fn connections(&self, id: Uuid) -> Result<Option<Vec<Value>>, Error> {
-        self.api
+    async fn connections(&self, id: Uuid) -> Result<bool, Error> {
+        let value: Value = self
+            .api
             .get(&format!("{}/{id}/connections", self.tunnels()))
-            .await
+            .await?
+            .ok_or(Error::Unavailable)?;
+        match value {
+            Value::Null => Ok(false),
+            Value::Array(rows) => Ok(!rows.is_empty()),
+            _ => Err(Error::BadReply),
+        }
     }
 }
 
@@ -143,9 +163,7 @@ impl Provider for Cloudflare {
         if key.status != "active" {
             return Err(Error::KeyDenied);
         }
-        self.api
-            .expect::<Value>(Method::GET, &format!("/zones/{}", self.zone), None)
-            .await?;
+        self.zone_name().await?;
         self.api
             .expect::<Vec<Value>>(
                 Method::GET,
@@ -213,8 +231,13 @@ impl Provider for Cloudflare {
     async fn set_routes(&self, tunnel: &Intent, routes: &[Route]) -> Result<(), Error> {
         let mut names = BTreeSet::new();
         let mut rules = Vec::new();
+        let zone = if routes.is_empty() {
+            String::new()
+        } else {
+            self.zone_name().await?
+        };
         for route in routes {
-            validate_hostname(&route.hostname)?;
+            check_zone(&route.hostname, &zone)?;
             if !names.insert(&route.hostname) {
                 return Err(Error::InvalidConfiguration);
             }
@@ -244,14 +267,13 @@ impl Provider for Cloudflare {
         record: &Intent,
         hostname: &str,
     ) -> Result<String, Error> {
+        check_zone(hostname, &self.zone_name().await?)?;
         let tunnel = self.require_tunnel(tunnel).await?;
         let marker = marker(record)?;
         let target = target(tunnel.id);
         let records = self.named_records(hostname).await?;
-        match records.as_slice() {
-            [row] if owns(row, record, &marker, &target) => return Ok(row.id.clone()),
-            [] if record.id.is_none() => {}
-            _ => return Err(Error::HostnameOccupied),
+        if let Some(id) = existing_dns(&records, record, &marker, &target)? {
+            return Ok(id);
         }
         let body = json!({
             "type": "CNAME", "name": hostname, "content": target, "proxied": true, "comment": marker
@@ -269,9 +291,13 @@ impl Provider for Cloudflare {
                 Ok(row.id)
             }
             Ok(_) => Err(Error::BadReply),
-            Err(Error::InvalidConfiguration) if !self.named_records(hostname).await?.is_empty() => {
-                Err(Error::HostnameOccupied)
-            }
+            Err(Error::InvalidConfiguration) => existing_dns(
+                &self.named_records(hostname).await?,
+                record,
+                &marker,
+                &target,
+            )?
+            .ok_or(Error::InvalidConfiguration),
             Err(error) => Err(error),
         }
     }
@@ -283,6 +309,7 @@ impl Provider for Cloudflare {
         hostname: &str,
     ) -> Result<(), Error> {
         let marker = marker(record)?;
+        check_zone(hostname, &self.zone_name().await?)?;
         // The remembered tunnel ID is needed even if the tunnel is already gone.
         let id = tunnel.id.as_deref().ok_or(Error::InvalidConfiguration)?;
         let target = target(Uuid::parse_str(id).map_err(|_| Error::InvalidConfiguration)?);
@@ -330,11 +357,7 @@ impl Provider for Cloudflare {
             return Ok(false);
         };
         // A missing connection resource isn't evidence of an empty list.
-        let rows = self
-            .connections(tunnel.id)
-            .await?
-            .ok_or(Error::Unavailable)?;
-        Ok(!rows.is_empty())
+        self.connections(tunnel.id).await
     }
 
     async fn disconnect(&self, tunnel: &Intent) -> Result<(), Error> {
@@ -354,8 +377,7 @@ impl Provider for Cloudflare {
         let Some(row) = self.lookup_tunnel(tunnel).await? else {
             return Ok(());
         };
-        let connections = self.connections(row.id).await?.ok_or(Error::Unavailable)?;
-        if !connections.is_empty() {
+        if self.connections(row.id).await? {
             return Err(Error::ConnectionsRemain);
         }
         let path = format!("{}/{}", self.tunnels(), row.id);
@@ -363,9 +385,10 @@ impl Provider for Cloudflare {
             Ok(()) => {}
             Err(Error::InvalidConfiguration) => {
                 // A connector may have registered between the read and delete.
-                return match self.connections(row.id).await? {
-                    Some(rows) if !rows.is_empty() => Err(Error::ConnectionsRemain),
-                    _ => Err(Error::InvalidConfiguration),
+                return if self.connections(row.id).await? {
+                    Err(Error::ConnectionsRemain)
+                } else {
+                    Err(Error::InvalidConfiguration)
                 };
             }
             Err(error) => return Err(error),
@@ -410,4 +433,41 @@ fn owns(row: &Record, intent: &Intent, marker: &str, target: &str) -> bool {
         && row.proxied == Some(true)
         && row.comment.as_deref() == Some(marker)
         && row.content == target
+}
+
+fn existing_dns(
+    records: &[Record],
+    intent: &Intent,
+    marker: &str,
+    target: &str,
+) -> Result<Option<String>, Error> {
+    let mut candidates = records.iter().filter(|row| {
+        intent.id.as_ref() == Some(&row.id) || row.comment.as_deref() == Some(marker)
+    });
+    if let Some(row) = candidates.next() {
+        if candidates.next().is_none() && owns(row, intent, marker, target) {
+            return Ok(Some(row.id.clone()));
+        }
+        return Err(Error::RecordChanged);
+    }
+    if intent.id.is_some() {
+        return Err(Error::RecordChanged);
+    }
+    if records.is_empty() {
+        Ok(None)
+    } else {
+        Err(Error::HostnameOccupied)
+    }
+}
+
+fn check_zone(hostname: &str, zone: &str) -> Result<(), Error> {
+    validate_hostname(hostname)?;
+    if hostname == zone
+        || hostname
+            .strip_suffix(zone)
+            .is_some_and(|prefix| prefix.ends_with('.'))
+    {
+        return Ok(());
+    }
+    Err(Error::InvalidConfiguration)
 }

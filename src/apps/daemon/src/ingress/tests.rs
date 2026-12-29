@@ -99,7 +99,7 @@ fn fixture(
 #[test]
 fn ingress_policy_rejects_stale_or_foreign_projection_and_uses_earliest_deadline() {
     let (node, route, clock, horizon, projection) = fixture(9001);
-    let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+    let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
     let key = StreamKey {
         route,
         generation: 1,
@@ -123,15 +123,14 @@ fn ingress_policy_rejects_stale_or_foreign_projection_and_uses_earliest_deadline
         },
         clock.as_ref(),
         horizon,
-        &projection,
-        &[]
+        &projection
     )
     .is_err());
     clock
         .time
         .store(horizon.lease_deadline_nanos, Ordering::Relaxed);
     assert!(!policy.permits(clock.as_ref(), key));
-    assert!(Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).is_err());
+    assert!(Policy::validated(node, clock.as_ref(), horizon, &projection).is_err());
 }
 
 async fn connect(address: SocketAddr) -> TcpStream {
@@ -365,8 +364,8 @@ fn ingress_descriptor_budget_counts_both_stream_ends_and_listeners() {
     assert!(descriptor_budget_allows(Some(1416), 2, 10));
     assert!(!descriptor_budget_allows(Some(1416), 3, 10));
     assert!(descriptor_budget_allows(None, 512, u16::MAX));
-    assert!(!tunnel_descriptor_budget_allows(Some(1447), 2, 10));
-    assert!(tunnel_descriptor_budget_allows(Some(1448), 2, 10));
+    assert!(!tunnel_descriptor_budget_allows(Some(1448), 2, 10));
+    assert!(tunnel_descriptor_budget_allows(Some(1449), 2, 10));
 }
 
 #[tokio::test]
@@ -579,7 +578,7 @@ mod readiness {
     fn ready_backends_are_admitted() {
         let (node, route, clock, horizon, projection) = ready();
         let backends = projection.publications[0].backends.clone();
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         assert_eq!(admitted(&policy, &clock, route, &backends), [1, 2]);
         // A backend the projection does not name is never admitted, even at
         // a named backend's address.
@@ -594,8 +593,7 @@ mod readiness {
     fn a_shorter_admission_cutoff_leaves_flows_and_siblings() {
         let (node, route, clock, horizon, projection) = ready();
         let backends = projection.publications[0].backends.clone();
-        let mut policy =
-            Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let mut policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         let gate = |accept_seconds| GateWindow {
             accept_until: BEGIN + accept_seconds * SECOND,
             flow_until: BEGIN + 5 * SECOND,
@@ -613,7 +611,7 @@ mod readiness {
         let backends = projection.publications[0].backends.clone();
         projection.revision += 1;
         projection.publications[0].backends.remove(1);
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         assert_eq!(admitted(&policy, &clock, route, &backends), [1]);
         // While one backend is ready the daemon keeps the route's listener.
         let listener = ListenerKey {
@@ -628,7 +626,7 @@ mod readiness {
         // endpoint readiness tests); only the daemon closes the socket.
         projection.revision += 1;
         projection.publications[0].backends.clear();
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         assert!(admitted(&policy, &clock, route, &backends).is_empty());
         assert!(!policy.listener(clock.as_ref(), listener));
     }
@@ -637,7 +635,7 @@ mod readiness {
     fn a_stale_backend_stops_at_its_readiness_deadline() {
         let (node, route, clock, horizon, mut projection) = ready();
         let backends = projection.publications[0].backends.clone();
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         // The first backend is ready until control-clock 14: four seconds
         // after the projection's clock, measured from the request's send
         // time on the boot clock, less what the two clocks may differ.
@@ -652,7 +650,7 @@ mod readiness {
         // A projection that names an already stale backend is refused.
         clock.time.store(BEGIN, Ordering::Relaxed);
         projection.publications[0].backends[0].valid_until = projection.clock;
-        assert!(Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).is_err());
+        assert!(Policy::validated(node, clock.as_ref(), horizon, &projection).is_err());
     }
 
     #[test]
@@ -666,7 +664,7 @@ mod readiness {
             route,
             generation: 1,
         });
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         assert!(admitted(&policy, &clock, route, &backends).is_empty());
         // A projection for another incarnation of the node is refused.
         let (_, _, _, _, projection) = ready();
@@ -674,14 +672,14 @@ mod readiness {
             incarnation: node.incarnation + 1,
             ..node
         };
-        assert!(Policy::validated(replaced, clock.as_ref(), horizon, &projection, &[]).is_err());
+        assert!(Policy::validated(replaced, clock.as_ref(), horizon, &projection).is_err());
         // So is a withdrawal of the generation the projection still publishes.
         let mut contradictory = projection;
         contradictory.withdrawals.push(IngressRetirement {
             route,
             generation: 1,
         });
-        assert!(Policy::validated(node, clock.as_ref(), horizon, &contradictory, &[]).is_err());
+        assert!(Policy::validated(node, clock.as_ref(), horizon, &contradictory).is_err());
     }
 
     #[test]
@@ -695,7 +693,7 @@ mod readiness {
             ..old
         };
         projection.publications[0].backends[1] = replacement;
-        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection, &[]).unwrap();
+        let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         assert!(!policy.permits(clock.as_ref(), key(route, old)));
         assert!(policy.permits(clock.as_ref(), key(route, replacement)));
         // A replacement on a new project-network slice is another backend.

@@ -1,6 +1,6 @@
 use super::*;
 use std::net::{Ipv4Addr, TcpListener};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use zeroize::Zeroizing;
 
 const CHILD: &str = "tunnel::connector::tests::stand_in_program";
@@ -72,6 +72,8 @@ exec '{quoted_executable}' --exact {CHILD}
         metrics: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
         uid: rustix::process::geteuid(),
         fixture: Some(fixture),
+        stopped_units: None,
+
         #[cfg(target_os = "linux")]
         service: None,
     };
@@ -122,4 +124,64 @@ exec '{quoted_executable}' --exact {CHILD}
         .to_string_lossy()
         .starts_with(TOKEN_PREFIX)));
     assert!(TcpStream::connect(driver.metrics).await.is_err());
+}
+
+#[tokio::test]
+async fn occupied_metrics_port_is_reported_and_triggers_unit_cleanup() {
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let std::net::SocketAddr::V4(metrics) = occupied.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let stopped_units = Arc::new(AtomicUsize::new(0));
+    let driver = Driver {
+        directory: dir.path().to_owned(),
+        metrics,
+        uid: rustix::process::geteuid(),
+        fixture: None,
+        stopped_units: Some(stopped_units.clone()),
+        #[cfg(target_os = "linux")]
+        service: None,
+    };
+    let mut connector = Connector::open_driver(driver).await.unwrap();
+    let mut status = connector.status();
+    let before = stopped_units.load(Ordering::Relaxed);
+    connector
+        .start(
+            ConnectorToken::new(Zeroizing::new("fixture-one".into())).unwrap(),
+            Instant::now() + STOP_PERIOD,
+        )
+        .await
+        .unwrap();
+    time::timeout(
+        STOP_PERIOD,
+        status.wait_for(|status| *status == Status::RetryingMetricsPortInUse),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(stopped_units.load(Ordering::Relaxed) > before);
+    connector.stop(Instant::now() + STOP_PERIOD).await.unwrap();
+    drop(occupied);
+}
+
+#[test]
+fn install_finishes_a_private_directory_left_by_an_interruption() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("managed");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    let uid = rustix::process::geteuid();
+    let gid = rustix::process::Gid::from_raw(fs::metadata(&path).unwrap().gid());
+    directory(&path, uid, gid, 0o755).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o755);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(
+        directory(&path, uid, gid, 0o755).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
 }

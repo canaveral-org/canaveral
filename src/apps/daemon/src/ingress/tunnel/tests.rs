@@ -29,6 +29,9 @@ async fn replica(mut request: Request<Incoming>) -> Result<Response<Full<Bytes>>
     assert_eq!(request.headers()["host"], NAME);
     assert_eq!(request.headers()["x-forwarded-proto"], "https");
     assert!(!request.headers().contains_key("x-forwarded-for"));
+    assert!(!request.headers().contains_key("cf-connecting-ip"));
+    assert!(!request.headers().contains_key("true-client-ip"));
+
     let answer = if request.uri() == "/ws" {
         let key = derive_accept_key(request.headers()["sec-websocket-key"].as_bytes());
         let upgrade = hyper::upgrade::on(&mut request);
@@ -102,7 +105,7 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
         assert_eq!(activated.hostnames, [(IngressRetirement { route, generation: 1 }, IngressRuntimeState::Listening)]);
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o660);
 
-        for wrong in ["other.example.com", "TUNNEL.example.com", "tunnel.example.com:443"] {
+        for wrong in ["other.example.com", "tunnel.example.com:444"] {
             let mut client = BufReader::new(UnixStream::connect(&path).await.unwrap());
             client.write_all(format!("GET / HTTP/1.1\r\nHost: {wrong}\r\n\r\n").as_bytes()).await.unwrap();
             assert!(header(&mut client).await.starts_with("HTTP/1.1 404 "));
@@ -111,7 +114,7 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
 
         let bytes = vec![b'z'; 512 * 1024];
         let mut client = BufReader::new(UnixStream::connect(&path).await.unwrap());
-        client.write_all(format!("POST / HTTP/1.1\r\nHost: {NAME}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).as_bytes()).await.unwrap();
+        client.write_all(format!("POST / HTTP/1.1\r\nHost: TUNNEL.example.com:443\r\nCF-Connecting-IP: 192.0.2.1\r\nTrue-Client-IP: 192.0.2.2\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).as_bytes()).await.unwrap();
         client.write_all(&bytes).await.unwrap();
         assert!(header(&mut client).await.starts_with("HTTP/1.1 200 "));
         let mut answer = Vec::new();
@@ -135,4 +138,266 @@ async fn unix_origin_checks_host_streams_and_closes_upgrades_before_withdrawal_a
         assert!(!matches!(socket.next().await, Some(Ok(_))));
         backend.abort();
     }).await.unwrap();
+}
+
+fn directory(path: &std::path::Path, uid: u32) -> TunnelDirectory {
+    fs::set_permissions(path, fs::Permissions::from_mode(tunnel::DIRECTORY_MODE)).unwrap();
+    let gid = fs::metadata(path).unwrap().gid();
+    TunnelDirectory::open_at(path.to_owned(), uid, gid).unwrap()
+}
+
+fn grants_for(
+    upstream: &IngressPublication,
+    name: &str,
+    id: u128,
+    origin: &crate::tunnel::Origin,
+) -> TunnelGrant {
+    let mut upstream = upstream.clone();
+    upstream.route.id = Uuid::from_u128(id);
+    upstream.addresses.clear();
+    upstream.port = 443;
+    TunnelGrant {
+        hostname: name.into(),
+        origin: origin.clone(),
+        upstream,
+        hostname_connections: 1,
+    }
+}
+
+fn gates(routes: &[Object], horizon: Horizon) -> BTreeMap<(Object, u64), GateWindow> {
+    routes
+        .iter()
+        .map(|route| {
+            (
+                (*route, 1),
+                GateWindow {
+                    accept_until: horizon.lease_deadline_nanos,
+                    flow_until: horizon.lease_deadline_nanos,
+                },
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn broken_and_reserved_origins_preserve_direct_routes_and_retry_only_the_socket() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+        let direct = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = direct.local_addr().unwrap();
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (node, route, clock, horizon, mut projection) = fixture(address.port());
+        projection.publications[0].backends[0].port = backend.local_addr().unwrap().port();
+        projection.publications[0].project_connections = 1;
+        let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let broken = dir.path().join(origin.filename());
+        fs::write(&broken, "leftover file").unwrap();
+        let reserved = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let original = projection.publications[0].clone();
+        let grants = || {
+            vec![
+                grants_for(&original, NAME, 62, &origin),
+                grants_for(&original, "service.cvl", 63, &reserved),
+            ]
+        };
+        let ids = grants()
+            .iter()
+            .map(|grant| grant.upstream.route)
+            .collect::<Vec<_>>();
+        let mut routes = vec![route];
+        routes.extend(ids.iter().copied());
+        let engine = Engine::spawn_with_tunnel(
+            node,
+            clock,
+            Arc::new(TestConnector),
+            Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+            directory,
+        )
+        .unwrap();
+        let first = engine
+            .reconcile_with_tunnels(
+                horizon,
+                projection.clone(),
+                PreparedPorts {
+                    ports: vec![BoundPort {
+                        route,
+                        generation: 1,
+                        listener: direct,
+                    }],
+                    gates: gates(&routes, horizon),
+                    address_in_use: BTreeSet::new(),
+                },
+                grants(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.listening.len(), 1);
+        assert!(first
+            .hostnames
+            .iter()
+            .all(|(_, state)| *state == IngressRuntimeState::ListenerPending));
+        assert_eq!(first.hostnames.len(), 2);
+
+        let (mut client, mut direct_backend) = pair(address, &backend).await;
+        fs::remove_file(&broken).unwrap();
+        projection.revision += 1;
+        let second = engine
+            .reconcile_with_tunnels(
+                horizon,
+                projection,
+                PreparedPorts {
+                    ports: Vec::new(),
+                    gates: gates(&routes, horizon),
+                    address_in_use: BTreeSet::new(),
+                },
+                grants(),
+            )
+            .await
+            .unwrap();
+        for (route, state) in [
+            (ids[0], IngressRuntimeState::Listening),
+            (ids[1], IngressRuntimeState::ListenerPending),
+        ] {
+            assert!(second.hostnames.contains(&(
+                IngressRetirement {
+                    route,
+                    generation: 1
+                },
+                state
+            )));
+        }
+        let mut beyond_share = UnixStream::connect(&broken).await.unwrap();
+        assert!(
+            beyond_share.read_u8().await.is_err(),
+            "direct and tunnel admissions share the project budget"
+        );
+        direct_backend.write_all(b"still serving").await.unwrap();
+        let mut bytes = [0; 13];
+        client.read_exact(&mut bytes).await.unwrap();
+        assert_eq!(&bytes, b"still serving");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn tunnel_waits_for_the_next_snapshot_while_the_node_lease_lives() {
+    tokio::time::timeout(Duration::from_secs(8), async {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = directory(dir.path(), rustix::process::geteuid().as_raw());
+        let backend = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (node, route, clock, mut horizon, mut projection) = fixture(443);
+        horizon.lease_deadline_nanos = BEGIN + nanos(Duration::from_secs(10));
+        let mut upstream = projection.publications.pop().unwrap();
+        upstream.backends[0].port = backend.local_addr().unwrap().port();
+        upstream.backends[0].valid_until = 44;
+        upstream.addresses.clear();
+        let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let path = dir.path().join(origin.filename());
+        let grant = || TunnelGrant {
+            hostname: NAME.into(),
+            origin: origin.clone(),
+            upstream: upstream.clone(),
+            hostname_connections: 1,
+        };
+        let engine = Engine::spawn_with_tunnel(
+            node,
+            clock.clone(),
+            Arc::new(TestConnector),
+            Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+            directory,
+        )
+        .unwrap();
+        let prepared = |horizon| PreparedPorts {
+            ports: Vec::new(),
+            gates: gates(&[route], horizon),
+            address_in_use: BTreeSet::new(),
+        };
+        engine
+            .reconcile_with_tunnels(
+                horizon,
+                projection.clone(),
+                prepared(horizon),
+                vec![grant()],
+            )
+            .await
+            .unwrap();
+        horizon.sent_nanos = BEGIN + nanos(MAX_SNAPSHOT_AGE);
+        clock.time.store(horizon.sent_nanos, Ordering::Relaxed);
+        let mut client = BufReader::new(UnixStream::connect(&path).await.unwrap());
+        client
+            .write_all(
+                format!("GET / HTTP/1.1\r\nHost: {NAME}\r\nConnection: close\r\n\r\n").as_bytes(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), client.read_u8())
+                .await
+                .is_err()
+        );
+        projection.revision += 1;
+        projection.clock += 1;
+        engine
+            .reconcile_with_tunnels(horizon, projection, prepared(horizon), vec![grant()])
+            .await
+            .unwrap();
+        let (stream, _) = backend.accept().await.unwrap();
+        let backend = tokio::spawn(async move {
+            let _ = http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service_fn(replica))
+                .await;
+        });
+        assert!(header(&mut client).await.starts_with("HTTP/1.1 200 "));
+        backend.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn origin_rejects_a_socket_peer_with_the_wrong_user_id() {
+    tokio::time::timeout(LIMIT, async {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = directory(
+            dir.path(),
+            rustix::process::geteuid().as_raw().wrapping_add(1),
+        );
+        let (node, route, clock, horizon, mut projection) = fixture(443);
+        let mut upstream = projection.publications.pop().unwrap();
+        upstream.addresses.clear();
+        let origin = crate::tunnel::Origin::new(Uuid::new_v4()).unwrap();
+        let path = dir.path().join(origin.filename());
+        let engine = Engine::spawn_with_tunnel(
+            node,
+            clock,
+            Arc::new(TestConnector),
+            Box::new(HttpWorker::new(Arc::new(Certificates::default()))),
+            directory,
+        )
+        .unwrap();
+        engine
+            .reconcile_with_tunnels(
+                horizon,
+                projection,
+                PreparedPorts {
+                    ports: Vec::new(),
+                    gates: gates(&[route], horizon),
+                    address_in_use: BTreeSet::new(),
+                },
+                vec![TunnelGrant {
+                    hostname: NAME.into(),
+                    origin,
+                    upstream,
+                    hostname_connections: 1,
+                }],
+            )
+            .await
+            .unwrap();
+        let mut client = UnixStream::connect(path).await.unwrap();
+        assert!(client.read_u8().await.is_err());
+    })
+    .await
+    .unwrap();
 }

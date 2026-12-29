@@ -41,6 +41,8 @@ pub enum Status {
     Connecting,
     Ready,
     Retrying,
+    /// Free the loopback metrics port so the connector can start.
+    RetryingMetricsPortInUse,
     CleanupPending,
 }
 
@@ -117,6 +119,8 @@ struct Driver {
     service: Option<linux::Service>,
     #[cfg(test)]
     fixture: Option<PathBuf>,
+    #[cfg(test)]
+    stopped_units: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
     directory: PathBuf,
     metrics: SocketAddrV4,
     uid: rustix::process::Uid,
@@ -159,6 +163,10 @@ impl Driver {
     }
 
     async fn stop_unit(&self) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(stops) = &self.stopped_units {
+            stops.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         #[cfg(target_os = "linux")]
         if let Some(service) = &self.service {
             return service.stop().await;
@@ -209,35 +217,55 @@ async fn supervise(
     while !*stop.borrow() {
         status.send_replace(Status::Connecting);
         let started = Instant::now();
-        if let Ok(mut child) = driver.spawn(&token) {
-            tokio::select! {
-                _ = stop.changed() => {}
-                _ = child.wait() => {}
-                () = health(driver.metrics, &status, started) => {}
+        let retry = match driver.spawn(&token) {
+            Ok(mut child) => {
+                tokio::select! {
+                    _ = stop.changed() => {}
+                    _ = child.wait() => {}
+                    () = health(driver.metrics, &status, started) => {}
+                }
+                let ending = *stop.borrow() || stop.has_changed().is_err();
+                if ending {
+                    let _ = remove(&token.0);
+                }
+                // The unit is separate from the systemd-run process.
+                let _ = child.start_kill();
+                let stopped = time::timeout(STOP_PERIOD, driver.stop_unit())
+                    .await
+                    .map_err(io::Error::from)
+                    .flatten();
+                let joined = time::timeout(STOP_PERIOD, child.wait())
+                    .await
+                    .map_err(io::Error::from)
+                    .flatten();
+                if let Err(error) = stopped.and(joined.map(|_| ())) {
+                    status.send_replace(Status::CleanupPending);
+                    return Err(error);
+                }
+                Status::Retrying
             }
-            let ending = *stop.borrow() || stop.has_changed().is_err();
-            if ending {
-                let _ = remove(&token.0);
+            Err(error) => {
+                // A leftover unit can own the metrics port before a new
+                // systemd-run waiter has even started.
+                let stopped = time::timeout(STOP_PERIOD, driver.stop_unit())
+                    .await
+                    .map_err(io::Error::from)
+                    .flatten();
+                if let Err(error) = stopped {
+                    status.send_replace(Status::CleanupPending);
+                    return Err(error);
+                }
+                if error.kind() == io::ErrorKind::AddrInUse {
+                    Status::RetryingMetricsPortInUse
+                } else {
+                    Status::Retrying
+                }
             }
-            // The unit is separate from the systemd-run process.
-            let _ = child.start_kill();
-            let stopped = time::timeout(STOP_PERIOD, driver.stop_unit())
-                .await
-                .map_err(io::Error::from)
-                .flatten();
-            let joined = time::timeout(STOP_PERIOD, child.wait())
-                .await
-                .map_err(io::Error::from)
-                .flatten();
-            if let Err(error) = stopped.and(joined.map(|_| ())) {
-                status.send_replace(Status::CleanupPending);
-                return Err(error);
-            }
-        }
+        };
         if *stop.borrow() || stop.has_changed().is_err() {
             break;
         }
-        status.send_replace(Status::Retrying);
+        status.send_replace(retry);
         if started.elapsed() >= HEALTHY_PERIOD {
             delay = FIRST_RETRY;
         }
@@ -293,4 +321,37 @@ fn remove(path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
+}
+
+fn directory(
+    path: &Path,
+    owner: rustix::process::Uid,
+    group: rustix::process::Gid,
+    permissions: u32,
+) -> io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(path)?;
+    let stat = file.metadata()?;
+    let expected_owner = stat.uid() == owner.as_raw() && stat.gid() == group.as_raw();
+    let mode = stat.mode() & 0o7777;
+    // Creation uses a private mode. After a crash the inode can still have
+    // the installer's ownership, or have the new ownership but the old mode.
+    let installer_owner = stat.uid() == rustix::process::geteuid().as_raw();
+    if mode == 0o700 && (expected_owner || installer_owner) {
+        if !expected_owner {
+            rustix::fs::fchown(&file, Some(owner), Some(group))?;
+        }
+        file.set_permissions(fs::Permissions::from_mode(permissions))?;
+    } else if !expected_owner || mode != permissions {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
 }

@@ -22,6 +22,9 @@ const TOKEN: &str = "fixture-connector-token";
 struct StandIn {
     tunnel: Option<Value>,
     record: Option<Value>,
+    other_records: Vec<Value>,
+    competing_create: bool,
+    null_connections: bool,
     routes: Option<Value>,
     connections: usize,
     lose: Option<Method>,
@@ -81,10 +84,10 @@ async fn simulate(
     let path = parts.uri.path().strip_prefix("/client/v4").unwrap();
     let query = parts.uri.query().unwrap_or_default();
     state.calls.push(format!("{method} {path}?{query}"));
-    let ok = |value| {
+    let ok = |value, pages| {
         (
             StatusCode::OK,
-            Json(json!({ "success": true, "result": value, "result_info": { "total_pages": 1 } })),
+            Json(json!({ "success": true, "result": value, "result_info": { "total_pages": pages } })),
         )
             .into_response()
     };
@@ -148,23 +151,51 @@ async fn simulate(
             state.routes = Some(body);
             json!({ "tunnel_id": id })
         } else if path == format!("{managed}/connections") && method == Method::GET {
-            json!(vec![json!({"id": "connector"}); state.connections])
+            if state.null_connections {
+                Value::Null
+            } else {
+                json!(vec![json!({"id": "connector"}); state.connections])
+            }
         } else if path == format!("{managed}/connections") && method == Method::DELETE {
             state.connections = 0;
             json!([])
         } else if path == records && method == Method::GET {
-            json!(state
-                .record
+            let query: std::collections::BTreeMap<_, _> =
+                url::form_urlencoded::parse(query.as_bytes()).collect();
+            let page: usize = query
+                .get("page")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1);
+            let per_page: usize = query
+                .get("per_page")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(50);
+            let rows: Vec<_> = state
+                .other_records
                 .iter()
+                .chain(state.record.iter())
                 .filter(|row| {
-                    !query.contains("name.exact=") || query.contains(row["name"].as_str().unwrap())
+                    query
+                        .get("name.exact")
+                        .is_none_or(|name| row["name"] == name.as_ref())
                 })
-                .collect::<Vec<_>>())
+                .collect();
+            return ok(
+                json!(rows
+                    .iter()
+                    .skip((page - 1) * per_page)
+                    .take(per_page)
+                    .collect::<Vec<_>>()),
+                rows.len().div_ceil(per_page),
+            );
         } else if path == records && method == Method::POST && state.record.is_none() {
             let mut record = body;
             record["id"] = json!(RECORD);
             state.record = Some(record.clone());
             state.created += 1;
+            if std::mem::take(&mut state.competing_create) {
+                return reject(StatusCode::CONFLICT);
+            }
             record
         } else if path == format!("{records}/{RECORD}") && method == Method::GET {
             let Some(record) = &state.record else {
@@ -181,7 +212,7 @@ async fn simulate(
         state.lose = None;
         return reject(StatusCode::BAD_GATEWAY);
     }
-    ok(result)
+    ok(result, 1)
 }
 
 fn intent() -> Intent {
@@ -323,4 +354,99 @@ async fn route_replacement_has_only_private_origins_and_a_final_404() {
             json!([{"service": "http_status:404"}])
         )
     });
+}
+
+fn txt_record(index: u64) -> Value {
+    json!({ "id": format!("{:032x}", index), "name": HOST, "type": "TXT", "content": "text" })
+}
+
+#[tokio::test]
+async fn dns_recovers_a_concurrent_owned_create_and_reports_later_drift() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    let mut record = intent();
+    fixture.change(|state| state.competing_create = true);
+    record.id = Some(provider.ensure_dns(&tunnel, &record, HOST).await.unwrap());
+    assert_eq!(record.id.as_deref(), Some(RECORD));
+    fixture
+        .change(|state| state.record.as_mut().unwrap()["content"] = json!("foreign.example.com"));
+    assert_eq!(
+        provider.ensure_dns(&tunnel, &record, HOST).await,
+        Err(Error::RecordChanged)
+    );
+    fixture.change(|state| state.record = None);
+    assert_eq!(
+        provider.ensure_dns(&tunnel, &record, HOST).await,
+        Err(Error::RecordChanged)
+    );
+}
+
+#[tokio::test]
+async fn dns_refuses_foreign_types_but_finds_its_own_cname_on_the_next_page() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    let mut record = intent();
+    fixture.change(|state| state.other_records.push(txt_record(1)));
+    assert_eq!(
+        provider.ensure_dns(&tunnel, &record, HOST).await,
+        Err(Error::HostnameOccupied)
+    );
+    fixture.change(|state| state.other_records.clear());
+    record.id = Some(provider.ensure_dns(&tunnel, &record, HOST).await.unwrap());
+    fixture.change(|state| state.other_records.extend((1..=50).map(txt_record)));
+    assert_eq!(
+        provider.ensure_dns(&tunnel, &record, HOST).await.unwrap(),
+        RECORD
+    );
+    provider.remove_dns(&tunnel, &record, HOST).await.unwrap();
+    fixture.change(|state| assert_eq!(state.other_records.len(), 50));
+}
+
+#[tokio::test]
+async fn zone_owns_the_apex_and_its_subdomains_only() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    provider.check_key().await.unwrap();
+    fixture.change(|state| {
+        assert!(state
+            .calls
+            .iter()
+            .any(|call| call.starts_with(&format!("GET /zones/{ZONE}?"))))
+    });
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    for hostname in ["other.example.net", "foreignexample.com"] {
+        assert_eq!(
+            provider.ensure_dns(&tunnel, &intent(), hostname).await,
+            Err(Error::InvalidConfiguration)
+        );
+        let route = Route {
+            hostname: hostname.into(),
+            origin: super::super::Origin::new(Uuid::new_v4()).unwrap(),
+        };
+        assert_eq!(
+            provider.set_routes(&tunnel, &[route]).await,
+            Err(Error::InvalidConfiguration)
+        );
+    }
+    assert!(provider
+        .ensure_dns(&tunnel, &intent(), "example.com")
+        .await
+        .is_ok());
+    fixture.change(|state| assert_eq!(state.created, 2));
+}
+
+#[tokio::test]
+async fn null_connections_allow_tunnel_removal() {
+    let fixture = Fixture::up().await;
+    let provider = &fixture.provider;
+    let mut tunnel = intent();
+    tunnel.id = Some(provider.ensure_tunnel(&tunnel).await.unwrap());
+    fixture.change(|state| state.null_connections = true);
+    assert!(!provider.has_connections(&tunnel).await.unwrap());
+    provider.remove_tunnel(&tunnel).await.unwrap();
 }

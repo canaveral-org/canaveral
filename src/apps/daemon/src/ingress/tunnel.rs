@@ -1,7 +1,7 @@
 //! Private origins for the system connector. The engine admits these sockets
 //! against the same node and project limits as the other ingress fronts.
 
-use super::{https, invalid, project, reactor, Rotation, Upstream};
+use super::{https, project, reactor, Rotation, Upstream};
 use crate::tunnel::Origin;
 use canaveral_domain::{
     projected_hostname, IngressPublication, IngressRetirement, IngressRuntimeState, ProjectScope,
@@ -11,7 +11,7 @@ use rustix::fs::{flock, FlockOperation};
 #[cfg(any(target_os = "linux", test))]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs::{self, File},
     future::pending,
     io,
@@ -25,7 +25,9 @@ use tokio::{
     task::JoinHandle,
 };
 
-pub(super) const QUEUE: usize = 32;
+const QUEUE: usize = 32;
+// An accepted connection can be held if freshness expires during admission.
+pub(super) const WAITING: usize = QUEUE + 1;
 #[cfg(any(target_os = "linux", test))]
 pub(in crate::ingress) const DIRECTORY_MODE: u32 = if cfg!(target_os = "linux") {
     0o2710
@@ -43,7 +45,7 @@ pub struct TunnelGrant {
 }
 
 impl TunnelGrant {
-    fn listener(&self) -> IngressRetirement {
+    pub(super) fn listener(&self) -> IngressRetirement {
         IngressRetirement {
             route: self.upstream.route,
             generation: self.upstream.generation,
@@ -144,22 +146,73 @@ impl Drop for Socket {
     }
 }
 
-pub(super) fn validate(grants: &[TunnelGrant]) -> io::Result<()> {
-    let mut names = BTreeSet::new();
-    let mut origins = BTreeSet::new();
-    for grant in grants {
-        if projected_hostname(&grant.hostname) != Some(true)
-            || !names.insert(&grant.hostname)
-            || !origins.insert(&grant.origin)
-            || !grant.upstream.addresses.is_empty()
-            || grant.upstream.port != https::PORT
-            || grant.hostname_connections == 0
-            || grant.upstream.project_connections == 0
-        {
-            return Err(invalid());
-        }
+/// Admit only unambiguous grants that fit alongside the validated direct
+/// routes. A bad tunnel grant has no bearing on the direct projection.
+pub(super) fn admit_grants(
+    policy: &mut super::Policy,
+    projection: &canaveral_domain::IngressProjection,
+    mut grants: Vec<TunnelGrant>,
+) -> Vec<TunnelGrant> {
+    let mut names = BTreeMap::new();
+    let mut origins = BTreeMap::new();
+    let mut routes = BTreeMap::new();
+    for grant in &grants {
+        *names.entry(grant.hostname.clone()).or_insert(0) += 1;
+        *origins.entry(grant.origin.clone()).or_insert(0) += 1;
+        *routes.entry(grant.upstream.route).or_insert(0) += 1;
     }
-    Ok(())
+    let direct = policy.publications.len();
+    let binds: usize = policy
+        .publications
+        .values()
+        .map(|publication| publication.addresses.len())
+        .sum();
+    let mut project_shares: BTreeMap<_, _> = policy
+        .publications
+        .values()
+        .filter_map(|publication| {
+            Some((project(publication.route)?, publication.project_connections))
+        })
+        .collect();
+    let mut admitted = 0;
+    grants.retain(|grant| {
+        let publication = &grant.upstream;
+        let Some(scope) = project(publication.route) else {
+            return false;
+        };
+        if projected_hostname(&grant.hostname) != Some(true)
+            || names[&grant.hostname] != 1
+            || origins[&grant.origin] != 1
+            || routes[&publication.route] != 1
+            || policy.publications.contains_key(&publication.route)
+            || projection.withdrawals.contains(&grant.listener())
+            || projection
+                .hostname_https
+                .iter()
+                .any(|other| other.hostname == grant.hostname)
+            || !super::valid_publication(projection, publication)
+            || !publication.addresses.is_empty()
+            || publication.port != https::PORT
+            || grant.hostname_connections == 0
+            || publication.project_connections == 0
+            || project_shares
+                .get(&scope)
+                .map_or(project_shares.len() >= 8, |share| {
+                    *share != publication.project_connections
+                })
+            || direct + admitted >= usize::from(canaveral_domain::MAX_INGRESS_LISTENERS_PER_NODE)
+            || binds + admitted >= usize::from(projection.limits.node_listeners)
+        {
+            return false;
+        }
+        project_shares.insert(scope, publication.project_connections);
+        policy
+            .publications
+            .insert(publication.route, publication.clone());
+        admitted += 1;
+        true
+    });
+    grants
 }
 
 pub(super) struct Accepted(Origin, UnixStream);
@@ -182,6 +235,7 @@ pub(super) struct Front {
     flows: Vec<Flow>,
     sender: mpsc::Sender<Accepted>,
     receiver: mpsc::Receiver<Accepted>,
+    held: Option<Accepted>,
 }
 
 impl Front {
@@ -193,33 +247,40 @@ impl Front {
             flows: Vec::new(),
             sender,
             receiver,
+            held: None,
         }
+    }
+
+    pub(super) async fn next(&mut self, fresh: bool) -> Accepted {
+        if !fresh || self.hosts.is_empty() {
+            return pending().await;
+        }
+        if let Some(socket) = self.held.take() {
+            return socket;
+        }
+        self.receiver.recv().await.expect("the front owns a sender")
+    }
+
+    pub(super) fn hold(&mut self, socket: Accepted) {
+        self.held = Some(socket);
     }
 
     pub(super) fn enabled(&self) -> bool {
         self.directory.is_some()
     }
 
-    pub(super) async fn next(&mut self) -> Accepted {
-        if self.hosts.is_empty() {
-            return pending().await;
-        }
-        self.receiver.recv().await.expect("the front owns a sender")
-    }
-
-    pub(super) fn prepare(&self, grants: &[TunnelGrant]) -> io::Result<Prepared> {
+    pub(super) fn prepare(&self, grants: &[TunnelGrant]) -> Prepared {
         let mut ready = BTreeMap::new();
-        for grant in grants {
-            if let Some(host) = self.hosts.get(&grant.origin) {
-                if !same_grant(&host.grant, grant) {
-                    return Err(invalid());
+        if let Some(directory) = &self.directory {
+            for grant in grants {
+                if !self.hosts.contains_key(&grant.origin) {
+                    if let Ok(socket) = directory.bind(&grant.origin) {
+                        ready.insert(grant.origin.clone(), socket);
+                    }
                 }
-            } else {
-                let directory = self.directory.as_ref().ok_or_else(invalid)?;
-                ready.insert(grant.origin.clone(), directory.bind(&grant.origin)?);
             }
         }
-        Ok(Prepared(ready))
+        Prepared(ready)
     }
 
     pub(super) async fn restrict(&mut self, grants: &[TunnelGrant]) {
@@ -248,6 +309,7 @@ impl Front {
         self.trim(usize::MAX, |_| 0).await;
         // Pending sockets may have been accepted against an earlier revision.
         if removed {
+            self.held = None;
             while self.receiver.try_recv().is_ok() {}
         }
     }
@@ -271,10 +333,13 @@ impl Front {
                 .uid;
             let accept = tokio::spawn(async move {
                 loop {
+                    let Ok(slot) = sender.reserve().await else {
+                        break;
+                    };
                     let (stream, _) =
                         reactor::accept_with_backoff(|| socket.listener.accept()).await;
-                    if stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
-                        let _ = sender.try_send(Accepted(origin.clone(), stream));
+                    if connector_peer(&stream, uid) {
+                        slot.send(Accepted(origin.clone(), stream));
                     }
                 }
             });
@@ -401,4 +466,8 @@ fn same_grant(left: &TunnelGrant, right: &TunnelGrant) -> bool {
         && left.upstream.assignment_id == right.upstream.assignment_id
         && left.upstream.source == right.upstream.source
         && left.upstream.source_slice_generation == right.upstream.source_slice_generation
+}
+
+fn connector_peer(stream: &UnixStream, uid: u32) -> bool {
+    stream.peer_cred().is_ok_and(|peer| peer.uid() == uid)
 }

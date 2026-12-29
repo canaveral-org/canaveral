@@ -122,27 +122,6 @@ pub fn install(ingress_uid: u32) -> io::Result<()> {
     verified(&program, bytes, sha)
 }
 
-fn directory(path: &Path, owner: Uid, group: Gid, permissions: u32) -> io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    match fs::DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => {
-            rustix::fs::chown(path, Some(owner), Some(group))?;
-            fs::set_permissions(path, fs::Permissions::from_mode(permissions))?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(error),
-    }
-    let stat = fs::symlink_metadata(path)?;
-    if !stat.is_dir()
-        || stat.uid() != owner.as_raw()
-        || stat.gid() != group.as_raw()
-        || stat.mode() & 0o7777 != permissions
-    {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    Ok(())
-}
-
 fn account() -> io::Result<User> {
     if !rustix::process::geteuid().is_root() {
         return Err(io::ErrorKind::PermissionDenied.into());
@@ -199,6 +178,8 @@ impl Driver {
             }),
             #[cfg(test)]
             fixture: None,
+            #[cfg(test)]
+            stopped_units: None,
         })
     }
 }

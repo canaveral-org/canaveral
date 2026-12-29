@@ -71,7 +71,7 @@ pub fn tunnel_descriptor_budget_allows(
     connections: u16,
 ) -> bool {
     descriptor_budget_allows(
-        limit.map(|limit| limit.saturating_sub(tunnel::QUEUE as u64)),
+        limit.map(|limit| limit.saturating_sub(tunnel::WAITING as u64)),
         listeners,
         connections,
     )
@@ -515,9 +515,7 @@ impl Policy {
         clock: &dyn Clock,
         horizon: Horizon,
         projection: &IngressProjection,
-        tunnels: &[TunnelGrant],
     ) -> io::Result<Self> {
-        tunnel::validate(tunnels)?;
         let (boot, now) = clock.sample().ok_or_else(invalid)?;
         let headroom = projection
             .grant_deadline
@@ -545,8 +543,7 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.backend_routes().count() + tunnels.len()
-                > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection
                 .hostname_upstreams
                 .iter()
@@ -557,17 +554,9 @@ impl Policy {
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in projection
-            .backend_routes()
-            .chain(tunnels.iter().map(|grant| &grant.upstream))
-        {
+        for publication in projection.backend_routes() {
             let project = project(publication.route).ok_or_else(invalid)?;
-            if publication.generation == 0
-                || publication.source_slice_generation == 0
-                || publication.port == 0
-                || publication.addresses.len() > MAX_INGRESS_BINDS
-                || publication.backends.len() > 32
-                || publication.project_connections > projection.limits.project_connections
+            if !valid_publication(projection, publication)
                 || scopes
                     .insert(project, publication.project_connections)
                     .is_some_and(|share| share != publication.project_connections)
@@ -575,12 +564,6 @@ impl Policy {
                     .addresses
                     .iter()
                     .any(|ip| !binds.insert(SocketAddr::new(*ip, publication.port)))
-                || publication.backends.iter().any(|backend| {
-                    backend.permit == 0
-                        || backend.port == 0
-                        || backend.slice_generation == 0
-                        || backend.valid_until <= projection.clock
-                })
                 || publications
                     .insert(publication.route, publication.clone())
                     .is_some()
@@ -593,7 +576,7 @@ impl Policy {
             .iter()
             .any(|publication| publication.addresses.is_empty())
             || scopes.len() > 8
-            || binds.len() + tunnels.len() > usize::from(projection.limits.node_listeners)
+            || binds.len() > usize::from(projection.limits.node_listeners)
             || projection.withdrawals.iter().any(|row| {
                 row.generation == 0
                     || project(row.route).is_none()
@@ -687,6 +670,21 @@ fn hostname_upstream(projection: &IngressProjection, upstream: &IngressPublicati
             grant.listener.route == upstream.route
                 && grant.listener.generation == upstream.generation
                 && grant.project_connections == upstream.project_connections
+        })
+}
+
+fn valid_publication(projection: &IngressProjection, publication: &IngressPublication) -> bool {
+    publication.generation != 0
+        && publication.source_slice_generation != 0
+        && publication.port != 0
+        && publication.addresses.len() <= MAX_INGRESS_BINDS
+        && publication.backends.len() <= 32
+        && publication.project_connections <= projection.limits.project_connections
+        && publication.backends.iter().all(|backend| {
+            backend.permit != 0
+                && backend.port != 0
+                && backend.slice_generation != 0
+                && backend.valid_until > projection.clock
         })
 }
 

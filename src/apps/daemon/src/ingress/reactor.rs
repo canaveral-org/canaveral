@@ -102,11 +102,12 @@ pub(super) async fn run(
                 }
             }
             accepted = async {
+                let fresh = current.policy.borrow().as_ref().is_some_and(|policy| policy.fresh(current.clock.as_ref()));
                 tokio::select! {
                     Some((listener, stream)) = accepts.recv() => Accepted::Tcp(listener, stream),
                     (address, stream) = current.web.next() => Accepted::Http(address, stream),
                     event = current.https.next() => Accepted::Https(event),
-                    socket = current.tunnel.next() => Accepted::Tunnel(socket),
+                    socket = current.tunnel.next(fresh) => Accepted::Tunnel(socket),
                 }
             } => match accepted {
                 Accepted::Tcp(listener, stream) => current.accept(listener, stream),
@@ -182,22 +183,14 @@ impl Working {
         };
         let withdrawals = projection.withdrawals.clone();
         let web = http::Table::new(self.node, self.clock.as_ref(), horizon, &projection)?;
-        let mut policy = Policy::validated(
-            self.node,
-            self.clock.as_ref(),
-            horizon,
-            &projection,
-            &tunnels,
-        )?;
-        if !tunnels.is_empty() && (gates.is_none() || !self.tunnel.enabled()) {
-            return Err(invalid());
-        }
-        let tunnels = if policy.node_limit == 0 {
-            Vec::new()
+        let mut policy = Policy::validated(self.node, self.clock.as_ref(), horizon, &projection)?;
+        let requested: BTreeSet<_> = tunnels.iter().map(TunnelGrant::listener).collect();
+        let tunnels = if policy.node_limit != 0 && gates.is_some() && self.tunnel.enabled() {
+            tunnel::admit_grants(&mut policy, &projection, tunnels)
         } else {
-            tunnels
+            Vec::new()
         };
-        let origins = self.tunnel.prepare(&tunnels)?;
+        let origins = self.tunnel.prepare(&tunnels);
         let https = https::Table::new(horizon, &projection, &policy)?;
         policy.gates = gates;
         let policy = Arc::new(policy);
@@ -270,6 +263,16 @@ impl Working {
         }
         let mut report = self.report(withdrawals);
         report.hostnames.extend(self.https.states());
+        let shown: BTreeSet<_> = report
+            .hostnames
+            .iter()
+            .map(|(listener, _)| *listener)
+            .collect();
+        report.hostnames.extend(
+            requested
+                .difference(&shown)
+                .map(|listener| (*listener, IngressRuntimeState::ListenerPending)),
+        );
         report.refused = std::mem::take(&mut self.refused).into_values().collect();
         Ok(report)
     }
@@ -293,13 +296,8 @@ impl Working {
             lease_deadline_nanos: u64::MAX,
         };
         let web = http::Table::new(self.node, self.clock.as_ref(), horizon, &projection)?;
-        let allowed = Policy::validated(
-            self.node,
-            self.clock.as_ref(),
-            horizon,
-            &projection,
-            &tunnels,
-        )?;
+        let mut allowed = Policy::validated(self.node, self.clock.as_ref(), horizon, &projection)?;
+        let tunnels = tunnel::admit_grants(&mut allowed, &projection, tunnels);
         let https = https::Table::new(horizon, &projection, &allowed)?;
         self.restricted_revision = revision;
         if allowed.node_limit != 0 {
@@ -563,6 +561,7 @@ impl Working {
             return;
         };
         if !policy.fresh(self.clock.as_ref()) {
+            self.tunnel.hold(socket);
             return;
         }
         let tcp_projects = self.tcp_projects();
