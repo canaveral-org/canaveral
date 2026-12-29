@@ -43,6 +43,7 @@ pub mod settings;
 #[path = "../../access/model/text/start.rs"]
 pub mod start;
 #[path = "../../update/model/text.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;

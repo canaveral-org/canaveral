@@ -7,6 +7,7 @@ use canaveral_sdk::types::{
     CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
 };
 use gpui_kit::WeakEntity;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::task::JoinSet;
 
 use super::*;
@@ -186,6 +187,7 @@ async fn hostnames(
 
 /// Reads each of `ids` by itself. What does not exist, or no longer, is left
 /// out.
+#[cfg(not(target_arch = "wasm32"))]
 async fn each<R: 'static, T: Decode + Send + 'static>(
     ids: Vec<Id>,
     read: impl Fn(Id) -> Call<R>,
@@ -200,16 +202,7 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
                 break;
             };
             let call = read(id);
-            reads.spawn(async move {
-                match call.await {
-                    Ok(response) => {
-                        let thing = T::decode(response.data);
-                        thing.map(Some).ok_or_else(|| invalid(response.status))
-                    }
-                    Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
-                    Err(error) => Err(error),
-                }
-            });
+            reads.spawn(read_one::<R, T>(call));
         }
         let Some(read) = reads.join_next().await else {
             break;
@@ -218,6 +211,30 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
         found.extend(read?);
     }
     Ok(found)
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn each<R: 'static, T: Decode + Send + 'static>(
+    ids: Vec<Id>,
+    read: impl Fn(Id) -> Call<R>,
+) -> Result<Vec<T>, Error> {
+    use futures_util::{stream, StreamExt, TryStreamExt};
+
+    stream::iter(ids.into_iter().map(|id| read_one(read(id))))
+        .buffer_unordered(AT_ONCE)
+        .try_filter_map(|thing| async { Ok(thing) })
+        .try_collect()
+        .await
+}
+
+async fn read_one<R: 'static, T: Decode>(call: Call<R>) -> Result<Option<T>, Error> {
+    match call.await {
+        Ok(response) => T::decode(response.data)
+            .map(Some)
+            .ok_or_else(|| invalid(response.status)),
+        Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Where the blocks of a project's canvas stand: `getProjectCanvas`. A cluster
@@ -233,6 +250,38 @@ pub(in crate::api) async fn read_places(
             .map_err(|_| invalid(response.status)),
         Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    use super::*;
+
+    #[test]
+    fn a_canvas_read_skips_disappeared_resources_and_surfaces_other_refusals() {
+        let api = FakeApi::new();
+        let client = api.client();
+        let read = || {
+            client.get_service(
+                Id::nil(),
+                Id::nil(),
+                Id::nil(),
+                GetServiceOptions::default(),
+            )
+        };
+        api.reply("getService", FakeResponse::problem(404, "not_found"));
+        api.reply("getService", FakeResponse::problem(403, "forbidden"));
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            assert!(read_one::<_, Value>(read()).await.unwrap().is_none());
+            let refusal = read_one::<_, Value>(read()).await.unwrap_err();
+            assert_eq!(refusal.code(), Some(&ErrorCode::Forbidden));
+        });
     }
 }
 

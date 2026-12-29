@@ -51,7 +51,10 @@ mod settings;
 
 pub use settings::{change_setting, setting_changes, settings};
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>>>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
 /// Wait between successful reads, or before the first retry.

@@ -1,11 +1,8 @@
 //! The map of the cluster, at the top of the Nodes screen: a card for each
 //! machine, and beside them the work that no machine has.
 
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, rc::Rc, time::Duration};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
 use gpui_kit::{

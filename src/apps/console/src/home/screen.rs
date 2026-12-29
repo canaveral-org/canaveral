@@ -1,11 +1,8 @@
 //! The first screen: how everything does, what needs a look, the machines and
 //! the last projects. Each of them opens where the person can do something.
 
-use std::{
-    collections::HashMap,
-    rc::Rc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{collections::HashMap, rc::Rc};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{Id, Node, NodeMetrics};
 use gpui_kit::{

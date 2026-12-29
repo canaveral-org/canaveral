@@ -6,8 +6,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember, ShownApps};
 use gpui_kit::{

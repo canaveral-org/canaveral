@@ -1,10 +1,7 @@
 //! A ring for what is in use, with a mark on it for what is reserved.
 
-use std::{
-    f32::consts::TAU,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{f32::consts::TAU, sync::Arc, time::Duration};
+use web_time::Instant;
 
 use gpui_kit::{
     canvas, component::ActiveTheme as _, div, ease_in_out, point, px, Animation, AnimationExt as _,

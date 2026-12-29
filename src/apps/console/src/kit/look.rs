@@ -36,6 +36,46 @@ icon_assets!(
     ]
 );
 
+#[cfg(target_arch = "wasm32")]
+icon_assets!(
+    WebControls,
+    [
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        ChevronsUpDown,
+        CircleAlert,
+        CircleCheck,
+        CircleX,
+        Close,
+        Copy,
+        Cpu,
+        Ellipsis,
+        ExternalLink,
+        Eye,
+        EyeOff,
+        Info,
+        Loader,
+        LoaderCircle,
+        Maximize,
+        Menu,
+        Minus,
+        Plus,
+        RefreshCw,
+        Search,
+        Settings,
+        Star,
+        StarFill,
+        TriangleAlert
+    ]
+);
+
 /// The icons of the application: those of the component library, which are a
 /// small part of the set, and the pictures above. An icon that is in neither
 /// draws nothing.
@@ -45,17 +85,27 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         match Pictures.load(path)? {
             Some(picture) => Ok(Some(picture)),
-            None => gpui_kit::assets::Assets.load(path),
+            None => controls().load(path),
         }
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        let mut paths = controls().list(path)?;
         paths.extend(Pictures.list(path)?);
         paths.sort();
         paths.dedup();
         Ok(paths)
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn controls() -> impl AssetSource {
+    gpui_kit::assets::Assets
+}
+
+#[cfg(target_arch = "wasm32")]
+fn controls() -> impl AssetSource {
+    WebControls
 }
 
 /// A picture for a place, a kind of thing or a way to do something.

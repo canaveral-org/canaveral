@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Canaveral Console</title>
+    <style>
+      body { margin: 0; background: #f5f5f5; color: #242424; font: 1rem system-ui; }
+      #load-state { padding: 1rem; }
+    </style>
+  </head>
+  <body>
+    <p id="load-state" role="status">Opening Canaveral Console…</p>
+    <script type="module">
+      import initialize, { start } from "./console.js";
+
+      const state = document.querySelector("#load-state");
+      try {
+        const [font] = await Promise.all([
+          fetch("./console-font.ttf").then(response => {
+            if (!response.ok) throw new Error("The Console font could not be loaded.");
+            return response.arrayBuffer();
+          }),
+          initialize(),
+        ]);
+        start(new Uint8Array(font));
+        state.remove();
+      } catch (error) {
+        state.textContent = "The Console could not open.";
+        console.error(error);
+      }
+    </script>
+  </body>
+</html>

@@ -12,7 +12,8 @@
 #[path = "../access/screens/account.rs"]
 pub mod account;
 pub mod change_dialog;
-#[path = "../access/screens/connection.rs"]
+#[cfg_attr(not(target_arch = "wasm32"), path = "../access/screens/connection.rs")]
+#[cfg_attr(target_arch = "wasm32", path = "../access/screens/connection_web.rs")]
 pub mod connection;
 #[path = "../dashboard/screens/dashboard.rs"]
 pub mod dashboard;
@@ -73,6 +74,7 @@ pub mod show_app;
 #[path = "../compute/screens/sizing.rs"]
 pub mod sizing;
 #[path = "../access/screens/start.rs"]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod start;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;

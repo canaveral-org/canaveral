@@ -3,8 +3,9 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    time::{Duration, Instant},
+    time::Duration,
 };
+use web_time::Instant;
 
 use gpui_kit::{
     base::A11yDisabledExt as _, canvas as drawing, div, point, prelude::FluentBuilder as _, px,

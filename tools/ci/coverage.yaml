@@ -20447,6 +20447,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - canaveral_console::api::live::project_canvas::tests::a_canvas_read_skips_disappeared_resources_and_surfaces_other_refusals
           - project_canvas::installed::a_secret_can_be_saved_replaced_and_deleted_from_the_canvas
           - project_canvas::installed::the_canvas_follows_volume_records_and_explains_the_missing_machine
           - project_canvas::changing::a_line_can_start_at_the_service_too
