@@ -217,9 +217,17 @@ pub fn reach(reach: &Reach, open: Option<Open>) -> String {
     }
 }
 
+/// What a volume goes by: its name, or else the folder that the service finds
+/// it in.
 pub fn volume(volume: &Volume) -> String {
-    match &volume.folder {
-        Some(folder) => folder.clone(),
+    match volume.name.as_ref().or(volume.folder.as_ref()) {
+        Some(name) => name.clone(),
         None => format!("Volume {}", short(volume.id)),
     }
+}
+
+/// The folder of a volume that goes by its name.
+pub fn volume_folder(volume: &Volume) -> Option<String> {
+    let folder = volume.folder.as_ref();
+    volume.name.as_ref().and(folder).cloned()
 }

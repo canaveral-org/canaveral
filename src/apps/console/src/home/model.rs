@@ -360,16 +360,16 @@ mod tests {
             said,
             [
                 ("One", "Machine".into(), danger),
-                ("/data", "Shop".into(), danger),
                 ("api", "Shop".into(), danger),
+                ("data", "Shop".into(), danger),
             ]
         );
         assert_eq!(concerns[0].what, "Away for 1 minute");
         assert!(concerns.iter().all(|it| !it.what.is_empty()));
         let shop = ONE.parse().unwrap();
         assert_eq!(concerns[0].opens, Route::Node(shop));
-        assert_eq!(concerns[1].opens, Route::ProjectCanvas(shop, shop));
-        assert!(matches!(concerns[2].opens, Route::Service(..)));
+        assert!(matches!(concerns[1].opens, Route::Service(..)));
+        assert_eq!(concerns[2].opens, Route::ProjectCanvas(shop, shop));
         let headline = headline(&map, &work, &concerns);
         assert_eq!(headline, (danger, "3 things need a look".into()));
     }

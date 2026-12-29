@@ -166,7 +166,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     visit(cx, window, &shell, Route::Projects);
     settle(cx);
     let tree = spoken(cx, window);
-    let shop = "Open project Example Website, mailer: Keeps stopping, 6 of 7 healthy, 7 services, 1 virtual machine, 2 volumes, 3 addresses";
+    let shop = "Open project Example Website, mailer: Keeps stopping, and 1 more, 6 of 7 healthy, 7 services, 1 virtual machine, 2 volumes, 3 addresses";
     let docs = format!("Open project Example Docs, {}", words::NOT_ADMIN);
     for expected in [shop, &docs] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
