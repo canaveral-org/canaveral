@@ -97,6 +97,7 @@ pub enum VolumeCondition {
     StaleCopy,
     ManagementDrift,
     NearlyFull,
+    RestorePending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -132,6 +133,9 @@ pub struct Volume {
     pub observed: Option<VolumeObservation>,
     #[serde(default)]
     pub usage: Option<VolumeUsage>,
+    /// The snapshot that the volume was filled from when it was made.
+    #[serde(default)]
+    pub restored_from: Option<Uuid>,
     pub conditions: Vec<VolumeCondition>,
     /// The last move to another node, and how far it is.
     #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
@@ -337,6 +341,10 @@ pub struct VolumeDispatch {
     pub consumer: Option<PermanentWork>,
     pub operation: VolumeOperation,
     pub proof_id: Option<Uuid>,
+    /// The engine's name of the snapshot that a new volume is filled from
+    /// before its provision is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Uuid>,
     /// The committed target size for Provision and Grow.
     pub size_bytes: Option<u64>,
 }

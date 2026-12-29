@@ -279,7 +279,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ExecutionVolumes(_)
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
-        | K::VolumeOperationSequence(_) => Owner::Storage,
+        | K::VolumeOperationSequence(_)
+        | K::VolumeSnapshotData(_)
+        | K::VolumeSnapshotActive(_) => Owner::Storage,
         K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
@@ -384,7 +386,10 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
         | Collection::VolumeEngineFloors { .. }
-        | Collection::VolumeMoves => Owner::Storage,
+        | Collection::VolumeMoves
+        | Collection::VolumeSnapshots { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -469,7 +474,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CancelVolumeMove { .. }
         | M::RemoveVolumeMoveCopy { .. }
         | M::ReportVolumeMove { .. }
-        | M::AdvanceVolumeMove { .. } => Owner::Storage,
+        | M::AdvanceVolumeMove { .. }
+        | M::CreateVolumeSnapshot { .. }
+        | M::DeleteVolumeSnapshot { .. }
+        | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }

@@ -46,6 +46,7 @@ impl Pair {
             session_actor(f.auth("project_admin")),
             Mutation::CreateVolume {
                 manager: PermanentManager::Direct,
+                snapshot_id: None,
                 object,
                 spec: VolumeSpec {
                     name: "moving".into(),
@@ -551,6 +552,7 @@ fn every_volume_move_state_is_in_the_contract() {
         names("VolumeMoveBlock"),
         json!([
             MoveInProgress,
+            SnapshotInProgress,
             VolumeNotReady,
             PlacementUnsupported,
             SameNode,

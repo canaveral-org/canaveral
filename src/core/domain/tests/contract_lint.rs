@@ -782,6 +782,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
             ),
+            Resource::VolumeSnapshot(value) => (
+                "VolumeSnapshotResource",
+                Subject::Object(canaveral_domain::volume_snapshot_object(
+                    value.project,
+                    value.id,
+                )),
+            ),
             Resource::Account(value) => {
                 let me = Me {
                     account: value.clone(),
@@ -856,6 +863,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ModelResource",
             "SecretResource",
             "VolumeResource",
+            "VolumeSnapshotResource",
             "ServiceResource",
             "RouteResource",
             "Installation",
