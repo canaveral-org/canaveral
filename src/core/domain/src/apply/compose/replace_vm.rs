@@ -224,12 +224,13 @@ fn destination(
 
 /// Decide which VM of a lost machine moves next, by the generation of its
 /// execution: the one on the highest level that a machine has room for now.
-/// When none fits, it is the highest one, and apply names the reason.
+/// When none fits, it is the highest one, and apply names the reason. The
+/// number is the place of its level in the list, and 0 is the highest.
 pub fn next_lost_vm(
     reader: &impl Reader,
     lost: &[LeaseAdmission],
     observed_at: Option<Timestamp>,
-) -> StorageResult<Option<Uuid>> {
+) -> StorageResult<Option<(Uuid, usize)>> {
     match first_that_fits(reader, lost, observed_at) {
         Ok(next) => Ok(next),
         // Each VM's own refusal is handled there. Levels always have a rank.
@@ -242,7 +243,7 @@ fn first_that_fits(
     reader: &impl Reader,
     lost: &[LeaseAdmission],
     observed_at: Option<Timestamp>,
-) -> Decision<Option<Uuid>> {
+) -> Decision<Option<(Uuid, usize)>> {
     let mut ranks = work_queue::Ranks::new(reader)?;
     let mut line = Vec::with_capacity(lost.len());
     let mut stuck = None;
@@ -250,25 +251,58 @@ fn first_that_fits(
         let source = admission.execution;
         match source_work(reader, *admission) {
             Ok((value, work)) => line.push((ranks.permanent(&value)?, source, value, work)),
-            Err(Failure::Rejected(_)) => stuck = stuck.or(Some(source.execution_generation)),
+            Err(Failure::Rejected(_)) => {
+                stuck = stuck.or(Some((source.execution_generation, usize::MAX)));
+            }
             Err(error) => return Err(error),
         }
     }
     // A stable sort, so one level keeps the order of the inventory.
     line.sort_by_key(|(rank, ..)| *rank);
-    for (_, source, value, work) in &line {
+    for (rank, source, value, work) in &line {
         let fits = storage::ensure_detached(reader, work.permit)
-            .and_then(|()| destination(reader, source.node, value, work.permit, observed_at));
+            .and_then(|()| destination(reader, source.node, value, work.permit, observed_at))
+            .and_then(|(node, _)| ensure_not_held(reader, node, source.workload_id, value));
         match fits {
-            Ok(_) => return Ok(Some(source.execution_generation)),
+            Ok(()) => return Ok(Some((source.execution_generation, *rank))),
             Err(Failure::Rejected(_)) => {}
             Err(error) => return Err(error),
         }
     }
     let highest = line
         .first()
-        .map(|(_, source, ..)| source.execution_generation);
+        .map(|(rank, source, ..)| (source.execution_generation, *rank));
     Ok(highest.or(stuck))
+}
+
+/// Refuses a machine that is held for other work, as the assignment does.
+/// Only the leader's choice asks this. `destination` also runs at apply, where
+/// nodes on another version must still pick the same machine.
+fn ensure_not_held(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload: Uuid,
+    value: &PermanentResource,
+) -> Decision<()> {
+    let target = mutation::cluster_view::node_at(reader, node)?;
+    let mut request = value
+        .spec
+        .placement_for(value.project, &target)
+        .ok_or(StoreError::Corrupt)?;
+    request.failover = true;
+    let at = maintenance::clock(reader)?.at;
+    if mutation::PlacementHolds::allows(
+        &environment::Holds,
+        reader,
+        node.node_id,
+        at,
+        workload,
+        &request,
+    )? {
+        Ok(())
+    } else {
+        Err(ErrorCode::Unavailable.into())
+    }
 }
 
 /// Decide which loss action to propose. Apply rechecks the same condition.

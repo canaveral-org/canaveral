@@ -2,8 +2,9 @@
 //! the host connects to the copy from inside the copy's own network
 //! namespace, as its health checks do, so no network rule has to allow it. The
 //! namespace of a virtual machine has no address of its own, so the host
-//! reaches the machine from its side of the project network. The screen is a
-//! socket on this host.
+//! reaches the machine from its side of the project network, which on an
+//! installed host is in the mesh namespace. The screen is a socket on this
+//! host.
 
 use super::*;
 use canaverald::client_stream::{Answer, Duplex, Offer, Tunnel, DIAL_WAIT};
@@ -33,7 +34,7 @@ type Publications = Arc<Mutex<BTreeMap<Uuid, Publication>>>;
 /// Where a copy can be reached from this host.
 #[derive(Clone)]
 pub(super) struct Entrance {
-    /// Where its address answers, if not on this host's own side.
+    /// Where its address answers, if not in this program's own namespace.
     namespace: Option<Arc<File>>,
     address: Ipv4Addr,
     /// The ports its containers declare, or the SSH port of a machine.
@@ -42,13 +43,16 @@ pub(super) struct Entrance {
 }
 
 impl Entrance {
+    /// `namespace` is the copy's own. `bridges` is where this host's side of
+    /// the project networks is, if not in this program's own namespace.
     pub(super) fn of(
-        intent: &Intent,
+        workload: &PermanentConfig,
         namespace: Arc<File>,
+        bridges: Option<Arc<File>>,
         address: Ipv4Addr,
         screen: Option<PathBuf>,
     ) -> Self {
-        let (namespace, ports) = match &intent.dispatch.spec.workload {
+        let (namespace, ports) = match workload {
             PermanentConfig::Service(service) => {
                 let ports = service
                     .containers
@@ -57,7 +61,7 @@ impl Entrance {
                     .collect();
                 (Some(namespace), ports)
             }
-            PermanentConfig::Vm(_) => (None, vec![network::SSH_PORT]),
+            PermanentConfig::Vm(_) => (bridges, vec![network::SSH_PORT]),
             _ => (Some(namespace), Vec::new()),
         };
         Self {
@@ -236,5 +240,35 @@ async fn dial_port(entrance: Entrance, port: u16) -> Option<TcpStream> {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use canaveral_domain::{ImageRef, VmBoot, VmSpec};
+
+    /// An installed host has its bridges in the mesh namespace. From its own
+    /// one it would reach whatever has that address in the network around it.
+    #[test]
+    fn a_machine_is_reached_from_where_the_bridges_are() {
+        let machine = PermanentConfig::Vm(VmSpec {
+            architecture: std::env::consts::ARCH.into(),
+            resources: Default::default(),
+            boot: VmBoot::Linux {
+                image: ImageRef { id: Uuid::nil() },
+            },
+            volumes: Vec::new(),
+            secrets: Vec::new(),
+            stopped: false,
+            ssh_keys: Vec::new(),
+        });
+        let open = || Arc::new(File::open("/proc/self/ns/net").unwrap());
+        let (own, bridges) = (open(), open());
+        let address = Ipv4Addr::new(10, 128, 0, 2);
+        let entrance = |bridges| Entrance::of(&machine, own.clone(), bridges, address, None);
+        let routed = entrance(Some(bridges.clone())).namespace.unwrap();
+        assert!(Arc::ptr_eq(&routed, &bridges));
+        assert!(entrance(None).namespace.is_none());
     }
 }

@@ -22,6 +22,9 @@ pub enum ReplacementStep {
     MeshBoundsUnavailable,
     Revoked,
     WaitingForMesh,
+    /// The next step moves a VM. The number is the place of its level in the
+    /// list, and 0 is the highest.
+    Ready(usize),
     Placed,
     Released,
     Complete,
@@ -218,7 +221,8 @@ impl SqliteStore {
         target: NodeActor,
         observation: &mut ReplacementObservation,
     ) -> StorageResult<ReplacementStep> {
-        self.advance_replacement(target, observation, None).await
+        self.advance_replacement(target, observation, None, true)
+            .await
     }
 
     /// Proposes a replacement using a wall-clock sample from the current leader.
@@ -229,7 +233,19 @@ impl SqliteStore {
         observation: &mut ReplacementObservation,
         observed_at: canaveral_domain::Timestamp,
     ) -> StorageResult<ReplacementStep> {
-        self.advance_replacement(target, observation, Some(observed_at))
+        self.advance_replacement(target, observation, Some(observed_at), true)
+            .await
+    }
+
+    /// The same, but it stops before it moves a VM and says which level is
+    /// next. With several lost machines the leader compares those levels.
+    pub async fn prepare_stateless_replacement_at(
+        &self,
+        target: NodeActor,
+        observation: &mut ReplacementObservation,
+        observed_at: canaveral_domain::Timestamp,
+    ) -> StorageResult<ReplacementStep> {
+        self.advance_replacement(target, observation, Some(observed_at), false)
             .await
     }
 
@@ -238,6 +254,7 @@ impl SqliteStore {
         target: NodeActor,
         observation: &mut ReplacementObservation,
         observed_at: Option<canaveral_domain::Timestamp>,
+        moves: bool,
     ) -> StorageResult<ReplacementStep> {
         let lane = self.replication.as_ref().ok_or(StoreError::Unavailable)?;
         if !self.protected_host_failover().await? {
@@ -365,9 +382,12 @@ impl SqliteStore {
                     .database
                     .snapshot(move |rows| next_lost_vm(rows, &lost, recent))
                     .await?;
-                let Some(source) = next else {
+                let Some((source, level)) = next else {
                     return Ok(ReplacementStep::Complete);
                 };
+                if !moves {
+                    return Ok(ReplacementStep::Ready(level));
+                }
                 source
             }
         };
