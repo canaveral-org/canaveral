@@ -31,6 +31,9 @@ pub const MANAGED_BY: &str = "Managed by";
 pub const SERVICE: &str = "Service";
 pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
+/// Said on the block of a service that a member said does not work.
+pub const REPORTED: &str = "Reported";
+pub const NOT_WORKING: &str = "Does not work";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.
