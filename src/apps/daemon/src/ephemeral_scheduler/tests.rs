@@ -229,6 +229,7 @@ impl<S: Store> Fixture<S> {
                         priority: 1,
                         level: None,
                         preemptible: true,
+                        pause_at_end: false,
                         queue_deadline: START + 100,
                     },
                 },

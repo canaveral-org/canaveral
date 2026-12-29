@@ -1736,6 +1736,7 @@ pub(super) async fn seed_ephemeral_queue(
         priority: 1,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: AT + 50,
     };
     let setup = [

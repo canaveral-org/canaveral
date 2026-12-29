@@ -29,6 +29,7 @@ fn project_policy_intersects_parent_grants_and_cannot_raise_limits() {
         priority: 7,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: 100,
     };
     let scope = ProjectScope {

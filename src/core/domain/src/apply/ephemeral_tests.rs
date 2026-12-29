@@ -29,6 +29,7 @@ fn spec(cpu_count: u64) -> EphemeralSpec {
         priority: 1,
         level: None,
         preemptible: false,
+        pause_at_end: false,
         queue_deadline: 500,
     }
 }
@@ -1126,6 +1127,7 @@ fn run_generated(seed: u64, turns: u64) {
                             priority: rng.next(8) as u8,
                             level: None,
                             preemptible: rng.next(2) == 1,
+                            pause_at_end: false,
                             queue_deadline: at + 3 + rng.next(25),
                             ..spec(100 + rng.next(601))
                         },

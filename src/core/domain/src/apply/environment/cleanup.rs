@@ -27,7 +27,9 @@ pub(in crate::apply) fn scan_expiry(
     }
     for &id in &assigned {
         let value = lifecycle::assigned(reader, id)?.ok_or(StoreError::Corrupt)?;
-        if (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)? {
+        let lapsed =
+            (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)?;
+        if lapsed || lifecycle::pauses_now(reader, &value, at)? {
             due.push(expiry_target(&value));
         }
     }

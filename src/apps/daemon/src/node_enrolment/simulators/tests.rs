@@ -148,6 +148,7 @@ fn request() -> EphemeralRequest {
             priority: 1,
             level: None,
             preemptible: false,
+            pause_at_end: false,
             queue_deadline: 500,
         },
         created_at: 90,

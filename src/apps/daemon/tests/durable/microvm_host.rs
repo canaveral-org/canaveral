@@ -768,6 +768,47 @@ async fn an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart() {
 
 #[tokio::test]
 #[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_microvm_pauses_by_itself_before_its_time_is_over() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    let request = json!({
+        "requestId": id, "operationId": Uuid::new_v4(),
+        "kind": "linux_sandbox", "workloadKind": "general",
+        "image": IMAGE, "imageSource": "installation",
+        "architecture": std::env::consts::ARCH,
+        "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+            "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+        "durationSeconds": 40, "access": [], "priority": 1, "preemptible": false,
+        "pauseAtEnd": true,
+    });
+    agent.call("environment_request", request).await.unwrap();
+    let id = id.to_string();
+    let ready = cluster.until(&id, "ready").await;
+    let first = agent
+        .shell(&ready, "echo kept > notes.txt; echo written")
+        .await;
+    assert_eq!(first, "written\n");
+    // Nobody pauses it.
+    let paused = cluster.until(&id, "paused").await;
+    assert!(paused["lease"]["keptUntil"].is_u64(), "{paused}");
+    assert!(paused["lease"].get("pauseProblem").is_none(), "{paused}");
+    assert!(cluster.engines().is_empty(), "a paused microVM still runs");
+
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_resume", change).await.unwrap();
+    let resumed = cluster.until(&id, "ready").await;
+    assert_eq!(resumed["lease"]["id"], ready["lease"]["id"]);
+    assert_eq!(agent.shell(&resumed, "cat notes.txt").await, "kept\n");
+    cluster.release(&resumed).await;
+    cluster.until(&id, "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
 async fn a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join() {
     let cluster = Cluster::new().await;
     let mut host = cluster.host();

@@ -5426,6 +5426,8 @@ pub struct EphemeralSpec {
     pub kind: EphemeralKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_at_end: Option<bool>,
     pub preemptible: bool,
     pub priority: u64,
     pub queue_deadline: Timestamp,
@@ -5446,6 +5448,7 @@ impl Validate for EphemeralSpec {
         self.kind.validate().map_err(|e| e.within("kind"))?;
         validate::field(&self.level, "level", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(10000))])?;
         self.level.validate().map_err(|e| e.within("level"))?;
+        self.pause_at_end.validate().map_err(|e| e.within("pauseAtEnd"))?;
         self.preemptible.validate().map_err(|e| e.within("preemptible"))?;
         validate::field(&self.priority, "priority", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(7))])?;
         self.priority.validate().map_err(|e| e.within("priority"))?;
@@ -5558,6 +5561,8 @@ pub struct EphemeralSubmit {
     pub kind: EphemeralKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_at_end: Option<bool>,
     pub preemptible: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<u64>,
@@ -5580,6 +5585,7 @@ impl Validate for EphemeralSubmit {
         self.kind.validate().map_err(|e| e.within("kind"))?;
         validate::field(&self.level, "level", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(10000))])?;
         self.level.validate().map_err(|e| e.within("level"))?;
+        self.pause_at_end.validate().map_err(|e| e.within("pauseAtEnd"))?;
         self.preemptible.validate().map_err(|e| e.within("preemptible"))?;
         validate::field(&self.priority, "priority", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(7))])?;
         self.priority.validate().map_err(|e| e.within("priority"))?;

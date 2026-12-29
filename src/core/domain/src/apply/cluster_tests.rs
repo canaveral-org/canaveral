@@ -6229,6 +6229,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     priority: 1,
                     level: None,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },
@@ -6308,7 +6309,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            15_943_283_590_297_565_788,
+            9_862_108_045_714_282_234,
         )
     );
 }

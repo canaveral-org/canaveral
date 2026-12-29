@@ -534,6 +534,8 @@ pub(in crate::apply) fn prepare(
             {
                 // It never started again, so its files are still there.
                 value.state = EphemeralState::Pausing;
+            } else if !cancel && pauses_now(reader, &value, at)? {
+                value.state = EphemeralState::Pausing;
             } else if !cancel
                 && (value.state.running() || value.state.paused())
                 && lease_lapsed(&value, at)?
@@ -648,10 +650,12 @@ pub(in crate::apply) fn prepare(
             let mut value = live(reader, *project, *request_id, *generation)?;
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
             let expected = match value.state {
+                EphemeralState::Pausing => true,
                 // One that is ready was paused before a restore, or was resumed
                 // and stopped just as control heard that it was ready. Its disk
-                // is kept already, so a refusal would only cost the files.
-                EphemeralState::Pausing | EphemeralState::Ready => true,
+                // is kept already, so a refusal would only cost the files. At
+                // its end the share decides, as it does when control is first.
+                EphemeralState::Ready => !value.pause_due(at) || pause_fits(reader, &value)?,
                 // A resumed environment that cannot start is paused again.
                 EphemeralState::Admitted => lease.resumed_until.is_some(),
                 _ => false,
@@ -957,6 +961,16 @@ fn paused_default(setting: &crate::cluster::settings::Setting) -> StorageResult<
 
 fn pausing_or_paused(value: &EphemeralRequest) -> bool {
     value.state == EphemeralState::Pausing || value.state.paused()
+}
+
+/// Whether `value` is paused now because its time runs out. Without room for
+/// its disk it runs on until its deadline and is then wiped.
+pub(super) fn pauses_now(
+    reader: &impl Reader,
+    value: &EphemeralRequest,
+    at: Timestamp,
+) -> Decision<bool> {
+    Ok(value.pause_due(at) && pause_fits(reader, value)?)
 }
 
 /// Whether the disk of `value` fits in the share of its node's disk that all

@@ -561,11 +561,16 @@ impl LinuxMicroVm {
         }
         record.version = request.version;
         if cleanup || matches!(record.phase, Phase::Removing { .. } | Phase::Removed) {
-            if !ending {
-                return self.give_up(&path, &mut record);
+            if ending {
+                self.remove(&path, &mut record)?;
+                return Ok(LeaseProgress::Removed);
             }
-            self.remove(&path, &mut record)?;
-            return Ok(LeaseProgress::Removed);
+            if request.state == EphemeralState::Ready && request.spec.pause_at_end {
+                // Control pauses it before its deadline, but was away. It says
+                // next whether the disk stays.
+                return self.keep(&path, &mut record);
+            }
+            return self.give_up(&path, &mut record);
         }
 
         // A saved launch plan must still satisfy the current lease network policy.
@@ -639,11 +644,16 @@ impl LinuxMicroVm {
                     self.arm(&*driver, &path, &mut record, &run)?;
                     return Ok(LeaseProgress::Ready { startup });
                 }
+                if request.spec.pause_at_end && self.clock_sample()? >= record.cutoff.local {
+                    // Its time ran out during this step.
+                    return self.keep(&path, &mut record);
+                }
                 self.finish_inactive(&path, &mut record, observed.state)
             }
             // Control believes that it runs: it heard late that a resumed one
-            // was ready, or it was restored from before the pause. The files
-            // are here, so it is paused.
+            // was ready, its time was over here before a renewal arrived, or it
+            // was restored from before the pause. The files are here, so it is
+            // paused.
             Phase::Kept(_) => self.keep(&path, &mut record),
             Phase::Removing { .. } | Phase::Removed => unreachable!("cleanup handled above"),
         }

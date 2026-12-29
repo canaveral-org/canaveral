@@ -1511,6 +1511,7 @@ fn ephemeral_spec() -> EphemeralSpec {
         priority: 1,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: time() + 1800,
     }
 }

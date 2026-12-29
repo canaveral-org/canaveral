@@ -76,6 +76,7 @@ input!(EphemeralSubmit {
     priority: Option<u8>,
     level: Option<u16>,
     preemptible: bool,
+    pause_at_end: Option<bool>,
     queue_ttl_seconds: Option<u32>,
 });
 
@@ -209,6 +210,7 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         // Without a number or a level: the default of its kind.
                         level: input.priority.is_none().then(|| input.level.unwrap_or(0)),
                         preemptible: input.preemptible,
+                        pause_at_end: input.pause_at_end.unwrap_or_default(),
                         queue_deadline: 0,
                     },
                 },

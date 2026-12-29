@@ -251,6 +251,7 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
             priority: 1,
             level: None,
             preemptible: true,
+            pause_at_end: false,
             queue_deadline: AT + 100_000,
         },
     }

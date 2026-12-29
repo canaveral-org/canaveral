@@ -1050,6 +1050,7 @@ fn samples() -> Golden {
         priority: 1,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: 500,
     };
     let ephemeral_mutations = [

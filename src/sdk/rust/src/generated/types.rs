@@ -3716,6 +3716,8 @@ pub struct EphemeralSpec {
     pub kind: EphemeralKind,
     #[serde(rename = "level", default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u64>,
+    #[serde(rename = "pauseAtEnd", default, skip_serializing_if = "Option::is_none")]
+    pub pause_at_end: Option<bool>,
     #[serde(rename = "preemptible")]
     pub preemptible: bool,
     #[serde(rename = "priority")]
@@ -3738,6 +3740,7 @@ impl Fits for EphemeralSpec {
             && self.image_source.fits()
             && self.kind.fits()
             && self.level.fits()
+            && self.pause_at_end.fits()
             && self.preemptible.fits()
             && self.priority.fits()
             && self.queue_deadline.fits()
@@ -3789,6 +3792,8 @@ pub struct EphemeralSubmit {
     pub kind: EphemeralKind,
     #[serde(rename = "level", default, skip_serializing_if = "Option::is_none")]
     pub level: Option<u64>,
+    #[serde(rename = "pauseAtEnd", default, skip_serializing_if = "Option::is_none")]
+    pub pause_at_end: Option<bool>,
     #[serde(rename = "preemptible")]
     pub preemptible: bool,
     #[serde(rename = "priority", default, skip_serializing_if = "Option::is_none")]
@@ -3811,6 +3816,7 @@ impl Fits for EphemeralSubmit {
             && self.image_source.fits()
             && self.kind.fits()
             && self.level.fits()
+            && self.pause_at_end.fits()
             && self.preemptible.fits()
             && self.priority.fits()
             && self.queue_ttl_seconds.fits()

@@ -132,10 +132,10 @@ static ENVIRONMENTS: Listing = Listing {
             Cell::toned(state(request), if problem { Tone::Bad } else { tone })
         }),
         ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
-        ("ENDS", |request| {
-            let lease = &request["lease"];
-            let kept = lease.get("keptUntil");
-            Cell::new(render::when(kept.unwrap_or(&lease["deadline"])))
+        ("ENDS", |request| match render::wipe(request) {
+            Some((text, true)) => Cell::toned(text, Tone::Bad),
+            Some((text, false)) => Cell::new(text),
+            None => Cell::new(render::when(&request["lease"]["deadline"])),
         }),
         ("GENERATION", |request| Cell::of(&request["generation"])),
         ("ID", |request| Cell::of(&request["id"])),

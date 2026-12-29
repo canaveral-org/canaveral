@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 91 gates environments that pause at their end. An earlier reader does
+//! not know the field and would wipe their files at the deadline.
+//!
 //! Schema 90 gates the earlier settings of a service. An earlier reader does
 //! not know the record or the command that goes back to one, and would keep
 //! none of the settings that an edit replaces.
@@ -118,17 +121,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 90;
+pub(crate) const SCHEMA_VERSION: u32 = 91;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP78";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP79";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/66";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/67";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/66-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/67-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_pause_at_end {
+    pub(crate) const SCHEMA_VERSION: u32 = 90;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP78";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/66";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/66-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_service_history {
-    pub(crate) const SCHEMA_VERSION: u32 = 89;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP77";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/65";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/65-vm-dispatch";

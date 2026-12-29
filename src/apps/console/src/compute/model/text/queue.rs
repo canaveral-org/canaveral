@@ -394,6 +394,18 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     details
 }
 
+/// What happens to the files of a paused request.
+pub fn wipe(state: &EphemeralState, lease: &EphemeralLease) -> Option<String> {
+    // The date stays on the lease when a paused request has ended.
+    if !matches!(state, EphemeralState::Paused | EphemeralState::Resuming) {
+        return None;
+    }
+    let until = format::moment(lease.kept_until?);
+    Some(format!(
+        "Its programs are stopped. Its files are wiped on {until}, unless it is resumed before."
+    ))
+}
+
 /// What holds a request back, as `explainEphemeral` says.
 pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
     let text = match &placement.reason {
@@ -683,5 +695,19 @@ mod tests {
             .contains("does not find its files"));
         paused["pauseProblem"] = "start_failed".into();
         assert!(problem(&paused).unwrap().contains("did not start in time"));
+    }
+
+    #[test]
+    fn a_paused_request_says_when_its_files_are_wiped() {
+        let lease: EphemeralLease = serde_json::from_value(serde_json::json!({
+            "id": "2f000000-0000-4000-8000-000000000001", "admittedAt": 100,
+            "deadline": 200, "maxDeadline": 300, "noticeDeadline": null,
+            "fenced": false, "endedAs": null, "keptUntil": 900,
+        }))
+        .unwrap();
+        let text = wipe(&EphemeralState::Paused, &lease).unwrap();
+        assert!(text.contains(&format::moment(900)), "{text}");
+        assert!(wipe(&EphemeralState::Resuming, &lease).is_some());
+        assert_eq!(wipe(&EphemeralState::Released, &lease), None);
     }
 }
