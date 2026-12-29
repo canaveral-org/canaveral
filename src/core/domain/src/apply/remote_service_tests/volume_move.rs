@@ -1464,6 +1464,87 @@ fn a_moved_volume_can_have_a_snapshot_after_another_move_was_cancelled() {
     assert_eq!(model.snapshot_block(), None);
 }
 
+/// The snapshots of before the move stay on the node that made them. Removing
+/// one there gives the new node no room.
+#[test]
+fn a_full_node_costs_a_moved_volume_no_snapshot_of_the_node_it_left() {
+    const HOUR: u64 = 60 * 60;
+    let mut model = Model::with_snapshots();
+    let object = model.f.volume;
+    // The owner stays signed in for all of it.
+    let Actor::Session(verifier) = model.f.owner else {
+        unreachable!()
+    };
+    let key = RecordKey::Session(verifier);
+    let mut signed_in = model.f.tx.get(&key).unwrap().unwrap();
+    let Record::Session { session, .. } = &mut signed_in else {
+        panic!("no session")
+    };
+    session.expires_at += 24 * HOUR;
+    model.f.tx.put(key, signed_in).unwrap();
+    let times = VolumeSnapshotTimes {
+        every_hours: 1,
+        keep: 7,
+    };
+    let schedule = Mutation::SetVolumeSnapshotSchedule {
+        object,
+        times: Some(times),
+    };
+    let version = model.volume().version;
+    let set = model.send(model.f.owner, Some(version), schedule);
+    assert!(matches!(set, Applied::Resource(_)), "{set:?}");
+    let ask = |model: &mut Model, number, node| {
+        let snapshot_id = id(number);
+        let run = Mutation::RunVolumeSnapshotSchedule {
+            object,
+            snapshot_id,
+        };
+        assert_eq!(model.send(Actor::Node(node), None, run), Applied::Empty);
+        crate::volume_snapshot_object(object.collection.project().unwrap(), snapshot_id)
+    };
+    let made = |model: &mut Model, number, node| {
+        let snapshot = ask(model, number, node);
+        model.snapshot_made(snapshot, node);
+        model.pass(HOUR);
+        snapshot
+    };
+    let fails = |model: &mut Model, number| {
+        let object = ask(model, number, HOST);
+        let failure = VolumeSnapshotFailure::NoRoom;
+        let report = VolumeSnapshotReport::Failed { failure };
+        let report = Mutation::ReportVolumeSnapshot { object, report };
+        assert_eq!(model.send(Actor::Node(HOST), None, report), Applied::Empty);
+        model.pass(HOUR);
+        let schedule = model.volume().snapshot_schedule.unwrap();
+        schedule.problem.unwrap().made_room
+    };
+    let leaving = |model: &Model, object| {
+        let query = QueryKind::Get(Subject::Object(object));
+        match read_as(&model.f.tx, model.f.owner, query).unwrap() {
+            View::Resource(Resource::VolumeSnapshot(value)) => {
+                value.state == VolumeSnapshotState::Deleting
+            }
+            other => panic!("no snapshot: {other:?}"),
+        }
+    };
+    let before = [7_400, 7_401].map(|number| made(&mut model, number, SECOND));
+    for node in [HOST, SECOND] {
+        attest(&mut model.f.tx, node);
+    }
+    let started = model.start(HOST);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    model.settle();
+    model.wait_out();
+    model.settle();
+    assert_eq!(model.writer(), Some(HOST));
+
+    assert!(!fails(&mut model, 7_402));
+    let after = [7_403, 7_404].map(|number| made(&mut model, number, HOST));
+    assert!(fails(&mut model, 7_405));
+    let gone = [before[0], before[1], after[0], after[1]].map(|one| leaving(&model, one));
+    assert_eq!(gone, [false, false, true, false]);
+}
+
 /// Its new node does not have the snapshot, and gets the data from the copy.
 #[test]
 fn a_restored_volume_moves_without_its_snapshot() {
