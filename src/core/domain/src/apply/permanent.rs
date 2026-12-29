@@ -2925,7 +2925,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for an AI model or an HTTP health path before schema 79.
+            // Likewise for an AI model or an HTTP health path before schema 80.
             if !rules.service_models()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                 if service.containers.iter().any(|member| {

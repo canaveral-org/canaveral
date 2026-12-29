@@ -769,7 +769,7 @@ async fn vote_without_address(
         change,
     };
     let id = Uuid::from_u128(sequence);
-    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()))
+    control_membership::execute(store, id, request, None, async |_| Ok(BTreeMap::new()))
         .await
         .unwrap_err()
         .services

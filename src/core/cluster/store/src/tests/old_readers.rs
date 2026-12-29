@@ -170,7 +170,7 @@ async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the HTTP health path that schema 79 added. An AI model has the
+/// The same for the HTTP health path that schema 80 added. An AI model has the
 /// same rule, and naming one needs a model.
 #[tokio::test]
 async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {

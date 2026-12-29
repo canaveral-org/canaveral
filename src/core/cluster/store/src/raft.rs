@@ -1585,7 +1585,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 79 recognizes an AI model and an HTTP health path in raw service
+    // Schema 80 recognizes an AI model and an HTTP health path in raw service
     // patches.
     ServiceModels {
         service_models: RuleCommand,

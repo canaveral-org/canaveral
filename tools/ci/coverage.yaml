@@ -3666,6 +3666,26 @@ coverage:
         tests:
           - canaveral_store::replication::tests::rejects_lagging_promotion_and_serializes_leader_removal
   - capabilities:
+      - feature:every-control-node-keeps-the-secrets-key
+      - feature:control-node-question-channel
+      - trait:SendFrames.carries_question
+      - trait:Transport.open_question
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::questions::control_nodes_ask_each_other_and_know_who_asks
+          - canaveral_store::replication::tests::questions::a_question_without_an_answer_is_an_error_and_nothing_else
+          - canaveral_store::replication::tests::questions::waiting_questions_leave_replication_alone
+          - canaveral_store::replication::tests::questions::a_node_that_stops_drops_the_answer_it_is_working_on
+      - job: core/foundation
+        tests:
+          - canaverald-bin::service_secrets::handover::tests::a_key_opens_only_for_the_node_it_was_sealed_for
+          - canaverald-bin::service_secrets::handover::tests::voters_change_only_while_the_key_stays_with_them
+          - canaverald-bin::service_secrets::handover::tests::most_of_every_set_of_voters_has_the_first_key
+          - canaverald-bin::service_secrets::handover::tests::an_offered_key_waits_for_its_identifier_and_replaces_nothing
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::control_nodes_share_the_secrets_key_and_never_vote_without_it
+          - durable::three_daemons_grow_and_fence_lost_quorum
+  - capabilities:
       - feature:slow-control-node-gets-no-vote
     checks:
       - job: core/foundation-store
@@ -19178,7 +19198,7 @@ coverage:
           - canaverald-bin::service_secrets::tests::the_first_secret_makes_one_key_and_a_lost_one_fails_closed
           - canaverald-bin::service_secrets::tests::a_key_left_by_a_killed_daemon_is_synced_before_it_is_committed
           - canaverald-bin::service_secrets::tests::no_value_reaches_the_store_its_logs_or_its_snapshots
-          - canaverald::control_renewal::tests::the_secrets_key_needs_a_sole_voter_and_its_leader
+          - canaverald::control_renewal::tests::the_secrets_key_needs_its_leader_and_not_a_sole_voter
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - durable::three_daemons_grow_and_fence_lost_quorum
       - job: core/foundation-store

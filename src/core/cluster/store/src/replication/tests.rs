@@ -10,6 +10,7 @@ pub(super) mod mesh_fencing;
 mod planned_shutdown;
 mod project_rules;
 mod promises;
+mod questions;
 mod recovery_key;
 mod tls_processes;
 mod two_store_approval;
@@ -8627,7 +8628,7 @@ async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
 }
 
 /// Several voters may move the clock, and still none of them may do what only
-/// a sole voter can, such as registering the key of the secrets.
+/// a sole voter can.
 #[tokio::test(start_paused = true)]
 async fn a_command_of_a_sole_voter_is_refused_beside_another_voter() {
     let command = |session: u128| {
