@@ -18,6 +18,8 @@ pub enum Route {
     Node(Id),
     /// Where a request would be placed.
     Placement,
+    /// Everything that can be adjusted in the cluster.
+    Settings,
     Projects,
     /// Everything in one project, on a canvas or in a list: its organisation
     /// and itself, below [`Route::Projects`].
@@ -97,7 +99,12 @@ pub const AREAS: &[Area] = &[
     },
     Area {
         title: "Cluster",
-        routes: &[Route::Nodes, Route::Placement, Route::Installation],
+        routes: &[
+            Route::Nodes,
+            Route::Placement,
+            Route::Installation,
+            Route::Settings,
+        ],
     },
     Area {
         title: "Storage",
@@ -217,7 +224,7 @@ impl Route {
     /// Whether the navigation offers this screen.
     pub fn is_offered(self, audience: Audience) -> bool {
         match self {
-            Route::Nodes | Route::Placement | Route::Installation => {
+            Route::Nodes | Route::Settings | Route::Placement | Route::Installation => {
                 audience == Audience::Operators
             }
             Route::Dashboard | Route::Account | Route::Connection => true,
@@ -237,6 +244,7 @@ impl Route {
             Route::Nodes => "Cluster",
             Route::Node(_) => "Machine",
             Route::Placement => "Placement",
+            Route::Settings => "Settings",
             Route::Projects => "Projects",
             Route::ProjectCanvas(..) => "Project",
             Route::Project(..) => "Project settings",
@@ -398,7 +406,12 @@ mod tests {
         assert_eq!(hidden(Audience::Operators), []);
         assert_eq!(
             hidden(Audience::Builders),
-            [Route::Nodes, Route::Placement, Route::Installation]
+            [
+                Route::Nodes,
+                Route::Placement,
+                Route::Installation,
+                Route::Settings
+            ]
         );
     }
 
