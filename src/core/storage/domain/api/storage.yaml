@@ -1755,6 +1755,16 @@ components:
           type: string
           minLength: 1
           maxLength: 67
+        disk: {$ref: '#/components/schemas/DatabaseDisk'}
+    DatabaseDisk:
+      type: object
+      description: How full the disk of the database is, as its volume last reported. Absent until its node has measured it.
+      additionalProperties: false
+      required: [usedBytes, availableBytes, nearlyFull]
+      properties:
+        usedBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        availableBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        nearlyFull: {type: boolean, description: Less than a tenth is free. A database whose disk is full stops accepting changes.}
     DatabaseResource:
       type: object
       description: Desired database settings and service binding.

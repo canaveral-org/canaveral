@@ -97,6 +97,7 @@ coverage:
           - canaveral-bin::cli::render::tests::color_is_added_only_on_request_and_does_not_move_columns
           - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
           - canaveral-bin::cli::render::tests::fields_show_every_value
+          - canaveral-bin::cli::database::tests::the_list_says_how_full_a_disk_is
           - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
@@ -9478,6 +9479,7 @@ coverage:
           - databases::a_database_is_disconnected_with_an_explicit_null
           - databases::a_database_is_stopped_and_started_again
           - databases::a_database_from_before_servers_is_started_for_the_first_time
+          - databases::a_database_warns_that_its_disk_is_nearly_full
           - databases::a_database_is_deleted_only_after_its_name_is_typed
           - canaveral_console::model::volumes::tests::a_volume_goes_by_its_name_and_says_who_uses_it
           - canaveral_console::model::volumes::tests::the_space_of_a_volume_is_what_can_still_be_used
@@ -9495,6 +9497,7 @@ coverage:
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
           - canaveral_console::model::text::databases::tests::a_database_with_a_server_says_what_it_does_and_where
           - canaveral_console::model::text::databases::tests::a_database_that_does_not_run_says_why_and_which_version_it_is
+          - canaveral_console::model::text::databases::tests::a_database_says_how_full_its_disk_is_and_warns_in_time
           - canaveral_console::model::text::databases::tests::only_a_name_with_room_for_its_server_can_be_started
   - capabilities:
       - feature:console-dashboard
@@ -13691,6 +13694,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deletion_ends_without_the_node_once_its_copy_is_given_up
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_running_database_says_that_its_node_is_out_of_reach
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_says_how_full_its_disk_is_also_after_a_stop
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_never_ran_is_deleted_without_a_host
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::the_server_and_data_of_a_database_change_only_through_it
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_was_only_declared_gets_its_server_on_the_first_start

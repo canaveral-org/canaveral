@@ -92,6 +92,25 @@ pub enum DatabasePhase {
     Deleting,
 }
 
+/// How full the disk of a database is, as its volume last reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseDisk {
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub nearly_full: bool,
+}
+
+impl From<VolumeUsage> for DatabaseDisk {
+    fn from(usage: VolumeUsage) -> Self {
+        Self {
+            used_bytes: usage.used_bytes,
+            available_bytes: usage.available_bytes,
+            nearly_full: usage.nearly_full(),
+        }
+    }
+}
+
 /// What a database does now, derived from its service when it is read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +122,8 @@ pub struct DatabaseStatus {
     /// Where services of the same project reach the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DatabaseDisk>,
 }
 
 /// A committed database declaration and its requested service binding.

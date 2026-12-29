@@ -3792,6 +3792,25 @@ impl Validate for DatabaseBinding {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseDisk {
+    pub available_bytes: u64,
+    pub nearly_full: bool,
+    pub used_bytes: u64,
+}
+
+impl Validate for DatabaseDisk {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.available_bytes, "availableBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.available_bytes.validate().map_err(|e| e.within("availableBytes"))?;
+        self.nearly_full.validate().map_err(|e| e.within("nearlyFull"))?;
+        validate::field(&self.used_bytes, "usedBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.used_bytes.validate().map_err(|e| e.within("usedBytes"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum DatabaseEngine {
     #[serde(rename = "postgresql")]
@@ -3974,6 +3993,8 @@ impl Validate for DatabaseSpec {
 pub struct DatabaseStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DatabaseDisk>,
     pub phase: DatabaseStatusPhase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -3983,6 +4004,7 @@ impl Validate for DatabaseStatus {
     fn validate(&self) -> Result<(), Invalid> {
         validate::field(&self.address, "address", &[Check::MinLength(1), Check::MaxLength(67)])?;
         self.address.validate().map_err(|e| e.within("address"))?;
+        self.disk.validate().map_err(|e| e.within("disk"))?;
         self.phase.validate().map_err(|e| e.within("phase"))?;
         validate::field(&self.reason, "reason", &[Check::MinLength(1), Check::MaxLength(128)])?;
         self.reason.validate().map_err(|e| e.within("reason"))?;

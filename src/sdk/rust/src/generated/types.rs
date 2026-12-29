@@ -2591,6 +2591,25 @@ impl Fits for DatabaseBinding {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseDisk {
+    #[serde(rename = "availableBytes")]
+    pub available_bytes: u64,
+    #[serde(rename = "nearlyFull")]
+    pub nearly_full: bool,
+    #[serde(rename = "usedBytes")]
+    pub used_bytes: u64,
+}
+
+impl Fits for DatabaseDisk {
+    fn fits(&self) -> bool {
+        true
+            && self.available_bytes.fits()
+            && self.nearly_full.fits()
+            && self.used_bytes.fits()
+    }
+}
+
 string_enum! {
     DatabaseEngine {
         Postgresql => "postgresql",
@@ -2736,6 +2755,8 @@ impl Fits for DatabaseSpec {
 pub struct DatabaseStatus {
     #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(rename = "disk", default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DatabaseDisk>,
     #[serde(rename = "phase")]
     pub phase: DatabaseStatusPhase,
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
@@ -2746,6 +2767,7 @@ impl Fits for DatabaseStatus {
     fn fits(&self) -> bool {
         true
             && self.address.fits()
+            && self.disk.fits()
             && self.phase.fits()
             && self.reason.fits()
     }
@@ -12224,6 +12246,7 @@ pub fn round_trip(
         "CreateVolumeSnapshotResponse" => again::<CreateVolumeSnapshotResponse>(value),
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
+        "DatabaseDisk" => again::<DatabaseDisk>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),
         "DatabasePage" => again::<DatabasePage>(value),
         "DatabaseResource" => again::<DatabaseResource>(value),

@@ -3399,6 +3399,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         phase: canaveral_domain::DatabasePhase::Declared,
         reason: None,
         address: None,
+        disk: None,
     });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));

@@ -161,6 +161,7 @@ fn database_roles_scope_and_watch() {
             phase: DatabasePhase::Declared,
             reason: None,
             address: None,
+            disk: None,
         }),
         ..created
     };

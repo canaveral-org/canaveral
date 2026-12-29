@@ -915,3 +915,17 @@ async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppCont
         assert!(!tree.contains(button), "offers {button}: {tree}");
     }
 }
+
+#[gpui_kit::test]
+async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut running = common::served_orders("running", "running", Some(SERVICE));
+    running["status"]["disk"] =
+        json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
+    let (window, _) = on_database(cx, &fixture, running).await;
+    let tree = spoken(cx, window);
+    let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
+    for expected in [shown, words::NEARLY_FULL] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
