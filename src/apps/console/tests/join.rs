@@ -262,3 +262,7 @@ async fn an_operator_revokes_a_token(cx: &mut TestAppContext) {
     assert!(tree.contains("Rack two, Revoked"), "{tree}");
     assert!(!tree.contains("Revoke join token Rack two"), "{tree}");
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "join/installed.rs"]
+mod installed;

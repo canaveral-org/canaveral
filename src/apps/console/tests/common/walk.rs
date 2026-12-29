@@ -120,6 +120,21 @@ impl Tree {
         self.nodes.iter().find(|node| node.id == id)
     }
 
+    /// The value paired with a label inside a particular card or section.
+    pub fn field(&self, scope: &str, label: &str) -> Option<&str> {
+        let element = format!("Name({scope:?})");
+        let scope = self.nodes.iter().find(|node| node.element == element)?;
+        let mut children = self
+            .nodes
+            .iter()
+            .filter(|node| self.within(node, &scope.id));
+        let name = children.find(|node| node.element == r#"Name("name")"# && node.name == label)?;
+        children
+            .next()
+            .filter(|node| node.element == r#"Name("value")"# && node.parent == name.parent)
+            .map(|node| node.name.as_str())
+    }
+
     pub fn focused(&self) -> Option<&Node> {
         self.node(self.focus.as_deref()?)
     }
@@ -179,14 +194,19 @@ fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>
     let aria = &node["aria"];
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let id = text(&node["accesskit_id"]);
+    let element = text(&node["element_id"]);
     out.push(Node {
         id: id.clone(),
         role: text(&aria["role"]),
-        name: text(&aria["label"]),
+        name: if matches!(element.as_str(), r#"Name("name")"# | r#"Name("value")"#) {
+            text(aria.get("label").unwrap_or(&aria["value"]))
+        } else {
+            text(&aria["label"])
+        },
         description: text(&aria["description"]),
         expanded: aria["expanded"].as_bool(),
         level: aria["level"].as_u64(),
-        element: text(&node["element_id"]),
+        element,
         parent: parent.map(str::to_owned),
         actions: aria["on_action"]
             .as_array()

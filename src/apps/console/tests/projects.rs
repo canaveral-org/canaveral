@@ -937,3 +937,7 @@ async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
     assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
     assert!(!tree.contains(words::GRANT), "{tree}");
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "projects/installed.rs"]
+mod installed;

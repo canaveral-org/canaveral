@@ -961,3 +961,7 @@ async fn an_empty_project_says_so(cx: &mut TestAppContext) {
     assert!(tree.contains("empty"), "{tree}");
     cx.update(|cx| assert!(screen.read(cx).view().is_none()));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "project_canvas/installed.rs"]
+mod installed;

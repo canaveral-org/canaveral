@@ -892,3 +892,7 @@ async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
         json!({ "kind": "service", "serviceId": SERVICE, "port": "http" })
     );
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "routes/installed.rs"]
+mod installed;
