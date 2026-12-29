@@ -8934,6 +8934,7 @@ coverage:
           - canaveral_console::model::specs::tests::a_virtual_machine_form_is_checked_before_it_is_sent
           - canaveral_console::model::specs::tests::the_small_fields_of_workloads_are_checked
           - canaveral_console::api::permanent::tests::an_edit_keeps_what_the_form_does_not_cover
+          - canaveral_console::api::permanent::tests::what_is_taken_out_of_the_json_goes
           - canaveral_console::api::permanent::tests::a_new_spec_typed_as_json_is_checked_as_the_tool_checks_it
           - canaveral_console::api::permanent::tests::a_route_edit_keeps_the_redirect_choice_of_its_hostname
           - canaveral_console::model::text::permanent::tests::conditions_and_block_reasons_are_worded
@@ -8954,6 +8955,7 @@ coverage:
           - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
+          - services::internet_access_is_turned_on_and_off_again
           - services::a_service_is_restarted_in_one_step
           - services::a_restart_of_a_service_that_was_stopped_shows_that
           - services::a_restart_of_a_service_that_was_removed_shows_that
@@ -9015,6 +9017,7 @@ coverage:
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
           - new_service::a_service_is_created_from_an_image_and_watched
+          - new_service::a_service_gets_internet_access_only_when_someone_asks
           - new_service::an_image_that_is_not_found_is_named_again
           - new_service::another_version_fills_in_what_the_person_left
           - new_service::an_image_that_cannot_start_is_not_created
