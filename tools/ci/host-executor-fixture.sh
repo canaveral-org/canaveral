@@ -100,7 +100,8 @@ do
     *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
       namespace=org-0000000000000000000000000000000a ;;
   esac
-  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
+  # The calls of these cases nest deeper than the 2 MiB of a test thread.
+  sudo -n env RUST_MIN_STACK=4194304 "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
     sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0
     if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then
