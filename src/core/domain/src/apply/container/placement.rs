@@ -38,6 +38,20 @@ fn keeps(node: &Node, value: &PermanentResource) -> bool {
     keeps_kind(node, value.project, value.spec.kind())
 }
 
+/// Whether this is the run of a VM that its host has to end for a drain. That
+/// stays so after the drain is over: the VM comes back under a new permit.
+fn drained_vm(
+    reader: &impl Reader,
+    node: &Node,
+    value: &PermanentResource,
+    work: PermanentWork,
+) -> StorageResult<bool> {
+    Ok(value.spec.kind() == PermanentKind::Vm
+        && serves_as(node, value.project, HostRole::Vm)
+        && permanent::execution_revision(reader, RecordKey::PermanentDrain(work.node()))?
+            >= work.permit.id)
+}
+
 /// The same for any workload of this kind.
 pub(in crate::apply) fn keeps_kind(
     node: &Node,
@@ -462,6 +476,34 @@ pub(in crate::apply) fn replica_steps(
     Ok(steps)
 }
 
+/// Where a VM is that the executor path does not place: one that moves between
+/// hosts, or one with a macOS guest. It says so only while the VM holds a
+/// reservation for the current generation, and gives no reason to wait.
+fn other_vm_steps(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> StorageResult<Vec<ReplicaSteps>> {
+    if value.state != PermanentState::Desired
+        || value.spec.kind() != PermanentKind::Vm
+        || value.spec.stopped()
+        || for_executor(reader, object, value)?
+    {
+        return Ok(Vec::new());
+    }
+    let held = value_reservation(reader, permanent_assignment(object, 0))?;
+    Ok(held
+        .filter(|held| held.generation == value.generation)
+        .map(|held| ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: held.node.node_id,
+            },
+        })
+        .into_iter()
+        .collect())
+}
+
 /// Whether control may place the service at all: this installation runs it,
 /// its registry is allowed and its images are pinned.
 pub(in crate::apply) fn ready(
@@ -583,6 +625,9 @@ pub(in crate::apply) fn project_status(
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
+    if value.replica_steps.is_empty() {
+        value.replica_steps = other_vm_steps(reader, object, value)?;
+    }
     project_stopping(reader, object, value)?;
     if let Some((replica, reason)) =
         value
@@ -2093,6 +2138,7 @@ fn report(
     let identity = Identity::Node(work.node());
     let view = permanent::execution(reader, identity, work.object, work.replica)?;
     let superseded = work.generation() < view.resource.generation;
+    let drained = drained_vm(reader, &node, &view.resource, work)?;
     if view.permit != Some(work.permit)
         || work.generation() > view.resource.generation
         || crate::cluster_records::execution_standing(reader, &node, work.node(), work.permit.id)?
@@ -2100,18 +2146,20 @@ fn report(
         || (!superseded
             && launch_images(reader, work.object, &view.resource.spec, work.generation())?
                 .is_none())
-        || !keeps(&node, &view.resource)
+        || !(drained || keeps(&node, &view.resource))
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    // Deletion and an edit withdraw renewal. The host still reports how the exact
-    // dispatched permit ended: unknown keeps it held and a proven absence
-    // retires it so deletion can finish. Started and probe reports are
-    // acknowledged without a transition.
+    // Deletion, an edit and the drain of a VM's host withdraw renewal. The host
+    // still reports how the exact dispatched permit ended: unknown keeps it
+    // held and a proven absence retires it, so deletion can finish and a VM can
+    // start again. Started and probe reports are acknowledged without a
+    // transition.
     let retiring = (superseded
         || view.withdrawn
         || view.resource.state == PermanentState::Deleting
-        || scaling_down(&view, work.replica))
+        || scaling_down(&view, work.replica)
+        || drained)
         && previous.is_some()
         && matches!(
             next.result,

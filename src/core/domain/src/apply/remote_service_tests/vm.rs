@@ -485,16 +485,67 @@ fn a_linux_vm_leaves_a_draining_host_at_once() {
     };
     assert!(runnable(&f.tx, first));
     assert_eq!(floor(&f.tx), View::ContainerFenceFloor(Vec::new()));
+    set_draining(&mut f, 60, true);
+    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
+    assert!(!runnable(&f.tx, first));
+}
+
+fn set_draining(f: &mut ServiceWithVolume, at: u64, draining: bool) {
     let version = fixture_node(&f.tx, SECOND).version;
     let drain = Mutation::SetNodeDraining {
         node: SECOND,
-        draining: true,
+        draining,
     };
     let drained = run(
         &mut f.tx,
-        command(Actor::Session(verifier(1)), 60, Some(version), drain),
+        command(Actor::Session(verifier(1)), at, Some(version), drain),
     );
     assert!(matches!(drained, Applied::Resource(Resource::Node(_))));
-    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
-    assert!(!runnable(&f.tx, first));
+}
+
+/// The host says that the VM ended while it drains or only afterwards. Either
+/// way the VM stays off during the drain and comes back beside its disk.
+#[test]
+fn a_linux_vm_comes_back_after_its_host_was_drained() {
+    for ended_during_the_drain in [true, false] {
+        let (mut f, first) = running_vm();
+        let vm = f.service;
+        let disk = f.copy();
+        set_draining(&mut f, 60, true);
+        if ended_during_the_drain {
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+            let mut offer = || {
+                let offer = RemotePlacement::Offer {
+                    object: vm,
+                    replica: 0,
+                    generation: first.permit.generation,
+                    node: SECOND,
+                };
+                remote(&mut f.tx, CONTROL, offer)
+            };
+            // The first one only clears the old permit. The disk keeps the VM
+            // here, and this host takes nothing new.
+            assert!(matches!(offer(), Applied::Resource(_)));
+            assert_eq!(
+                offer(),
+                Applied::Rejected(ErrorCode::PermanentReportAuthority)
+            );
+            assert_eq!(dispatch(&f.tx, SECOND, None).0, None);
+        }
+        set_draining(&mut f, 61, false);
+        if !ended_during_the_drain {
+            assert!(!runnable(&f.tx, first));
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+        }
+        attest(&mut f.tx, SECOND);
+        drive(&mut f.tx, vm);
+        let next = work(&f.tx, vm, 0);
+        assert_eq!(next.node(), SECOND);
+        assert!(next.permit.id > first.permit.id);
+        assert_eq!(f.copy().id, disk.id);
+    }
 }

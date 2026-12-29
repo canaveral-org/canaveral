@@ -453,11 +453,15 @@ impl Case<'_> {
             )
             .await;
         let View::VolumeCopy {
-            copy: Some(copy), ..
+            copy: Some(copy),
+            volume,
         } = view
         else {
             panic!("the disk is gone")
         };
+        // It fills its volume from the start, which is no warning.
+        assert!(!volume.conditions.contains(&VolumeCondition::NearlyFull));
+        assert_eq!(volume.usage, None);
         *copy
     }
 
@@ -518,6 +522,7 @@ impl Case<'_> {
                     node_id: self.subject.node_id,
                 },
             },
+            snapshot_id: None,
         })
         .await;
         self.propose(Mutation::CreatePermanent {
