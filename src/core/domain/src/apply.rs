@@ -155,10 +155,14 @@ pub enum RecordKey {
     VolumeConsumerStopped(storage::keys::ConsumerStoppedKey),
     VolumeUsage(storage::keys::VolumeUsageKey),
     VolumeOperationSequence(storage::keys::OperationSequenceKey),
+    VolumeSnapshotData(storage::keys::SnapshotDataKey),
+    /// The snapshot being made of a volume.
+    VolumeSnapshotActive(Object),
     PermanentRestart(Object, u16),
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
+    ServiceMoves(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -430,6 +434,7 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
     PermanentRestart(PermanentRestart),
@@ -439,6 +444,7 @@ pub enum Record {
         generation: Version,
         count: u32,
     },
+    ServiceMoves(ServiceMoves),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -671,10 +677,13 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::VolumeSnapshots { .. } => route(OperationId::GetVolumeSnapshot),
             Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -705,12 +714,15 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::VolumeSnapshots { .. } => route(OperationId::ListVolumeSnapshots),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -862,6 +874,7 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// Project admins build, and role changes are recorded.
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
@@ -875,10 +888,14 @@ pub enum CommandRules {
     ServiceSecrets,
     /// Also recognizes a stopped VM and its SSH keys in an edit.
     VmSettings,
+    /// A drain also accepts hosts with services, and moves them.
+    HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::VmSettings;
+    pub const CURRENT: Self = Self::ServiceInternet;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -890,7 +907,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -902,7 +921,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -917,7 +938,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -930,7 +953,28 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
+        }
+    }
+
+    /// Whether a drain accepts a host that runs more than VMs.
+    fn drains_services(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain | Self::ServiceInternet => true,
         }
     }
 
@@ -945,7 +989,9 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => true,
         }
     }
 
@@ -959,7 +1005,9 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceInternet => {
+                true
+            }
         }
     }
 
@@ -974,7 +1022,24 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings => true,
+            Self::VmSettings | Self::HostDrain | Self::ServiceInternet => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet => true,
         }
     }
 
@@ -988,9 +1053,23 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => ProjectRules::AdminsBuild,
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
+}
+
+/// Whether the copy in `replica` may stay where it is: the service wants it
+/// and has not told it to leave its host.
+pub(crate) fn keeps_copy(
+    reader: &dyn Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> StorageResult<bool> {
+    Ok(container::moves::wanted(reader, object, value, replica)?
+        && !container::moves::slot(reader, object, value, replica)?.withdrawn)
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
@@ -1607,6 +1686,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
+        QueryKind::ServiceMove { object, time } => {
+            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
+        }
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -1726,6 +1808,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
+                    standins: container::moves::standin_slots(reader, object)?,
+                    moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
             }
@@ -1989,6 +2073,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
         }
+        QueryKind::VolumeSnapshotPreview { object } => {
+            storage::snapshots::preview(reader, identity, object)?
+        }
+        QueryKind::VolumeSnapshotWork { after } => {
+            storage::snapshots::work(reader, identity, after)?
+        }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
         }
@@ -2142,12 +2232,15 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
+        | Collection::VolumeSnapshots { project }
         | Collection::Permanent { project, .. }
         | Collection::ProjectMembers { project }
         | Collection::ProjectKeys { project } => Some(WatchScope::Project { project }),
@@ -2170,6 +2263,7 @@ fn list(
     let mut last = None;
     let scan_collection = match collection {
         Collection::Volumes { project } => Collection::LiveVolumes { project },
+        Collection::VolumeSnapshots { project } => Collection::LiveVolumeSnapshots { project },
         Collection::Permanent {
             project,
             resource_kind: kind,

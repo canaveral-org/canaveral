@@ -35,6 +35,8 @@ mod profiles;
 mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
+#[path = "../compute/api/simulator_screen.rs"]
+mod simulator_screen;
 #[path = "../storage/api/volumes.rs"]
 mod volumes;
 
@@ -66,15 +68,16 @@ pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, s
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
-    set_node_defaults, Membership,
+    set_draining, set_node_defaults, Membership,
 };
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
-    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage,
-    set_stopped, spec_text, Kind, Place,
+    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage, restart,
+    set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
+pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
 pub use volumes::create_volume;
 
 use crate::{

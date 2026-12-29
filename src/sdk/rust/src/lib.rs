@@ -20,6 +20,8 @@ mod link;
 #[cfg(feature = "local-port")]
 #[path = "networking/local_port.rs"]
 mod local_port;
+#[path = "access/machine_keys.rs"]
+mod machine_keys;
 mod mutation;
 #[path = "networking/network.rs"]
 mod network;
@@ -58,7 +60,10 @@ pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
 pub use link::{ConnectionLink, LinkError};
 #[cfg(feature = "local-port")]
-pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
+pub use local_port::{
+    LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress, TargetPortAddress,
+};
+pub use machine_keys::MachineKeys;
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };

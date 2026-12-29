@@ -479,6 +479,7 @@ impl Check {
                 "args",
                 "environment",
                 "ports",
+                "clients",
                 "health",
                 "restart",
                 "volumes",
@@ -502,6 +503,7 @@ impl Check {
         let (command, args) = self.process(&fields);
         let environment = self.environment(&fields);
         let ports = self.ports(&fields);
+        let clients = self.clients(&fields, &ports);
         let health = self.health(&fields, &ports);
         let restart = self.optional(&fields, "restart", |text| {
             word("restart", text, Restart::WORDS, Restart::from_word)
@@ -518,6 +520,7 @@ impl Check {
             args,
             environment,
             ports,
+            clients,
             health,
             restart: restart.unwrap_or(Restart::Always),
             volumes,
@@ -620,6 +623,31 @@ impl Check {
                 Some((entry.name.to_owned(), port))
             })
             .collect()
+    }
+
+    fn clients(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> BTreeSet<String> {
+        let items = self.list(fields, "clients").unwrap_or_default();
+        let defined = keys(fields, "ports");
+        let mut clients = BTreeSet::new();
+        for (name, line) in items {
+            // A value pasted here by mistake must not end up in a log.
+            if !label(name) {
+                self.problem(
+                    line,
+                    "\"clients\" lists names of ports. A name has lowercase letters, digits and \
+                     hyphens",
+                );
+            } else if !ports.contains_key(name) && !defined.contains(name) {
+                let message = format!("{} has no port {name:?}", fields.what);
+                self.problem(line, message);
+            } else if clients.insert(name.to_owned()) {
+                let path = format!("{}.clients.{name}", fields.path);
+                self.lines.insert(path, line);
+            } else {
+                self.problem(line, format!("port {name:?} is listed twice"));
+            }
+        }
+        clients
     }
 
     fn health(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> Option<Health> {

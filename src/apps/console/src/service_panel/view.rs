@@ -26,7 +26,7 @@ use crate::{
         services::{self, Copy, CopyState, Rest},
         text::{
             new_service as form, permanent as shared, services as list_words,
-            volume_use as volume_words, TRY_AGAIN,
+            volume_use as volume_words, TECHNICAL, TRY_AGAIN,
         },
         usage::{self, Measure, Usage},
     },
@@ -473,7 +473,18 @@ impl ServicePanel {
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD);
             let mut content = vec![name.into_any_element()];
-            content.extend(shown);
+            let shown: Vec<_> = shown.collect();
+            if !shown.is_empty() {
+                let list = div()
+                    .id("copies")
+                    .role(Role::List)
+                    .aria_label(list_words::COPIES_LIST)
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .children(shown);
+                content.push(list.into_any_element());
+            }
             content.extend(blocked.map(IntoElement::into_any_element));
             if at == Where::Nowhere {
                 // Not on a machine, so it does not look like one.
@@ -493,7 +504,7 @@ impl ServicePanel {
             }
         }
         let cards = (!cards.is_empty())
-            .then(|| kit::small_cards("copy-cards", list_words::COPIES_LIST, NODE_CARD, cards));
+            .then(|| kit::small_cards("copy-cards", words::COPY_PLACES, NODE_CARD, cards));
         let content = div()
             .flex()
             .flex_col()
@@ -615,6 +626,9 @@ impl ServicePanel {
         if addresses.is_empty() && notes.is_empty() {
             notes.push(quiet("addresses-loading", words::ADDRESSES_LOADING));
         }
+        if services::internet(&service.spec) {
+            notes.push(quiet("internet", words::INTERNET));
+        }
         let rows = (!addresses.is_empty()).then(|| {
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
                 let shown = words::address(&address.shown);
@@ -724,16 +738,26 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.stop_or_start(window, cx))
         };
-        // One button, so that the focus stays on it when its word changes.
-        let label = match services::rest(service) {
-            None => list_words::STOP,
-            Some(_) => list_words::START,
+        let restart: Act = |this, window, cx| {
+            this.service
+                .update(cx, |service, cx| service.restart(window, cx))
         };
-        let actions = vec![
-            self.act("stop-or-start", label, enabled, stop_or_start, cx),
-            self.act("change", words::CHANGE, enabled, toggle, cx),
-            self.act("remove", list_words::REMOVE, enabled, remove, cx),
-        ];
+        let act = |id, label, act| self.act(id, label, enabled, act, cx);
+        let change = act("change", words::CHANGE, toggle);
+        let remove = act("remove", list_words::REMOVE, remove);
+        // Stop and Start are one button, so that the focus stays on it when
+        // its word changes.
+        let stop_or_start = |label| act("stop-or-start", label, stop_or_start);
+        let actions = match services::rest(service) {
+            None => vec![
+                change,
+                act("restart", list_words::RESTART, restart),
+                stop_or_start(list_words::STOP),
+                remove,
+            ],
+            // Nothing runs that a restart could replace.
+            Some(_) => vec![stop_or_start(list_words::START), change, remove],
+        };
         kit::row("actions", actions).into_any_element()
     }
 
@@ -803,15 +827,27 @@ impl ServicePanel {
             let id = ElementId::Name(format!("change-container-{index}").into());
             kit::pressable(id, name, surface, press)
         });
+        let (name, surface) = change(
+            form::INTERNET.into(),
+            form::internet(services::internet(&service.spec)).into(),
+        );
+        let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
+            this.chosen(window, cx);
+            this.service
+                .update(cx, |service, cx| service.change_internet(window, cx));
+            cx.notify();
+        });
+        let internet = kit::pressable("change-internet", name, surface, press);
         let choices = self
             .surface("change-choices", cx)
             .p(kit::points(4.))
             .child(size)
-            .children(containers.collect::<Vec<_>>());
+            .children(containers.collect::<Vec<_>>())
+            .child(internet);
         Some(kit::wide_section("changes", words::CHANGES, choices, cx).into_any_element())
     }
 
-    /// What only a few people need. [`kit::technical`] keeps it closed.
+    /// What only a few people need. [`kit::technical_in`] keeps it closed.
     fn technical(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let enabled = service.state != PermanentState::Deleting;
         let edit: Act = |this, window, cx| {
@@ -1147,8 +1183,11 @@ impl Render for ServicePanel {
             Loaded::Service(service, _) => Some(self.technical(service, cx)),
             Loaded::Not(_) => None,
         };
-        let technical = technical
-            .map(|details| kit::technical("technical", details, window, cx).into_any_element());
+        let technical = technical.map(|details| {
+            let name = TECHNICAL.to_owned();
+            kit::technical_in("technical", name, self.technical.clone(), details, cx)
+                .into_any_element()
+        });
         if self.beside.is_some() {
             self.beside(content, technical, kit::is_low(window, cx), cx)
         } else {

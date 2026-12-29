@@ -40,6 +40,7 @@ pub enum Part {
     Name,
     Size,
     Ports,
+    Internet,
     Command,
     Variables,
 }
@@ -309,6 +310,8 @@ pub struct ServiceForm<'a> {
     pub ports: &'a [Port],
     /// Whether the first port is checked.
     pub check: bool,
+    /// Whether it may open connections to the internet.
+    pub internet: bool,
     pub command: &'a str,
     /// Each variable's name and value.
     pub variables: &'a [(String, String)],
@@ -326,6 +329,7 @@ pub struct ServiceEntry {
     pub memory_bytes: u64,
     pub ports: Vec<(String, u64)>,
     pub check: Option<CheckEntry>,
+    pub internet: bool,
     pub command: Option<Vec<String>>,
     pub variables: Vec<EnvironmentVariable>,
 }
@@ -495,6 +499,7 @@ pub fn service(
         memory_bytes,
         check,
         ports: form.ports.to_vec(),
+        internet: form.internet,
         command,
         variables,
     })
@@ -698,6 +703,7 @@ mod tests {
             memory: "128 MiB",
             ports,
             check: true,
+            internet: false,
             command,
             variables,
         }

@@ -1,5 +1,20 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 74 gates the report that a node has no room for a volume. An
+//! earlier reader cannot decode it and would drop the mark on the copy.
+//!
+//! Schema 73 gates volume snapshots, volumes restored from one and the writes a
+//! snapshot may hold up. An earlier reader knows neither the commands nor the
+//! rows, and would create a restored volume empty.
+//!
+//! Schema 72 gates the internet access of a service. An earlier reader would
+//! drop the field on a typed create, reject it on a raw edit and place the
+//! service on a host without a checked internet connection.
+//!
+//! Schema 71 gates moving services off a draining host: the record of extra
+//! copies and the drain rule for hosts with services. An earlier voter would
+//! refuse that drain and stop a draining host's services at once.
+//!
 //! Schema 70 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
 //! would drop the new fields of a volume.
@@ -47,13 +62,42 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 70;
+pub(crate) const SCHEMA_VERSION: u32 = 74;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_node_full {
+    pub(crate) const SCHEMA_VERSION: u32 = 73;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP61";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/49";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/49-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_snapshots {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP60";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/48";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/48-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_internet {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP59";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_moves {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {
