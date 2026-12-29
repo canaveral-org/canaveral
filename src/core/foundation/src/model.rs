@@ -109,7 +109,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u8,
+        priority: u16,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -135,6 +135,10 @@ pub enum Collection {
     },
     SetupCredentials {
         organisation_id: Uuid,
+    },
+    /// Of one project, or of the cluster and its machines.
+    SettingChanges {
+        project: Option<ProjectScope>,
     },
 }
 
@@ -168,6 +172,7 @@ impl Collection {
             Self::OrganisationMembers { organisation_id }
             | Self::Projects { organisation_id }
             | Self::SetupCredentials { organisation_id } => Some(organisation_id),
+            Self::SettingChanges { project } => project.map(|project| project.organisation_id),
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
@@ -203,6 +208,7 @@ impl Collection {
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
+            Self::SettingChanges { project } => project,
             _ => None,
         }
     }
@@ -245,6 +251,11 @@ errors! {
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
     SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
     SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
+    SettingUnknown => ("setting_unknown", 404, "There is no setting with this key"),
+    SettingLevel => ("setting_level", 409, "This setting cannot be changed at this level"),
+    SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),
+    SettingOutOfRange => ("setting_out_of_range", 422, "Value is outside the allowed range of the setting"),
+    SettingOutsideLimits => ("setting_outside_limits", 422, "Value is outside the limits that the cluster allows"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -332,6 +343,7 @@ errors! {
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
+    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),

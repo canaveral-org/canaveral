@@ -2453,6 +2453,10 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_admins_build::VM_DISPATCH_ALPN,
         crate::format::before_volume_destinations::ALPN,
         crate::format::before_volume_destinations::VM_DISPATCH_ALPN,
+        crate::format::before_service_folders::ALPN,
+        crate::format::before_service_folders::VM_DISPATCH_ALPN,
+        crate::format::before_volume_schedule::ALPN,
+        crate::format::before_volume_schedule::VM_DISPATCH_ALPN,
         crate::format::before_shared_secrets_key::ALPN,
         crate::format::before_shared_secrets_key::VM_DISPATCH_ALPN,
         crate::format::before_secret_variables::ALPN,
@@ -2489,6 +2493,10 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_vm_settings::VM_DISPATCH_ALPN,
         crate::format::before_service_moves::ALPN,
         crate::format::before_service_moves::VM_DISPATCH_ALPN,
+        crate::format::before_settings::ALPN,
+        crate::format::before_settings::VM_DISPATCH_ALPN,
+        crate::format::before_priority_levels::ALPN,
+        crate::format::before_priority_levels::VM_DISPATCH_ALPN,
     ] {
         let (leaf, key) = certificate(&fixture.issuer, fixture.identities[1]);
         let mut old =

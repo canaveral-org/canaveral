@@ -1528,6 +1528,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
         ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
+        ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
             "Change the request, or ask an owner to change the policy.",
@@ -1748,6 +1752,27 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Settings.
+        SettingUnknown => w(
+            "The installation does not know this setting.",
+            "Load the settings again. If it is still there, check that the Console and the installation are up to date.",
+        ),
+        SettingLevel => w(
+            "This setting cannot be changed here.",
+            "Change it for the whole cluster instead.",
+        ),
+        SettingType => w(
+            "This is not the kind of value that the setting takes.",
+            "Read what is allowed, then enter it again.",
+        ),
+        SettingOutOfRange => w(
+            "The value is outside what the setting allows.",
+            "Read what is allowed, then enter a value within it.",
+        ),
+        SettingOutsideLimits => w(
+            "The value is outside what the cluster allows here.",
+            "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
         ClientPortClosed => w(

@@ -27,6 +27,9 @@ pub struct ServiceSlot<R> {
     /// Told to stop and give up its reservation: a copy that leaves a
     /// draining host, or an extra copy that is no longer needed.
     pub withdrawn: bool,
+    /// Its host had to end the permit's run for a drain. The slot keeps its
+    /// reservation there.
+    pub drained: bool,
     pub permit: Option<ReportPermit>,
     pub reservation: Option<PermanentReservation>,
     pub runs: R,
@@ -105,7 +108,7 @@ pub fn slot_withdrawing(
 /// Whether `permit`'s execution is done and its host can be handed the
 /// permit back for cleanup: a retired run with its absence proven, a run
 /// whose container exited with no hold pending, or a permit that was never
-/// dispatched and is being deleted, scaled down, withdrawn or replaced.
+/// dispatched and is being deleted, scaled down, withdrawn, drained or replaced.
 ///
 /// This is a pre-filter on the committed view. The transaction-time check in
 /// `apply/container/placement.rs`, which reads the `RemoteProgress` receipts,
@@ -133,6 +136,7 @@ fn cleanup_ready(view: &ServiceSlot<impl AsRef<[PermanentRun]>>, permit: ReportP
                 || ((deleting
                     || scaling_down
                     || view.withdrawn
+                    || view.drained
                     || permit.generation < view.generation)
                     && run.first_dispatch.is_none()
                     && run.sample.is_none()

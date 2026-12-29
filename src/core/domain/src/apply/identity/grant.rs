@@ -220,6 +220,7 @@ pub(in crate::apply) fn authorize<'r>(
                                     member.role == OrganisationRole::Owner
                                 }
                                 Collection::ProjectMembers { .. }
+                                | Collection::SettingChanges { .. }
                                 | Collection::ProjectRoleChanges { .. }
                                 | Collection::ProjectKeys { .. }
                                 | Collection::Secrets { .. } => {

@@ -1,7 +1,7 @@
 //! Whether each machine can go down now, and whether it is back afterwards.
 //! It reads each owner's own rules and explains them. It changes nothing.
 
-use super::work_queue::{permanent_work, running, Sight};
+use super::work_queue::{permanent_work, running, Ranks, Sight};
 use super::*;
 use crate::apply::container::{moves, placement, readiness};
 use crate::apply::network::Gate;
@@ -49,7 +49,8 @@ pub(in crate::apply) fn read(
         (!a.cluster.roles.control, &a.name, a.id).cmp(&(!b.cluster.roles.control, &b.name, b.id))
     });
     let mut sight = Sight::new(reader, identity);
-    let not_ready = not_ready(reader, &mut sight)?;
+    let mut ranks = Ranks::new(reader)?;
+    let not_ready = not_ready(reader, &mut sight, &mut ranks)?;
     let mut nodes = Vec::new();
     for (node, _) in &hosts {
         let software = NodeSoftware::from_features(&node.inventory.features);
@@ -73,7 +74,7 @@ pub(in crate::apply) fn read(
     }
     let others = blockers(&nodes, &not_ready);
     for (index, (node, _)) in hosts.iter().enumerate() {
-        let (leaving, no_room) = leaving(reader, &mut sight, &hosts, index)?;
+        let (leaving, no_room) = leaving(reader, &mut sight, &mut ranks, &hosts, index)?;
         let entry = &mut nodes[index];
         (entry.blockers, entry.pauses_control) = others[&node.id].clone();
         entry
@@ -129,7 +130,11 @@ fn presence(reader: &impl Reader, node: &Node, software: &NodeSoftware) -> Decis
 /// Every wanted copy of an app that does not serve. A copy that ended for
 /// good is left out, and so is one that was told to leave its machine or
 /// waits until the machine with its data takes work again.
-fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<NotReady>> {
+fn not_ready<R: Reader>(
+    reader: &R,
+    sight: &mut Sight<'_, R>,
+    ranks: &mut Ranks<'_, R>,
+) -> Decision<Vec<NotReady>> {
     let clock = maintenance::clock(reader)?.at;
     let mut found = Vec::new();
     let mut after = None;
@@ -160,7 +165,13 @@ fn not_ready<R: Reader>(reader: &R, sight: &mut Sight<'_, R>) -> Decision<Vec<No
                     continue;
                 }
                 let workload = permanent_assignment(object, replica);
-                let known = permanent_work(&value, replica, value.spec.replica_resources());
+                let rank = ranks.permanent(&value)?;
+                let known = permanent_work(
+                    &value,
+                    replica,
+                    value.spec.replica_resources(),
+                    ranks.shown(rank),
+                );
                 let extra = moves
                     .standins
                     .iter()
@@ -248,6 +259,7 @@ fn blockers(
 fn leaving<R: Reader>(
     reader: &R,
     sight: &mut Sight<'_, R>,
+    ranks: &mut Ranks<'_, R>,
     hosts: &[(Node, CapacityLedger)],
     index: usize,
 ) -> Decision<(Vec<LeavingWork>, Vec<WorkRef>)> {
@@ -262,7 +274,7 @@ fn leaving<R: Reader>(
     let mut leaving = Vec::new();
     let mut no_room = Vec::new();
     for (&workload, reservation) in &ledger.reservations {
-        let Some(known) = running(reader, workload, reservation.resources)? else {
+        let Some(known) = running(ranks, workload, reservation.resources)? else {
             continue;
         };
         let work = sight.shown(&known)?;
