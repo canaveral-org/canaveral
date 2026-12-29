@@ -156,6 +156,12 @@ pub const SERVICE_MAY_EXIST: Wording = w(
     "Look for it in the list of services. If it is not there, make it again.",
 );
 
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -1135,6 +1141,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
         ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
+        ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
             ASK_OPERATOR,
@@ -1809,6 +1823,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

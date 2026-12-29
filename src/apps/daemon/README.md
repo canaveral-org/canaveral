@@ -222,6 +222,11 @@ the daemon only reads the file. Do not use `/run`, `/tmp` or another place that
 is cleared. The installed service does not support this setting yet: its
 configuration belongs to the installer, which refuses to upgrade a changed one.
 
+A machine that runs a service with secrets keeps their values in memory only.
+The host executor locks its memory, the installed service may not swap, and
+neither writes core dumps. A daemon that you start yourself can still swap.
+**Do not let these machines hibernate**: that writes the memory to disk.
+
 A control node with `replication_bind` backs up its cluster's state while it
 runs: every `backup_minutes`, at each start, and when a control node's
 certificate or keys change. Each backup is one file in `backups/` under the

@@ -201,6 +201,10 @@ pub enum QueryKind {
     /// ever used. Internal callers only.
     SecretsKey,
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
     ServiceArchitectures {
@@ -366,6 +370,13 @@ pub enum QueryKind {
     LeaseAdmission {
         execution_generation: Uuid,
     },
+    /// The secrets one container of an accepted execution starts with. Only the
+    /// host that holds the permit may ask, once its delivery is recorded.
+    ServiceSecrets {
+        work: crate::PermanentWork,
+        container: u16,
+        enrolment_key: String,
+    },
     ContainerFenceFloor {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
@@ -488,6 +499,7 @@ pub enum View {
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {
@@ -554,6 +566,7 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    ServiceSecrets(Box<crate::ServiceSecrets>),
     /// Those of the asked images that a service is pinned to, whether it runs
     /// or is stopped.
     PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),

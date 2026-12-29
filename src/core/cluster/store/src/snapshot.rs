@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP62` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP64` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -724,6 +724,8 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP60"
             | b"CNVSNP61"
             | b"CNVSNP62"
+            | b"CNVSNP63"
+            | b"CNVSNP64"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1108,6 +1110,8 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP60",
         b"CNVSNP61",
         b"CNVSNP62",
+        b"CNVSNP63",
+        b"CNVSNP64",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1439,6 +1443,8 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP60",
         b"CNVSNP61",
         b"CNVSNP62",
+        b"CNVSNP63",
+        b"CNVSNP64",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -3491,6 +3497,18 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
         Applied::Resource(secret(1)).into()
     );
     assert_eq!(store.propose(replace.clone()).await.unwrap(), replaced);
+    // Written directly: only a service that runs on a host receives one.
+    let received = Record::SecretDeliveries([(Uuid::from_u128(721), [(3, 2)].into())].into());
+    let row = received.clone();
+    store
+        .database
+        .run(move |handle| {
+            let tx = handle.connection.transaction().map_err(sql_error)?;
+            Rows::new(&tx, None).put(RecordKey::SecretDeliveries(object), row)?;
+            tx.commit().map_err(sql_error)
+        })
+        .await
+        .unwrap();
     store.shutdown().await.unwrap();
 
     let store = crate::SqliteStore::open(&path, marker).await.unwrap();
@@ -3549,6 +3567,11 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
                 sealed: sealed(2)
             })
         );
+        let stored = database
+            .database
+            .snapshot(move |rows| rows.get(&RecordKey::SecretDeliveries(object)))
+            .await;
+        assert_eq!(stored.unwrap(), Some(received.clone()));
         database.shutdown().await.unwrap();
     }
 }

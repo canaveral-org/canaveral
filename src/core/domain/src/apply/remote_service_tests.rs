@@ -21,6 +21,7 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 controller,
                 time: SAMPLE,
                 action: Box::new(action),
+                secret_files: true,
             },
         }),
     )
@@ -419,6 +420,8 @@ mod restored_control;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
+#[path = "remote_service_tests/secrets.rs"]
+mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
@@ -3980,6 +3983,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         None,
         clock,
         Gate::Committed,
+        true,
     );
     assert_eq!(
         verdict.ok(),
@@ -3999,6 +4003,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
+            true,
         )
         .ok()
         .unwrap()

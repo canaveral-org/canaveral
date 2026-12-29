@@ -81,8 +81,20 @@ pub(in crate::node_enrolment) async fn offer_service(
     object: Object,
     name: &str,
 ) -> PermanentWork {
+    let service = fixture_service(name);
+    offer_spec(store, operator, controller, host, time, object, service).await
+}
+
+async fn offer_spec(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    host: &Issued,
+    time: PlacementTime,
+    object: Object,
+    (spec, images): (PermanentSpec, ServiceImages),
+) -> PermanentWork {
     let node = host.subject.actor();
-    let (spec, images) = fixture_service(name);
     propose(
         store,
         None,
@@ -149,7 +161,7 @@ pub(in crate::node_enrolment) async fn offer_service(
 /// What the host of [`container_host`] reports about itself.
 pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     NodeInventory {
-        features: Default::default(),
+        features: SERVICE_FEATURES.map(String::from).into(),
         platform: HostPlatform::Linux,
         architecture: ARCHITECTURE.into(),
         logical_cpus: 2,
@@ -912,5 +924,265 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
         Some(ServicesAtRisk::EarlierVersion(_))
     ));
     stop.send(()).unwrap();
+    server.await.unwrap();
+}
+
+/// A host gets the values of a start it accepted, from the first request of
+/// each container until it reports the start, and nobody else gets any.
+#[tokio::test]
+async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
+    use canaverald::SecretCustody as _;
+
+    let RenewalFixture {
+        directory,
+        store,
+        listener,
+        authority,
+        operator,
+        ..
+    } = RenewalFixture::start_with(CompactionOptions::default(), None, false).await;
+    let endpoint = listener.local_addr().unwrap();
+    let (stop, server) = serve_renewal_listener(
+        listener,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let trusted = [authority.certificate.clone()];
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(91),
+        project_id: Uuid::from_u128(92),
+    };
+    let controller = authority.node;
+    let time = PlacementTime {
+        boot: Uuid::from_u128(94),
+        elapsed_nanos: 1,
+    };
+    let (key, host) = container_host(
+        &store,
+        operator,
+        controller,
+        (endpoint, &authority.certificate),
+        &[(project, "Shop")],
+        time,
+    )
+    .await;
+    let node = host.subject.actor();
+    let custody = crate::service_secrets::Custody::new(
+        store.clone(),
+        directory.path().join("service-secrets-key"),
+    );
+    let secret = secret_object(project, Uuid::from_u128(101));
+    let write = async |value: &'static [u8], version: Option<Version>| {
+        let operation_id = Uuid::new_v4();
+        let (sealed, fingerprint) = custody
+            .seal(canaverald::SecretIntent {
+                project,
+                secret_id: secret.id,
+                operation_id,
+                revision: version.unwrap_or(0) + 1,
+                name: version.is_none().then_some("token"),
+                value,
+            })
+            .await
+            .unwrap();
+        let mutation = match version {
+            None => Mutation::CreateSecret {
+                object: secret,
+                name: "token".into(),
+                sealed,
+            },
+            Some(current) => Mutation::ReplaceSecret {
+                object: secret,
+                revision: current + 1,
+                sealed,
+            },
+        };
+        let applied = settle(
+            &store,
+            Command::V2(CommandV2 {
+                actor: operator,
+                at: now(),
+                if_match: version,
+                operation: Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+                mutation,
+            }),
+        )
+        .await;
+        assert!(
+            matches!(applied, Applied::Resource(Resource::Secret(_))),
+            "{applied:?}"
+        );
+    };
+    write(b"synthetic first value", None).await;
+    let (mut spec, images) = fixture_service("web");
+    let PermanentConfig::Service(service) = &mut spec.workload else {
+        panic!("not a service");
+    };
+    service.containers[0].secrets = vec![SecretRef { id: secret.id }];
+    let work = offer_spec(
+        &store,
+        operator,
+        controller,
+        &host,
+        time,
+        Object {
+            collection: Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Service,
+            },
+            id: Uuid::from_u128(96),
+        },
+        (spec, images),
+    )
+    .await;
+    let report = async |sequence, result| {
+        let progress = RemoteProgress {
+            work,
+            sequence,
+            result,
+        };
+        let report = RemotePlacement::Report {
+            enrolment_key: public_key(&key),
+            progress,
+        };
+        submit_at(&store, true, controller, report, None, time)
+            .await
+            .unwrap();
+    };
+    let state_dir = directory.path().join("member");
+    crate::private_file::private_state_dir(&state_dir).unwrap();
+    let member = member::MemberState::enrolled_fixture(
+        &state_dir,
+        &key,
+        host.clone(),
+        &control_proof::current(&store).await.unwrap(),
+        vec![endpoint],
+    );
+    let (probe, _unused) = mesh::probe_channel();
+    let ask = async |work, container| {
+        let request = placement::Request::ServiceSecrets {
+            nonce: Uuid::new_v4(),
+            work,
+            container,
+        };
+        match member::contact_placement(&member, &key, request, probe.clone()).await {
+            Ok(placement::Reply::ServiceSecrets {
+                revisions, files, ..
+            }) => {
+                let printed = format!("{files:?}");
+                assert!(printed.contains("[redacted]") && !printed.contains("synthetic"));
+                let [file] = files.as_slice() else {
+                    panic!("expected one file");
+                };
+                assert_eq!(file.name, "token");
+                Ok((revisions[&secret.id], file.value.expose().to_vec()))
+            }
+            Err(Failure::Api(code)) => Err(code),
+            _ => panic!("no answer about the secrets"),
+        }
+    };
+
+    let refused = Err(ErrorCode::PermanentReportAuthority);
+    // Offered and not accepted, then another permit, then another node.
+    assert_eq!(ask(work, 0).await, refused);
+    report(1, RemoteResult::Accepted).await;
+    let mut permit = work;
+    permit.permit.id += 1;
+    let mut elsewhere = work;
+    elsewhere.permit.node.node_id = controller.node_id;
+    for work in [permit, elsewhere] {
+        assert_eq!(ask(work, 0).await, refused);
+    }
+    // A control node without the key cannot open the value, so it puts nothing
+    // on record. This server never read the key.
+    let file = directory.path().join("service-secrets-key");
+    let away = directory.path().join("away");
+    std::fs::rename(&file, &away).unwrap();
+    let keyless = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let keyless_dir = directory.path().join("keyless-member");
+    crate::private_file::private_state_dir(&keyless_dir).unwrap();
+    let asks_keyless = member::MemberState::enrolled_fixture(
+        &keyless_dir,
+        &key,
+        host.clone(),
+        &control_proof::current(&store).await.unwrap(),
+        vec![keyless.local_addr().unwrap()],
+    );
+    let (keyless_stop, keyless_server) = serve_renewal_listener(
+        keyless,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let request = placement::Request::ServiceSecrets {
+        nonce: Uuid::new_v4(),
+        work,
+        container: 0,
+    };
+    let answer = member::contact_placement(&asks_keyless, &key, request, probe.clone()).await;
+    assert!(matches!(
+        answer,
+        Err(Failure::Api(ErrorCode::SecretsKeyUnavailable))
+    ));
+    let recorded = store
+        .read(Query {
+            actor: Actor::Node(node),
+            at: 0,
+            kind: QueryKind::ServiceSecrets {
+                work,
+                container: 0,
+                enrolment_key: public_key(&key),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(recorded.err(), Some(ErrorCode::PermanentReportStale));
+    drop(keyless_stop);
+    keyless_server.await.unwrap();
+    std::fs::rename(&away, &file).unwrap();
+    assert_eq!(ask(work, 1).await, Err(ErrorCode::InvalidRequest));
+    assert_eq!(
+        ask(work, 0).await,
+        Ok((1, b"synthetic first value".to_vec()))
+    );
+    // The host queued the start and knows no more. A replacement before the
+    // start is what the next request returns.
+    report(2, RemoteResult::Unknown).await;
+    write(b"synthetic second value", Some(1)).await;
+    assert_eq!(
+        ask(work, 0).await,
+        Ok((2, b"synthetic second value".to_vec()))
+    );
+    for (sequence, result) in [(3, RemoteResult::Started), (4, RemoteResult::Unknown)] {
+        report(sequence, result).await;
+        assert_eq!(ask(work, 0).await, refused);
+    }
+
+    // The host itself is known, but without a client certificate nobody is.
+    let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
+    let request = Request::PlacementV1 {
+        request: placement::Request::ServiceSecrets {
+            nonce: Uuid::new_v4(),
+            work,
+            container: 0,
+        },
+    };
+    write_frame(&mut connection, &request, REQUEST_LIMIT)
+        .await
+        .unwrap();
+    assert!(matches!(
+        read_frame::<Reply>(&mut connection, placement::REPLY_BYTES).await,
+        Ok(Reply::Rejected {
+            code: ErrorCode::InvalidCredentials
+        })
+    ));
+    assert_eq!(node, work.node());
+    drop(stop);
     server.await.unwrap();
 }
