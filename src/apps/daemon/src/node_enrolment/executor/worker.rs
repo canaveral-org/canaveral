@@ -608,6 +608,7 @@ pub(crate) struct FixtureControl {
     pub(crate) parked: std::sync::atomic::AtomicBool,
     pub(crate) first_cutoff_ms: std::sync::atomic::AtomicU64,
     pub(crate) extended_leases: Mutex<BTreeMap<u64, u64>>,
+    pub(crate) writers: std::sync::OnceLock<Arc<canaverald::member_volumes::ServiceWriters>>,
 }
 
 impl Worker {
@@ -672,6 +673,9 @@ impl Worker {
             .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
+        if let Some(writers) = &host.writers {
+            let _ = control.writers.set(writers.clone());
+        }
         control
             .opened
             .store(true, std::sync::atomic::Ordering::Release);
@@ -1705,6 +1709,8 @@ impl Host {
                 execution,
                 clock: BootClock::open().ok_or_else(crypto_error)?,
                 runtime: Arc::clone(&self.runtime),
+                writers: self.writers.clone(),
+                work: intent.dispatch.work,
                 owner,
                 watchdog: Mutex::new(None),
                 kept: self.kept(&intent),
@@ -1942,6 +1948,8 @@ impl Host {
             execution: settled::execution(work, intent.dispatch.assignment_id)?,
             clock: BootClock::open().ok_or_else(crypto_error)?,
             runtime: Arc::clone(&self.runtime),
+            writers: self.writers.clone(),
+            work,
             owner: record.supervisor_token,
             watchdog: Mutex::new(Some(guard)),
             kept: self.kept(intent),
@@ -3019,6 +3027,9 @@ impl Cleanup<'_> {
 
 impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_tasks(&mut self, need_proof: bool) -> Result<bool, Failure> {
+        if let Some(writers) = &self.host.writers {
+            writers.let_go(self.intent.dispatch.work);
+        }
         let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
         // Stop and destroy receipts allow replay after the cgroup is gone.
         // A refusal still needs fresh positive containment and inventory proof.

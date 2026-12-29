@@ -282,7 +282,7 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = text::volume_state(volume, !uses.is_empty() || machine.is_some());
+        let state = text::volume_state(volume, user.is_some());
         let share = volumes::Space::of(volume).and_then(|space| space.share);
         let rows = share.into_iter().map(|share| BlockRow::Meter {
             name: SPACE.into(),
@@ -388,6 +388,13 @@ fn row(name: &str, value: String) -> BlockRow {
 fn used_by(service: &ServiceResource) -> impl Iterator<Item = &ServiceVolumeRef> {
     let containers = &service.spec.workload.config.containers;
     containers.iter().flat_map(|container| &container.volumes)
+}
+
+/// Whether a service or a virtual machine names a volume, running or not.
+pub fn uses_volume(volume: Id, services: &[ServiceResource], vms: &[VmResource]) -> bool {
+    let mut services = services.iter().flat_map(used_by);
+    let machines = vms.iter().map(|vm| &vm.spec.workload.config.volumes);
+    services.any(|used| used.id == volume) || machines.flatten().any(|used| used.id == volume)
 }
 
 fn has_port(service: &ServiceResource, name: &str) -> bool {
