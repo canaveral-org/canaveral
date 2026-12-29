@@ -261,6 +261,7 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
+        snapshot_id: None,
         manager: Default::default(),
         object,
         spec: VolumeSpec {
@@ -424,6 +425,9 @@ mod volume_cleanup;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
+#[path = "remote_service_tests/internet.rs"]
+mod internet;
+
 #[path = "remote_service_tests/lost_node.rs"]
 mod lost_node;
 
@@ -509,6 +513,7 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
                     manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
@@ -1395,12 +1400,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         Record::ExecutionRevision(work.permit.id),
     )
     .unwrap();
-    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(vec![id]));
-    tx.put(
-        RecordKey::PermanentDrain(HOST),
-        Record::ExecutionRevision(0),
-    )
-    .unwrap();
+    // A drain alone stops no service.
+    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(Vec::new()));
 
     let old = permanent::row(&tx, object).ok().unwrap();
     let mut newer = old.clone();
@@ -3965,6 +3966,29 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     );
     shows(&newer, HostOutdated);
     reached.insert(HostOutdated);
+    let mut closed = host.clone();
+    closed.inventory.features = [SERVICE_INTERNET_FEATURE.into()].into();
+    let mut asking = value.clone();
+    let PermanentConfig::Service(service) = &mut asking.spec.workload else {
+        panic!("not a service")
+    };
+    service.internet_access = true;
+    let clock = maintenance::clock(&tx).unwrap().at;
+    let verdict = host_verdict(
+        &tx,
+        &environment::Holds,
+        &closed,
+        &asking,
+        permanent_assignment(object, 0),
+        None,
+        clock,
+        Gate::Committed,
+    );
+    assert_eq!(
+        verdict.ok(),
+        Some(HostVerdict::Refused(InternetAccessUnavailable))
+    );
+    reached.insert(InternetAccessUnavailable);
 
     // A volume on another host: the only qualified host is the wrong one.
     let clock = maintenance::clock(&tx).unwrap().at;
@@ -5184,6 +5208,8 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
 
+#[path = "remote_service_tests/moves.rs"]
+mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 

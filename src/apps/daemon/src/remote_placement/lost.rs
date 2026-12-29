@@ -76,7 +76,8 @@ async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, ErrorCode> {
 
 impl PlacementReconciler {
     /// Settle a withdrawn slot when the node of its permit was removed and the
-    /// lease has ended. Any other slot keeps waiting for its host.
+    /// lease has ended. Any other slot keeps waiting for its host. Returns `None`
+    /// for an extra copy that is settled and only has to be forgotten.
     pub(super) async fn settle_lost(
         &mut self,
         store: &SqliteStore,
@@ -85,20 +86,20 @@ impl PlacementReconciler {
         object: Object,
         replica: u16,
         now: PlacementTime,
-    ) -> Result<Visit, ErrorCode> {
+    ) -> Result<Option<Visit>, ErrorCode> {
         let View::LostPermit(lost) = read(store, QueryKind::LostPermit { object, replica }).await?
         else {
             return Err(ErrorCode::Internal);
         };
         let Some(lost) = lost else {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         };
         if !self.lost.lease_ended(lost.permit.node, now) {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         }
         let control = Actor::Node(self.controller);
         let steps = match plan_lost(view, &lost, replica) {
-            LostAction::Wait => return Ok(Visit::Done),
+            LostAction::Wait => return Ok(Some(Visit::Done)),
             LostAction::Release { node } => {
                 let View::CapacityLedger(ledger) =
                     read(store, QueryKind::CapacityLedger { node }).await?
@@ -124,6 +125,7 @@ impl PlacementReconciler {
                 };
                 [Some((control, fence)), retire, Some((control, release))]
             }
+            LostAction::Forget => return Ok(None),
             LostAction::FinishScaleDown => {
                 let finish = Mutation::FinishServiceScaleDown { object, replica };
                 [Some((control, finish)), None, None]
@@ -135,14 +137,14 @@ impl PlacementReconciler {
         };
         for (actor, mutation) in steps.into_iter().flatten() {
             if !commit(store, actor, mutation).await? {
-                return Ok(Visit::Done);
+                return Ok(Some(Visit::Done));
             }
         }
         if let Some(signal) = signal {
             signal.notify();
         }
         if view.reservation.is_none() {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         }
         tracing::info!(
             condition = LOST_REPLICA_SETTLED,
@@ -151,7 +153,7 @@ impl PlacementReconciler {
             node = %lost.permit.node.node_id,
             "settled a withdrawn replica of a removed node after its lease ended"
         );
-        Ok(Visit::CleanedUp)
+        Ok(Some(Visit::CleanedUp))
     }
 }
 
@@ -252,6 +254,7 @@ mod tests {
                     environment: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }
     }
@@ -266,6 +269,8 @@ mod tests {
         controller: NodeActor,
         hosts: Vec<NodeActor>,
         service: Object,
+        /// When the hosts last reported, in seconds on the clock of control.
+        reported: u64,
         reconciler: PlacementReconciler,
         /// The running executions and the lease granted to each.
         running: BTreeMap<u16, (PermanentWork, Uuid)>,
@@ -297,6 +302,7 @@ mod tests {
                     },
                     id: Uuid::from_u128(0x5e),
                 },
+                reported: 10,
                 reconciler: PlacementReconciler::new_at(controller, at(10)),
                 running: BTreeMap::new(),
                 _directory: directory,
@@ -315,7 +321,7 @@ mod tests {
                 failure: None,
             };
             cluster.remote(resolve).await.unwrap();
-            cluster.attest().await;
+            cluster.attest(10).await;
             for _ in 0..4 {
                 cluster.pass(10).await;
             }
@@ -406,8 +412,9 @@ mod tests {
             }
         }
 
-        /// Every host is reachable for the next five seconds.
-        async fn attest(&self) {
+        /// Every host is reachable for five seconds from `seconds` on.
+        async fn attest(&mut self, seconds: u64) {
+            self.reported = seconds;
             for &node in &self.hosts {
                 let View::Clock(clock) = self.read(Actor::Internal, QueryKind::Clock).await else {
                     panic!("no clock")
@@ -416,7 +423,7 @@ mod tests {
                     node,
                     identity_revision: self.node(node).await.cluster.identity.revision,
                     expires_at: clock + 5,
-                    observed: at(10),
+                    observed: at(seconds),
                 };
                 self.remote(attest).await.unwrap();
             }
@@ -448,7 +455,7 @@ mod tests {
                 self.controller,
                 action,
                 None,
-                at(10),
+                at(self.reported),
             )
             .await
         }
@@ -706,6 +713,48 @@ mod tests {
                 cluster.pass(seconds).await;
             }
             assert!(cluster.service().await.is_none(), "lost replica {lost}");
+            cluster.store.shutdown().await.unwrap();
+        }
+    }
+
+    /// A service leaves a draining host, and the machine of its extra copy is
+    /// removed. Control forgets that copy when its lease has ended, and starts
+    /// another one elsewhere. The first copy runs on all the time.
+    #[tokio::test]
+    async fn an_extra_copy_on_a_removed_node_makes_room_for_another() {
+        const EXTRA: u16 = MAX_SERVICE_REPLICAS - 1;
+        for replicated in [false, true] {
+            let mut cluster = Cluster::running(replicated, 3, 1).await;
+            let (first, _) = cluster.running[&0];
+            let version = cluster.node(first.node()).await.version;
+            let drain = Mutation::SetNodeDraining {
+                node: first.node(),
+                draining: true,
+            };
+            cluster.change(cluster.operator, Some(version), drain).await;
+            cluster.attest(20).await;
+            for _ in 0..4 {
+                cluster.pass(20).await;
+            }
+            cluster.launch(EXTRA).await;
+            let (extra, lease) = cluster.running[&EXTRA];
+            let host = cluster.hosts.iter().position(|host| *host == extra.node());
+            cluster.remove(host.unwrap()).await;
+            cluster.hosts.remove(host.unwrap());
+            for seconds in [100, 101, 100 + WAIT - 1] {
+                cluster.pass(seconds).await;
+                assert_eq!(cluster.execution(EXTRA).await.permit, Some(extra.permit));
+                assert!(cluster.leased(lease).await);
+            }
+            cluster.attest(100 + WAIT).await;
+            for _ in 0..6 {
+                cluster.pass(100 + WAIT).await;
+            }
+            assert!(!cluster.leased(lease).await);
+            let next = cluster.execution(EXTRA).await.permit;
+            let next = next.expect("no other extra copy was started").node;
+            assert!(next != extra.node() && next != first.node());
+            assert_eq!(cluster.execution(0).await.permit, Some(first.permit));
             cluster.store.shutdown().await.unwrap();
         }
     }

@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -180,6 +185,13 @@ pub enum QueryKind {
     },
     VolumeEngineFloor {
         volume_id: Uuid,
+    },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
     },
     VolumeEngineFloors {
         after: Option<Uuid>,
@@ -444,6 +456,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,
@@ -463,6 +476,11 @@ pub enum View {
     },
     VolumeRecovery(crate::VolumeRecovery),
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,

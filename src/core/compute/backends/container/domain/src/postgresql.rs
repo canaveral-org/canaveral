@@ -130,6 +130,7 @@ impl DatabaseLaunch {
             replicas: 1,
             engine: Some(self.engine),
             stopped: false,
+            internet_access: false,
             containers: vec![ServiceContainer {
                 name: "server".into(),
                 image: self.image.clone(),

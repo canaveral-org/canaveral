@@ -1522,6 +1522,7 @@ mod tests {
                     containers: vec![],
                     engine: None,
                     stopped: false,
+                    internet_access: false,
                 }),
             },
             images: Default::default(),

@@ -684,6 +684,9 @@ components:
           description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
           readOnly: true
           enum: [ postgresql ]
+        internetAccess:
+          type: boolean
+          description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
     ServiceReplicaSteps:
       type: object
       additionalProperties: false

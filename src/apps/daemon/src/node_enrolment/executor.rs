@@ -1935,6 +1935,7 @@ pub(super) mod tests {
                         replicas: 1,
                         engine: None,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 images: [(

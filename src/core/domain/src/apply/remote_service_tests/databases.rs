@@ -156,6 +156,27 @@ impl Served {
         self.send(Some(version), Mutation::DeleteDatabase { object })
     }
 
+    fn can_snapshot(&mut self, host: NodeActor) {
+        let mut node = fixture_node(&self.tx, host);
+        let feature = VOLUME_SNAPSHOT_FEATURE.to_owned();
+        node.inventory.features.insert(feature);
+        put_node(&mut self.tx, node);
+    }
+
+    fn snapshot_made(&mut self, host: NodeActor, object: Object) {
+        let report = VolumeSnapshotReport::Created {
+            result: VolumeSnapshotResult {
+                taken_at: AT,
+                stored_bytes: 4_096,
+                shares_data: false,
+                paused_milliseconds: Some(5),
+                took_seconds: 1,
+            },
+        };
+        let report = Mutation::ReportVolumeSnapshot { object, report };
+        assert_eq!(self.by(Actor::Node(host), None, report), Applied::Empty);
+    }
+
     fn copy(&self) -> Option<VolumeCopy> {
         let View::VolumeCopy { copy, .. } = read_as(
             &self.tx,
@@ -649,6 +670,109 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
         );
     }
     database_reply(f.send(None, postgresql(again, "orders", small())));
+}
+
+/// The data leaves in a step that nobody asks for again, so a copy of it must
+/// not be in the way then.
+#[test]
+fn a_database_is_deleted_only_when_no_snapshot_of_it_is_being_made() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    let host = f.host();
+    f.can_snapshot(host);
+    let volume_id = f.volume().id;
+    let object = volume_snapshot_object(f.project, id(1_900));
+    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+    let Applied::Resource(Resource::VolumeSnapshot(made)) = f.send(None, take) else {
+        panic!("no snapshot of a running database");
+    };
+    assert_eq!(made.state, VolumeSnapshotState::Creating);
+    let refused = Applied::Rejected(ErrorCode::VolumeSnapshotInProgress);
+    assert_eq!(f.delete(), refused);
+    let state = f.read().runtime.unwrap().state;
+    assert_eq!(state, DatabaseState::Running);
+
+    f.snapshot_made(host, object);
+    database_reply(f.delete());
+    // The server may still run, but its data is on the way out.
+    let object = volume_snapshot_object(f.project, id(1_901));
+    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+    let refused = Applied::Rejected(ErrorCode::VolumeNotReady);
+    assert_eq!(f.send(None, take), refused);
+    f.leave(work);
+    assert_eq!(f.storage(VolumeOperation::Delete), Applied::Empty);
+    // The snapshot outlives the database it was made of.
+    let object = volume_snapshot_object(f.project, id(1_900));
+    assert!(read_resource(&f.tx, f.owner, object).is_ok());
+}
+
+/// With a copy, a service of that key could read the files without the
+/// password of the database, also long after the database is gone.
+#[test]
+fn a_key_that_may_not_use_a_database_gets_no_copy_of_its_data() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    let host = f.host();
+    f.can_snapshot(host);
+    let verifier = verifier(41);
+    let project = f.project;
+    let key = Mutation::CreateProjectKey {
+        project,
+        key_id: id(1_950),
+        name: "Deploy key".into(),
+        actions: vec![KeyAction::PermanentWrite],
+        verifier,
+    };
+    let key_made = f.send(None, key);
+    assert!(matches!(key_made, Applied::Resource(_)), "{key_made:?}");
+    let key = Actor::ProjectKey(verifier);
+    let volume = f.volume();
+    let object = volume_snapshot_object(project, id(1_900));
+    let take = || Mutation::CreateVolumeSnapshot {
+        object,
+        volume_id: volume.id,
+    };
+    let bind = Mutation::BindDatabase {
+        object: f.database,
+        service_id: None,
+    };
+    let refused = f.by(key, Some(1), bind);
+    assert_eq!(refused, Applied::Rejected(ErrorCode::NotFound));
+    assert_eq!(f.by(key, None, take()), refused);
+    let preview = QueryKind::VolumeSnapshotPreview { object: volume };
+    let hidden = read_as(&f.tx, key, preview.clone());
+    assert_eq!(hidden, Err(ErrorCode::NotFound));
+    assert!(read_as(&f.tx, f.owner, preview).is_ok());
+
+    let Applied::Resource(Resource::VolumeSnapshot(made)) = f.send(None, take()) else {
+        panic!("the owner may");
+    };
+    assert!(made.volume.database);
+    // A snapshot from before databases had servers holds none.
+    let earlier = serde_json::json!({"id": volume.id, "name": "data"});
+    let earlier: VolumeSnapshotSource = serde_json::from_value(earlier).unwrap();
+    assert!(!earlier.database);
+    f.snapshot_made(host, object);
+    let restore = |number| Mutation::CreateVolume {
+        object: volume_object(project, id(number)),
+        spec: VolumeSpec {
+            name: format!("copy-{number}"),
+            size_bytes: GIB,
+            placement: VolumePlacement::Scheduled,
+        },
+        manager: PermanentManager::Direct,
+        snapshot_id: Some(object.id),
+    };
+    assert_eq!(f.by(key, None, restore(1_910)), refused);
+    database_reply(f.delete());
+    f.leave(work);
+    assert_eq!(f.storage(VolumeOperation::Delete), Applied::Empty);
+    // The snapshot still knows what it holds.
+    assert_eq!(f.by(key, None, restore(1_911)), refused);
+    let restored = f.send(None, restore(1_912));
+    assert!(matches!(restored, Applied::Resource(_)), "{restored:?}");
 }
 
 /// The volume of a database refuses a direct delete, so whichever step is
