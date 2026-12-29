@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Provision the installed cluster over an SSH command supplied by the lab.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "{\"preflight\":\"cluster script\",\"status\":\"fail\",\"line\":%d}\n" "$LINENO" >>"$CVL_RESULTS"' ERR
 umask 077
 : "${CVL_SSH:?}" "${CVL_NODES:?}" "${CVL_TEST_TMP:?}" "${CVL_DAEMON:?}" "${CVL_CLI:?}" "${CVL_SESSION:?}" "${CVL_PORT:?}"
 read -r -a nodes <<<"$CVL_NODES"
@@ -22,6 +23,11 @@ retry() {
   done
   return 1
 }
+services_active() {
+  local address=$1 unit
+  shift
+  for unit in "$@"; do "$CVL_SSH" "$address" sudo -n systemctl is-active --quiet "$unit" || return; done
+}
 note() { printf '{"milestone":"%s","status":"pass"}\n' "$1" >>"${CVL_RESULTS:?}"; }
 for address in "${nodes[@]}"; do
   "$CVL_SSH" "$address" sudo -n install -d -m 0755 "$base"
@@ -35,7 +41,7 @@ network() {
     '{bind:$api,replication_bind:$raft,enrolment_bind:$enrolment}'
 }
 "$CVL_SSH" "$seed" sudo -n "$base/canaverald" install --mode bootstrap --managed-mesh --network-config "$(network "$seed")" >/dev/null
-"$CVL_SSH" "$seed" sudo -n systemctl is-active --quiet canaveral-core.service canaveral-mesh.service
+services_active "$seed" canaveral-core.service canaveral-mesh.service
 "$CVL_SSH" "$seed" sudo -n install -d -m 0700 -o canaveral-core "$base/operator"
 "$CVL_SSH" "$seed" sudo -n -u canaveral-core sh -c 'umask 077; openssl rand -hex 32 > "$1"' sh "$base/operator/password"
 account=$(cli setup --credential-file "$state/operator-setup.token" --password-file "$base/operator/password" \
@@ -102,7 +108,7 @@ for slot in 2 3; do
     --replication-address "$address:7101" --enrolment-address "$address:7444")
   membership "$change"
   "$CVL_SSH" "$address" sudo -n "$base/canaverald" install >/dev/null
-  "$CVL_SSH" "$address" sudo -n systemctl is-active --quiet canaveral-core.service canaveral-mesh.service
+  services_active "$address" canaveral-core.service canaveral-mesh.service
   note "control learner $slot"
 done
 voters=$(printf '%s\n' "${ids[@]}" | jq -Rsc 'split("\n")[:-1]')
@@ -125,7 +131,7 @@ for slot in 4 5 6; do
   id=$(join "$address" "$slot" '{"control":false,"host":["container","ingress"]}')
   ids+=("$id")
   "$CVL_SSH" "$address" sudo -n "$base/canaverald" install >/dev/null
-  "$CVL_SSH" "$address" sudo -n systemctl is-active --quiet canaveral-core.service canaveral-containerd.service canaveral-keeper.service canaveral-executor.service
+  services_active "$address" canaveral-core.service canaveral-containerd.service canaveral-keeper.service canaveral-executor.service
   # These CLI flags require files, so keep both private inside this guest lab.
   printf '%s\n' "$tenancy" | "$CVL_SSH" "$seed" sudo -n -u canaveral-core tee "$base/operator/tenancy" >/dev/null
   printf '%s\n' "$budgets" | "$CVL_SSH" "$seed" sudo -n -u canaveral-core tee "$base/operator/budgets" >/dev/null

@@ -11,6 +11,7 @@ scratch=$(mktemp -d "$CVL_TEST_TMP/scenario-$group.XXXXXXXX")
 org=$(cat "$CVL_TEST_TMP/org")
 status=0
 tunnel=
+trap 'printf "{\"groupError\":\"%s\",\"line\":%d}\n" "$group" "$LINENO" >>"$CVL_RESULTS"' ERR
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   if [[ -n $tunnel ]]; then kill "$tunnel" 2>/dev/null || true; wait "$tunnel" 2>/dev/null || true; fi
@@ -79,7 +80,6 @@ connect() {
 visit() { curl --fail --silent --max-time 3 "http://127.0.0.1:19808$1"; }
 service_count() { cli service list | jq -er '.items | length'; }
 volume_count() { cli volume list | jq -er '[.items[] | select(.name == "notes" or .spec.name == "notes")] | length'; }
-version() { cli service show "$1" | jq -er .version; }
 secret_id=
 create_secret() {
   make_secret "$scratch/old"
@@ -99,7 +99,13 @@ assert_apply() {
   cli service show web | jq -e '.spec.workload.config.containers[].ports | any(.name == "http" and .clients == true)' >/dev/null || return 1
   cli service show egress | jq -e '.spec.workload.config.internetAccess == true' >/dev/null || return 1
   cli service show worker | jq -e '.spec.workload.config.containers[] | (.volumes | length) == 1 and (.secrets | length) == 1' >/dev/null || return 1
-  printf 'web=3 api=2 worker=1 egress=1 volumes=%s' "$(volume_count)"
+  [[ $(volume_count) == 1 ]] || return 1
+  wait_for 80 replicas_ready web 3 && wait_for 80 replicas_ready api 2 && wait_for 80 replicas_ready worker 1 || return 1
+  printf 'web_ready=3 api_ready=2 worker_ready=1 egress_configured=1 volumes=1'
+}
+replicas_ready() {
+  cli service show "$1" | jq -e --argjson count "$2" '.generation as $gen |
+    [.observed[] | select(.state == "ready" and .generation == $gen) | .replica] | unique | length == $count' >/dev/null
 }
 assert_no_change() {
   local result
@@ -108,8 +114,10 @@ assert_no_change() {
   printf 'changes=0'
 }
 assert_hand_edit() {
-  printf '{"workload":{"kind":"service","config":{"replicas":2}}}\n' >"$scratch/edit.json"
-  cli service edit web --spec "$scratch/edit.json" --version "$(version web)" >/dev/null || return 1
+  local shown
+  shown=$(cli service show web) || return
+  jq '.spec | .workload.config.replicas = 2' <<<"$shown" >"$scratch/edit.json" || return
+  cli service edit web --spec "$scratch/edit.json" --version "$(jq -er .version <<<"$shown")" >/dev/null || return 1
   local result
   result=$(plan "$app" 2>/dev/null) || true
   jq -e '[.steps[],.blockers[]] | any(.name == "web")' <<<"$result" >/dev/null || return 1
@@ -182,13 +190,24 @@ match_value() {
   value=$(visit /cgi-bin/value) && [[ $value == "$volume_value" ]]
 }
 restart_worker() { cli service restart worker >/dev/null; }
+worker_run() {
+  cli service show worker | jq -ce '.generation as $gen | [.observed[] | select(.state == "ready" and .generation == $gen)] |
+    select(length == 1) | .[0] | [.permitId,.generation,.restarts]'
+}
+worker_replaced() {
+  local current
+  current=$(worker_run) && [[ $current != "$1" ]]
+}
 volume_restart() {
-  restart_worker && wait_for 90 match_value || return 1
+  local before
+  before=$(worker_run) && restart_worker && wait_for 90 worker_replaced "$before" && wait_for 90 match_value || return 1
   printf 'matched_bytes=%d' "${#volume_value}"
 }
 volume_version() {
+  local before
+  before=$(worker_run) || return
   jq '.services.worker.containers.worker.environment = {REHEARSAL_REVISION:"2"}' "$app" >"$scratch/new.json"
-  apply "$scratch/new.json" >/dev/null && wait_for 90 match_value || return 1
+  apply "$scratch/new.json" >/dev/null && wait_for 90 worker_replaced "$before" && wait_for 90 match_value || return 1
   printf 'matched_bytes=%d' "${#volume_value}"
 }
 volume_reboot() {
@@ -220,7 +239,7 @@ scan() {
   for address in $CVL_NODES; do
     "$CVL_SSH" "$address" sudo -n bash -euc '
       where=$1; pattern=$(mktemp /dev/shm/cvl-acceptance-pattern.XXXXXXXX)
-      trap '\''rm -f -- "$pattern" "$pattern.data" "$pattern.matches" "$pattern.errors"'\'' EXIT
+      trap '\''rm -f -- "$pattern" "$pattern.data" "$pattern.matches" "$pattern.errors" "$pattern.files"'\'' EXIT
       cat >"$pattern"
       case "$where" in
         ps) ps axww -o args= >"$pattern.data" ;;
@@ -230,7 +249,8 @@ scan() {
           roots=(/var/lib/canaveral-core /var/lib/canaveral-containers /etc/canaveral-core /var/lib/.canaveral-core-install.json)
           for root in "${roots[@]}"; do
             [[ -e $root ]] || continue
-            find "$root" -xdev -type f -print0 | xargs -0 -r grep -aFl -f "$pattern" -- >"$pattern.matches" 2>"$pattern.errors" || true
+            find "$root" -xdev -type f -print0 >"$pattern.files"
+            xargs -0 -r grep -aFl -f "$pattern" -- <"$pattern.files" >"$pattern.matches" 2>"$pattern.errors" || true
             [[ ! -s $pattern.matches && ! -s $pattern.errors ]] || exit 1
             rm -f "$pattern.matches" "$pattern.errors"
           done
@@ -270,6 +290,7 @@ case "$group" in
     apply "$app" >/dev/null
     connect worker
     wait_for 90 visit "/cgi-bin/value?write=$volume_value" >/dev/null
+    wait_for 90 match_value
     check 'data after container restart' volume_restart || true
     check 'data after service update' volume_version || true
     check 'data after node reboot' volume_reboot || true ;;
