@@ -55,6 +55,29 @@ impl History {
         }
         possible
     }
+
+    /// Forgets every screen but those that `keep` allows. Someone who is on
+    /// one that goes away starts again at `otherwise`. Returns whether the
+    /// current screen changed.
+    pub fn retain(&mut self, keep: impl Fn(Route) -> bool, otherwise: Route) -> bool {
+        if !keep(self.current()) {
+            *self = Self::new(otherwise);
+            return true;
+        }
+        let mut kept = Self::new(self.current());
+        kept.entries.clear();
+        for (index, route) in self.entries.iter().enumerate() {
+            // Two visits with only forgotten ones between them are one.
+            if keep(*route) && kept.entries.last() != Some(route) {
+                kept.entries.push(*route);
+            }
+            if index == self.current {
+                kept.current = kept.entries.len() - 1;
+            }
+        }
+        *self = kept;
+        false
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +90,29 @@ mod tests {
         assert!(!history.back());
         assert!(!history.forward());
         assert_eq!(history.current(), Route::Connection);
+    }
+
+    #[test]
+    fn what_someone_may_no_longer_see_is_not_behind_back() {
+        let mut history = History::new(Route::Projects);
+        for route in [
+            Route::Dashboard,
+            Route::Services,
+            Route::Dashboard,
+            Route::Account,
+        ] {
+            history.visit(route);
+        }
+        history.back();
+        let allowed = |route| matches!(route, Route::Dashboard | Route::Account);
+        assert!(!history.retain(allowed, Route::Dashboard));
+        assert_eq!(history.current(), Route::Dashboard);
+        assert!(!history.can_go_back());
+        assert!(history.forward());
+        assert_eq!(history.current(), Route::Account);
+
+        assert!(history.retain(|route| route == Route::Dashboard, Route::Dashboard));
+        assert_eq!(history, History::new(Route::Dashboard));
     }
 
     #[test]

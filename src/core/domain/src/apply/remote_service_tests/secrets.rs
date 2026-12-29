@@ -324,6 +324,76 @@ fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
     );
 }
 
+/// Reading a secret names the machines that took its current value with them,
+/// to whoever may read it, until somebody stores a new one.
+#[test]
+fn a_secret_says_which_lost_machine_has_its_current_value() {
+    fn left_on(start: &Start, object: Object) -> Vec<Uuid> {
+        let get = QueryKind::Get(Subject::Object(object));
+        let Ok(View::Resource(Resource::Secret(shown))) = read_as(&start.tx, start.owner, get)
+        else {
+            panic!("no secret");
+        };
+        let list = QueryKind::List {
+            collection: object.collection,
+            after: None,
+            limit: 10,
+        };
+        let Ok(View::Page(page)) = read_as(&start.tx, start.owner, list) else {
+            panic!("no page");
+        };
+        assert!(page.items.contains(&Resource::Secret(shown.clone())));
+        shown.left_on
+    }
+    fn change(start: &mut Start, change: impl FnOnce(&mut Node)) {
+        let object = obj(Collection::Nodes, HOST.node_id);
+        let mut node = fixture_node(&start.tx, HOST);
+        change(&mut node);
+        start
+            .tx
+            .put(
+                RecordKey::Subject(Subject::Object(object)),
+                Record::Resource(Resource::Node(node)),
+            )
+            .unwrap();
+    }
+
+    let mut start = Start::new();
+    let work = start.work;
+    let [one, two] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    // A machine in use is no reason to replace anything.
+    assert!(left_on(&start, one).is_empty());
+
+    change(&mut start, |node| node.cluster.placement.fenced = true);
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    change(&mut start, |node| node.cluster.placement.fenced = false);
+    assert!(left_on(&start, one).is_empty());
+
+    change(&mut start, |node| node.cluster.state = NodeState::Removed);
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    // Another machine under the same ID does not bring the first one back.
+    change(&mut start, |node| {
+        node.cluster.state = NodeState::Active;
+        node.cluster.incarnation += 1;
+    });
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    start.replace(one, 2, 7);
+    assert!(left_on(&start, one).is_empty());
+    assert_eq!(left_on(&start, two), [HOST.node_id]);
+
+    // It is worked out for the reader and never part of the record.
+    let key = RecordKey::Subject(Subject::Object(two));
+    let Some(Record::Resource(Resource::Secret(mut stored))) = start.tx.get(&key).unwrap() else {
+        panic!("no record");
+    };
+    assert!(stored.left_on.is_empty());
+    stored.left_on.push(HOST.node_id);
+    let row = Record::Resource(Resource::Secret(stored));
+    assert!(check_snapshot_row(&key, &row, Uuid::nil()).is_err());
+}
+
 /// A snapshot takes the record along, and only a sound one.
 #[test]
 fn a_snapshot_keeps_what_a_host_received() {
