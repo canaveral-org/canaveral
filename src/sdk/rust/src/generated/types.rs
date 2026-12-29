@@ -8953,6 +8953,13 @@ impl Fits for ResourceAmounts {
     }
 }
 
+union! {
+    RollBackServiceResponse {
+        ServiceResource(ServiceResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoutePage {
     #[serde(rename = "items")]
@@ -9223,6 +9230,48 @@ impl Fits for SecretResource {
 }
 
 pub type SecretValue = String;
+
+union! {
+    ServiceChangeActor {
+        Person(ServiceChangeActorPerson),
+        ProjectKey(ServiceChangeActorProjectKey),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorPerson {
+    #[serde(rename = "accountId")]
+    pub account_id: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorPerson {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.display_name.fits()
+            && crate::generated_support::is_const(&self.kind, "\"person\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorProjectKey {
+    #[serde(rename = "keyId")]
+    pub key_id: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorProjectKey {
+    fn fits(&self) -> bool {
+        true
+            && self.key_id.fits()
+            && crate::generated_support::is_const(&self.kind, "\"project_key\"")
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceCopyMetrics {
@@ -9567,6 +9616,22 @@ impl Fits for ServiceResource {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceRollback {
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+}
+
+impl Fits for ServiceRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.manager.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceSecretRef {
     #[serde(rename = "environmentVariable", default, skip_serializing_if = "Option::is_none")]
     pub environment_variable: Option<String>,
@@ -9630,6 +9695,59 @@ impl Fits for ServiceStreamTail {
         true
             && self.text.fits()
             && self.truncated.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersion {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "missingVolumes")]
+    pub missing_volumes: Vec<Id>,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersion {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.missing_volumes.fits()
+            && self.spec.fits()
+            && self.was_ready.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersions {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "versions")]
+    pub versions: Vec<ServiceVersion>,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersions {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.versions.fits()
+            && self.was_ready.fits()
     }
 }
 
@@ -12479,6 +12597,7 @@ pub fn round_trip(
         "RemotePlacementStepPlaced" => again::<RemotePlacementStepPlaced>(value),
         "RemoveVolumeMoveCopyResponse" => again::<RemoveVolumeMoveCopyResponse>(value),
         "ResourceAmounts" => again::<ResourceAmounts>(value),
+        "RollBackServiceResponse" => again::<RollBackServiceResponse>(value),
         "RoutePage" => again::<RoutePage>(value),
         "RouteResource" => again::<RouteResource>(value),
         "RouteSpec" => again::<RouteSpec>(value),
@@ -12494,6 +12613,9 @@ pub fn round_trip(
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "ServiceChangeActor" => again::<ServiceChangeActor>(value),
+        "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
+        "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
         "ServiceLogLine" => again::<ServiceLogLine>(value),
@@ -12514,10 +12636,13 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceRollback" => again::<ServiceRollback>(value),
         "ServiceSecretRef" => again::<ServiceSecretRef>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),
+        "ServiceVersion" => again::<ServiceVersion>(value),
+        "ServiceVersions" => again::<ServiceVersions>(value),
         "ServiceVolumeRef" => again::<ServiceVolumeRef>(value),
         "ServiceWrite" => again::<ServiceWrite>(value),
         "Session" => again::<Session>(value),

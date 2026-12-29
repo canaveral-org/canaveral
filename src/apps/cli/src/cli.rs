@@ -68,6 +68,8 @@ mod reference;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/rollback.rs"]
+mod rollback;
 #[path = "compute/run.rs"]
 mod run;
 #[path = "storage/secret.rs"]
@@ -642,8 +644,11 @@ pub enum Failure {
         named: Option<Uuid>,
         /// The version that it was for, when the command looked it up.
         version: Option<u64>,
+        /// The generation that a rollback chose itself. A repeat would choose
+        /// another one, because a rollback changes which are kept.
+        to: Option<u64>,
         /// Where it was, when the command gave no ID for that.
-        led: Led,
+        led: Box<Led>,
     },
     /// Mistakes in a stack file: each line, and the message with its place.
     StackFile {
@@ -680,10 +685,18 @@ impl Failure {
         self
     }
 
+    /// The same failure of a rollback that chose where to go back to.
+    fn going_back_to(mut self, generation: Option<u64>) -> Self {
+        if let Self::Uncertain { to, .. } = &mut self {
+            *to = generation;
+        }
+        self
+    }
+
     /// The same failure of a change in the place that names led to.
     fn within(mut self, place: Led) -> Self {
         if let Self::Uncertain { led, .. } = &mut self {
-            *led = place;
+            **led = place;
         }
         self
     }
@@ -776,6 +789,7 @@ impl Failure {
                 named,
                 led,
                 version,
+                to,
             } => {
                 let mut problem = json!({
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
@@ -797,6 +811,9 @@ impl Failure {
                 }
                 if let Some(version) = version {
                     problem["version"] = json!(version);
+                }
+                if let Some(generation) = to {
+                    problem["to"] = json!(generation);
                 }
                 problem
             }
@@ -956,6 +973,7 @@ impl fmt::Display for Failure {
                 named,
                 led,
                 version,
+                to,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -972,6 +990,9 @@ impl fmt::Display for Failure {
                 }
                 if let Some(version) = version {
                     write!(out, "--version {version}, ")?;
+                }
+                if let Some(generation) = to {
+                    write!(out, "--to {generation}, ")?;
                 }
                 match start {
                     Some(start) => write!(
@@ -1098,8 +1119,9 @@ impl From<Error> for Failure {
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
-                    led: Led::default(),
+                    led: Box::default(),
                     version: None,
+                    to: None,
                 };
             }
         }

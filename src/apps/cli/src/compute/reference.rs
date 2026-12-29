@@ -241,6 +241,17 @@ mod tests {
                     },
                 ),
                 ("restartService", Command::Restart { id: id() }),
+                (
+                    "rollBackService",
+                    Command::Rollback {
+                        id: id(),
+                        options: crate::cli::rollback::Options {
+                            to: Some(2),
+                            version: Some(version),
+                            data_stays: true,
+                        },
+                    },
+                ),
             ]
         };
 

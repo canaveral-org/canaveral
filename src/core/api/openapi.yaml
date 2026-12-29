@@ -234,6 +234,8 @@ components:
                   - model_unresolved
                   - image_access_denied
                   - image_unsupported
+                  - service_version_not_kept
+                  - service_version_volume_missing
                   - volume_shrink
                   - volume_name_taken
                   - volume_topology_unsupported
@@ -3238,6 +3240,8 @@ components:
       - permanent_report_authority
       - permanent_report_stale
       - permanent_placement_stale
+      - service_version_not_kept
+      - service_version_volume_missing
       - ephemeral_intent_conflict
       - ephemeral_transition
       - ephemeral_pause_unsupported
@@ -7900,6 +7904,29 @@ components:
       minLength: 4
       type: string
       writeOnly: true
+    ServiceChangeActor:
+      oneOf:
+      - properties:
+          accountId:
+            $ref: '#/components/schemas/Id'
+          displayName:
+            type: string
+          kind:
+            const: person
+        required:
+        - kind
+        - accountId
+        - displayName
+        type: object
+      - properties:
+          keyId:
+            $ref: '#/components/schemas/Id'
+          kind:
+            const: project_key
+        required:
+        - kind
+        - keyId
+        type: object
     ServiceCopyMetrics:
       additionalProperties: false
       properties:
@@ -8208,6 +8235,17 @@ components:
       - observed
       - conditions
       type: object
+    ServiceRollback:
+      additionalProperties: false
+      properties:
+        generation:
+          $ref: '#/components/schemas/Version'
+          description: The version to go back to, as listServiceVersions names it.
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+      required:
+      - generation
+      type: object
     ServiceSecretRef:
       description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
       properties:
@@ -8259,6 +8297,59 @@ components:
       required:
       - text
       - truncated
+      type: object
+    ServiceVersion:
+      properties:
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+          description: When these settings were made. Absent for settings from before versions were kept.
+        changedBy:
+          $ref: '#/components/schemas/ServiceChangeActor'
+          description: Who made these settings. Absent when nobody is known, and for a project key when it was a person.
+        generation:
+          $ref: '#/components/schemas/Version'
+        missingVolumes:
+          description: The volumes of this version that no longer exist. The service cannot go back to it while there are any.
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 256
+          type: array
+          uniqueItems: true
+        spec:
+          $ref: '#/components/schemas/ServiceSpec'
+        wasReady:
+          description: Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that.
+          type: boolean
+      required:
+      - generation
+      - wasReady
+      - spec
+      - missingVolumes
+      type: object
+    ServiceVersions:
+      properties:
+        changedAt:
+          $ref: '#/components/schemas/Timestamp'
+          description: When the current settings were made. Absent for settings from before versions were kept.
+        changedBy:
+          $ref: '#/components/schemas/ServiceChangeActor'
+          description: Who made the current settings. Absent when nobody is known, and for a project key when it was a person.
+        generation:
+          $ref: '#/components/schemas/Version'
+          description: The generation of the current settings.
+        versions:
+          description: The earlier settings, newest first.
+          items:
+            $ref: '#/components/schemas/ServiceVersion'
+          maxItems: 10
+          type: array
+        wasReady:
+          description: Whether every copy is ready with the current settings, or was when the service was last stopped or scaled.
+          type: boolean
+      required:
+      - generation
+      - wasReady
+      - versions
       type: object
     ServiceVolumeRef:
       additionalProperties: false
@@ -19525,6 +19616,146 @@ paths:
         - permanent_key
         scope: project
       x-domain-binding: Mutation::EditPermanent
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: The service gets the settings and the exact images of the version, as a new generation. It keeps the number of copies it has now, stays stopped if it is stopped, and leaves each port it has now as open to clients as it is. Data in volumes does not go back. A version whose volume no longer exists is refused with service_version_volume_missing, and one that is no longer kept with service_version_not_kept.
+      operationId: rollBackService
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ServiceRollback'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/ServiceResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Give a service earlier settings again
+      x-authorization:
+      - action: write_permanent
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::RollBackService
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions:
+    get:
+      description: Every edit that changes a service's settings keeps the settings before it, at most 10. A change of the number of copies, a stop and a start keep none. The settings include variables that were removed since, so this asks for the same access as the output of the service.
+      operationId: listServiceVersions
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceVersions'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List the earlier settings of a service
+      x-authorization:
+      - action: read_service_output
+        actors:
+        - project_admin
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::ServiceVersions
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/setting-changes:
     get:
       description: There is no retention limit.

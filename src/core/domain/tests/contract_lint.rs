@@ -386,6 +386,7 @@ fn contract_lint() {
                             | "setVolumeSnapshotSchedule"
                             | "manageService"
                             | "manageRoute"
+                            | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
                             | "setDatabaseRunning"

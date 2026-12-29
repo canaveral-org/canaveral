@@ -328,6 +328,10 @@ pub enum ErrorCode {
     SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `service_version_not_kept`
+    ServiceVersionNotKept,
+    /// `service_version_volume_missing`
+    ServiceVersionVolumeMissing,
     /// `setting_level`
     SettingLevel,
     /// `setting_out_of_range`
@@ -568,6 +572,8 @@ impl ErrorCode {
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
+        Self::ServiceVersionNotKept,
+        Self::ServiceVersionVolumeMissing,
         Self::SettingLevel,
         Self::SettingOutOfRange,
         Self::SettingOutsideLimits,
@@ -769,6 +775,8 @@ impl ErrorCode {
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::ServiceVersionNotKept => "service_version_not_kept",
+            Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
             Self::SettingLevel => "setting_level",
             Self::SettingOutOfRange => "setting_out_of_range",
             Self::SettingOutsideLimits => "setting_outside_limits",
@@ -973,6 +981,8 @@ impl From<&str> for ErrorCode {
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "service_version_not_kept" => Self::ServiceVersionNotKept,
+            "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
             "setting_level" => Self::SettingLevel,
             "setting_out_of_range" => Self::SettingOutOfRange,
             "setting_outside_limits" => Self::SettingOutsideLimits,

@@ -915,6 +915,11 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         manager: PermanentManager::Direct,
         patch: serde_json::json!({"name": "mine"}),
     };
+    let back = Mutation::RollBackService {
+        object: service,
+        generation: 1,
+        manager: PermanentManager::Direct,
+    };
     let grow = Mutation::GrowVolume {
         object: volume,
         size_bytes: 2 * GIB,
@@ -940,6 +945,7 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
     };
     for (version, mutation) in [
         (current.version, edit),
+        (current.version, back),
         (
             current.version,
             Mutation::DeletePermanent { object: service },

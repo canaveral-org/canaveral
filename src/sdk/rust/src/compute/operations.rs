@@ -172,6 +172,18 @@ crate::operations::operations! {
     restart_service: RESTART_SERVICE
         (organisation_id, project_id, resource_id)
         -> crate::types::PermanentWriteReceipt;
+    /// Give a service earlier settings again.
+    ///
+    /// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+    roll_back_service: ROLL_BACK_SERVICE
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::ServiceRollback]
+        -> crate::types::RollBackServiceResponse;
+    /// List the earlier settings of a service.
+    ///
+    /// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+    list_service_versions: LIST_SERVICE_VERSIONS
+        (organisation_id, project_id, resource_id)
+        -> crate::types::ServiceVersions;
     /// List the systems a VM can start from.
     ///
     /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`

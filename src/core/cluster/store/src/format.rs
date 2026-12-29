@@ -1,5 +1,9 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 90 gates the earlier settings of a service. An earlier reader does
+//! not know the record or the command that goes back to one, and would keep
+//! none of the settings that an edit replaces.
+//!
 //! Schema 89 gates databases with a server. An earlier reader would keep only
 //! the database's name and start no service for it. A database entry from
 //! before carries no server and still only declares one.
@@ -114,17 +118,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 89;
+pub(crate) const SCHEMA_VERSION: u32 = 90;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP77";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP78";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/65";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/66";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/65-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/66-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_service_history {
+    pub(crate) const SCHEMA_VERSION: u32 = 89;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP77";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/65";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/65-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_database_servers {
-    pub(crate) const SCHEMA_VERSION: u32 = 88;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP76";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/64";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/64-vm-dispatch";

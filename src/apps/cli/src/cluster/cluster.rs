@@ -417,6 +417,7 @@ async fn once_as<T: 'static>(
             refusal,
             named,
             version,
+            to,
             led,
             ..
         }) => {
@@ -427,6 +428,7 @@ async fn once_as<T: 'static>(
                 refusal,
                 named,
                 version,
+                to,
                 led,
             })
         }
@@ -445,6 +447,7 @@ async fn once_as<T: 'static>(
             refusal: None,
             named: None,
             version: None,
+            to: None,
             led: Default::default(),
         }),
     }

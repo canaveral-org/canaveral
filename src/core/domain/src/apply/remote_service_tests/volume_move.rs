@@ -715,6 +715,26 @@ fn a_volume_moves_with_every_write_and_its_old_copy_is_kept_for_a_while() {
     model.assert_at(HOST);
 }
 
+/// While it changes nodes the service is not ready. That it was stays known,
+/// so an edit in between does not make its settings look broken.
+#[test]
+fn a_move_remembers_that_the_service_was_ready() {
+    let mut model = moved();
+    let was_ready = |model: &Model| {
+        let query = QueryKind::ServiceVersions(model.f.service);
+        let View::ServiceVersions(versions) = read_as(&model.f.tx, model.f.owner, query).unwrap()
+        else {
+            panic!("missing versions")
+        };
+        versions.change.was_ready
+    };
+    assert!(was_ready(&model));
+    while model.status().phase != VolumeMovePhase::Finishing {
+        assert!(model.step(), "the move never restarts the service");
+    }
+    assert!(was_ready(&model));
+}
+
 #[test]
 fn a_volume_can_return_to_the_node_it_left() {
     let mut model = moved();

@@ -433,6 +433,24 @@ impl ServiceSpec {
             port.clients = None;
         }
     }
+
+    /// Leaves every port that `other` has too as open to clients as it is
+    /// there.
+    pub fn keep_client_ports(&mut self, other: &Self) {
+        let ports = |spec: &Self| -> BTreeMap<String, Option<bool>> {
+            spec.containers
+                .iter()
+                .flat_map(|one| &one.ports)
+                .map(|port| (port.name.clone(), port.clients))
+                .collect()
+        };
+        let current = ports(other);
+        for port in self.containers.iter_mut().flat_map(|one| &mut one.ports) {
+            if let Some(clients) = current.get(&port.name) {
+                port.clients = *clients;
+            }
+        }
+    }
 }
 
 pub type ServiceImages = BTreeMap<Uuid, RegistryImageDescriptor>;

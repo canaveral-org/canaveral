@@ -2720,13 +2720,128 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
     }
 }
 
+/// The settings that `patch` makes of `value`, under the rules of the entry.
+fn edited(
+    kind: PermanentKind,
+    value: &PermanentResource,
+    patch: &serde_json::Value,
+    rules: CommandRules,
+) -> Decision<PermanentSpec> {
+    if !patch.is_object() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
+    crate::permanent::merge_patch(&mut merged, patch);
+    // Before schema 62, `stopped` was an unknown write field. Replay
+    // that rejection even if its original receipt was lost.
+    if kind == PermanentKind::Service
+        && !rules.service_stop()
+        && merged.pointer("/workload/config/stopped").is_some()
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for temporary folders before schema 83, whatever else the
+    // edit has: nothing after this may answer first.
+    if kind == PermanentKind::Service
+        && !rules.service_folders()
+        && merged
+            .pointer("/workload/config/containers")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|member| member.get("temporaryFolders").is_some())
+            })
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
+    if kind == PermanentKind::Vm
+        && !rules.vm_settings()
+        && ["stopped", "sshKeys"].iter().any(|field| {
+            merged
+                .pointer(&format!("/workload/config/{field}"))
+                .is_some()
+        })
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for `internetAccess` before schema 72.
+    if kind == PermanentKind::Service
+        && !rules.service_internet()
+        && merged.pointer("/workload/config/internetAccess").is_some()
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let spec = PermanentSpec::decode_write(merged)?;
+    // Likewise for a volume destination before schema 59.
+    if !rules.service_volume_destinations()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.volumes)
+                .any(|volume| volume.destination.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for a registry image or a variable before schema 61. What
+    // later versions added is not for this rule to refuse.
+    if !rules.service_inputs()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.names_image_or_environment())
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for an AI model or an HTTP health path before schema 88.
+    if !rules.service_models()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+        if service.containers.iter().any(|member| {
+            member.model.is_some()
+                || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
+        }))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for a port open to clients before schema 67.
+    if !rules.service_client_ports()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.ports)
+                .any(|port| port.clients.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for the variable of a secret before it had a rule of its own.
+    if !rules.secret_variables()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.secrets)
+                .any(|secret| secret.environment_variable.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Before schema 66, so was a route's HTTP redirect choice.
+    if !rules.route_redirects()
+        && matches!(
+            &spec.workload,
+            PermanentConfig::Route(RouteSpec {
+                listener: RouteListener::Https {
+                    redirect_http: Some(_),
+                    ..
+                },
+                ..
+            })
+        )
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(spec)
+}
+
 pub(super) fn prepare(
     reader: &impl Reader,
     quota: &impl TenantQuota,
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(reader, quota, identity, command, CommandRules::CURRENT)
+    let rules = CommandRules::CURRENT;
+    prepare_under(reader, quota, identity, command, rules, command.at)
 }
 
 /// Stages a new resource. The caller validated the spec.
@@ -2809,7 +2924,15 @@ pub(in crate::apply) fn edit_engine(
     }
     let mut plan = Plan::new(Applied::Empty);
     if value.spec != spec {
-        respec(&mut plan, reader, quota, object, &mut value, spec, images)?;
+        respec(
+            &mut plan,
+            reader,
+            quota,
+            object,
+            &mut value,
+            spec,
+            NextImages::Known(images),
+        )?;
         publish(&mut plan, object, value)?;
     }
     Ok(plan)
@@ -2848,6 +2971,26 @@ fn engine(spec: &PermanentSpec) -> bool {
     matches!(&spec.workload, PermanentConfig::Service(service) if service.engine.is_some())
 }
 
+/// The images that new copies start with after a change of the settings.
+enum NextImages {
+    /// These. When they are not known, the current ones stay as long as the
+    /// copies do, and otherwise they are looked up.
+    Known(Option<ServiceImages>),
+    /// Those of a kept version. Going back always starts new copies, because
+    /// the images can differ where the settings do not.
+    Restored(Option<ServiceImages>),
+}
+
+/// Whether a change from `earlier` to `next` leaves the settings of each copy
+/// alone. Which ports are open to clients changes nothing that runs.
+fn same_copies(earlier: &PermanentSpec, next: &PermanentSpec) -> bool {
+    let running = |spec: &PermanentSpec| {
+        spec.with_replica_count(next.replica_count())
+            .without_client_ports()
+    };
+    running(earlier) == running(next)
+}
+
 /// Stages the change of a resource to `spec`. `images` are the pins of the new
 /// spec when the caller knows them; otherwise control resolves new images.
 fn respec(
@@ -2857,7 +3000,7 @@ fn respec(
     object: Object,
     value: &mut PermanentResource,
     spec: PermanentSpec,
-    images: Option<ServiceImages>,
+    images: NextImages,
 ) -> Decision<()> {
     // A service whose model is gone can still be stopped or edited.
     let known = value.spec.model_ids();
@@ -2867,10 +3010,7 @@ fn respec(
         && protection(reader, object)? == PermanentProtection::FailoverProtected;
     let previous_count = value.spec.replica_count();
     let next_count = spec.replica_count();
-    // Which ports are open to clients changes nothing that runs, so that keeps
-    // the generation and every running copy too.
-    let running = |spec: &PermanentSpec| spec.with_replica_count(next_count).without_client_ports();
-    let count_only = running(&value.spec) == running(&spec);
+    let count_only = !matches!(images, NextImages::Restored(_)) && same_copies(&value.spec, &spec);
     let stop = value.spec.stopped() || spec.stopped();
     let span = replica_span(reader, object, value)?;
     let retiring = span > previous_count;
@@ -2931,8 +3071,10 @@ fn respec(
         let generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         // The same images start again, also without a registry.
         let images = match images {
-            None if count_only => storage::pinned_images(reader, object, value.generation)?,
-            known => known,
+            NextImages::Known(None) if count_only => {
+                storage::pinned_images(reader, object, value.generation)?
+            }
+            NextImages::Known(images) | NextImages::Restored(images) => images,
         };
         if let Some(images) = images {
             storage::pin_images(plan, object, generation, images);
@@ -2954,12 +3096,14 @@ pub(super) fn prepare_under(
     identity: Identity,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     use Mutation::*;
     let object = match command.mutation {
         CreatePermanent { object, .. }
         | CreateClusterVm { object, .. }
         | EditPermanent { object, .. }
+        | RollBackService { object, .. }
         | DeletePermanent { object }
         | ManagePermanent { object, .. }
         | PermitPermanentReport { object, .. }
@@ -2989,6 +3133,9 @@ pub(super) fn prepare_under(
             manager: PermanentManager::Stack { .. },
             ..
         } | EditPermanent {
+            manager: PermanentManager::Stack { .. },
+            ..
+        } | RollBackService {
             manager: PermanentManager::Stack { .. },
             ..
         }
@@ -3069,6 +3216,10 @@ pub(super) fn prepare_under(
             spec.as_ref().clone(),
             *manager,
         )?;
+        if kind == PermanentKind::Service && rules.service_history() {
+            let change = container::history::change(reader, identity, proposed_at)?;
+            container::history::begin(&mut plan, object, change);
+        }
         redact_write(&mut plan, identity);
         return Ok(plan);
     }
@@ -3090,6 +3241,7 @@ pub(super) fn prepare_under(
         && matches!(
             command.mutation,
             EditPermanent { .. }
+                | RollBackService { .. }
                 | DeletePermanent { .. }
                 | ManagePermanent { .. }
                 | SetPermanentProtection { .. }
@@ -3100,7 +3252,10 @@ pub(super) fn prepare_under(
     let previous_generation = value.generation;
     if matches!(
         command.mutation,
-        EditPermanent { .. } | DeletePermanent { .. } | ManagePermanent { .. }
+        EditPermanent { .. }
+            | RollBackService { .. }
+            | DeletePermanent { .. }
+            | ManagePermanent { .. }
     ) {
         let expected = command.if_match.ok_or(ErrorCode::PreconditionRequired)?;
         if expected != value.version {
@@ -3147,111 +3302,15 @@ pub(super) fn prepare_under(
             put_protection(&mut plan, object, Some(*class));
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
-        EditPermanent { patch, manager, .. } => {
-            if !patch.is_object() {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
-            crate::permanent::merge_patch(&mut merged, patch);
-            // Before schema 62, `stopped` was an unknown write field. Replay
-            // that rejection even if its original receipt was lost.
-            if kind == PermanentKind::Service
-                && !rules.service_stop()
-                && merged.pointer("/workload/config/stopped").is_some()
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for temporary folders before schema 83, whatever else the
-            // edit has: nothing after this may answer first.
-            if kind == PermanentKind::Service
-                && !rules.service_folders()
-                && merged
-                    .pointer("/workload/config/containers")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|members| {
-                        members
-                            .iter()
-                            .any(|member| member.get("temporaryFolders").is_some())
-                    })
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
-            if kind == PermanentKind::Vm
-                && !rules.vm_settings()
-                && ["stopped", "sshKeys"].iter().any(|field| {
-                    merged
-                        .pointer(&format!("/workload/config/{field}"))
-                        .is_some()
-                })
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for `internetAccess` before schema 72.
-            if kind == PermanentKind::Service
-                && !rules.service_internet()
-                && merged.pointer("/workload/config/internetAccess").is_some()
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            let spec = PermanentSpec::decode_write(merged)?;
-            // Likewise for a volume destination before schema 59.
-            if !rules.service_volume_destinations()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.containers.iter().flat_map(|member| &member.volumes)
-                        .any(|volume| volume.destination.is_some()))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for a registry image or a variable before schema 61. What
-            // later versions added is not for this rule to refuse.
-            if !rules.service_inputs()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.names_image_or_environment())
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for an AI model or an HTTP health path before schema 88.
-            if !rules.service_models()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                if service.containers.iter().any(|member| {
-                    member.model.is_some()
-                        || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
-                }))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for a port open to clients before schema 67.
-            if !rules.service_client_ports()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.containers.iter().flat_map(|member| &member.ports)
-                        .any(|port| port.clients.is_some()))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for the variable of a secret before it had a rule of its own.
-            if !rules.secret_variables()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.containers.iter().flat_map(|member| &member.secrets)
-                        .any(|secret| secret.environment_variable.is_some()))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Before schema 66, so was a route's HTTP redirect choice.
-            if !rules.route_redirects()
-                && matches!(
-                    &spec.workload,
-                    PermanentConfig::Route(RouteSpec {
-                        listener: RouteListener::Https {
-                            redirect_http: Some(_),
-                            ..
-                        },
-                        ..
-                    })
-                )
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
+        EditPermanent { manager, .. } | RollBackService { manager, .. } => {
+            let (spec, restored) = match &command.mutation {
+                EditPermanent { patch, .. } => (edited(kind, &value, patch, rules)?, None),
+                RollBackService { generation, .. } => {
+                    let version = container::history::restore(reader, object, &value, *generation)?;
+                    (version.spec, Some(version.images))
+                }
+                _ => return Err(StoreError::Corrupt.into()),
+            };
             validate_spec(kind, &spec, *manager, rules)?;
             for volume in spec.volume_ids() {
                 database::require_not_data(reader, project, volume)?;
@@ -3270,8 +3329,19 @@ pub(super) fn prepare_under(
             if value.drift.is_some_and(|drifter| *manager != drifter) {
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
-            if value.spec != spec {
-                respec(&mut plan, reader, quota, object, &mut value, spec, None)?;
+            if value.spec != spec || restored.is_some() {
+                let count_only = restored.is_none() && same_copies(&value.spec, &spec);
+                if kind == PermanentKind::Service && rules.service_history() {
+                    let change = (!count_only)
+                        .then(|| container::history::change(reader, identity, proposed_at))
+                        .transpose()?;
+                    container::history::record(&mut plan, reader, object, &value, change)?;
+                }
+                let images = match restored {
+                    Some(images) => NextImages::Restored(images),
+                    None => NextImages::Known(None),
+                };
+                respec(&mut plan, reader, quota, object, &mut value, spec, images)?;
                 if *manager != value.managed_by {
                     value.drift = Some(*manager);
                 }
@@ -3546,6 +3616,7 @@ pub(super) fn prepare_under(
             plan.put(reconcile_key(object), Record::Pruned);
             put_protection(&mut plan, object, None);
             storage::forget_images(&mut plan, object);
+            container::history::forget(&mut plan, object);
             plan.delete(object, value.version)?;
             return Ok(plan);
         }
@@ -3567,6 +3638,7 @@ pub(super) fn replace_execution(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
+    rules: CommandRules,
 ) -> Decision<()> {
     let mut value = row(reader, object)?;
     if value.state != PermanentState::Desired {
@@ -3574,6 +3646,10 @@ pub(super) fn replace_execution(
     }
     if replica_span(reader, object, &value)? != value.spec.replica_count() {
         return Err(ErrorCode::PermanentBusy.into());
+    }
+    if rules.service_history() {
+        // Nothing is ready for a while, so note first whether it was.
+        container::history::record(plan, reader, object, &value, None)?;
     }
     let images = storage::pinned_images(reader, object, value.generation)?;
     value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
@@ -3630,6 +3706,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     // Execution evidence: health records and the permits of tracked or
     // cleanup runs that may own them.
     let mut health = Vec::new();
+    let mut histories = Vec::new();
     let mut run_permits = BTreeSet::new();
     for (key, row) in rows {
         match (key, row) {
@@ -3640,6 +3717,12 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
                 standins.insert(*object, moves.standins.clone());
             }
             (RecordKey::ServiceReplicaSpan(_) | RecordKey::ServiceMoves(_), row) => {
+                return fail(format!("{key:?} holds {row:?}"));
+            }
+            (RecordKey::ServiceHistory(object), Record::ServiceHistory(history)) => {
+                histories.push((*object, history));
+            }
+            (RecordKey::ServiceHistory(_), row) => {
                 return fail(format!("{key:?} holds {row:?}"));
             }
             (RecordKey::ServiceHealth(id), Record::ServiceHealth(_)) => health.push(*id),
@@ -3749,6 +3832,10 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     }
     if live != resources {
         return fail("the live list differs from the permanent resources".into());
+    }
+    for (object, history) in histories {
+        container::history::check_invariants(history, resources.get(&object))
+            .map_err(|error| format!("{object:?}: {error}"))?;
     }
     for (object, span) in &spans {
         if !resources.get(object).is_some_and(|value| {

@@ -232,6 +232,8 @@ enum Endpoint {
     ServiceRestart,
     ImageLookup,
     SystemImages,
+    ServiceVersions,
+    ServiceRollback,
     SystemImage,
     ControlSet,
     ControlMembership,
@@ -707,7 +709,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
+            Self::ServiceLogs
+            | Self::ServiceConnection
+            | Self::ServiceVersions
+            | Self::ServiceRollback => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
@@ -798,7 +803,9 @@ impl Endpoint {
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
             | Self::ServiceConnection
-            | Self::VmConnection(_) => ids.resource_id,
+            | Self::VmConnection(_)
+            | Self::ServiceVersions
+            | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -936,6 +943,7 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::ServiceRollback
             | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
@@ -1030,7 +1038,10 @@ async fn dispatch<S: Store + 'static>(
         }
         Applied::PermanentReceipt { version } => {
             // These change what is there.
-            let changes = matches!(endpoint, Endpoint::VolumeMove | Endpoint::DatabaseRunning);
+            let changes = matches!(
+                endpoint,
+                Endpoint::VolumeMove | Endpoint::DatabaseRunning | Endpoint::ServiceRollback
+            );
             let status = if expected == Method::PUT && !changes {
                 StatusCode::CREATED
             } else {
@@ -1048,6 +1059,7 @@ async fn dispatch<S: Store + 'static>(
                         endpoint,
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
+                            | Endpoint::ServiceRollback
                             | Endpoint::DatabaseRunning
                             | Endpoint::VolumeMove
                             | Endpoint::VolumeSnapshotSchedule
@@ -1866,10 +1878,12 @@ mod tests {
                     "getService",
                     "getServiceLogs",
                     "getServiceMetrics",
+                    "listServiceVersions",
                     "listServices",
                     "lookupImage",
                     "manageService",
                     "restartService",
+                    "rollBackService",
                 ],
             ),
             (

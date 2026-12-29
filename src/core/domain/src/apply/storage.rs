@@ -1227,6 +1227,7 @@ pub(super) fn prepare(
     reader: &impl Reader,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     use Mutation::*;
     let object = match command.mutation {
@@ -1305,7 +1306,7 @@ pub(super) fn prepare(
             return moving::report(reader, identity, command.at, object, id, report)
         }
         AdvanceVolumeMove { id, give_up, .. } => {
-            return moving::advance(reader, command.at, object, id, give_up)
+            return moving::advance(reader, command.at, object, id, give_up, rules)
         }
         BeginVolumeOperation { .. } | ReportVolume { .. } => {
             if let Some(plan) = moving::engine_step(reader, identity, command)? {

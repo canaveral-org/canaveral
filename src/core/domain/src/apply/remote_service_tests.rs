@@ -430,6 +430,9 @@ mod stop;
 #[path = "remote_service_tests/volume_move.rs"]
 mod volume_move;
 
+#[path = "remote_service_tests/rollback.rs"]
+mod rollback;
+
 #[path = "remote_service_tests/internet.rs"]
 mod internet;
 

@@ -1617,6 +1617,10 @@ enum EncodedCommand {
     HostDrain {
         host_drain: RuleCommand,
     },
+    // Schema 90 keeps the settings that a service edit replaces.
+    ServiceHistory {
+        service_history: RuleCommand,
+    },
     // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
@@ -1721,6 +1725,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
+            },
+            EncodedCommand::ServiceHistory { service_history } => Self::Command {
+                command: Box::new(service_history.command),
+                forwarded_by: service_history.forwarded_by,
+                rules: CommandRules::ServiceHistory,
             },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
@@ -1876,6 +1885,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            } => Self::ServiceHistory {
+                service_history: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

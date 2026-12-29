@@ -956,6 +956,7 @@ pub(super) fn advance(
     object: Object,
     id: Uuid,
     give_up: bool,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let mut record = named(reader, object, id)?;
     let mut plan = Plan::new(Applied::Empty);
@@ -978,7 +979,7 @@ pub(super) fn advance(
                 record.status.phase = VolumeMovePhase::Finishing;
                 record.failures = 0;
                 for consumer in consumers(reader, value.project, value.id)? {
-                    permanent::replace_execution(&mut plan, reader, consumer)?;
+                    permanent::replace_execution(&mut plan, reader, consumer, rules)?;
                 }
             }
         }
