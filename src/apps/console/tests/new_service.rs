@@ -152,6 +152,7 @@ fn answer_new_service(fixture: &Fixture) {
     fixture.answer_secrets();
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
+    fixture.answer_no_choice();
     fixture.answer_services();
     let starting = running_service(SERVICE, "shop", 1, Vec::new(), Some(Vec::new()));
     let answer = FakeResponse::new(200, starting);

@@ -2,6 +2,8 @@
 //! client, calls, credentials and session file. Everything else asks this
 //! module, and gets plain data and [`canaveral_sdk::Error`] back.
 
+#[path = "../dashboard/api/apps.rs"]
+mod apps;
 mod changes;
 #[path = "../update/api/compatibility.rs"]
 mod compatibility;
@@ -51,6 +53,9 @@ use canaveral_sdk::{
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
+pub use apps::{
+    clear_app_report, hide_app, project_apps, report_app, set_app_favourite, show_app, shown_apps,
+};
 pub use changes::{
     accept_invitation, add_member, change_access_role, change_member_role, create_key,
     create_organisation, create_project, delete_project, edit_me, grant_access,

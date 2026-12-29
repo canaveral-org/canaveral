@@ -9221,6 +9221,39 @@ coverage:
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-dashboard
+    checks:
+      - job: core/console
+        tests:
+          - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
+          - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
+          - dashboard::someone_in_no_project_is_told_what_to_do
+          - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
+          - dashboard::an_admin_shows_a_service_with_a_preview
+          - dashboard::a_lost_connection_moves_nobody
+          - dashboard::a_role_that_ends_leaves_nothing_behind_back
+          - dashboard::the_next_person_gets_nothing_of_the_last_one
+          - dashboard::the_next_person_does_not_start_where_the_last_one_was
+          - dashboard::a_member_whose_only_project_goes_stays_a_member
+          - dashboard::a_change_is_read_again_in_every_project_that_is_kept
+          - dashboard::a_first_read_that_fails_leads_on_once_it_works
+          - dashboard::a_cluster_from_before_the_dashboard_keeps_every_screen
+          - dashboard::a_tile_that_cannot_be_changed_now_says_so
+          - dashboard::a_dialog_that_failed_to_open_does_not_come_up_later
+          - dashboard::a_dialog_that_still_waits_does_not_open_on_another_screen
+          - dashboard::a_tile_whose_address_is_gone_asks_for_another
+          - project_canvas::what_a_member_reports_is_on_the_block_and_beside_it
+          - canaveral_console::model::history::tests::what_someone_may_no_longer_see_is_not_behind_back
+          - dashboard::a_signed_out_window_shows_no_apps
+          - canaveral_console::model::apps::tests::who_builds_gets_the_screens_for_it
+          - canaveral_console::model::apps::tests::a_favourite_is_not_shown_twice
+          - canaveral_console::model::apps::tests::only_a_web_address_of_a_working_app_opens
+          - canaveral_console::model::text::apps::tests::a_time_is_told_in_one_unit
+          - canaveral_console::model::text::apps::tests::names_read_as_a_sentence
+          - canaveral_console::model::route::tests::a_member_gets_no_technical_screen
+          - canaveral_console::kit::app_tile::tests::every_icon_of_an_app_has_a_picture
+  - capabilities:
       - feature:console-update-consent
     checks:
       - job: core/console-app
@@ -19122,6 +19155,7 @@ coverage:
           - command_roundtrip::command_roundtrip
           - canaveral_domain_identity::policy::tests::only_the_secret_actions_reach_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_secret_says_which_lost_machine_has_its_current_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
           - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets
@@ -19140,6 +19174,7 @@ coverage:
         tests:
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
+          - canaveral-bin::cli::secret::tests::a_list_marks_what_a_removed_machine_received
           - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
           - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
       - job: core/sdk
