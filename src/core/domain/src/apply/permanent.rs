@@ -2934,7 +2934,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for the variable of a secret before schema 89.
+            // Likewise for the variable of a secret before it had a rule of its own.
             if !rules.secret_variables()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.secrets)
