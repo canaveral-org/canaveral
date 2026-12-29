@@ -1193,8 +1193,9 @@ async fn run(case: Case) {
     let volume_bytes = match case {
         Case::Renewal => 0,
         Case::Machine => machine::DISK_BYTES,
-        // The volume, its snapshot and the one made from it.
-        Case::VolumeAfterRestart => VOLUME_BYTES * 3,
+        // The volume, the one made from its snapshot, and one more
+        // snapshot, which counts in full until it is ready.
+        Case::VolumeAfterRestart => VOLUME_BYTES * 4,
         _ => final_bytes,
     };
     let budget = if case == Case::Machine {
@@ -1669,7 +1670,7 @@ async fn run(case: Case) {
         };
         let snapshot = project_object(Collection::VolumeSnapshots { project });
         let restored = project_object(pin.collection);
-        let ask = async |mutation: Mutation| {
+        let ask = async |if_match, mutation: Mutation| {
             let operation = Some(Operation {
                 id: Uuid::new_v4(),
                 fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
@@ -1678,7 +1679,7 @@ async fn run(case: Case) {
                 actor: fixture.operator,
                 at: 0,
                 operation,
-                if_match: None,
+                if_match,
                 mutation,
             });
             let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
@@ -1792,11 +1793,11 @@ async fn run(case: Case) {
                 if !filled && holds("busy") && confirmed_bytes == Some(asked_bytes) {
                     match look(snapshot).await {
                         None => {
-                            let taken = ask(Mutation::CreateVolumeSnapshot {
+                            let take = Mutation::CreateVolumeSnapshot {
                                 object: snapshot,
                                 volume_id: pin.id,
-                            })
-                            .await;
+                            };
+                            let taken = ask(None, take).await;
                             assert!(
                                 matches!(
                                     taken,
@@ -1814,7 +1815,7 @@ async fn run(case: Case) {
                             match look(restored).await {
                                 None => {
                                     println!("snapshot of a volume in use: {result:?}");
-                                    let made = ask(Mutation::CreateVolume {
+                                    let make = Mutation::CreateVolume {
                                         object: restored,
                                         spec: VolumeSpec {
                                             name: "restored".into(),
@@ -1823,14 +1824,35 @@ async fn run(case: Case) {
                                         },
                                         manager: PermanentManager::Direct,
                                         snapshot_id: Some(snapshot.id),
-                                    })
-                                    .await;
+                                    };
+                                    let made = ask(None, make).await;
                                     assert!(matches!(made, Applied::Resource(_)), "{made:?}");
                                 }
                                 Some(Resource::Volume(value)) => {
-                                    filled = value.observed.is_some_and(|observed| {
+                                    let ready = value.observed.is_some_and(|observed| {
                                         observed.size_bytes == Some(VOLUME_BYTES)
                                     });
+                                    let Some(Resource::Volume(source)) = look(pin).await else {
+                                        panic!("no volume")
+                                    };
+                                    // The machine also makes one by itself.
+                                    match source.snapshot_schedule {
+                                        None if ready => {
+                                            let set = Mutation::SetVolumeSnapshotSchedule {
+                                                object: pin,
+                                                times: Some(VolumeSnapshotTimes::default()),
+                                            };
+                                            ask(Some(source.version), set).await;
+                                        }
+                                        None => {}
+                                        Some(schedule) => {
+                                            assert_eq!(schedule.problem, None);
+                                            filled = schedule.last_ready_at.is_some();
+                                            if filled {
+                                                println!("a scheduled snapshot: {schedule:?}");
+                                            }
+                                        }
+                                    }
                                 }
                                 other => panic!("unexpected {other:?}"),
                             }

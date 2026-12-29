@@ -492,6 +492,9 @@ pub enum View {
     VolumeSnapshotWork {
         job: Option<crate::VolumeSnapshotJob>,
         next_after: Option<Uuid>,
+        /// A volume of the node whose next snapshot is due. Only the first
+        /// page looks for it.
+        due: Option<Object>,
     },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {

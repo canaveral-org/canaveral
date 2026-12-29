@@ -2132,7 +2132,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             storage::snapshots::preview(reader, identity, object)?
         }
         QueryKind::VolumeSnapshotWork { after } => {
-            storage::snapshots::work(reader, identity, after)?
+            storage::snapshots::work(reader, identity, after, at)?
         }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
