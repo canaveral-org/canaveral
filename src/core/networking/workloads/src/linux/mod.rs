@@ -1772,3 +1772,37 @@ fn tool_output_stays_in_memory() {
     file.read_to_string(&mut read).unwrap();
     assert_eq!(read, "table");
 }
+
+#[test]
+fn routed_dns_listeners_share_a_changed_public_resolver_list() {
+    let namespace = NetNamespace(File::open("/proc/self/ns/net").unwrap());
+    let server = DnsServer {
+        boot: Uuid::nil(),
+        upstream: upstream::Upstream {
+            link: Some((Arc::new(namespace), crate::INTERNET_LINK)),
+            ..Default::default()
+        },
+        sockets: Arc::default(),
+        snapshot: DnsSnapshot::default(),
+    };
+    let listener = server.clone();
+    let defaults = [[1, 1, 1, 1].into(), [9, 9, 9, 9].into()];
+    let chosen = [
+        [8, 8, 8, 8].into(),
+        [1, 0, 0, 1].into(),
+        [208, 67, 222, 222].into(),
+    ];
+    for list in [&defaults[..], &chosen, &defaults] {
+        server.use_public_resolvers(list).unwrap();
+        assert_eq!(
+            *listener.upstream.resolvers.read().unwrap(),
+            list.iter()
+                .map(|&address| SocketAddrV4::new(address, 53))
+                .collect::<Vec<_>>()
+        );
+    }
+    assert!(server
+        .use_public_resolvers(&[[127, 0, 0, 1].into()])
+        .is_err());
+    assert_eq!(listener.upstream.resolvers.read().unwrap().len(), 2);
+}

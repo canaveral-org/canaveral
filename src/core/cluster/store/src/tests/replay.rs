@@ -251,7 +251,7 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// then `CNVSNP76` at schema 88,
 /// then `CNVSNP77` at schema 89,
 /// then `CNVSNP78` at schema 90,
-/// then `CNVSNP79` at schema 91.
+/// then `CNVSNP79` at schema 91 and `CNVSNP80` at schema 92.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -505,6 +505,7 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP77",
         b"CNVSNP78",
         b"CNVSNP79",
+        b"CNVSNP80",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",

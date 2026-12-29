@@ -152,6 +152,18 @@ pub struct Iteration {
     pub admission: Admission,
 }
 
+impl Iteration {
+    pub fn admitted(&self) -> bool {
+        matches!(self.admission, Admission::Admitted | Admission::Resumed)
+    }
+
+    pub fn notify_changes(&self, signal: &crate::ChangeSignal) {
+        if self.admitted() || self.expired > 0 || self.retention_extended > 0 {
+            signal.notify();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     Store(StoreError),

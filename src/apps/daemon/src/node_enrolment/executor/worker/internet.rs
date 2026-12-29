@@ -5,6 +5,7 @@
 //! machine treats every connection. No outcome here affects the mesh, or a
 //! workload that did not ask.
 
+use super::super::public_dns::ResolverSettings;
 use super::*;
 use mesh::InternetLink;
 use network::{Internet, InternetChanges, InternetPath, InternetTools, Tool};
@@ -15,6 +16,7 @@ use std::sync::Condvar;
 const WAIT: Duration = Duration::from_millis(500);
 /// Check the cluster setting separately from the kernel routing state.
 const SETTINGS_PERIOD: Duration = Duration::from_secs(10);
+const SETTINGS_RETRY: Duration = Duration::from_secs(1);
 const SETTINGS_BOUND: Duration = Duration::from_secs(2);
 /// Between checks without a change: not everything announces itself, such as
 /// rules of the older iptables.
@@ -94,7 +96,6 @@ struct Keeper<L> {
     /// the mesh has named them, and there is no new link before that.
     nodes: Option<BTreeSet<Ipv4Addr>>,
     resolvers: Vec<Ipv4Addr>,
-    settings_due: std::time::Instant,
     state: Option<State>,
     /// Whether a workload here asks for the internet.
     asked: bool,
@@ -113,7 +114,6 @@ impl<L: Link> Keeper<L> {
             link,
             nodes: None,
             resolvers: Vec::new(),
-            settings_due: now,
             state: None,
             asked: false,
             refused: false,
@@ -223,7 +223,7 @@ impl<L: Link> Keeper<L> {
             ),
             Ok(State::Shut) => tracing::debug!(
                 condition = "host_executor_internet_link_waits",
-                "the internet link waits for the mesh to name the other nodes"
+                "the internet link is closed while waiting for configuration"
             ),
             Ok(State::Removed | State::Failed) => tracing::info!(
                 condition = "host_executor_internet_link_removed",
@@ -276,11 +276,6 @@ fn unwatched(link: &mut impl Link, error: std::io::Error) -> Failure {
     engine_unavailable(error)
 }
 
-pub(super) fn default_resolvers() -> Vec<Ipv4Addr> {
-    use canaveral_domain::settings::{public_dns_resolvers, SettingChoices};
-    public_dns_resolvers(&SettingChoices::default())
-}
-
 fn read_resolvers(host: &Host) -> Result<Vec<Ipv4Addr>, Failure> {
     let request = placement::Request::PublicDnsResolvers {
         nonce: Uuid::new_v4(),
@@ -293,13 +288,71 @@ fn read_resolvers(host: &Host) -> Result<Vec<Ipv4Addr>, Failure> {
     Ok(resolvers)
 }
 
+struct ResolverRefresh {
+    settings: ResolverSettings,
+    next: std::time::Instant,
+    failed: bool,
+}
+
+impl ResolverRefresh {
+    fn open(host: &Host) -> Self {
+        let (root, subject) = (&host.queue.root, host.queue.subject);
+        let (settings, failed) = match ResolverSettings::open(root, subject) {
+            Ok(settings) => (settings, false),
+            Err(error) => {
+                warn_resolvers(&error);
+                (ResolverSettings::empty(root, subject), true)
+            }
+        };
+        Self {
+            settings,
+            next: std::time::Instant::now(),
+            failed,
+        }
+    }
+
+    fn poll(&mut self, host: &Host, now: std::time::Instant) {
+        if now < self.next {
+            return;
+        }
+        let result = self.settings.refresh(read_resolvers(host));
+        let failed = result.is_err();
+        if failed != self.failed {
+            match result {
+                Err(error) => warn_resolvers(&error),
+                Ok(_) => tracing::info!(
+                    condition = "host_executor_public_dns_restored",
+                    "control supplies public DNS resolvers again"
+                ),
+            }
+        }
+        self.failed = failed;
+        self.next = now
+            + if self.settings.resolvers().is_empty() {
+                SETTINGS_RETRY
+            } else {
+                SETTINGS_PERIOD
+            };
+    }
+}
+
+fn warn_resolvers(error: &Failure) {
+    tracing::warn!(
+        condition = "host_executor_public_dns_unavailable",
+        %error,
+        "public DNS resolver settings could not be refreshed"
+    );
+}
+
 /// What the link offers after this look at it, if it was checked.
 fn poll(
     host: &Host,
     settings: &routed::Settings,
     held: &Mutex<Held>,
+    refresh: &Mutex<ResolverRefresh>,
 ) -> Result<Option<Internet>, Failure> {
     let taken = held.lock().map_err(|_| crypto_error())?.take();
+    let starting = taken.is_none();
     let (mut keeper, changes) = match taken {
         Some(held) => held,
         None => {
@@ -310,13 +363,14 @@ fn poll(
         }
     };
     let now = std::time::Instant::now();
-    let mut resolvers_changed = false;
-    if now >= keeper.settings_due {
-        keeper.settings_due = now + SETTINGS_PERIOD;
-        if let Ok(resolvers) = read_resolvers(host) {
-            resolvers_changed = keeper.set_resolvers(resolvers, now);
-        }
+    let mut refresh = refresh.lock().map_err(|_| crypto_error())?;
+    // Recheck a retained link with the saved resolvers before waiting on a
+    // network read. The next poll starts refreshing them from control.
+    if !starting || refresh.settings.resolvers().is_empty() {
+        refresh.poll(host, now);
     }
+    let resolvers_changed = keeper.set_resolvers(refresh.settings.resolvers().to_vec(), now);
+    drop(refresh);
     let asked = host.internet.asked();
     let wait = if resolvers_changed || keeper.changed || keeper.asked != asked {
         Duration::ZERO
@@ -480,6 +534,7 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     if host.settings.routed_network.is_none() {
         return Ok(None);
     }
+    let refresh = Mutex::new(ResolverRefresh::open(host));
     let (host, held) = (host.clone(), Mutex::new(None));
     let failed = std::sync::atomic::AtomicBool::new(false);
     let announcer = {
@@ -492,7 +547,7 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
         let Some(settings) = &host.settings.routed_network else {
             return;
         };
-        let result = poll(&host, settings, &held);
+        let result = poll(&host, settings, &held, &refresh);
         // A link nobody can check is no offer.
         let offered = result.as_ref().ok().copied().flatten();
         host.internet.offer(offered);
@@ -523,7 +578,7 @@ mod tests {
     #[test]
     fn the_link_opens_for_the_first_that_asks_and_closes_after_the_last() {
         let now = std::time::Instant::now();
-        let mut keeper = keeper(now);
+        let mut keeper = test_keeper(now);
         keeper.step(false, nodes(3), now);
         for (asked, call) in [(true, "open [192.0.2.3]"), (false, "prepare [192.0.2.3]")] {
             calls(&mut keeper);
@@ -656,20 +711,33 @@ mod tests {
         }
     }
 
-    fn keeper(now: std::time::Instant) -> Keeper<Fake> {
+    fn test_keeper(now: std::time::Instant) -> Keeper<Fake> {
         let mut keeper = Keeper::new(Fake::default(), now);
-        keeper.set_resolvers(default_resolvers(), now);
+        use canaveral_domain::settings::{public_dns_resolvers, SettingChoices};
+
+        keeper.set_resolvers(public_dns_resolvers(&SettingChoices::default()), now);
         keeper
     }
 
     #[test]
     fn a_new_public_dns_setting_rechecks_the_existing_link() {
         let now = std::time::Instant::now();
-        let mut keeper = Keeper::new(Fake::default(), now);
-        keeper.step(false, nodes(3), now);
-        assert_eq!(calls(&mut keeper), ["close"]);
+        let dir = tempfile::tempdir().unwrap();
+        let subject = super::super::super::tests::fixture().0;
+        let mut saved = ResolverSettings::open(dir.path(), subject).unwrap();
+        assert!(saved.refresh(Err(Failure::Network)).is_err());
+        let mut without_resolvers = Keeper::new(Fake::default(), now);
+        assert!(!without_resolvers.set_resolvers(saved.resolvers().to_vec(), now));
+        without_resolvers.step(false, nodes(3), now);
+        assert_eq!(calls(&mut without_resolvers), ["close"]);
+
         let first = vec![Ipv4Addr::new(8, 8, 8, 8)];
-        assert!(keeper.set_resolvers(first.clone(), now));
+        assert!(saved.refresh(Ok(first.clone())).unwrap());
+        let mut saved = ResolverSettings::open(dir.path(), subject).unwrap();
+        assert!(saved.refresh(Err(Failure::Network)).is_err());
+
+        let mut keeper = Keeper::new(Fake::default(), now);
+        assert!(keeper.set_resolvers(saved.resolvers().to_vec(), now));
         keeper.step(false, nodes(3), now);
         assert_eq!(keeper.link.used_resolvers, first);
         assert_eq!(calls(&mut keeper), ["prepare [192.0.2.3]"]);
@@ -697,7 +765,7 @@ mod tests {
     #[test]
     fn the_link_waits_for_a_mesh_that_admits_it_and_goes_with_it() {
         let now = std::time::Instant::now();
-        let mut keeper = keeper(now);
+        let mut keeper = test_keeper(now);
         for silent in [InternetLink::Unknown, InternetLink::Admitted(None)] {
             keeper.step(true, silent, now);
         }
@@ -729,7 +797,7 @@ mod tests {
         let now = std::time::Instant::now();
         // It can be left from before a restart, or be in use.
         for used in [false, true] {
-            let mut keeper = keeper(now);
+            let mut keeper = test_keeper(now);
             if used {
                 keeper.step(false, nodes(3), now);
                 calls(&mut keeper);
@@ -742,7 +810,7 @@ mod tests {
     #[test]
     fn a_check_repeats_and_a_failed_one_does_not_trigger_itself() {
         let now = std::time::Instant::now();
-        let mut keeper = keeper(now);
+        let mut keeper = test_keeper(now);
         keeper.step(false, nodes(3), now);
         keeper.step(false, nodes(3), now + PERIOD - RETRY);
         assert_eq!(calls(&mut keeper).len(), 1);
@@ -763,7 +831,7 @@ mod tests {
     fn a_machine_that_keeps_changing_or_failing_is_not_checked_without_a_pause() {
         let mut now = std::time::Instant::now();
         let start = now;
-        let mut keeper = keeper(now);
+        let mut keeper = test_keeper(now);
         while now < start + GAP * 10 {
             keeper.step(true, nodes(3), now);
             now += PAUSE;
@@ -795,7 +863,7 @@ mod tests {
         keeper.step(true, InternetLink::Unknown, now + RETRY);
         assert!(!keeper.changed && calls(&mut keeper).is_empty());
         // A link that cannot be closed is tried again as well.
-        let mut keeper = keeper(now);
+        let mut keeper = test_keeper(now);
         keeper.link.broken = true;
         keeper.step(false, InternetLink::Unknown, now);
         keeper.step(false, InternetLink::Unknown, now);

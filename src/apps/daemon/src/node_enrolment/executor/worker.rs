@@ -9,7 +9,7 @@ use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::{Ipv4Addr, SocketAddrV4},
+    net::Ipv4Addr,
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -802,11 +802,8 @@ impl Worker {
             // for the internet.
             uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: internet::default_resolvers()
-                .into_iter()
-                .filter(|_| routed)
-                .map(|resolver| SocketAddrV4::new(resolver, 53))
-                .collect(),
+            // The internet worker applies the saved or current resolver list.
+            upstream: Vec::new(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -865,10 +862,6 @@ impl Worker {
         }
         let restart_contained_at = clock();
         let dns = networks.controller.dns_server();
-        if routed {
-            // A restart cannot guess that this cluster still uses the default.
-            dns.use_public_resolvers(&[]).map_err(engine_unavailable)?;
-        }
         let host = Host {
             state_dir: self.state_dir,
             config: self.config,

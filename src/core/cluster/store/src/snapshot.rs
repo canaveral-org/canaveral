@@ -1143,6 +1143,7 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP77",
         b"CNVSNP78",
         b"CNVSNP79",
+        b"CNVSNP80",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1491,6 +1492,7 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP77",
         b"CNVSNP78",
         b"CNVSNP79",
+        b"CNVSNP80",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)

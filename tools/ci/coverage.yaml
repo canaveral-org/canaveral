@@ -16166,7 +16166,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_new_public_dns_setting_rechecks_the_existing_link
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::container_voters::public_dns_settings_reach_the_executor_and_survive_a_control_outage
   - capabilities:
       - feature:host-executor-keeps-the-internet-link-only-beside-a-mesh-that-admits-it
     checks:
@@ -20103,6 +20103,9 @@ coverage:
   - capabilities:
       - feature:paused-microvm-settings-take-effect
     checks:
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::extending_retention_counts_as_a_change_and_wakes_watchers
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_settings_extend_existing_deadlines_and_apply_shorter_times_to_new_pauses
