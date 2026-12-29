@@ -1,4 +1,4 @@
-use super::{engine_pin, AGENT_PORT};
+use super::{engine_pin, SandboxRemains, AGENT_PORT, REST_PORT};
 use crate::{
     qemu::{self, wire},
     Architecture, ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
@@ -135,6 +135,40 @@ impl FirecrackerDriver {
         instance: &InstanceHandle,
         timeout: Duration,
     ) -> io::Result<UnixStream> {
+        self.connect(instance, AGENT_PORT, timeout)
+    }
+
+    /// Ask this owned instance's guest to end its programs and write its
+    /// disk, and wait until it did.
+    pub fn rest(&self, instance: &InstanceHandle, timeout: Duration) -> io::Result<()> {
+        let deadline = Instant::now() + timeout;
+        let mut guest = self.connect(instance, REST_PORT, timeout)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        guest.set_read_timeout(Some(remaining))?;
+        guest.read_exact(&mut [0])
+    }
+
+    /// Keep the disk of a stopped instance and forget its run, so that
+    /// `start_sandbox_paused` starts it again.
+    pub fn keep_sandbox(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> Result<()> {
+        self.0.keep_sandbox(instance, owner)
+    }
+
+    /// Look at what is left of a sandbox. This proves nothing about who owns
+    /// it, and changes nothing.
+    pub fn sandbox_remains(&self, id: Uuid) -> Result<SandboxRemains> {
+        self.0.sandbox_remains(id)
+    }
+
+    fn connect(
+        &self,
+        instance: &InstanceHandle,
+        port: u32,
+        timeout: Duration,
+    ) -> io::Result<UnixStream> {
         let limit = wire::BootInstant::now()
             .checked_add(timeout)
             .ok_or(io::ErrorKind::InvalidInput)?;
@@ -150,7 +184,7 @@ impl FirecrackerDriver {
                 let _ = release.recv();
             }
         }
-        handshake(stream, deadline)
+        handshake(stream, port, deadline)
     }
 
     /// Hold the next agent connection after it is connected and its peer
@@ -223,7 +257,7 @@ impl Driver for FirecrackerDriver {
 
 /// Adapt the Firecracker host-side vsock handshake to an ordered byte stream.
 /// The stream is already bound to the authenticated listener.
-fn handshake(mut stream: UnixStream, deadline: Instant) -> io::Result<UnixStream> {
+fn handshake(mut stream: UnixStream, port: u32, deadline: Instant) -> io::Result<UnixStream> {
     stream.set_nonblocking(false)?;
     let remaining = || {
         deadline
@@ -234,7 +268,7 @@ fn handshake(mut stream: UnixStream, deadline: Instant) -> io::Result<UnixStream
     stream.set_write_timeout(Some(remaining()?))?;
     // Firecracker closes a connection when its first read has only a part of
     // this line.
-    stream.write_all(format!("CONNECT {AGENT_PORT}\n").as_bytes())?;
+    stream.write_all(format!("CONNECT {port}\n").as_bytes())?;
     let mut line = Vec::new();
     for _ in 0..32 {
         stream.set_read_timeout(Some(remaining()?))?;
@@ -274,7 +308,10 @@ mod tests {
         .unwrap();
         let mut theirs = UnixStream::from(theirs);
         let deadline = Instant::now() + Duration::from_millis(50);
-        assert!(handshake(ours.into(), deadline).is_err(), "nobody answered");
+        assert!(
+            handshake(ours.into(), AGENT_PORT, deadline).is_err(),
+            "nobody answered"
+        );
         let mut line = [0; 32];
         let length = theirs.read(&mut line).unwrap();
         assert_eq!(&line[..length], b"CONNECT 1024\n");

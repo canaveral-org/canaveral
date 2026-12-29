@@ -1550,6 +1550,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             | "cancelEphemeral"
             | "renewEphemeral"
             | "releaseEphemeral"
+            | "pauseEphemeral"
+            | "resumeEphemeral"
     ) {
         return;
     }
@@ -1596,14 +1598,6 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
     if operation == "submitEphemeral" {
         return;
     }
-    let token = f
-        .auth("project_admin")
-        .0
-        .as_deref()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap();
-    let owner = Actor::Session(verifier(CredentialKind::Session, token));
     for role in [
         "project_admin",
         "member",
@@ -1611,6 +1605,19 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         "multi_org_member",
         "ephemeral_key",
     ] {
+        // Only who submitted a request may resume it.
+        let submitter = if operation == "resumeEphemeral" {
+            role
+        } else {
+            "project_admin"
+        };
+        let token = f.auth(submitter).0.as_deref().unwrap();
+        let (_, token) = token.split_once(' ').unwrap();
+        let owner = if submitter.ends_with("_key") {
+            Actor::ProjectKey(verifier(CredentialKind::ProjectKey, token))
+        } else {
+            Actor::Session(verifier(CredentialKind::Session, token))
+        };
         proposal(
             &f.s,
             owner,
@@ -1623,7 +1630,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             time(),
         )
         .await;
-        if matches!(operation, "renewEphemeral" | "releaseEphemeral") {
+        let pauses = matches!(operation, "pauseEphemeral" | "resumeEphemeral");
+        if pauses || matches!(operation, "renewEphemeral" | "releaseEphemeral") {
             let View::EphemeralAdmission(Some(expected)) =
                 f.s.read(Query {
                     actor: Actor::Node(node),
@@ -1637,17 +1645,42 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             else {
                 panic!("fixture could not place ephemeral")
             };
-            proposal(
-                &f.s,
-                Actor::Node(node),
-                Mutation::AdmitEphemeral {
-                    expected,
-                    lease_id: Uuid::new_v4(),
-                },
-                None,
-                time(),
-            )
-            .await;
+            let lease_id = Uuid::new_v4();
+            let (project, request_id) = (f.project, ephemeral_request_id(role));
+            let generation = ephemeral_generation(role);
+            let admit = Mutation::AdmitEphemeral { expected, lease_id };
+            proposal(&f.s, Actor::Node(node), admit, None, time()).await;
+            let ready = Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            };
+            let pause = Mutation::PauseEphemeral {
+                project,
+                request_id,
+                generation,
+            };
+            let paused = Mutation::PausedEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+                files_missing: false,
+            };
+            let steps = [
+                (Actor::Node(node), ready),
+                (owner, pause),
+                (Actor::Node(node), paused),
+            ];
+            let taken = match operation {
+                "pauseEphemeral" => 1,
+                "resumeEphemeral" => 3,
+                _ => 0,
+            };
+            for (actor, step) in steps.into_iter().take(taken) {
+                proposal(&f.s, actor, step, None, time()).await;
+            }
         }
     }
 }
@@ -1697,6 +1730,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
             internet_access: false,
@@ -1751,6 +1785,17 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
         time(),
     )
     .await;
+}
+
+fn own_image_spec() -> OwnImageSpec {
+    OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    }
 }
 
 fn volume_actor_id(actor: &str) -> Uuid {
@@ -1872,6 +1917,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"valueBase64": "YW5vdGhlcg=="}))
         }
         "deleteSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
+        }
+        "addSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(serde_json::to_value(own_image_spec()).unwrap())
+        }
+        "removeSystemImage" => {
             ids.insert("resourceId", volume_actor_id(actor));
             None
         }
@@ -2014,7 +2067,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "renewEphemeral" => {
             Some(json!({"ttlSeconds": 4000, "generation": ephemeral_generation(actor)}))
         }
-        "cancelEphemeral" | "releaseEphemeral" => {
+        "cancelEphemeral" | "releaseEphemeral" | "pauseEphemeral" | "resumeEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
         "placeCanvasBlocks" => Some(json!({
@@ -2647,6 +2700,20 @@ async fn tenant_matrix() {
         if secrets {
             secret_cases::seed_matrix(&mut f, name == "createSecret").await;
         }
+        if template.contains("/system-images/") {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+            f.auth.insert("permanent_key", Auth::key(&token));
+            if name == "removeSystemImage" {
+                for number in 995..=998 {
+                    let add = Mutation::AddOwnImage {
+                        object: own_image_object(f.project, id(number)),
+                        spec: Box::new(own_image_spec()),
+                    };
+                    proposal(&f.s, owner, add, None, time()).await;
+                }
+            }
+        }
         let volumes = template.contains("/volumes") && !snapshots;
         if volumes {
             let owner = session_actor(f.auth("project_admin"));
@@ -2755,6 +2822,12 @@ async fn tenant_matrix() {
                 .await;
             }
         }
+        if name == "resumeEphemeral" {
+            // This key resumes the request that it submitted itself.
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 1471, vec![KeyAction::EphemeralUse]).await;
+            f.auth.insert("ephemeral_key", Auth::key(&token));
+        }
         seed_ephemeral_matrix(&f, name).await;
         access_table::add_callers(&mut f).await;
         let server = f.serve().await;
@@ -2845,10 +2918,10 @@ async fn tenant_matrix() {
                     answers.check(operation, policy, actor, status);
                     continue;
                 }
-                if name == "connectService" {
+                if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
                     let reply = server.connect_request(&case.path, f.auth(actor)).await;
                     if is_allowed(actor) {
-                        // The port is open and no copy runs.
+                        // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
                         answers.check(operation, policy, actor, 200);
                     } else {
@@ -2903,7 +2976,7 @@ async fn tenant_matrix() {
                         }
                         _ => f.auth("organisation_owner"),
                     };
-                    if name == "revokeJoinToken" {
+                    if matches!(name, "revokeJoinToken" | "removeSystemImage") {
                         case.version = Some(1);
                     } else if is_allowed(actor) {
                         let current_path = case
@@ -6815,7 +6888,8 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
     for (command, args) in [
-        (json!(["wget"]), json!([])),
+        (json!(["../wget"]), json!([])),
+        (json!([""]), json!([])),
         (json!([]), json!(["/bin/wget"])),
         (json!(["/bin/../wget"]), json!([])),
         (json!(["/bin/wget"]), json!(["nul\u{0}"])),
@@ -6839,7 +6913,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
             .code(ErrorCode::InvalidRequest);
     }
     let target = spec.pointer_mut(container).unwrap();
-    target["command"] = json!(["/bin/wget"]);
+    target["command"] = json!(["wget"]);
     target["args"] = json!(["-q", "-O-", "http://svc.cvl:8080/"]);
     let created = server
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
@@ -6850,7 +6924,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
         .await
         .json();
     let shown_container = shown["spec"].pointer(container).unwrap().clone();
-    assert_eq!(shown_container["command"], json!(["/bin/wget"]));
+    assert_eq!(shown_container["command"], json!(["wget"]));
     assert_eq!(shown["generation"], 1);
     // Containers is an array, so a merge patch replaces it whole and a null
     // inside it is not a removal.
@@ -7570,6 +7644,138 @@ async fn system_images_show_which_vms_of_the_project_use_them() {
         .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
         .collect();
     assert_eq!(used, expected);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_project_adds_its_own_image_by_address_and_removes_it() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let image = |rest: &[&str]| -> Vec<String> {
+        ["image", "--organisation", &org, "--project", &project]
+            .iter()
+            .chain(rest)
+            .map(|word| (*word).to_owned())
+            .collect()
+    };
+    let run = async |rest: &[&str]| {
+        let words = image(rest);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        cli(&server, &session, &words).await
+    };
+    let checksum = format!("sha512:{}", "cd".repeat(64));
+    let own = id(800).to_string();
+    let address = "https://images.example.com/base.raw";
+    let added = run(&[
+        "add",
+        "Our base",
+        "--from",
+        address,
+        "--checksum",
+        &checksum,
+        "--architecture",
+        "amd64",
+        "--format",
+        "raw",
+        "--id",
+        &own,
+    ])
+    .await;
+    assert_eq!(added["version"], 1);
+    assert_eq!(added["spec"]["format"], "raw");
+
+    let list = run(&["list"]).await;
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(list.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    assert_eq!(
+        list["images"][0],
+        json!({
+            "id": own, "own": true, "system": "other", "version": null,
+            "name": "Our base", "build": null, "architecture": "x86_64",
+            "downloadBytes": null, "source": address, "checksum": checksum,
+            "superseded": false, "usedBy": [],
+        })
+    );
+    assert_eq!(list["images"][1]["own"], false);
+
+    // An address without a checksum, and the ID of a listed image.
+    let admin = || f.auth("project_admin");
+    let base = format!("/organisations/{org}/projects/{project}/system-images");
+    let spec = serde_json::to_value(own_image_spec()).unwrap();
+    let mut moving = spec.clone();
+    moving.as_object_mut().unwrap().remove("checksum");
+    let listed = list["images"][1]["id"].as_str().unwrap().to_owned();
+    for (target, body, code) in [
+        (id(801).to_string(), moving, ErrorCode::InvalidRequest),
+        (listed, spec, ErrorCode::AlreadyExists),
+    ] {
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/{target}"),
+                admin(),
+                Some(body),
+                None,
+            )
+            .await
+            .code(code);
+    }
+
+    let mut vm = permanent_spec(PermanentKind::Vm);
+    let PermanentConfig::Vm(config) = &mut vm.workload else {
+        unreachable!()
+    };
+    config.boot = VmBoot::Linux {
+        image: ImageRef { id: id(800) },
+    };
+    let create = Mutation::CreatePermanent {
+        object: Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Vm,
+            },
+            id: id(10_000),
+        },
+        spec: Box::new(vm),
+        manager: PermanentManager::Direct,
+    };
+    proposal(&f.s, session_actor(admin()), create, None, time()).await;
+    let list = run(&["list"]).await;
+    assert_eq!(list["images"][0]["usedBy"], json!([id(10_000)]));
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/{own}"),
+            admin(),
+            None,
+            Some(1),
+        )
+        .await
+        .code(ErrorCode::SystemImageInUse);
+
+    let unused = Mutation::AddOwnImage {
+        object: own_image_object(f.project, id(801)),
+        spec: Box::new(own_image_spec()),
+    };
+    proposal(&f.s, session_actor(admin()), unused, None, time()).await;
+    let own_images = async || {
+        let list = run(&["list"]).await;
+        let images = list["images"].as_array().unwrap().clone();
+        let own = images.into_iter().filter(|image| image["own"] == true);
+        own.map(|image| image["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(own_images().await, [json!(id(800)), json!(id(801))]);
+    run(&["remove", &id(801).to_string()]).await;
+    assert_eq!(own_images().await, [json!(id(800))]);
     server.stop().await;
 }
 
@@ -8496,7 +8702,12 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     assert_eq!(bound.pointer(path), Some(&references));
 
     let service_path = format!("{}/services/{service}", f.project_path());
-    for bad in [json!("/proc"), json!("/a/b"), json!(null)] {
+    for bad in [
+        json!("/proc"),
+        json!("/var"),
+        json!("/tmp/data"),
+        json!(null),
+    ] {
         let mut containers = service_spec["workload"]["config"]["containers"].clone();
         containers[0]["volumes"][0]["destination"] = bad;
         server

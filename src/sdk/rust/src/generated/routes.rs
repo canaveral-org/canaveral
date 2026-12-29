@@ -1108,6 +1108,16 @@ pub(crate) const ISSUE_LEASE_KEY: Route = Route {
     body: true,
 };
 
+/// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+pub(crate) const PAUSE_EPHEMERAL: Route = Route {
+    operation_id: "pauseEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
 pub(crate) const EXPLAIN_EPHEMERAL: Route = Route {
     operation_id: "explainEphemeral",
@@ -1133,6 +1143,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     operation_id: "renewEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+pub(crate) const RESUME_EPHEMERAL: Route = Route {
+    operation_id: "resumeEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume",
     query: &[],
     versioned: false,
     body: true,
@@ -1638,6 +1658,26 @@ pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     body: false,
 };
 
+/// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const ADD_SYSTEM_IMAGE: Route = Route {
+    operation_id: "addSystemImage",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const REMOVE_SYSTEM_IMAGE: Route = Route {
+    operation_id: "removeSystemImage",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1696,6 +1736,26 @@ pub(crate) const MANAGE_VM: Route = Route {
     query: &[],
     versioned: true,
     body: true,
+};
+
+/// `openVmScreen`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen`
+pub(crate) const OPEN_VM_SCREEN: Route = Route {
+    operation_id: "openVmScreen",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `openVmSsh`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh`
+pub(crate) const OPEN_VM_SSH: Route = Route {
+    operation_id: "openVmSsh",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh",
+    query: &[],
+    versioned: false,
+    body: false,
 };
 
 /// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
@@ -2110,9 +2170,11 @@ pub(crate) const ROUTES: &[Route] = &[
     INVOKE_CAPABILITY,
     STREAM_CAPABILITIES,
     ISSUE_LEASE_KEY,
+    PAUSE_EPHEMERAL,
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    RESUME_EPHEMERAL,
     LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
@@ -2163,12 +2225,16 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_PROJECT_SETTINGS,
     CHANGE_PROJECT_SETTING,
     LIST_SYSTEM_IMAGES,
+    ADD_SYSTEM_IMAGE,
+    REMOVE_SYSTEM_IMAGE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,
     EDIT_VM,
     DELETE_VM,
     MANAGE_VM,
+    OPEN_VM_SCREEN,
+    OPEN_VM_SSH,
     LIST_VOLUME_SNAPSHOTS,
     GET_VOLUME_SNAPSHOT,
     CREATE_VOLUME_SNAPSHOT,

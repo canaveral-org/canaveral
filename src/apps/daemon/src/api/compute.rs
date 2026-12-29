@@ -1,8 +1,9 @@
 //! Compute's HTTP adapter: the operations of `src/core/compute/domain/api/compute.yaml`.
 //!
-//! The list of system images and the six virtual machine operations. Those run on the shared permanent
-//! resource code in `api.rs` and `input.rs`, bound here for
-//! `PermanentKind::Vm`; power stays with Access's lifecycle capabilities.
+//! The system images and the operations of a virtual machine. Those run on the
+//! shared permanent resource code in `api.rs` and `input.rs`, bound here for
+//! `PermanentKind::Vm`. Its screen and its SSH server are client connections,
+//! as to a service port.
 
 mod system_images;
 
@@ -14,6 +15,8 @@ use canaveral_domain::*;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListSystemImages, Endpoint::SystemImages),
+    (OperationId::AddSystemImage, Endpoint::SystemImage),
+    (OperationId::RemoveSystemImage, Endpoint::SystemImage),
     (
         OperationId::ListVms,
         Endpoint::PermanentList(PermanentKind::Vm),
@@ -38,11 +41,19 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageVm,
         Endpoint::PermanentManagement(PermanentKind::Vm),
     ),
+    (
+        OperationId::OpenVmScreen,
+        Endpoint::VmConnection(VmDoor::Screen),
+    ),
+    (OperationId::OpenVmSsh, Endpoint::VmConnection(VmDoor::Ssh)),
 ];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[
+    Endpoint::VmConnection(VmDoor::Screen),
+    Endpoint::VmConnection(VmDoor::Ssh),
+];
 
 /// Compute's reads. `None` for an endpoint Compute does not read.
 pub(super) async fn query<S: Store>(
@@ -76,6 +87,10 @@ pub(super) async fn mutation(
         | Endpoint::PermanentManagement(PermanentKind::Vm) => {
             super::input::permanent(endpoint, method, ids, request).await
         }
+        Endpoint::SystemImage => match endpoint.object(ids) {
+            Ok(object) => system_images::mutation(object, method, request).await,
+            Err(error) => Ok(Err(error)),
+        },
         _ => Err(Box::new(request)),
     }
 }

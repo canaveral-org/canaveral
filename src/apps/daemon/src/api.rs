@@ -226,10 +226,12 @@ enum Endpoint {
     PermanentManagement(PermanentKind),
     ServiceLogs,
     ServiceConnection,
+    VmConnection(VmDoor),
     ServiceMetrics,
     ServiceRestart,
     ImageLookup,
     SystemImages,
+    SystemImage,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -246,6 +248,8 @@ enum Endpoint {
     CancelEphemeral,
     RenewEphemeral,
     ReleaseEphemeral,
+    PauseEphemeral,
+    ResumeEphemeral,
     ExplainEphemeral,
     EphemeralChoices,
     LeaseKey,
@@ -706,6 +710,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
+            Self::VmConnection(_) => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Vm,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -726,6 +734,9 @@ impl Endpoint {
                 project: ids.project()?,
             },
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
+                project: ids.project()?,
+            },
+            Self::SystemImage => Collection::OwnImages {
                 project: ids.project()?,
             },
             Self::Node | Self::Nodes => Collection::Nodes,
@@ -780,10 +791,12 @@ impl Endpoint {
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
+            | Self::SystemImage
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
-            | Self::ServiceConnection => ids.resource_id,
+            | Self::ServiceConnection
+            | Self::VmConnection(_) => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -816,8 +829,11 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
-    if matches!(endpoint, Endpoint::ServiceConnection) {
-        return container::connect(state, parts).await;
+    if matches!(
+        endpoint,
+        Endpoint::ServiceConnection | Endpoint::VmConnection(_)
+    ) {
+        return container::connect(state, endpoint, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -1061,11 +1077,11 @@ async fn timed_resource_response<S: Store>(
     fallback: Option<Timestamp>,
 ) -> ApiResult<Response> {
     let expires_at = match &resource {
-        Resource::Ephemeral(value) => Some(
-            value
-                .lease
-                .map_or(value.spec.queue_deadline, |lease| lease.deadline),
-        ),
+        Resource::Ephemeral(value) => {
+            Some(value.lease.map_or(value.spec.queue_deadline, |lease| {
+                lease.kept_until.unwrap_or(lease.deadline)
+            }))
+        }
         Resource::JoinToken(value) => Some(value.expires_at),
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
@@ -1821,6 +1837,7 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
+                    "addSystemImage",
                     "createVm",
                     "deleteVm",
                     "editVm",
@@ -1828,6 +1845,9 @@ mod tests {
                     "listSystemImages",
                     "listVms",
                     "manageVm",
+                    "openVmScreen",
+                    "openVmSsh",
+                    "removeSystemImage",
                 ],
             ),
             (
@@ -1858,8 +1878,10 @@ mod tests {
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
                     "listEphemeralChoices",
+                    "pauseEphemeral",
                     "releaseEphemeral",
                     "renewEphemeral",
+                    "resumeEphemeral",
                     "setOrganisationEphemeralCeiling",
                     "setOrganisationEphemeralPolicy",
                     "setProjectEphemeralPolicy",

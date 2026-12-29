@@ -2115,7 +2115,13 @@ impl Host {
         let attached = Attached {
             handle: endpoint.handle,
             installed: endpoint.spec.deadline.ok_or_else(unconfirmed)?,
-            entrance: clients::Entrance::of(intent, Arc::clone(&namespace), endpoint.address),
+            entrance: clients::Entrance::of(
+                &intent.dispatch.spec.workload,
+                Arc::clone(&namespace),
+                self.bridges()?,
+                endpoint.address,
+                None,
+            ),
             probes: super::probes::Probes::open(&self.queue, intent, namespace, endpoint.address)?,
         };
         let ending = Ending {
@@ -2331,7 +2337,14 @@ impl Host {
             return Err(local("host_executor_assignment_fenced"));
         }
         let probe_namespace = Arc::new(probe_namespace);
-        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
+        let screen = driver.machine().and_then(|machine| machine.screen());
+        let entrance = clients::Entrance::of(
+            &intent.dispatch.spec.workload,
+            Arc::clone(&probe_namespace),
+            self.bridges()?,
+            address,
+            screen,
+        );
         let probes = super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
             recovery::Effect::Start,

@@ -1218,6 +1218,40 @@ fn samples() -> Golden {
             },
         ),
         (
+            Actor::ProjectKey(verifier),
+            Mutation::PauseEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::ProjectKey(verifier),
+            Mutation::ResumeEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::PausedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+                lease_id: id,
+                files_missing: true,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::AdmitResumedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
             Actor::Node(node),
             Mutation::DestroyEphemeral {
                 project,
@@ -1290,6 +1324,7 @@ fn samples() -> Golden {
                     command: None,
                     args: None,
                     environment: None,
+                    temporary_folders: None,
                 },
                 ServiceContainer {
                     name: "client".into(),
@@ -1310,6 +1345,7 @@ fn samples() -> Golden {
                         "http://svc.cvl:8080/".into(),
                     ]),
                     environment: None,
+                    temporary_folders: None,
                 },
             ],
             stopped: false,
@@ -1673,6 +1709,14 @@ fn samples() -> Golden {
         bytes
     })
     .unwrap();
+    let own_image_spec = OwnImageSpec {
+        name: "Fixture image".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/fixture.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    };
     let storage_mutations = [
         (
             Actor::Internal,
@@ -1699,6 +1743,19 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::DeleteSecret { object: secret },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::AddOwnImage {
+                object: own_image_object(project, id),
+                spec: Box::new(own_image_spec.clone()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOwnImage {
+                object: own_image_object(project, id),
+            },
         ),
         (
             Actor::Session(verifier),
@@ -2119,6 +2176,12 @@ fn samples() -> Golden {
             version,
             left_on: Vec::new(),
         })),
+        Resource::OwnImage(Box::new(OwnImage {
+            id,
+            project,
+            version,
+            spec: own_image_spec,
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,
@@ -2321,7 +2384,7 @@ fn samples() -> Golden {
         .into_iter()
         .chain(permanent_resources)
         .map(Applied::Resource)
-        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
+        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Pausing, EphemeralState::Paused, EphemeralState::Resuming, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
             let lease = match state {
                 EphemeralState::Waiting | EphemeralState::Cancelled | EphemeralState::DeadlinePassed | EphemeralState::Refused => None,
                 _ => Some(EphemeralLease { id, node, admitted_at: at, deadline: issuer_deadline(at, 600).unwrap(), max_deadline: issuer_deadline(at, 3600).unwrap(),
@@ -2329,6 +2392,9 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
+                    kept_until: (state == EphemeralState::Paused).then_some(at),
+                    resumed_until: None,
+                    pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
                     fenced: false })
             };
             let value = serde_json::from_value(serde_json::json!({ "id": id, "generation": 7, "project": project, "spec": spec, "createdAt": at, "version": version, "state": state, "refusal": (state == EphemeralState::Refused).then_some(ErrorCode::EphemeralQuota), "lease": lease, "sequence": 0, "submittedTurn": 0 })).unwrap();

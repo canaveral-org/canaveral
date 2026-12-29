@@ -27,10 +27,14 @@ pub(in crate::apply) fn scan_expiry(
     }
     for &id in &assigned {
         let value = lifecycle::assigned(reader, id)?.ok_or(StoreError::Corrupt)?;
-        if value.state.running() && lifecycle::lease_lapsed(&value, at)? {
+        if (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)? {
             due.push(expiry_target(&value));
         }
     }
+    let resuming = lifecycle::resuming(reader, at)?
+        .iter()
+        .map(|(value, node)| (expiry_target(value), *node))
+        .collect();
     // Continue by the last inspected key, even when none was due. A short
     // page wraps so renewals and assignments behind the cursor are revisited.
     let next = EphemeralExpiryCursor {
@@ -41,6 +45,7 @@ pub(in crate::apply) fn scan_expiry(
     Ok(EphemeralExpiryPage {
         examined: waiting.len() + assigned.len(),
         due,
+        resuming,
         next,
     })
 }

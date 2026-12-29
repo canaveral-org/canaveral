@@ -128,6 +128,8 @@ pub struct EphemeralExpiryTarget {
 pub struct EphemeralExpiryPage {
     pub examined: usize,
     pub due: Vec<EphemeralExpiryTarget>,
+    /// Paused environments that can start again now, at most one for each node.
+    pub resuming: Vec<(EphemeralExpiryTarget, crate::NodeActor)>,
     pub next: EphemeralExpiryCursor,
 }
 
@@ -264,6 +266,11 @@ pub enum QueryKind {
     ClientTarget {
         object: Object,
         port: String,
+    },
+    /// The same for the screen or the SSH server of a virtual machine.
+    VmTarget {
+        object: Object,
+        door: crate::VmDoor,
     },
     PermanentRunScan {
         after: Option<Uuid>,

@@ -86,6 +86,8 @@ mod upgrade;
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
 mod usage;
+#[path = "compute/vm.rs"]
+mod vm;
 #[path = "storage/volume.rs"]
 mod volume;
 #[path = "compute/wait.rs"]
@@ -341,7 +343,7 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
-    /// See the system images that VMs start from.
+    /// See the system images that VMs start from, and add your own.
     Image {
         #[command(flatten)]
         place: Place,
@@ -389,6 +391,13 @@ enum Operation {
     /// only for programs on this computer.
     #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
+    /// Open a terminal in a virtual machine, and copy its files.
+    Vm {
+        #[command(flatten)]
+        scope: Place,
+        #[command(subcommand)]
+        command: vm::Command,
+    },
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
         args_conflicts_with_subcommands = true
@@ -1324,6 +1333,12 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
+    let given = vm::Given {
+        api: args.api.clone(),
+        session_file: args.session_file.clone(),
+        profile: args.profile.clone(),
+        ca_cert: args.ca_cert.clone(),
+    };
     if let Operation::Node {
         direct: Some(address),
         command,
@@ -1624,6 +1639,13 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::Connect(connect) => {
             connect.run(&api, args.output).await?;
+            return Ok(None);
+        }
+        Operation::Vm { scope, command } => {
+            let scope = scope.resolve(&api).await?;
+            command
+                .run(&api, scope.organisation, scope.project, &given)
+                .await?;
             return Ok(None);
         }
         Operation::Usage(usage) => usage.run(&api).await?,
