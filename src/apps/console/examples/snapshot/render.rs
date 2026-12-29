@@ -13,6 +13,8 @@ mod shop;
 #[path = "pieces.rs"]
 mod pieces;
 
+#[cfg(test)]
+use canaveral_console::project_canvas::map::Thing;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
@@ -68,10 +70,18 @@ pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
+    #[cfg(test)]
+    Focus(String),
     /// Opens the menu of what is at this point.
     RightClick(f32, f32),
     /// Applies the changes in the review, which make one service.
     Create,
+    #[cfg(test)]
+    SelectDatabase,
+    #[cfg(test)]
+    SelectManagedService,
+    #[cfg(test)]
+    RecheckAccess,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
@@ -171,7 +181,6 @@ pub struct Snapshot {
     pub lone: bool,
     /// Two databases, one saved connection, and a service kept by a stack.
     pub canvas_databases: bool,
-    pub text_size: u16,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -248,8 +257,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             ("route", &shop.routes[0]["id"], -340, 0),
             ("service", &shop.services[0]["id"], 0, 0),
             ("volume", &shop.volumes[0]["id"], 340, -140),
-            ("database", &shop.databases[0]["id"], 340, 55),
-            ("volume", &shop.volumes[1]["id"], 680, 55),
+            ("database", &shop.databases[0]["id"], 340, 24),
+            ("volume", &shop.volumes[1]["id"], 680, 24),
         ] {
             shop.places
                 .push(serde_json::json!({ "kind": kind, "id": id, "x": x, "y": y }));
@@ -549,7 +558,48 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         settle(&mut cx);
     }
     // A step acts on what is on screen, such as a button that a read brought.
+    #[cfg(test)]
+    let mut access = None;
     for step in &snapshot.steps {
+        #[cfg(test)]
+        if matches!(
+            step,
+            Step::RecheckAccess | Step::SelectDatabase | Step::SelectManagedService
+        ) {
+            let Route::ProjectCanvas(organisation, project) = snapshot.route else {
+                panic!("this step needs a project canvas");
+            };
+            if matches!(step, Step::RecheckAccess) {
+                access = Some(fixture.api.reply_later("listProjectMembers"));
+            }
+            cx.update(|cx| {
+                let canvas = drawn
+                    .read(cx)
+                    .shell
+                    .read(cx)
+                    .screens()
+                    .project_canvas(organisation, project)
+                    .expect("canvas is open")
+                    .clone();
+                canvas.update(cx, |canvas, cx| match step {
+                    Step::SelectDatabase => {
+                        canvas.select(Thing::Database(fixture::ORDERS.parse().unwrap()), cx)
+                    }
+                    Step::SelectManagedService => {
+                        canvas.select(Thing::Service(fixture::SERVICE.parse().unwrap()), cx)
+                    }
+                    Step::RecheckAccess => canvas.reopened(cx),
+                    _ => unreachable!(),
+                });
+            });
+            cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+            if access.is_some() {
+                cx.run_until_parked();
+            } else {
+                settle(&mut cx);
+            }
+            continue;
+        }
         let created =
             matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
         act(&mut cx, window, step)?;
@@ -584,7 +634,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    cx.capture_screenshot(window)
+    let picture = cx.capture_screenshot(window);
+    #[cfg(test)]
+    drop(access);
+    picture
 }
 
 fn act(cx: &mut HeadlessAppContext, window: AnyWindowHandle, step: &Step) -> Result<()> {
@@ -754,6 +807,8 @@ fn open<V: Render>(
 
 fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
+        #[cfg(test)]
+        Step::SelectDatabase | Step::SelectManagedService | Step::RecheckAccess => unreachable!(),
         Step::Press(key) => window.press(key, cx),
         Step::Type(text) => match text.strip_prefix('@') {
             None => window.input(text, cx),
@@ -766,6 +821,20 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
             click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
         }
         Step::Create => take(&Step::Click("Apply".into()), window, cx),
+        #[cfg(test)]
+        Step::Focus(name) => {
+            for _ in 0..100 {
+                window.render_frame(cx);
+                let focused = window.elements().into_iter().any(|element| {
+                    element.label() == Some(name) && element.focused() == Some(true)
+                });
+                if focused {
+                    return;
+                }
+                window.press("tab", cx);
+            }
+            panic!("Tab did not reach {name}");
+        }
         Step::Click(name) => {
             let target = window
                 .elements()
