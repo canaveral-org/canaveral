@@ -424,6 +424,8 @@ mod volume_cleanup;
 mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+#[path = "remote_service_tests/volume_move.rs"]
+mod volume_move;
 
 #[path = "remote_service_tests/internet.rs"]
 mod internet;

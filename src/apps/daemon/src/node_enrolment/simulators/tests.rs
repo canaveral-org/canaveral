@@ -146,6 +146,7 @@ fn request() -> EphemeralRequest {
             duration_seconds: 600,
             access: [NetworkAccess::Internet].into(),
             priority: 1,
+            level: None,
             preemptible: false,
             queue_deadline: 500,
         },
@@ -166,6 +167,9 @@ fn request() -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            kept_until: None,
+            resumed_until: None,
+            pause_problem: None,
         }),
     }
 }

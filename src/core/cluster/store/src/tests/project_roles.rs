@@ -53,6 +53,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     args: None,
                     environment: None,
                     model: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
                 internet_access: false,

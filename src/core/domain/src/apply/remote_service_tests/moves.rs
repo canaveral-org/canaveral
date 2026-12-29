@@ -179,6 +179,7 @@ impl Cluster {
                     node: permit.node,
                 },
                 VisitAction::Release { .. } => RemotePlacement::Release { object, replica },
+                VisitAction::Replace => RemotePlacement::Replace { object, replica },
                 VisitAction::ResolveImages { .. } => RemotePlacement::ResolveImages {
                     object,
                     generation,
@@ -465,6 +466,73 @@ fn a_copy_with_internet_access_waits_for_a_host_with_a_connection() {
     cluster.settle(1);
     assert_eq!(cluster.serving(service), [(0, other)]);
     assert_eq!(cluster.reserved(from), 0);
+}
+
+/// The extra copy waits for room on the level of its service, like any copy.
+#[test]
+fn an_extra_copy_takes_its_turn_by_level() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    let service = cluster.service();
+    let project = service.collection.project().unwrap();
+    let from = cluster.serving(service)[0].1;
+    cluster.drain(from, true);
+    cluster.step(RemotePlacement::Move {
+        object: service,
+        next: ServiceMove::Cover { home: 0 },
+    });
+    let extra = (service, MAX_SERVICE_REPLICAS - 1);
+    let other = object(project, PermanentKind::Service, 1_402);
+    let mut desired = spec(PermanentKind::Service, 10);
+    desired.name = "other".into();
+    if let PermanentConfig::Service(service) = &mut desired.workload {
+        service.replicas = 1;
+    }
+    let created = cluster.command(
+        cluster.owner,
+        None,
+        create(other, desired, PermanentManager::Direct),
+    );
+    assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    cluster.step(RemotePlacement::ResolveImages {
+        object: other,
+        generation: 1,
+        images: Some(images()),
+        failure: None,
+    });
+    let goes_first = |cluster: &Cluster, (object, replica): (Object, u16)| {
+        let kind = QueryKind::PlacementTurn {
+            object,
+            replica,
+            time: SAMPLE,
+            observed_at: 0,
+            tried: Vec::new(),
+        };
+        let View::PlacementTurn(first) = read_as(&cluster.tx, Actor::Node(CONTROL), kind).unwrap()
+        else {
+            panic!("not a turn");
+        };
+        first
+    };
+    let level = |cluster: &mut Cluster, object: Object, level| {
+        let applied = cluster.command(
+            cluster.owner,
+            None,
+            Mutation::SetWorkPriority {
+                project,
+                work_kind: canaveral_domain_cluster::LevelKind::App,
+                id: object.id,
+                level: Some(level),
+            },
+        );
+        assert_eq!(applied, Applied::Empty);
+    };
+    level(&mut cluster, other, canaveral_domain_cluster::LOW);
+    assert_eq!(goes_first(&cluster, (other, 0)), Some(extra));
+    assert_eq!(goes_first(&cluster, extra), None);
+    level(&mut cluster, other, canaveral_domain_cluster::HIGH);
+    level(&mut cluster, service, canaveral_domain_cluster::LOW);
+    assert_eq!(goes_first(&cluster, (other, 0)), None);
+    assert_eq!(goes_first(&cluster, extra), Some((other, 0)));
 }
 
 #[test]
@@ -947,6 +1015,31 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     cluster.settle(1);
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
     assert_eq!(waits(&cluster), cluster.serving(service).is_empty());
+}
+
+/// A machine dies, an operator drains it, so an extra copy takes over, and then
+/// removes it. The service returns to one normal copy elsewhere.
+#[test]
+fn a_dead_machine_that_was_drained_first_gives_its_copy_a_new_home() {
+    for drained in [false, true] {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+        let service = cluster.service();
+        let dead = cluster.serving(service)[0].1;
+        cluster.hosts.retain(|host| *host != dead);
+        if drained {
+            cluster.drain(dead, true);
+            cluster.settle(0);
+            assert_eq!(cluster.moves().standins.len(), 1);
+        }
+        lost_node::remove(&mut cluster.tx, dead);
+        cluster.settle(0);
+        assert_eq!(cluster.moves(), ServiceMoves::default(), "{drained}");
+        let [(0, home)] = cluster.serving(service)[..] else {
+            panic!("{drained}: {:?}", cluster.serving(service));
+        };
+        assert_ne!(home, dead);
+        assert_eq!(cluster.reserved(dead), 0);
+    }
 }
 
 /// The machine of an extra copy is removed for good at any moment of a move.

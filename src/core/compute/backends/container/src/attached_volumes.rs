@@ -2,7 +2,6 @@ use crate::{
     spec::{is_launcher, is_own},
     ContainerSpec, VolumeMount,
 };
-use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Join the complete writer set by volume ID. Two members may each use
@@ -50,16 +49,24 @@ pub(crate) struct DirectoryMount<'a> {
 
 /// OCI rendering accepts only a complete, exact set in declaration order.
 pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -> bool {
-    let mut destinations = BTreeSet::new();
     let mut attachments = BTreeSet::new();
-    member.secrets.is_empty()
+    // Only what the host adds itself may be where no volume can, each once.
+    let (own, volumes): (Vec<_>, Vec<_>) =
+        bindings.iter().partition(|binding| is_own(binding.mount));
+    let places: BTreeSet<_> = own.iter().map(|own| &own.mount.destination).collect();
+    places.len() == own.len()
+        && member.secrets.is_empty()
         && member.volumes.len() == bindings.len()
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
-            mount == binding.mount
-                && (destination_valid(&mount.destination) || is_own(mount))
-                && destinations.insert(&mount.destination)
-                && attachments.insert(mount.attachment.0)
+            mount == binding.mount && attachments.insert(mount.attachment.0)
         })
+        && canaveral_domain::folders_valid(
+            volumes
+                .iter()
+                .map(|binding| &binding.mount.destination)
+                .chain(&member.temporary_folders)
+                .map(String::as_str),
+        )
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -198,6 +205,84 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_own_mounts_stand_beside_volumes_and_temporary_folders() {
+        let mount = |number, destination: &str, read_only| VolumeMount {
+            attachment: AttachmentId(id(number)),
+            destination: destination.into(),
+            read_only,
+        };
+        let accepts = |volumes: Vec<VolumeMount>, temporary: &[&str]| {
+            let member = ContainerSpec {
+                name: "web".to_owned().try_into().unwrap(),
+                image: format!("registry.test/web@sha256:{}", "a".repeat(64))
+                    .try_into()
+                    .unwrap(),
+                command: vec!["/server".into()],
+                working_directory: None,
+                environment: BTreeMap::new(),
+                secret_variables: BTreeMap::new(),
+                limits: crate::Limits {
+                    cpu_millis: 100,
+                    memory_bytes: 64 << 20,
+                    processes: 32,
+                },
+                ports: Vec::new(),
+                volumes,
+                temporary_folders: temporary.iter().map(|path| (*path).to_owned()).collect(),
+                secrets: Vec::new(),
+            };
+            let bindings: Vec<_> = member
+                .volumes
+                .iter()
+                .map(|mount| DirectoryMount {
+                    mount,
+                    source: "/source",
+                })
+                .collect();
+            matches(&member, &bindings)
+        };
+        let data = mount(8, "/var/lib/data", false);
+        let secrets = mount(9, crate::SECRETS_DIRECTORY, true);
+        let launcher = mount(11, crate::LAUNCHER_DIRECTORY, true);
+        assert!(accepts(
+            vec![data.clone(), secrets.clone(), launcher.clone()],
+            &["/var/cache/web"]
+        ));
+        assert!(accepts(
+            vec![data.clone(), secrets.clone()],
+            &["/var/cache/web"]
+        ));
+        assert!(accepts(vec![secrets.clone()], &[]));
+        for (volumes, temporary) in [
+            (vec![mount(9, crate::SECRETS_DIRECTORY, false)], &[][..]),
+            (
+                vec![secrets.clone(), mount(10, crate::SECRETS_DIRECTORY, true)],
+                &[],
+            ),
+            (
+                vec![secrets.clone(), mount(10, "/run/secrets/more", true)],
+                &[],
+            ),
+            (vec![secrets.clone(), mount(10, "/run", true)], &[]),
+            (
+                vec![launcher.clone(), mount(10, crate::LAUNCHER_DIRECTORY, true)],
+                &[],
+            ),
+            (vec![mount(10, crate::LAUNCHER_DIRECTORY, false)], &[]),
+            (vec![secrets.clone(), launcher], &["/run/canaveral"]),
+            (vec![secrets.clone()], &["/run/secrets"]),
+            (vec![secrets.clone()], &["/run/secrets/more"]),
+            (vec![data.clone(), secrets.clone()], &["/var/lib/data/x"]),
+            (vec![data, mount(8, crate::SECRETS_DIRECTORY, true)], &[]),
+        ] {
+            assert!(
+                !accepts(volumes.clone(), temporary),
+                "{volumes:?} {temporary:?}"
+            );
+        }
+    }
+
+    #[test]
     fn task_mount_must_have_exact_identity_destination_and_flags() {
         let mount = VolumeMount {
             attachment: AttachmentId(Id::try_from(uuid::Uuid::from_u128(1)).unwrap()),
@@ -295,7 +380,7 @@ mod linux {
                     crate::MODEL_DIRECTORY,
                 ]
                 .contains(&destination);
-            if !own && !destination_valid(destination) {
+            if !own && !canaveral_domain::service_volume_destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
@@ -671,6 +756,7 @@ mod linux {
                     args: None,
                     environment: None,
                     model: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
                 internet_access: false,

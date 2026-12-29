@@ -4,15 +4,16 @@
 //! receipts. Only what runs differs. Its disk lives in the volume it names
 //! and stays there when the machine ends.
 use super::*;
-use canaveral_domain::{VmBoot, VmSpec};
+use canaveral_domain::{OwnImageFormat, OwnImageSpec, VmBoot, VmSpec};
 use canaveral_image_cache::{
     system::{
         listed::listed,
-        node::{NodeImages, Source, Sources},
+        node::{project_scope, NodeImages, Packing, Source, Sources},
         ImageFiles, ImageProblem, ImageState,
     },
     Limits, MediaKind, ProjectLimits,
 };
+use canaverald::compute::engine::Engine;
 use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};
 
 /// The images leave this much of the host's disk alone.
@@ -24,26 +25,70 @@ pub(super) struct Settings {
     root: PathBuf,
     image_root: PathBuf,
     image_cache_bytes: u64,
-    qemu: Tool,
-    firmware_code: PathBuf,
-    firmware_variables: PathBuf,
+    /// The folder for this release's QEMU, which need not be there yet.
+    engine_root: PathBuf,
 }
+
+/// How to come by the QEMU in a folder.
+pub(super) type GetEngine = fn(&Path) -> std::io::Result<Engine>;
 
 /// What this host needs to run machines.
 pub(super) struct Machines {
     hypervisor: Arc<Hypervisor>,
     images: NodeImages,
+    own: OwnImages,
 }
 
-struct ListedImages;
+/// The images that projects added, by scope and image, as control sent them
+/// with the work that uses them. The intents on disk keep them for the next
+/// executor, and an image never changes, so one that stays here is no harm.
+#[derive(Clone, Default)]
+struct OwnImages(Arc<Mutex<BTreeMap<(Uuid, Uuid), Source>>>);
 
-impl Sources for ListedImages {
-    fn find(&self, _: Uuid, image: Uuid) -> Option<Source> {
+impl OwnImages {
+    fn learn(&self, intent: &Intent) {
+        let (Some((scope, image)), Some(own)) =
+            (system_image(intent), intent.dispatch.own_image.as_deref())
+        else {
+            return;
+        };
+        let Some(source) = own_source(scope, own) else {
+            tracing::warn!(condition = "host_executor_machine_image_unknown", %image,
+                "this host cannot read where a system image comes from");
+            return;
+        };
+        self.lock().insert((scope, image), source);
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<(Uuid, Uuid), Source>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Sources for OwnImages {
+    fn find(&self, scope: Uuid, image: Uuid) -> Option<Source> {
         listed()
             .iter()
             .find(|listed| listed.id == image)
             .map(|listed| listed.source())
+            .or_else(|| self.lock().get(&(scope, image)).cloned())
     }
+}
+
+fn own_source(scope: Uuid, image: &OwnImageSpec) -> Option<Source> {
+    Some(Source {
+        project: Some(scope),
+        url: image.source.clone(),
+        checksum: image.checksum.parse().ok()?,
+        size: image.download_bytes,
+        packing: match image.format {
+            OwnImageFormat::Raw => Packing::Plain,
+            OwnImageFormat::Qcow2 => Packing::Qcow2,
+        },
+        media: MediaKind::RawDisk,
+    })
 }
 
 impl Settings {
@@ -52,7 +97,12 @@ impl Settings {
         installation: Uuid,
         cgroups: &Path,
         io: &tokio::runtime::Handle,
+        engine: GetEngine,
     ) -> Result<Machines, Failure> {
+        // Most hosts for containers stay like this, so it is no error.
+        if !engine::has_kvm() {
+            return Err(local("host_executor_without_kvm"));
+        }
         let unavailable = |step: &'static str| {
             move |error: &dyn std::fmt::Display| {
                 tracing::error!(condition = UNAVAILABLE, step, %error,
@@ -60,9 +110,9 @@ impl Settings {
                 local(UNAVAILABLE)
             }
         };
-        self.qemu
-            .container()
-            .map_err(|error| unavailable("hypervisor program")(&error))?;
+        let engine = self
+            .engine(engine)
+            .map_err(|error| unavailable("QEMU")(&error))?;
         private_file::private_state_dir(&self.root)
             .map_err(|error| unavailable("state folder")(&error))?;
         let subtree = cgroups.join("vm");
@@ -75,13 +125,15 @@ impl Settings {
         let hypervisor = Hypervisor::open(linux_vm::Settings {
             installation,
             root: self.root.clone(),
-            qemu: self.qemu.path.clone(),
-            firmware_code: self.firmware_code.clone(),
-            firmware_variables: self.firmware_variables.clone(),
+            qemu: engine.program().0,
+            bundle: Some(engine.directory.clone()),
+            firmware_code: engine.firmware_code(),
+            firmware_variables: engine.firmware_variables(),
             helper: helper().map_err(|error| unavailable("helper")(&error))?,
             cgroup: subtree,
         })
         .map_err(|error| unavailable("hypervisor")(&error))?;
+        let own = OwnImages::default();
         let images = NodeImages::open(
             &self.image_root,
             Limits {
@@ -94,11 +146,50 @@ impl Settings {
                 ..Limits::default()
             },
             IMAGES_KEEP_FREE,
-            ListedImages,
+            own.clone(),
             io.clone(),
         )
         .map_err(|error| unavailable("images")(&error))?;
-        Ok(Machines { hypervisor, images })
+        // This only clears away sets that nothing uses any more.
+        if let Err(error) = engine.use_now() {
+            tracing::warn!(%error, "an older QEMU could not be removed");
+        }
+        Ok(Machines {
+            hypervisor,
+            images,
+            own,
+        })
+    }
+
+    fn engine(
+        &self,
+        get: impl FnOnce(&Path) -> std::io::Result<Engine>,
+    ) -> std::io::Result<Engine> {
+        private_file::private_state_dir(&self.engine_root)?;
+        get(&self.engine_root)
+    }
+}
+
+/// Tries again until `open` succeeds. What was missing can come after the
+/// executor started, such as KVM itself or a connection to download QEMU, and
+/// a restart would leave the containers alone for a while.
+pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + Sync + 'static) {
+    const LONGEST: Duration = Duration::from_secs(300);
+    let open = Arc::new(open);
+    let mut pause = Duration::from_secs(5);
+    loop {
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(LONGEST);
+        let open = open.clone();
+        let (done, opened) = tokio::sync::oneshot::channel();
+        // An executor that ends would wait for a blocking task of its runtime.
+        std::thread::spawn(move || {
+            let _ = done.send(open());
+        });
+        if let Ok(Ok(())) = opened.await {
+            tracing::info!("this host can run virtual machines now");
+            return;
+        }
     }
 }
 
@@ -135,8 +226,8 @@ impl Machines {
     }
 
     /// One look at an image, which also starts getting it.
-    fn image_ready(&self, project: Uuid, image: Uuid) -> Result<bool, Failure> {
-        match self.images.prepare(project, image, MediaKind::RawDisk) {
+    fn image_ready(&self, scope: Uuid, image: Uuid) -> Result<bool, Failure> {
+        match self.images.prepare(scope, image, MediaKind::RawDisk) {
             ImageState::Ready => Ok(true),
             ImageState::Failed(problem) => {
                 let condition = image_condition(problem);
@@ -149,14 +240,14 @@ impl Machines {
 
     /// An executor that stopped during the copy still holds the image.
     pub(super) fn let_go(&self, intent: &Intent) {
-        let project = intent.dispatch.work.object.collection.project();
-        if let (Some(project), Some(image)) = (project, system_image(intent)) {
-            self.let_go_of(project.project_id, image, intent.generation);
+        self.own.learn(intent);
+        if let Some((scope, image)) = system_image(intent) {
+            self.let_go_of(scope, image, intent.generation);
         }
     }
 
-    fn let_go_of(&self, project: Uuid, image: Uuid, user: Uuid) {
-        if let Err(problem) = self.images.release(project, image, user) {
+    fn let_go_of(&self, scope: Uuid, image: Uuid, user: Uuid) {
+        if let Err(problem) = self.images.release(scope, image, user) {
             tracing::debug!(%image, %problem, "the system image stays held");
         }
     }
@@ -167,7 +258,7 @@ impl Machines {
     fn provision(
         &self,
         machine: &Machine,
-        project: Uuid,
+        scope: Uuid,
         image: Uuid,
         user: Uuid,
     ) -> Result<bool, Failure> {
@@ -181,7 +272,7 @@ impl Machines {
         let result = machine.provision(bytes, || {
             let opened = self
                 .images
-                .open(project, image, MediaKind::RawDisk, user)
+                .open(scope, image, MediaKind::RawDisk, user)
                 .map_err(|problem| {
                     // Another image may have taken its room since.
                     gone = matches!(problem, ImageProblem::NotReady);
@@ -194,7 +285,7 @@ impl Machines {
             }
             Ok(opened.file)
         });
-        self.let_go_of(project, image, user);
+        self.let_go_of(scope, image, user);
         match (result, refusal) {
             (Ok(_), _) => Ok(true),
             _ if gone => Ok(false),
@@ -204,12 +295,15 @@ impl Machines {
     }
 }
 
-fn system_image(intent: &Intent) -> Option<Uuid> {
+/// The image a machine starts from, after the scope of its project.
+fn system_image(intent: &Intent) -> Option<(Uuid, Uuid)> {
+    let project = intent.dispatch.work.object.collection.project()?;
+    let scope = project_scope(project.organisation_id, project.project_id);
     match &intent.dispatch.spec.workload {
         PermanentConfig::Vm(VmSpec {
             boot: VmBoot::Linux { image },
             ..
-        }) => Some(image.id),
+        }) => Some((scope, image.id)),
         _ => None,
     }
 }
@@ -252,7 +346,6 @@ impl Host {
     pub(super) fn machine(
         &self,
         intent: &Intent,
-        project: ProjectScope,
         assignment: network::AssignmentId,
     ) -> Result<Option<Machine>, Failure> {
         let PermanentConfig::Vm(spec) = &intent.dispatch.spec.workload else {
@@ -260,10 +353,11 @@ impl Host {
         };
         let machines = self
             .machines
-            .clone()
+            .get()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        let image =
+        let (scope, image) =
             system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
+        machines.own.learn(intent);
         let [volume] = spec.volumes.as_slice() else {
             return Err(local("host_executor_workload_unsupported"));
         };
@@ -276,7 +370,7 @@ impl Host {
         let machine = machines.hypervisor.machine(directory);
         let mut fence_read = std::time::Instant::now();
         loop {
-            while !machine.has_disk() && !machines.image_ready(project.project_id, image)? {
+            while !machine.has_disk() && !machines.image_ready(scope, image)? {
                 if fence_read.elapsed() >= Duration::from_secs(10) {
                     fence_read = std::time::Instant::now();
                     // Without an answer the download goes on.
@@ -292,7 +386,7 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            if machines.provision(&machine, project.project_id, image, intent.generation)? {
+            if machines.provision(&machine, scope, image, intent.generation)? {
                 break;
             }
         }
@@ -355,6 +449,102 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_could_not_run_machines_tries_again() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let started = tokio::time::Instant::now();
+        let seen = tries.clone();
+        until_open(move || match seen.fetch_add(1, Ordering::Relaxed) {
+            0..=9 => Err(local(UNAVAILABLE)),
+            _ => Ok(()),
+        })
+        .await;
+        assert_eq!(tries.load(Ordering::Relaxed), 11);
+        // 5, 10, 20, 40, 80 and 160 seconds, then every five minutes.
+        assert_eq!(started.elapsed().as_secs(), 315 + 5 * 300);
+    }
+
+    fn vm(organisation: u128, project: u128, image: Uuid, own_image: OwnImageSpec) -> Intent {
+        let (subject, mut dispatch) = crate::node_enrolment::executor::tests::fixture();
+        dispatch.work.object.collection = Collection::Permanent {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(organisation),
+                project_id: Uuid::from_u128(project),
+            },
+            resource_kind: PermanentKind::Vm,
+        };
+        dispatch.spec.workload = PermanentConfig::Vm(VmSpec {
+            architecture: "aarch64".into(),
+            resources: Default::default(),
+            boot: VmBoot::Linux {
+                image: canaveral_domain::ImageRef { id: image },
+            },
+            volumes: vec![],
+            secrets: vec![],
+            stopped: false,
+            ssh_keys: vec![],
+        });
+        dispatch.own_image = Some(Box::new(own_image));
+        Intent {
+            installation: subject.installation_id,
+            generation: Uuid::from_u128(4),
+            dispatch,
+            requires: BTreeSet::new(),
+        }
+    }
+
+    #[test]
+    fn an_own_image_is_known_only_to_the_project_that_added_it() {
+        let own = OwnImages::default();
+        let image = Uuid::from_u128(3);
+        let spec = |byte: &str, format| OwnImageSpec {
+            name: "Our base".into(),
+            architecture: "aarch64".into(),
+            source: format!("https://images.example.com/{byte}"),
+            checksum: format!("sha256:{}", byte.repeat(32)),
+            download_bytes: Some(4096),
+            format,
+        };
+        // The second organisation uses the same IDs, the third project not.
+        let machines = [
+            vm(1, 7, image, spec("aa", OwnImageFormat::Raw)),
+            vm(2, 7, image, spec("bb", OwnImageFormat::Qcow2)),
+        ];
+        // What an executor finds after a restart was written as JSON.
+        for machine in &machines {
+            let kept = serde_json::to_vec(machine).unwrap();
+            own.learn(&serde_json::from_slice(&kept).unwrap());
+        }
+        for (machine, packing) in machines.iter().zip([Packing::Plain, Packing::Qcow2]) {
+            let (scope, image) = system_image(machine).unwrap();
+            let sent = machine.dispatch.own_image.as_deref().unwrap();
+            assert_eq!(
+                own.find(scope, image),
+                Some(Source {
+                    project: Some(scope),
+                    url: sent.source.clone(),
+                    checksum: sent.checksum.parse().unwrap(),
+                    size: Some(4096),
+                    packing,
+                    media: MediaKind::RawDisk,
+                })
+            );
+        }
+        let other = vm(1, 8, image, spec("cc", OwnImageFormat::Raw));
+        assert_eq!(own.find(system_image(&other).unwrap().0, image), None);
+
+        // A listed image stays the listed one, whatever a project says.
+        let listed = &listed()[0];
+        let shadow = vm(1, 7, listed.id, spec("aa", OwnImageFormat::Raw));
+        own.learn(&shadow);
+        let (scope, _) = system_image(&shadow).unwrap();
+        assert_eq!(own.find(scope, listed.id), Some(listed.source()));
+
+        let mut unreadable = spec("aa", OwnImageFormat::Raw);
+        unreadable.checksum = "latest".into();
+        assert_eq!(own_source(scope, &unreadable), None);
+    }
 
     #[test]
     fn a_guest_gets_a_host_name_that_is_valid() {

@@ -1,8 +1,36 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 80 gates a service's AI model and its HTTP health path. An earlier
+//! Schema 88 gates a service's AI model and its HTTP health path. An earlier
 //! reader would drop both on a typed create, reject them on a raw edit and
 //! place the service on a machine without the model.
+//!
+//! Schema 87 gates moving a volume to another node. A move holds a
+//! second copy of the volume, and an earlier reader neither knows that copy
+//! nor that no writer may start while its last part is made.
+//!
+//! Schema 86 gates starting the copies of a removed host elsewhere: the command
+//! that lets go of a copy that is still wanted. An earlier reader cannot decode
+//! that log entry.
+//!
+//! Schema 85 gates paused environments. An earlier reader knows neither the
+//! commands nor the marks on a lease, and would run its programs to the end or
+//! give its place away.
+//!
+//! Schema 84 gates the system images a project adds. An earlier reader knows
+//! neither the commands nor their records.
+//!
+//! Schema 83 gates volumes and temporary folders below a directory, and a
+//! service's own command given by its name. An earlier reader would refuse
+//! them or lose the temporary folders, so its rows would differ.
+//!
+//! Schema 82 gates stored settings and the record of their changes. An earlier
+//! reader knows neither the rows nor the commands.
+//!
+//! Schema 81 gates priority levels. An earlier reader would refuse a waiting
+//! environment that names a level, and would admit another one first.
+//!
+//! Schema 80 gates the snapshot schedule of a volume. An earlier reader knows
+//! neither its commands nor the new fields of a volume and of a snapshot.
 //!
 //! Schema 79 gates one secrets key for several control nodes. An earlier
 //! reader refuses the key's identifier unless there is a single voter.
@@ -82,17 +110,74 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 80;
+pub(crate) const SCHEMA_VERSION: u32 = 88;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP68";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP76";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/56";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/64";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/56-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/64-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_service_models {
-    pub(crate) const SCHEMA_VERSION: u32 = 79;
+    pub(crate) const SCHEMA_VERSION: u32 = 87;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP75";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/63";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/63-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_moves {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP74";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/62";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/62-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_replaced_copies {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP73";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/61";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/61-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_paused_environments {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP72";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/60";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/60-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_own_images {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP71";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/59";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/59-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_folders {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP70";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/58";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/58-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_settings {
+    pub(crate) const SCHEMA_VERSION: u32 = 81;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP69";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/57";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/57-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_priority_levels {
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP68";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/56";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/56-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_volume_schedule {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP67";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/55";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/55-vm-dispatch";

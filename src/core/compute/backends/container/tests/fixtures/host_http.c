@@ -328,7 +328,7 @@ static int persist(int hold, int term) {
     if (!has_secret()) return 88;
     if (!has_model()) return 87;
     const char value[] = "fixture-volume-marker\n";
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
@@ -388,7 +388,7 @@ static int filled(int directory, unsigned last) {
 static int grow(void) {
     const char value[] = "fixture-volume-marker\n";
     const struct timespec retry = { .tv_nsec = 100000000 };
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -427,7 +427,7 @@ static int full(void) {
     static char block[1 << 20];
     const char value[] = "fixture-volume-marker\n";
     const struct timespec retry = { .tv_nsec = 100000000 };
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int marker = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     int fd = openat(directory, "bulk", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);

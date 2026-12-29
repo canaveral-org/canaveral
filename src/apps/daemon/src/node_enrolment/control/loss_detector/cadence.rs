@@ -19,7 +19,7 @@ const LOSS_ADMITTED: Duration = Duration::from_secs(105);
 /// How long a write takes to commit.
 const COMMIT: Duration = Duration::from_millis(20);
 
-fn authority() -> LeaderCommandAuthority {
+pub(super) fn authority() -> LeaderCommandAuthority {
     LeaderCommandAuthority {
         leader: PeerIdentity {
             installation_id: Uuid::from_u128(1),
@@ -212,6 +212,10 @@ impl Control for Script {
 
     async fn loss_applied(&self, _: Command) -> bool {
         false
+    }
+
+    async fn prepare(&self, _: NodeActor, _: &mut ReplacementObservation) -> ReplacementStep {
+        unreachable!("one host has no other level to compare with")
     }
 
     async fn advance(&self, node: NodeActor, _: &mut ReplacementObservation) -> ReplacementStep {

@@ -305,11 +305,23 @@ impl Request<'_> {
     /// once control ended the request: a closing terminal can send several.
     async fn give_back(&self, taken: bool, stops: &mut mpsc::Receiver<u8>) -> Result<(), Failure> {
         let started = Instant::now();
-        let mut sure = false;
+        let (mut sure, mut told) = (false, false);
         loop {
-            let end = tokio::select! {
-                end = self.end() => end,
-                Some(_) = stops.recv(), if sure => return Err(crate::local("interrupted")),
+            let asked = self.end();
+            tokio::pin!(asked);
+            let end = loop {
+                tokio::select! {
+                    end = &mut asked => break end,
+                    Some(_) = stops.recv() => {
+                        if sure {
+                            return Err(crate::local("interrupted"));
+                        }
+                        if !told && started.elapsed() > POLL {
+                            say!("Control has not confirmed the end of the request yet. Still trying");
+                            told = true;
+                        }
+                    }
+                }
             };
             let (limit, last) = match end {
                 Ok(End::Gone) => return Ok(()),

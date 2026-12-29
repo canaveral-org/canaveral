@@ -307,6 +307,16 @@ pub fn press_far(
         .unwrap();
 }
 
+/// Like `click_far`, in the panel at the right edge of the window.
+pub fn click_far_in_panel(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    scroll_panel_to_end(cx, window);
+    click(cx, window, id);
+}
+
 /// Scrolls the screen to its end.
 pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
     // A wheel over the middle of the screen, right of the navigation.

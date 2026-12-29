@@ -44,6 +44,12 @@ fn keeps(node: &Node, value: &PermanentResource) -> bool {
     keeps_kind(node, value.project, value.spec.kind())
 }
 
+/// Whether the host has to tell how a VM ended that it had to let go of for a
+/// drain.
+fn ends_drained(node: &Node, view: &PermanentExecution) -> bool {
+    view.drained && serves_as(node, view.resource.project, HostRole::Vm)
+}
+
 /// The same for any workload of this kind.
 pub(in crate::apply) fn keeps_kind(
     node: &Node,
@@ -430,6 +436,33 @@ pub(in crate::apply) fn host_request(
         return Ok(Err(HostVerdict::Refused(CapacityHeld)));
     }
     Ok(Ok(request))
+}
+
+/// Whether `node` could take `value` now if its volumes were there.
+pub(in crate::apply) fn fits_on(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    value: &PermanentResource,
+    node: &Node,
+) -> Decision<bool> {
+    let verdict = host_verdict(
+        reader,
+        holds,
+        node,
+        value,
+        permanent_assignment(permanent::resource_object(value), 0),
+        None,
+        maintenance::clock(reader)?.at,
+        Gate::Committed,
+        true,
+    )?;
+    Ok(matches!(
+        verdict,
+        HostVerdict::Candidate(NodePlacementExplanation {
+            decision: PlacementDecision::Place { .. },
+            ..
+        })
+    ))
 }
 
 /// Scheduler refusals left once every host check has passed.
@@ -1634,9 +1667,10 @@ pub(in crate::apply) fn dispatch(
     let previous = progress(reader, work)?;
     let superseded = work.generation() < view.resource.generation;
     let cleanup_only = superseded || view.withdrawn || scaling_down(&view, work.replica);
+    let drained = ends_drained(&node, &view);
     // Keep polling a retiring permit for cleanup. Its dispatch carries no
     // launch images. The host reads only its durable terminal result.
-    let retiring = (cleanup_only || view.resource.state == PermanentState::Deleting)
+    let retiring = (cleanup_only || drained || view.resource.state == PermanentState::Deleting)
         && previous.is_some_and(|entry| {
             matches!(
                 entry.result,
@@ -1654,7 +1688,7 @@ pub(in crate::apply) fn dispatch(
             && view.volumes.access == VolumeAccess::Ready
             && source_allowed(reader, quota, &view.resource)?))
         && view.permit == Some(work.permit)
-        && keeps(&node, &view.resource)
+        && (drained || keeps(&node, &view.resource))
         && admitted(
             reader,
             &node,
@@ -1666,6 +1700,11 @@ pub(in crate::apply) fn dispatch(
             Some(ServiceImages::new())
         } else {
             launch_images(reader, work.object, &view.resource.spec, work.generation())?
+        };
+        let own_image = if cleanup_only {
+            None
+        } else {
+            own_image(reader, work.object, &view.resource.spec)?
         };
         let mut spec = view.resource.spec;
         // The desired spec can be newer than this permit. An earlier host
@@ -1681,6 +1720,7 @@ pub(in crate::apply) fn dispatch(
                 assignment_id: permanent_assignment(work.object, work.replica),
                 spec,
                 images,
+                own_image,
                 progress: previous,
             })
         })
@@ -1693,11 +1733,53 @@ pub(in crate::apply) fn dispatch(
     })
 }
 
+/// What the VM's host has to know about an image that its project added. None
+/// for a listed image, or one that nobody knows: the host then refuses it.
+fn own_image(
+    reader: &impl Reader,
+    vm: Object,
+    spec: &PermanentSpec,
+) -> Decision<Option<Box<OwnImageSpec>>> {
+    let (PermanentConfig::Vm(vm_spec), Some(project)) = (&spec.workload, vm.collection.project())
+    else {
+        return Ok(None);
+    };
+    let image = own_image_object(project, vm_spec.boot.image().id);
+    match object_resource(reader, image)? {
+        Some(Resource::OwnImage(image)) => Ok(Some(Box::new(image.spec))),
+        None => Ok(None),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
 fn nested(command: &CommandV2, mutation: Mutation) -> CommandV2 {
     CommandV2 {
         mutation,
         ..command.clone()
     }
+}
+
+/// Returns the room of a workload on `node` to that host's budget.
+fn give_back(
+    reader: &impl Reader,
+    identity: Identity,
+    command: &CommandV2,
+    node: NodeActor,
+    workload_id: Uuid,
+) -> Decision<Plan> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    mutation::prepare(
+        reader,
+        identity,
+        &nested(
+            command,
+            Mutation::Unassign {
+                node,
+                expected_revision: ledger.revision,
+                workload_id,
+            },
+        ),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1890,6 +1972,7 @@ pub(in crate::apply) fn prepare(
                         generation < slot.generation
                             || value.state == PermanentState::Deleting
                             || moves::slot(reader, object, &value, replica)?.withdrawn
+                            || permanent::drained(reader, work)?
                             || (replica >= slot.spec.replica_count()
                                 && permanent::retiring_replica(reader, object, &value)?
                                     .is_some_and(|last| replica <= last))
@@ -1970,29 +2053,14 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentBusy.into());
             }
             if let Some(reservation) = reservation {
-                let ledger = mutation::cluster_view::ledger(
-                    &OwnerView::reader(reader),
-                    reservation.node.node_id,
-                )?;
-                let mut plan = mutation::prepare(
-                    reader,
-                    identity,
-                    &nested(
-                        command,
-                        Mutation::Unassign {
-                            node: reservation.node,
-                            expected_revision: ledger.revision,
-                            workload_id,
-                        },
-                    ),
-                )?;
+                let mut plan = give_back(reader, identity, command, reservation.node, workload_id)?;
                 if !moved.standin {
                     moves::forget(&mut plan, reader, object, replica)?;
                 }
                 return Ok(plan);
             }
             if moved.standin {
-                return permanent::forget_standin(reader, object, value, replica);
+                return permanent::forget_copy(reader, object, value, replica);
             }
             if retiring {
                 return permanent::prepare(
@@ -2012,6 +2080,38 @@ pub(in crate::apply) fn prepare(
                     &nested(command, Mutation::ConfirmPermanentRemoval { object }),
                 );
             }
+        }
+        Replace { object, replica } => {
+            let value = placed(reader, object)?;
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
+            let retiring = permanent::retiring_replica(reader, object, &value)?
+                .is_some_and(|last| replica == last || (value.spec.stopped() && replica < last));
+            let moved = moves::slot(reader, object, &value, replica)?;
+            // The disk of a VM is on its node, so a wanted one waits.
+            if !permanent::is_service(object)
+                || value.state != PermanentState::Desired
+                || retiring
+                || moved.standin
+                || replica >= slot.visited_slots()
+            {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            let workload_id = permanent_assignment(object, replica);
+            let reservation = value_reservation(reader, workload_id)?;
+            if let Some(held) = reservation {
+                if permanent::stranded(reader, object, replica, reservation)? {
+                    let mut plan = give_back(reader, identity, command, held.node, workload_id)?;
+                    moves::forget(&mut plan, reader, object, replica)?;
+                    return Ok(plan);
+                }
+            }
+            if permanent::lost_permit(reader, object, replica)?.is_none() {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            if reservation.is_some() {
+                return Err(ErrorCode::PermanentBusy.into());
+            }
+            return permanent::forget_copy(reader, object, value, replica);
         }
         Move { object, next } => {
             let (value, _) = service(reader, object)?;
@@ -2267,6 +2367,7 @@ fn report(
     let identity = Identity::Node(work.node());
     let view = permanent::execution(reader, identity, work.object, work.replica)?;
     let superseded = work.generation() < view.resource.generation;
+    let drained = ends_drained(&node, &view);
     if view.permit != Some(work.permit)
         || work.generation() > view.resource.generation
         || crate::cluster_records::execution_standing(reader, &node, work.node(), work.permit.id)?
@@ -2274,18 +2375,20 @@ fn report(
         || (!superseded
             && launch_images(reader, work.object, &view.resource.spec, work.generation())?
                 .is_none())
-        || !keeps(&node, &view.resource)
+        || !(drained || keeps(&node, &view.resource))
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    // Deletion and an edit withdraw renewal. The host still reports how the exact
-    // dispatched permit ended: unknown keeps it held and a proven absence
-    // retires it so deletion can finish. Started and probe reports are
-    // acknowledged without a transition.
+    // Deletion, an edit and the drain of a VM's host withdraw renewal. The host
+    // still reports how the exact dispatched permit ended: unknown keeps it
+    // held and a proven absence retires it, so deletion can finish and a VM can
+    // start again. Started and probe reports are acknowledged without a
+    // transition.
     let retiring = (superseded
         || view.withdrawn
         || view.resource.state == PermanentState::Deleting
-        || scaling_down(&view, work.replica))
+        || scaling_down(&view, work.replica)
+        || drained)
         && previous.is_some()
         && matches!(
             next.result,

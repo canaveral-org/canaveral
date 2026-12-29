@@ -752,6 +752,7 @@ mod tests {
             args: None,
             environment: None,
             model: None,
+            temporary_folders: None,
         });
         grant.admission.binding = LeaseBinding::Container {
             work,
@@ -844,6 +845,7 @@ mod tests {
             protection: PermanentProtection::FailoverProtected,
             runs: vec![],
             restart_blocked: false,
+            stranded: false,
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
@@ -854,6 +856,7 @@ mod tests {
                 access: VolumeAccess::Ready,
             },
             restart_due: false,
+            drained: false,
             granted_volumes: vec![],
         };
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);

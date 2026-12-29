@@ -295,16 +295,6 @@ pub struct NodeDefaults {
     pub version: Version,
 }
 
-impl Default for NodeDefaults {
-    fn default() -> Self {
-        Self {
-            roles: crate::settings::JOIN_ROLES.default,
-            budgets: crate::settings::JOIN_BUDGETS.default,
-            version: 1,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JoinTokenState {

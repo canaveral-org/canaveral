@@ -1,5 +1,6 @@
 use super::*;
 mod grant_recovery;
+mod kept_machine;
 mod learner_catch_up;
 mod liveness;
 mod loss_inventory;
@@ -4494,6 +4495,36 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::SecretVariables,
         ),
+        (
+            serde_json::json!({"settings": {"command": bare}}),
+            None,
+            CommandRules::Settings,
+        ),
+        (
+            serde_json::json!({"settings": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::Settings,
+        ),
+        (
+            serde_json::json!({"level_order": {"command": bare}}),
+            None,
+            CommandRules::LevelOrder,
+        ),
+        (
+            serde_json::json!({"level_order": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::LevelOrder,
+        ),
+        (
+            serde_json::json!({"service_folders": {"command": bare}}),
+            None,
+            CommandRules::ServiceFolders,
+        ),
+        (
+            serde_json::json!({"service_folders": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceFolders,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4534,6 +4565,9 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"host_drain": {"command": bare, "later": true}}),
         serde_json::json!({"service_internet": {"command": bare, "later": true}}),
         serde_json::json!({"secret_variables": {"command": bare, "later": true}}),
+        serde_json::json!({"level_order": {"command": bare, "later": true}}),
+        serde_json::json!({"settings": {"command": bare, "later": true}}),
+        serde_json::json!({"service_folders": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }

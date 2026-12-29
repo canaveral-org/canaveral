@@ -59,6 +59,8 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/priority.rs"]
+mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 #[path = "compute/reference.rs"]
@@ -74,6 +76,8 @@ mod secret;
 mod serve;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "cluster/settings.rs"]
+mod settings;
 #[path = "compute/simulator.rs"]
 mod simulator;
 #[path = "compute/stack.rs"]
@@ -84,6 +88,8 @@ mod upgrade;
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
 mod usage;
+#[path = "compute/vm.rs"]
+mod vm;
 #[path = "storage/volume.rs"]
 mod volume;
 #[path = "compute/wait.rs"]
@@ -167,6 +173,11 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
+    #[command(about = "Show and change the settings of the cluster, a project or a machine")]
+    Settings {
+        #[command(subcommand)]
+        command: settings::Settings,
+    },
     /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
@@ -246,6 +257,11 @@ enum Operation {
         /// Show only this project, by name or ID
         #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
+    },
+    /// Show and set priority levels: which work gets room first.
+    Priority {
+        #[command(subcommand)]
+        command: priority::Priority,
     },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
@@ -329,7 +345,7 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
-    /// See the system images that VMs start from.
+    /// See the system images that VMs start from, and add your own.
     Image {
         #[command(flatten)]
         place: Place,
@@ -377,6 +393,13 @@ enum Operation {
     /// only for programs on this computer.
     #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
+    /// Open a terminal in a virtual machine, and copy its files.
+    Vm {
+        #[command(flatten)]
+        scope: Place,
+        #[command(subcommand)]
+        command: vm::Command,
+    },
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
         args_conflicts_with_subcommands = true
@@ -560,6 +583,11 @@ pub(crate) const NO_START: &str = "none";
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A setting was refused; `allowed` says what can be chosen.
+    Setting {
+        refusal: Refusal,
+        allowed: Box<str>,
+    },
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
@@ -689,6 +717,7 @@ impl Failure {
             Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::Setting { refusal, .. }
             | Self::AdminRoleRefused(refusal)
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
@@ -707,6 +736,11 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Setting { refusal, allowed } => {
+                let mut problem = refusal.json();
+                problem["allowed"] = json!(allowed);
+                problem
+            }
             Self::Machine(receipt) => json!({
                 "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
             }),
@@ -818,6 +852,7 @@ impl fmt::Display for Failure {
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
             ),
+            Self::Setting { refusal, allowed } => write!(out, "{refusal}. Allowed: {allowed}"),
             Self::AdminRoleRefused(refusal) => write!(
                 out,
                 "{refusal}. A daemon that is not upgraded yet does not know the admin role. Until you upgrade it, make this change with the CLI of its own release."
@@ -1300,6 +1335,12 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
+    let given = vm::Given {
+        api: args.api.clone(),
+        session_file: args.session_file.clone(),
+        profile: args.profile.clone(),
+        ca_cert: args.ca_cert.clone(),
+    };
     if let Operation::Node {
         direct: Some(address),
         command,
@@ -1332,6 +1373,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
+        Operation::Settings { command } => command.run(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,
@@ -1472,6 +1514,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
+        Operation::Priority { command } => command.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
         Operation::Environment { place, command } => {
             let scope = place.resolve(&api).await?;
@@ -1598,6 +1641,13 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::Connect(connect) => {
             connect.run(&api, args.output).await?;
+            return Ok(None);
+        }
+        Operation::Vm { scope, command } => {
+            let scope = scope.resolve(&api).await?;
+            command
+                .run(&api, scope.organisation, scope.project, &given)
+                .await?;
             return Ok(None);
         }
         Operation::Usage(usage) => usage.run(&api).await?,

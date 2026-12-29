@@ -1255,6 +1255,8 @@ mod threads;
 mod usage;
 #[cfg(target_os = "linux")]
 mod worker;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use worker::reads_machines;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 pub(crate) use worker::FixtureControl;
 
@@ -2015,6 +2017,7 @@ pub(super) mod tests {
                     },
                 )]
                 .into(),
+                own_image: None,
                 progress: None,
             },
         )
@@ -2121,6 +2124,7 @@ pub(super) mod tests {
             secrets: vec![],
             command: None,
             args: None,
+            temporary_folders: None,
             environment: Some(vec![EnvironmentVariable {
                 name: "GREETING".into(),
                 value: "hello".into(),
@@ -2331,6 +2335,7 @@ pub(super) mod tests {
             args: None,
             environment: None,
             model: None,
+            temporary_folders: None,
         });
         assert!(queue.intent(&substituted).is_err());
     }

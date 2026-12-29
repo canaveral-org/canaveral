@@ -2975,6 +2975,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 args: None,
                 environment: None,
                 model: None,
+                temporary_folders: None,
             }],
             stopped: false,
             internet_access: false,

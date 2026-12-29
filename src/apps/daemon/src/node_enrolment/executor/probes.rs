@@ -513,6 +513,7 @@ mod tests {
             args: None,
             environment: None,
             model: None,
+            temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -632,6 +633,7 @@ mod tests {
             args: None,
             environment: None,
             model: None,
+            temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -726,6 +728,7 @@ mod tests {
                 args: None,
                 environment: None,
                 model: None,
+                temporary_folders: None,
             });
         }
         let path = crate::node_enrolment::private_scratch();

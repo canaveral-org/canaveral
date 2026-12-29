@@ -563,6 +563,7 @@ pub fn service_spec() -> Value {
                 args: None,
                 environment: None,
                 model: None,
+                temporary_folders: None,
             }],
             stopped: false,
             internet_access: false,

@@ -3,6 +3,7 @@ use canaveral_domain_cluster::{NodeActor, PermanentWork};
 use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Version};
+use canaveral_domain_storage::OwnImageSpec;
 use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -14,6 +15,10 @@ pub struct RemoteDispatch {
     pub assignment_id: Uuid,
     pub spec: PermanentSpec,
     pub images: ServiceImages,
+    /// The project's own system image that a VM starts from. The host knows
+    /// the listed ones itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_image: Option<Box<OwnImageSpec>>,
     pub progress: Option<RemoteProgress>,
 }
 
@@ -174,6 +179,12 @@ pub enum RemotePlacement {
     /// service, the last desired slot then confirms removal.
     /// A withdrawn slot's reservation and a retired extra copy go the same way.
     Release { object: Object, replica: u16 },
+    /// Let go of a wanted replica whose node was removed, so that it can start
+    /// on another node. Without a permit nothing runs there, and this gives its
+    /// reservation back. With one, the reservation is released first, which
+    /// asks for proof that the permit can run nothing any more, and this
+    /// forgets the permit.
+    Replace { object: Object, replica: u16 },
     /// Take the next step in moving a service off a draining host. Refused
     /// unless it still is the next step for the committed state.
     Move { object: Object, next: ServiceMove },

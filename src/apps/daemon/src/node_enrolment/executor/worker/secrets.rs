@@ -367,6 +367,7 @@ mod tests {
             ],
             command: None,
             args: None,
+            temporary_folders: None,
             environment: None,
             model: None,
         };

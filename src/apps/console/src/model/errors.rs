@@ -187,6 +187,12 @@ pub const ROLES_INVALID: Wording = w(
     "Use control and the host roles vm, container, mobile-device, browser, model, volume, bucket, database, share, ingress and relay, separated by commas.",
 );
 
+/// A setting that takes a whole number got something else.
+pub const SETTING_NUMBER_INVALID: Wording = w(
+    "That is not a whole number.",
+    "Enter only the number, without its unit.",
+);
+
 /// Resource amounts that are not CPU millicores and three sizes.
 pub const AMOUNTS_INVALID: Wording = w(
     "The amounts are not in the expected form.",
@@ -1499,6 +1505,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
+        VolumeMoving => w(
+            "The volume has a second copy because of a move.",
+            "Wait for the move to end, cancel it, or remove the previous copy.",
+        ),
+        VolumeMoveRefused => w(
+            "The volume cannot move to this node now.",
+            "Read the reason in the preview of the move, or choose another node.",
+        ),
+        VolumeMoveFinished => w(
+            "The volume is already on its new node.",
+            "Start a new move to bring it back.",
+        ),
         VolumeSnapshotInProgress => w(
             "A snapshot of the volume is being made.",
             "Wait until it is ready, then try again.",
@@ -1528,9 +1546,21 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The request or lease cannot change this way from its current state.",
             "Load it again to see its state.",
         ),
+        EphemeralPauseUnsupported => w(
+            "This kind of machine cannot be paused.",
+            "Release it when you no longer need it.",
+        ),
+        EphemeralPausedDiskFull => w(
+            "The paused machines there already use all the disk space they may use.",
+            "Release a paused machine on that node first.",
+        ),
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",
+        ),
+        PriorityLevelNotAllowed => w(
+            "This project may not choose that priority level.",
+            "Choose a lower level, or ask an operator to raise the project's highest level.",
         ),
         EphemeralPolicyDenied => w(
             "This request is outside the policy for short-lived machines.",
@@ -1717,6 +1747,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SystemImageQuota => w(
+            "The project has as many system images of its own as it may.",
+            "Remove one that no virtual machine uses.",
+        ),
+        SystemImageInUse => w(
+            "A virtual machine still uses this system image.",
+            "Remove that virtual machine first.",
+        ),
         SecretQuota => w(
             "The project has as many secrets as it may.",
             "Delete one that no service uses.",
@@ -1744,6 +1782,27 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Settings.
+        SettingUnknown => w(
+            "The installation does not know this setting.",
+            "Load the settings again. If it is still there, check that the Console and the installation are up to date.",
+        ),
+        SettingLevel => w(
+            "This setting cannot be changed here.",
+            "Change it for the whole cluster instead.",
+        ),
+        SettingType => w(
+            "This is not the kind of value that the setting takes.",
+            "Read what is allowed, then enter it again.",
+        ),
+        SettingOutOfRange => w(
+            "The value is outside what the setting allows.",
+            "Read what is allowed, then enter a value within it.",
+        ),
+        SettingOutsideLimits => w(
+            "The value is outside what the cluster allows here.",
+            "Choose a value within the limits, or ask the operator to change them.",
         ),
         // Connecting to a service from this computer.
         ClientPortClosed => w(

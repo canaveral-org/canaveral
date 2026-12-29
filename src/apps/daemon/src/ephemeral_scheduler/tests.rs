@@ -227,6 +227,7 @@ impl<S: Store> Fixture<S> {
                         duration_seconds: 10,
                         access: Default::default(),
                         priority: 1,
+                        level: None,
                         preemptible: true,
                         queue_deadline: START + 100,
                     },
@@ -241,6 +242,54 @@ impl<S: Store> Fixture<S> {
             project,
             request_id,
             generation: request.generation,
+        }
+    }
+
+    /// Runs an admitted request, pauses it and asks for it back.
+    async fn pause_and_resume(&self, target: EphemeralExpiryTarget, lease_id: Uuid) {
+        let EphemeralExpiryTarget {
+            project,
+            request_id,
+            generation,
+        } = target;
+        for (actor, mutation) in [
+            (
+                Actor::Node(NODE),
+                Mutation::ReadyEphemeral {
+                    project,
+                    request_id,
+                    generation,
+                    lease_id,
+                },
+            ),
+            (
+                operator_session(),
+                Mutation::PauseEphemeral {
+                    project,
+                    request_id,
+                    generation,
+                },
+            ),
+            (
+                Actor::Node(NODE),
+                Mutation::PausedEphemeral {
+                    project,
+                    request_id,
+                    generation,
+                    lease_id,
+                    files_missing: false,
+                },
+            ),
+            (
+                operator_session(),
+                Mutation::ResumeEphemeral {
+                    project,
+                    request_id,
+                    generation,
+                },
+            ),
+        ] {
+            self.write(actor, None, mutation).await;
         }
     }
 
@@ -840,6 +889,81 @@ async fn only_an_offer_of_the_current_node_that_is_large_enough_counts() {
         scheduler.step(&fixture).await.unwrap().admission,
         Admission::Admitted
     );
+}
+
+#[tokio::test]
+async fn a_resumed_environment_that_never_starts_is_paused_again_at_its_deadline() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(1).await;
+    let project = fixture.project(100).await;
+    let target = fixture.enqueue(project, 50).await;
+    fixture.offer_for(target).await;
+    scheduler.step(&fixture).await.unwrap();
+    let lease_id = fixture.request(target).await.1.unwrap().id;
+    fixture.pause_and_resume(target, lease_id).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Resumed
+    );
+    let lease = fixture.request(target).await.1.unwrap();
+    tick_to(&fixture.store, lease.deadline).await;
+    assert_eq!(scheduler.step(&fixture).await.unwrap().expired, 1);
+    let (state, kept) = fixture.request(target).await;
+    assert_eq!(state, EphemeralState::Pausing);
+    assert_eq!(kept.unwrap().resumed_until, lease.resumed_until);
+}
+
+/// A node that has no place for a new microVM still offers to start its paused
+/// ones: they already have a place.
+#[tokio::test]
+async fn a_paused_environment_starts_again_before_new_requests_and_only_on_its_node() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let paused = fixture.enqueue(project, 50).await;
+    fixture.offer_for(paused).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    let lease_id = fixture.request(paused).await.1.unwrap().id;
+    fixture.pause_and_resume(paused, lease_id).await;
+    let next = fixture.enqueue(project, 51).await;
+
+    let offer = fixture.offers[0].clone();
+    let mut replaced = offer.clone();
+    replaced.node.incarnation += 1;
+    fixture.offers = Vec::new();
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoOffer
+    );
+    fixture.offers = vec![replaced];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(paused).await.0, EphemeralState::Resuming);
+
+    fixture.offers = vec![EphemeralOffer {
+        images: Default::default(),
+        ..offer.clone()
+    }];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Resumed
+    );
+    let (state, lease) = fixture.request(paused).await;
+    assert_eq!(state, EphemeralState::Admitted);
+    assert_eq!(lease.unwrap().id, lease_id);
+    assert_eq!(fixture.request(next).await.0, EphemeralState::Waiting);
+
+    fixture.offers = vec![offer];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    assert_eq!(fixture.request(next).await.0, EphemeralState::Admitted);
 }
 
 #[test]
