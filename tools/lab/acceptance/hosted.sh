@@ -63,7 +63,9 @@ cleanup() {
       step=not-started
       if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
       printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
-      node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
+      if [[ $phase == guests ]] || ! $alive; then
+        node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
+      fi
     done
     node "$here/diagnostics.mjs" "$scratch"/{registry,cluster}.log "$scratch"/group-*.log >&2
   fi
@@ -93,7 +95,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 [[ -c /dev/kvm ]]
-if ! $quick; then [[ -x target/debug/canaverald && -x target/debug/canaveral ]]; fi
+if ! $quick; then
+  [[ -x target/debug/canaverald && -x target/debug/canaveral ]]
+  # The installer refuses a file of more than 256 MiB.
+  strip --strip-debug target/debug/canaverald target/debug/canaveral
+fi
 # udev sets the device back to its own rule on the next event, so a plain ACL
 # is gone after the first guest. This machine is thrown away afterwards.
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
