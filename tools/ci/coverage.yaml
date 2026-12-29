@@ -4280,6 +4280,9 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::compute::engine::tests::a_set_is_downloaded_once_and_repaired_when_it_changed
+          - canaverald::compute::engine::tests::a_failed_download_is_made_good_by_the_next_one
+          - canaverald::compute::engine::tests::two_that_install_at_once_wait_for_each_other
+          - canaverald-bin::host_runtime::linux::tests::the_executor_is_told_where_qemu_goes_before_it_is_there
           - canaverald::compute::engine::tests::only_the_pinned_files_are_installed
           - canaverald::compute::engine::tests::the_pins_describe_a_whole_set_for_every_processor
       - job: core/host-executor-vm

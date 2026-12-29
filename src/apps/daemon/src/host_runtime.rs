@@ -65,7 +65,7 @@ mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
     use canaveral_container::{install_pinned_runtime, PinnedRuntime};
-    use canaverald::compute::engine::{self, Engine};
+    use canaverald::compute::engine;
     use canaverald::member_volumes::{not_held, release_mount, ServiceWriters};
     use serde_json::{json, Value};
     use std::io;
@@ -75,6 +75,8 @@ mod linux {
     use std::process::Command;
 
     const CGROUP: &str = "/sys/fs/cgroup/canaveral-executor";
+    /// The folder with QEMU and its firmware.
+    const ENGINE: &str = "vm-engine";
     const GIB: u64 = 1 << 30;
     const GB: u64 = 1_000_000_000;
     /// Every supported distribution keeps its administration tools here.
@@ -105,7 +107,7 @@ mod linux {
                 }
                 Action::Fetch => {
                     let runtime = fetch(&self.root)?;
-                    fetch_engine(&self.root)?;
+                    fetch_engine(&self.root);
                     Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
                 }
                 Action::Run => {
@@ -224,10 +226,7 @@ mod linux {
             let other = |error: Failure| io::Error::other(error.to_string());
             let runtime = fetch(&self.root).map_err(other)?;
             let mut settings = self.settings(&runtime, Machine::read()?)?;
-            if let Some(engine) = fetch_engine(&self.root).map_err(other)? {
-                engine.use_now()?;
-                settings["virtualMachines"] = self.virtual_machines(&engine)?;
-            }
+            settings["virtualMachines"] = self.virtual_machines()?;
             replace(
                 &self.root.join("executor.json"),
                 &serde_json::to_vec(&settings)?,
@@ -284,21 +283,18 @@ mod linux {
             Ok(settings)
         }
 
-        /// A machine's folder holds the socket of its screen, so its path has
-        /// to stay short.
-        fn virtual_machines(&self, engine: &Engine) -> io::Result<Value> {
+        /// The executor itself looks for KVM and gets QEMU, as neither has to
+        /// be here when it starts. A machine's folder holds the socket of its
+        /// screen, so its path has to stay short.
+        fn virtual_machines(&self) -> io::Result<Value> {
             for name in ["machines", "machine-images"] {
                 private_state_dir(&self.data(name))?;
             }
-            let (path, sha256) = engine.program();
             Ok(json!({
                 "root": self.data("machines"),
                 "imageRoot": self.data("machine-images"),
                 "imageCacheBytes": machine_image_bytes(disk_size(&self.root)?),
-                "qemu": {"path": path, "sha256": sha256},
-                "bundle": engine.directory,
-                "firmwareCode": engine.firmware_code(),
-                "firmwareVariables": engine.firmware_variables(),
+                "engineRoot": self.root.join(ENGINE),
             }))
         }
 
@@ -423,7 +419,8 @@ mod linux {
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
         fetch(Path::new(STATE))?;
-        fetch_engine(Path::new(STATE)).map(|_| ())
+        fetch_engine(Path::new(STATE));
+        Ok(())
     }
 
     /// This release's runtime, downloaded if it is not there yet.
@@ -431,12 +428,15 @@ mod linux {
         fetched(root, "runtime", install_pinned_runtime)
     }
 
-    /// What this release runs virtual machines with, on a machine that can.
-    fn fetch_engine(root: &Path) -> Result<Option<Engine>, Failure> {
-        if !Path::new("/dev/kvm").exists() {
-            return Ok(None);
+    /// Get what this release runs virtual machines with, on a machine that
+    /// can. Containers do without, and the executor tries again.
+    fn fetch_engine(root: &Path) {
+        if !engine::has_kvm() {
+            return;
         }
-        fetched(root, "vm-engine", engine::install).map(Some)
+        if let Err(error) = fetched(root, ENGINE, engine::install) {
+            tracing::warn!(%error, "QEMU for virtual machines is not here yet");
+        }
     }
 
     fn fetched<T: Send>(
@@ -737,6 +737,25 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn the_executor_is_told_where_qemu_goes_before_it_is_there() {
+            let root = tempfile::tempdir().unwrap();
+            let host = HostRuntime {
+                action: Action::Configure,
+                root: root.path().to_owned(),
+                runtime_dir: PathBuf::new(),
+                daemon_runtime_dir: PathBuf::new(),
+                executor_dir: PathBuf::new(),
+                namespace: PathBuf::new(),
+            };
+            private_state_dir(&host.root.join("data")).unwrap();
+            let settings = host.virtual_machines().unwrap();
+            let engine = host.root.join(ENGINE);
+            assert_eq!(settings["engineRoot"], json!(engine));
+            assert!(!engine.exists(), "nothing was downloaded");
+            assert!(crate::node_enrolment::executor::reads_machines(settings));
+        }
 
         #[test]
         fn a_missing_tool_is_named_with_its_package() {
