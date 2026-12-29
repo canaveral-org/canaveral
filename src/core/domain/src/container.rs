@@ -8,11 +8,12 @@ pub use canaveral_domain_container::{
     ClientTarget, EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, ProjectImage,
     RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
     RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
-    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
+    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSecretRef, ServiceSpec,
+    ServiceVolumeRef, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
 pub use canaveral_domain_container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 use canaveral_domain_foundation::Fingerprint;

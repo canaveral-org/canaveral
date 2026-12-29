@@ -730,7 +730,7 @@ components:
         secrets:
           description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           type: array
-          items: { $ref: "#/components/schemas/SecretRef" }
+          items: { $ref: "#/components/schemas/ServiceSecretRef" }
           minItems: 0
           maxItems: 8
         environment:
@@ -751,6 +751,18 @@ components:
           items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
           minItems: 0
           maxItems: 64
+    ServiceSecretRef:
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`. With environmentVariable it also gets the value as that variable.
+      type: object
+      required: [ id ]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
+        environmentVariable:
+          description: For programs that read a password only from their environment. Every process that the program starts inherits it, so prefer the file where the program can read one. The name must not be in environment too, and it replaces a variable of the image. The value must not contain a zero byte, or the container does not start.
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z_][A-Za-z0-9_]*$"
     PermanentServiceConfig:
       description: Tenant quota counts declared resources. Isolated placements provisionally add 100 millicores and 128 MiB per replica to the node ledger.
       type: object

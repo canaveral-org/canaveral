@@ -59,6 +59,8 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/priority.rs"]
+mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 #[path = "compute/reference.rs"]
@@ -247,6 +249,11 @@ enum Operation {
         #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
     },
+    /// Show and set priority levels: which work gets room first.
+    Priority {
+        #[command(subcommand)]
+        command: priority::Priority,
+    },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
         #[command(flatten)]
@@ -350,7 +357,9 @@ enum Operation {
         command: volume::Command,
     },
     /// Manage the passwords and keys a project keeps for its services.
-    /// Services cannot use them yet.
+    ///
+    /// A container of a service that names a secret reads it from a file, and
+    /// also from an environment variable if the service gives it one.
     Secret {
         #[command(flatten)]
         place: Place,
@@ -1490,6 +1499,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
+        Operation::Priority { command } => command.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
         Operation::Environment { place, command } => {
             let scope = place.resolve(&api).await?;

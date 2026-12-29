@@ -1959,6 +1959,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::Initialise { .. }
         | Mutation::RefreshOperatorSetup { .. }
         | Mutation::EditInstallation { .. }
+        | Mutation::SetPriorityLevels { .. }
+        | Mutation::SetProjectPriorityMaximum { .. }
+        | Mutation::SetWorkPriority { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::RegisterRecoveryKey { .. }
         | Mutation::RotateRecoveryKey { .. }
         | Mutation::CreateOrganisation { .. }
@@ -2004,6 +2008,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::SetVolumeSnapshotSchedule { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
@@ -6202,6 +6208,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     duration_seconds: 100,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -6282,7 +6289,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            4_945_569_380_093_143_678,
+            9_005_025_801_507_753_742,
         )
     );
 }

@@ -23,6 +23,14 @@ impl Resource {
                 Ok(body)
             }
             Self::NodeDefaults(value) => serde_json::to_value(value),
+            Self::PriorityLevels(value) => {
+                let mut body = serde_json::to_value(value)?;
+                // Kept for work that chose a removed level.
+                body.as_object_mut()
+                    .expect("priority levels object")
+                    .remove("replaced");
+                Ok(body)
+            }
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),

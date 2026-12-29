@@ -105,7 +105,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u8,
+        priority: u16,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -235,8 +235,8 @@ errors! {
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
-    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -326,6 +326,7 @@ errors! {
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
+    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),

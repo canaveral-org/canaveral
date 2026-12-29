@@ -1548,6 +1548,7 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -6444,7 +6445,7 @@ fn a_vm_turns_off_and_on_and_keeps_its_settings() {
         value.conditions.iter().map(|entry| entry.kind).collect()
     };
 
-    // An entry logged before schema 64 keeps its refusal.
+    // An entry logged before schema 70 keeps its refusal.
     for config in [
         serde_json::json!({"stopped": true}),
         serde_json::json!({"sshKeys": []}),

@@ -318,6 +318,21 @@ pub enum QueryKind {
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
+    PriorityLevels,
+    ProjectPriority(crate::ProjectScope),
+    /// The first app or virtual machine that goes before this copy and that a
+    /// machine has room for now, apart from the ones already tried.
+    PlacementTurn {
+        object: crate::Object,
+        replica: u16,
+        time: crate::PlacementTime,
+        observed_at: crate::Timestamp,
+        tried: Vec<(crate::Object, u16)>,
+    },
+    /// The copies that wait for room, when they differ from what is noted.
+    WaitingToNote {
+        observed_at: crate::Timestamp,
+    },
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -495,6 +510,9 @@ pub enum View {
     VolumeSnapshotWork {
         job: Option<crate::VolumeSnapshotJob>,
         next_after: Option<Uuid>,
+        /// A volume of the node whose next snapshot is due. Only the first
+        /// page looks for it.
+        due: Option<Object>,
     },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
@@ -549,6 +567,9 @@ pub enum View {
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
+    PlacementTurn(Option<(crate::Object, u16)>),
+    WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),

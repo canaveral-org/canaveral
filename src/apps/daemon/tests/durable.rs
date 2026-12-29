@@ -158,6 +158,18 @@ impl WorkingDirectory {
     }
 }
 
+/// What a command that must succeed printed.
+fn cli_value(args: &[&str], output: &std::process::Output) -> Value {
+    assert!(
+        output.status.success(),
+        "CLI command {} failed with {}\nstderr: {}",
+        args[0],
+        output.status,
+        String::from_utf8_lossy(&output.stderr),
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 struct Daemon {
     process: Child,
     address: SocketAddr,
@@ -317,7 +329,38 @@ impl Daemon {
     }
 
     async fn cli(&self, work: &WorkingDirectory, args: &[&str]) -> Value {
-        let output = timeout(TIMEOUT, async {
+        cli_value(args, &self.cli_output(work, args).await)
+    }
+
+    /// Changes a machine that runs. Every report of it gives it a new version,
+    /// so one that lands after the read refuses the change. Read again then,
+    /// as any client has to.
+    async fn change_node(
+        &self,
+        work: &WorkingDirectory,
+        action: &str,
+        node: &str,
+        values: &[&str],
+    ) -> Value {
+        timeout(TIMEOUT, async {
+            loop {
+                let shown = self.cli(work, &["node", "show", node]).await;
+                let version = shown["version"].to_string();
+                let mut args = vec!["node", action, node, "--version", &version];
+                args.extend(values);
+                let output = self.cli_output(work, &args).await;
+                let refused = serde_json::from_slice::<Value>(&output.stderr);
+                if !refused.is_ok_and(|problem| problem["code"] == "version_conflict") {
+                    break cli_value(&args, &output);
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("node {action} met a new version every time"))
+    }
+
+    async fn cli_output(&self, work: &WorkingDirectory, args: &[&str]) -> std::process::Output {
+        timeout(TIMEOUT, async {
             loop {
                 let output = Command::new(common::client_binary())
                     .args([
@@ -351,15 +394,7 @@ impl Daemon {
             }
         })
         .await
-        .unwrap_or_else(|_| panic!("CLI command {} did not settle", args[0]));
-        assert!(
-            output.status.success(),
-            "CLI command {} failed with {}\nstderr: {}",
-            args[0],
-            output.status,
-            String::from_utf8_lossy(&output.stderr),
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
+        .unwrap_or_else(|_| panic!("CLI command {} did not settle", args[0]))
     }
 
     async fn kill(&mut self) {
@@ -1450,9 +1485,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (77, 47));
+    assert_eq!((schema, raft), (82, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP65");
+    assert_eq!(snapshot, "CNVSNP70");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1996,10 +2031,11 @@ async fn start_reporting_host(host: &WorkingDirectory) -> Child {
     child
 }
 
-/// Containers pin the single control node they start under, so another one
-/// would stop them for good. Every other membership change stays possible.
+/// Only a service on a machine with earlier software holds another control
+/// node back, and this one has no machine yet. A change that keeps none of the
+/// current voters stays refused.
 #[tokio::test]
-async fn another_control_node_is_refused_while_a_service_exists() {
+async fn a_waiting_service_does_not_hold_back_another_control_node() {
     let control = WorkingDirectory::new();
     let host = WorkingDirectory::new();
     let mut daemon = Daemon::from_child(
@@ -2074,13 +2110,6 @@ async fn another_control_node_is_refused_while_a_service_exists() {
         let position = &prepared["position"];
         submit(op, json!({"action":"withdraw","intentPosition":position})).await
     };
-    let refused = |(status, body): (u16, Value)| {
-        assert_eq!(status, 409, "{body}");
-        assert_eq!(body["code"], "parent_not_empty", "{body}");
-        let detail = body["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("Container services"), "{body}");
-    };
-
     let organisation = Uuid::new_v4();
     let owner = json!({"name":"Example","firstOwnerId":Uuid::new_v4(),"setup":null});
     let path = format!("/organisations/{organisation}");
@@ -2112,16 +2141,14 @@ async fn another_control_node_is_refused_while_a_service_exists() {
         service
     };
 
-    // A service that arrives after the intent still holds the change back.
+    // A repeated operation gets its stored answer, also beside a new service.
     let held = Uuid::new_v4();
     let (status, prepared) = prepare(held, &learner).await;
     assert_eq!(status, 200, "{prepared}");
-    let service = create_service().await;
+    create_service().await;
     assert_eq!(prepare(held, &learner).await, (200, prepared.clone()));
-    refused(apply(held).await);
     let (status, withdrawn) = withdraw(held, &prepared).await;
     assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
-    refused(prepare(Uuid::new_v4(), &learner).await);
 
     // The control node's own addresses can still change.
     let mut own = identity.clone();
@@ -2134,38 +2161,28 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(moved).await;
     assert_eq!(status, 200, "{body}");
 
-    // Removing the service releases the change.
-    let read = |service: &str| {
-        send(
-            reqwest::Method::GET,
-            service.to_owned(),
-            None,
-            Uuid::new_v4(),
-            Value::Null,
-        )
-    };
-    let version = read(&service).await.1["version"].as_u64();
-    let (status, body) = send(
-        reqwest::Method::DELETE,
-        service.clone(),
-        version,
-        Uuid::new_v4(),
-        Value::Null,
-    )
-    .await;
-    assert!((200..300).contains(&status), "{status} {body}");
-    timeout(TIMEOUT, async {
-        while read(&service).await.0 != 404 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("the service was not removed");
+    // Another control node can join beside the service.
     let added = Uuid::new_v4();
     let (status, body) = prepare(added, &learner).await;
     assert_eq!(status, 200, "{body}");
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
+
+    // The command line passes the explanation of a refusal on.
+    let shown = daemon.cli(&control, &["node", "show", &candidate]).await;
+    let version = shown["version"].as_u64().unwrap().to_string();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "remove", &candidate, "--version", &version])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Remove the learner"), "{explained}");
 
     // Nobody could finish a change that keeps none of the current voters.
     let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
@@ -2174,31 +2191,13 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = prepare(Uuid::new_v4(), &replace).await;
     assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
 
-    // Beside a service, a learner can neither join nor replace the only
-    // voter, but it can leave.
-    create_service().await;
+    // The learner may get a vote, and it can leave.
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
-    refused(prepare(Uuid::new_v4(), &promote).await);
-    refused(prepare(Uuid::new_v4(), &replace).await);
-    // The command line passes the explanation on.
-    let request = control.path().join("promote.json");
-    let revision = current().await;
-    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
-    std::fs::write(&request, body.to_string()).unwrap();
-    let output = Command::new(common::client_binary())
-        .args(["--api", &daemon.origin(), "--session-file"])
-        .arg(&control.session)
-        .args(["node", "membership"])
-        .arg(&request)
-        .args(["--operation-id", &Uuid::new_v4().to_string()])
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .unwrap();
-    let explained = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "{explained}");
-    assert!(explained.contains("Container services"), "{explained}");
+    let promoted = Uuid::new_v4();
+    let (status, prepared) = prepare(promoted, &promote).await;
+    assert_eq!(status, 200, "{prepared}");
+    let (status, withdrawn) = withdraw(promoted, &prepared).await;
+    assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");
@@ -2519,22 +2518,34 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
             .await;
         if replicas.is_empty() {
             let voter = voters[0].as_str().unwrap();
-            let shown = leader.cli(&control, &["node", "show", voter]).await;
             let endpoint = format!("{}/api/v1/nodes/{voter}", leader.origin());
-            let version = format!("\"{}\"", shown["version"]);
             for request in [
                 client
                     .patch(&endpoint)
                     .json(&json!({"roles":{"control":false,"host":[]}})),
                 client.delete(&endpoint),
             ] {
-                let response = request
-                    .bearer_auth(token)
-                    .header("If-Match", &version)
-                    .header("Operation-Id", Uuid::new_v4().to_string())
-                    .send()
-                    .await
-                    .unwrap();
+                // The leader reports as well, and each report gives it a new
+                // version.
+                let response = timeout(TIMEOUT, async {
+                    loop {
+                        let shown = leader.cli(&control, &["node", "show", voter]).await;
+                        let response = request
+                            .try_clone()
+                            .unwrap()
+                            .bearer_auth(token)
+                            .header("If-Match", format!("\"{}\"", shown["version"]))
+                            .header("Operation-Id", Uuid::new_v4().to_string())
+                            .send()
+                            .await
+                            .unwrap();
+                        if response.status() != 412 {
+                            break response;
+                        }
+                    }
+                })
+                .await
+                .unwrap();
                 assert_eq!(response.status(), 409);
                 assert_eq!(
                     response.json::<Value>().await.unwrap()["code"],
@@ -2905,6 +2916,7 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     );
     returning.kill().await.unwrap();
     let mut relay_endpoint = None;
+    let mut secrets_project = String::new();
     for (follower, _, _) in &replicas {
         timeout(TIMEOUT, async {
             loop {
@@ -2958,17 +2970,12 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
-        secrets::assert_refused_with_several_voters(
-            &client,
-            token,
-            organisation,
-            [follower.address, leader.address],
-        )
-        .await;
+        // The very first one goes to a control node that does not lead.
+        let project = secrets::project(&client, token, organisation, leader.address).await;
+        secrets::store(&client, token, &project, [follower.address, leader.address]).await;
+        secrets_project = project;
     }
-    for work in [&control, &hosts[0], &hosts[1]] {
-        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
-    }
+    secrets::assert_same_key([&control, &hosts[0], &hosts[1]]);
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
     verified["endpoints"] = json!([relay_endpoint]);
@@ -3109,6 +3116,9 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     })
     .await
     .expect("no live control leader");
+    // The machine that made the key is gone, and the others go on without it.
+    let survivors = [survivor.address, second.address];
+    secrets::store(&client, token, &secrets_project, survivors).await;
     let get = |relative: &str| {
         client
             .get(format!("http://{active}/api/v1{relative}"))
@@ -3484,32 +3494,16 @@ async fn joined_daemon_reports_over_mtls_and_survives_restart() {
     let local = &nodes["items"][0];
     assert!(local["cluster"]["identity"]["enrolmentPublicKey"].is_string());
     let local_id = local["id"].as_str().unwrap();
-    let version = local["version"].as_u64().unwrap().to_string();
     let renamed = daemon
-        .cli(
-            &control,
-            &[
-                "node",
-                "update",
-                local_id,
-                "--version",
-                &version,
-                "--name",
-                "Control fixture",
-            ],
-        )
+        .change_node(&control, "update", local_id, &["--name", "Control fixture"])
         .await;
     assert_eq!(renamed["name"], "Control fixture");
-    let version = renamed["version"].as_u64().unwrap().to_string();
     let identity = daemon
-        .cli(
+        .change_node(
             &control,
+            "identity",
+            local_id,
             &[
-                "node",
-                "identity",
-                local_id,
-                "--version",
-                &version,
                 "--mesh-public-key",
                 "control-fixture-mesh",
                 "--endpoint",

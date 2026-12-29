@@ -211,6 +211,7 @@ enum Endpoint {
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
+    VolumeSnapshotSchedule,
     VolumeSnapshots,
     VolumeSnapshot,
     Secrets,
@@ -235,6 +236,10 @@ enum Endpoint {
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -706,7 +711,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
-            | Self::VolumeSnapshotPreview => Collection::Volumes {
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule => Collection::Volumes {
                 project: ids.project()?,
             },
             Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
@@ -756,6 +762,7 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
@@ -900,8 +907,10 @@ async fn dispatch<S: Store + 'static>(
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
             | Endpoint::ServiceRollback
+            | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -1003,6 +1012,7 @@ async fn dispatch<S: Store + 'static>(
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
                             | Endpoint::ServiceRollback
+                            | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1259,6 +1269,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
         View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
@@ -1771,8 +1782,10 @@ mod tests {
                     "manageVolume",
                     "previewVolumeSnapshot",
                     "removeModel",
+                    "removeVolumeSnapshotSchedule",
                     "replaceSecret",
                     "setModelNodes",
+                    "setVolumeSnapshotSchedule",
                 ],
             ),
             (

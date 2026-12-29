@@ -504,7 +504,7 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 }
 
-/// Schema 76 kept nothing of the settings that an edit replaced. Its entries
+/// Schema 81 kept nothing of the settings that an edit replaced. Its entries
 /// still leave nothing, on a voter that applied them before the upgrade and
 /// on one that replays them after it.
 #[tokio::test]
@@ -545,7 +545,7 @@ async fn service_edits_from_before_versions_replay_without_one() {
         command(operator(), 8200, None, create),
         edit(8201, 1, "earlier"),
     ] {
-        let old = serde_json::json!({"service_internet":{"command":entry}});
+        let old = serde_json::json!({"level_order":{"command":entry}});
         let entry: crate::raft::Prepared = serde_json::from_value(old).unwrap();
         let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
         assert!(matches!(

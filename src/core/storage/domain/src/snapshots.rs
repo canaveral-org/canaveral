@@ -17,6 +17,9 @@ pub const VOLUME_SNAPSHOT_FEATURE: &str = "volume_snapshot";
 pub const VOLUME_SNAPSHOT_FOLLOW_FEATURE: &str = "volume_snapshot_follow";
 /// Volumes that can be filled from one snapshot at a time.
 pub const MAX_SNAPSHOT_RESTORES: usize = 8;
+/// Thirty days.
+pub const MAX_SNAPSHOT_HOURS: u16 = 720;
+pub const MAX_SNAPSHOTS_KEPT: u16 = 90;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +68,68 @@ pub struct VolumeSnapshotResult {
     pub took_seconds: u64,
 }
 
+/// How often a volume gets a snapshot by itself, and how many of those stay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotTimes {
+    pub every_hours: u16,
+    pub keep: u16,
+}
+
+impl Default for VolumeSnapshotTimes {
+    fn default() -> Self {
+        Self {
+            every_hours: 24,
+            keep: 7,
+        }
+    }
+}
+
+impl VolumeSnapshotTimes {
+    pub fn valid(self) -> bool {
+        (1..=MAX_SNAPSHOT_HOURS).contains(&self.every_hours)
+            && (1..=MAX_SNAPSHOTS_KEPT).contains(&self.keep)
+    }
+}
+
+/// The last snapshot of a schedule that did not work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotProblem {
+    pub at: Timestamp,
+    pub reason: VolumeSnapshotFailure,
+    /// The schedule removed an old one since the last good one, to make room.
+    /// It does that once.
+    pub made_room: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotSchedule {
+    pub every_hours: u16,
+    /// Snapshots that people made do not count, and always stay.
+    pub keep: u16,
+    /// In the past while the node cannot make one. It then makes one, not
+    /// one for each time it missed.
+    pub next_at: Timestamp,
+    /// When the last good one was started.
+    pub last_ready_at: Option<Timestamp>,
+    pub problem: Option<VolumeSnapshotProblem>,
+}
+
+impl VolumeSnapshotSchedule {
+    /// One that failed is tried again after an hour. A pause that was too long
+    /// would be so again, and each try holds up the service.
+    pub fn due_at(&self) -> Timestamp {
+        match self.problem {
+            Some(problem) if problem.reason != VolumeSnapshotFailure::PauseTooLong => {
+                self.next_at.min(problem.at.saturating_add(60 * 60))
+            }
+            _ => self.next_at,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshot {
@@ -79,6 +144,9 @@ pub struct VolumeSnapshot {
     pub created_at: Timestamp,
     pub result: Option<VolumeSnapshotResult>,
     pub failure: Option<VolumeSnapshotFailure>,
+    /// The schedule of the volume made it, and removes it in time.
+    #[serde(default)]
+    pub scheduled: bool,
 }
 
 /// What control keeps beside a snapshot for as long as its data exists.

@@ -843,6 +843,21 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
     Ok(())
 }
 
+/// Whether `work` is the run of a VM that got its permit before the last drain
+/// of its node, which has to end it. That stays so after the drain is over: the
+/// VM comes back under a new permit.
+pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let Collection::Permanent {
+        resource_kind: PermanentKind::Vm,
+        ..
+    } = work.object.collection
+    else {
+        return Ok(false);
+    };
+    let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
+    Ok(through >= work.permit.id)
+}
+
 pub(in crate::apply) fn runs(
     reader: &impl Reader,
     object: Object,
@@ -1029,23 +1044,21 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
     }
 }
 
-/// The permit of a service replica when its node can never report it again.
-/// This is no stop proof either: the container runs on until its lease ends.
+/// The permit of a service replica, or of a VM that a host's executor runs,
+/// when its node can never report it again. This is no stop proof either: it
+/// runs on until its lease ends.
 pub(super) fn lost_permit(
     reader: &impl Reader,
     object: Object,
     replica: u16,
 ) -> Decision<Option<crate::LostPermit>> {
-    let service = matches!(
-        object.collection,
-        Collection::Permanent {
-            resource_kind: PermanentKind::Service,
-            ..
-        }
-    );
-    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+    let Some(permit) = report_permit(reader, object, replica)? else {
         return Ok(None);
     };
+    // A VM that moves between hosts is settled on its own path.
+    if !container::placement::for_executor(reader, object, &row(reader, object)?)? {
+        return Ok(None);
+    }
     let work = PermanentWork {
         object,
         replica,
@@ -2336,6 +2349,17 @@ pub(super) fn execution(
         retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
+        drained: match permit {
+            Some(permit) => drained(
+                reader,
+                PermanentWork {
+                    object,
+                    replica,
+                    permit,
+                },
+            )?,
+            None => false,
+        },
         resource,
         permit,
         runnable,
@@ -2716,6 +2740,14 @@ fn edited(
         && matches!(&spec.workload, PermanentConfig::Service(service)
             if service.containers.iter().flat_map(|member| &member.ports)
                 .any(|port| port.clients.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for the variable of a secret before it had a rule of its own.
+    if !rules.secret_variables()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.secrets)
+                .any(|secret| secret.environment_variable.is_some()))
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
