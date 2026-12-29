@@ -12,9 +12,15 @@ pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolu
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 
 /// Whether the software this node reports carries out the whole spec.
-fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+/// `secret_files` is false only for an entry from before hosts delivered
+/// secrets, which was answered without asking for that.
+fn supported(node: &Node, spec: &PermanentSpec, secret_files: bool) -> bool {
     match &spec.workload {
-        PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
+        PermanentConfig::Service(service) => service
+            .required_features()
+            .into_iter()
+            .filter(|feature| secret_files || *feature != SERVICE_SECRETS_FEATURE)
+            .all(|feature| node.inventory.features.contains(feature)),
         PermanentConfig::Vm(_) => node.inventory.features.contains(LINUX_VM_FEATURE),
         PermanentConfig::Route(_) => true,
     }
@@ -186,6 +192,7 @@ fn registry_allowed(
         .contains(&ImageSource::Registry))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn choose(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -194,14 +201,25 @@ fn choose(
     replica: u16,
     value: &PermanentResource,
     time: PlacementTime,
+    secret_files: bool,
 ) -> Decision<PlacementDecision> {
     if !moves::wanted(reader, object, value, replica)? {
         return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
     }
-    place(reader, holds, controller, object, replica, value, time)
+    place(
+        reader,
+        holds,
+        controller,
+        object,
+        replica,
+        value,
+        time,
+        secret_files,
+    )
 }
 
 /// Places the slot `replica`, whether or not the service wants it yet.
+#[allow(clippy::too_many_arguments)]
 fn place(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
@@ -210,6 +228,7 @@ fn place(
     replica: u16,
     value: &PermanentResource,
     time: PlacementTime,
+    secret_files: bool,
 ) -> Decision<PlacementDecision> {
     let blocked = PlacementDecision::blocked;
     let value = &*permanent::slot_resource(reader, object, value, replica)?;
@@ -233,7 +252,15 @@ fn place(
     for node in nodes(reader)? {
         let gate = Gate::Controller { controller, time };
         if let HostVerdict::Candidate(explanation) = host_verdict(
-            reader, holds, &node, value, assignment, required, clock, gate,
+            reader,
+            holds,
+            &node,
+            value,
+            assignment,
+            required,
+            clock,
+            gate,
+            secret_files,
         )? {
             candidates.push((explanation, held.get(&node.id).copied().unwrap_or(0)));
         }
@@ -301,9 +328,18 @@ pub(in crate::apply) fn host_verdict(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    secret_files: bool,
 ) -> Decision<HostVerdict> {
     let request = match host_request(
-        reader, holds, node, value, assignment, required, clock, gate,
+        reader,
+        holds,
+        node,
+        value,
+        assignment,
+        required,
+        clock,
+        gate,
+        secret_files,
     )? {
         Ok(request) => request,
         Err(refusal) => return Ok(refusal),
@@ -330,6 +366,7 @@ pub(in crate::apply) fn host_request(
     required: Option<NodeActor>,
     clock: u64,
     gate: Gate,
+    secret_files: bool,
 ) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
@@ -367,7 +404,7 @@ pub(in crate::apply) fn host_request(
         Some(HostNotEnrolled)
     } else if required.is_some_and(|required| required != actor) {
         Some(VolumeHostMismatch)
-    } else if !supported(node, &value.spec) {
+    } else if !supported(node, &value.spec, secret_files) {
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
@@ -535,6 +572,7 @@ fn host_step(
             required,
             clock,
             Gate::Committed,
+            true,
         )? {
             HostVerdict::Hidden => continue,
             HostVerdict::Refused(reason) => {
@@ -935,6 +973,7 @@ fn due_move(
     object: Object,
     value: &PermanentResource,
     time: PlacementTime,
+    secret_files: bool,
 ) -> Decision<Option<ServiceMove>> {
     if value.state != PermanentState::Desired
         || permanent::protection(reader, object)? != PermanentProtection::Local
@@ -945,7 +984,16 @@ fn due_move(
     let moves = moves::moves(reader, object)?;
     let fits = |slot| -> Decision<bool> {
         Ok(matches!(
-            place(reader, holds, controller, object, slot, value, time)?,
+            place(
+                reader,
+                holds,
+                controller,
+                object,
+                slot,
+                value,
+                time,
+                secret_files
+            )?,
             PlacementDecision::Place { .. }
         ))
     };
@@ -1116,7 +1164,7 @@ pub(in crate::apply) fn next_move(
     };
     let (value, _) = service(reader, object)?;
     Ok(View::ServiceMove(due_move(
-        reader, holds, controller, object, &value, time,
+        reader, holds, controller, object, &value, time, true,
     )?))
 }
 
@@ -1209,7 +1257,9 @@ pub(in crate::apply) fn placement(
     Ok(View::ServicePlacement {
         images_pinned: launch_images(reader, object, &slot.spec, slot.generation)?.is_some(),
         registry_allowed: source_allowed(reader, quota, &value)?,
-        decision: choose(reader, holds, controller, object, replica, &value, time)?,
+        decision: choose(
+            reader, holds, controller, object, replica, &value, time, true,
+        )?,
     })
 }
 
@@ -1276,6 +1326,65 @@ pub(in crate::apply) fn committed_container_work(
         Err(Failure::Rejected(_)) => Ok(false),
         Err(Failure::Store(error)) => Err(error),
     }
+}
+
+/// The project and service of an execution that may receive its secrets: the
+/// exact permit this enrolled host holds, still runnable, accepted and never
+/// reported running. The host reports an unknown result as soon as the start is
+/// queued, so that result alone does not end the delivery: the run says whether
+/// the start ever ran, also when a later report is unknown again. A start that
+/// is over or belongs to another host never gets a value, and neither does the
+/// same start a second time once it ran. A draining host finishes what it
+/// accepted before, until control withdraws the copy.
+fn starting(
+    reader: &impl Reader,
+    work: PermanentWork,
+    enrolment_key: &str,
+) -> Decision<(ProjectScope, ServiceSpec)> {
+    let node = standing(reader, work.node())?;
+    if node.cluster.identity.enrolment_public_key.as_deref() != Some(enrolment_key) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let view = permanent::execution(
+        reader,
+        Identity::Node(work.node()),
+        work.object,
+        work.replica,
+    )?;
+    let ran = view
+        .runs
+        .iter()
+        .any(|run| run.work == work && run.sample.is_some());
+    if !view.runnable
+        || view.permit != Some(work.permit)
+        || view.withdrawn
+        || !serves(&node, view.resource.project)
+        || ran
+        || !matches!(
+            progress(reader, work)?.map(|entry| entry.result),
+            Some(RemoteResult::Accepted | RemoteResult::Unknown)
+        )
+    {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    match view.resource.spec.workload {
+        PermanentConfig::Service(service) => Ok((view.resource.project, service)),
+        _ => Err(ErrorCode::PermanentReportAuthority.into()),
+    }
+}
+
+pub(in crate::apply) fn service_secrets(
+    reader: &impl Reader,
+    identity: Identity,
+    work: PermanentWork,
+    container: u16,
+    enrolment_key: &str,
+) -> Decision<ServiceSecrets> {
+    if !matches!(identity, Identity::Node(node) if node == work.node()) {
+        return Err(ErrorCode::PermanentReportAuthority.into());
+    }
+    let (project, service) = starting(reader, work, enrolment_key)?;
+    secrets::recorded_delivery(reader, project, &service, container, work.node())
 }
 
 fn scaling_down(view: &PermanentExecution, replica: u16) -> bool {
@@ -1536,7 +1645,7 @@ pub(in crate::apply) fn dispatch(
             )
         });
     // A host that accepted this work keeps its dispatch, whatever it reports now.
-    let readable = supported(&node, &view.resource.spec);
+    let readable = supported(&node, &view.resource.spec, true);
     let dispatch = if (retiring
         || ((readable || previous.is_some())
             && view.runnable
@@ -1596,6 +1705,7 @@ pub(in crate::apply) fn prepare(
     holds: &impl PlacementHolds,
     identity: Identity,
     command: &CommandV2,
+    secret_files: bool,
     controller: NodeActor,
     time: PlacementTime,
     action: &RemotePlacement,
@@ -1723,7 +1833,7 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             if !matches!(
-                choose(reader, holds, controller, object, replica, &value, time)?,
+                choose(reader, holds, controller, object, replica, &value, time, secret_files)?,
                 PlacementDecision::Place { node: selected, expected_revision, .. }
                     if selected == node && expected_revision == ledger_revision
             ) {
@@ -1793,7 +1903,7 @@ pub(in crate::apply) fn prepare(
             let target = standing(reader, node)?;
             if slot.generation != generation
                 || !keeps(&target, &value)
-                || !supported(&target, &slot.spec)
+                || !supported(&target, &slot.spec, secret_files)
                 || moves::slot(reader, object, &value, replica)?.withdrawn
                 || launch_images(reader, object, &slot.spec, generation)?.is_none()
                 || !admitted(reader, &target, clock, controller, time)?
@@ -1903,7 +2013,16 @@ pub(in crate::apply) fn prepare(
         }
         Move { object, next } => {
             let (value, _) = service(reader, object)?;
-            if due_move(reader, holds, controller, object, &value, time)? != Some(next) {
+            if due_move(
+                reader,
+                holds,
+                controller,
+                object,
+                &value,
+                time,
+                secret_files,
+            )? != Some(next)
+            {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
             match next {
@@ -1970,6 +2089,13 @@ pub(in crate::apply) fn prepare(
         } => {
             mutation::cluster_view::node_at(reader, node)?;
             project_network::acknowledge_release(&mut plan, reader, project, node, generation)?;
+        }
+        DeliverSecrets {
+            work,
+            ref enrolment_key,
+        } => {
+            let (project, service) = starting(reader, work, enrolment_key)?;
+            secrets::record_delivery(&mut plan, reader, project, &service, work.node())?;
         }
         Report { .. } => unreachable!(),
     }

@@ -138,8 +138,7 @@ when `--seconds` are over.
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet. Services cannot use secrets yet, so a
-secret is only stored.
+while it holds a database, and databases cannot be deleted yet.
 
 ## Preview an upgrade
 

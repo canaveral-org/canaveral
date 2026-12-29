@@ -3,6 +3,8 @@
 
 #[path = "../access/model/account.rs"]
 pub mod account;
+#[path = "../dashboard/model/apps.rs"]
+pub mod apps;
 #[path = "../update/model/compatibility.rs"]
 pub mod compatibility;
 #[path = "../storage/model/databases.rs"]
