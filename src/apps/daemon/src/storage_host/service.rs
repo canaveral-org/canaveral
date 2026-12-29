@@ -237,7 +237,8 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 let attached = attachment.attached && copy.dispatch.is_none();
                 // An attached volume can have been asked to grow since. That
                 // must not hold up the other volumes of its service.
-                let current = copy.observed_bytes == Some(volume.spec.size_bytes);
+                // Without room to grow, it starts at the size it has.
+                let current = copy.no_room || copy.observed_bytes == Some(volume.spec.size_bytes);
                 if attachment.held || volume.state != VolumeState::Desired || !(attached || current)
                 {
                     return Ok(Held(VolumeHold::Attachment));

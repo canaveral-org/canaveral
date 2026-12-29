@@ -25,9 +25,11 @@ pub use super::service::enrolled::ServiceWriters;
 pub use disk::MemberDisk;
 #[cfg(target_os = "linux")]
 pub use disk::{Haste, EXTRA_PAUSE};
+mod usage;
 mod writer;
 pub use super::service::WriterJob;
 pub use snapshots::{SnapshotTask, SnapshotWork};
+pub use usage::UsageReport;
 pub use writer::WriterReceipt;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,6 +56,9 @@ pub enum Request {
     SnapshotReport {
         id: Uuid,
         report: VolumeSnapshotReport,
+    },
+    Usage {
+        report: UsageReport,
     },
 }
 
@@ -147,6 +152,10 @@ impl Member<'_> {
             Request::SnapshotReport { id, report } => {
                 return self.report_snapshot(store, id, report, notify).await;
             }
+            // On the heap, so that it does not add to the stack of every request.
+            Request::Usage { report } => {
+                return Box::pin(self.usage(store, report, notify)).await;
+            }
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
                     after,
@@ -223,6 +232,18 @@ impl Member<'_> {
         }
         if matches!(request, Request::Report { .. }) && candidate.copy.dispatch.is_none() {
             return Err(ErrorCode::VolumeReportAuthority);
+        }
+        // The worker says so again on every try. Only the first is a change.
+        if candidate.copy.no_room
+            && matches!(
+                request,
+                Request::Report {
+                    event: VolumeEvent::NoRoom,
+                    ..
+                }
+            )
+        {
+            return Ok(Reply::Reported);
         }
         self.admitted(store, now()?, None).await?;
         // One that is being deleted is not worth the copy.

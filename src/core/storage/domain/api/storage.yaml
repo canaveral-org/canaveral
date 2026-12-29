@@ -875,7 +875,8 @@ paths:
       summary: Rename or grow a volume
       description: >-
         A volume grows in place, also while a service uses it. The larger size is committed at once and
-        growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service
+        growth_pending is set until the host has grown the filesystem. node_full means
+        that its disk has no room for that yet. volume_writer_busy means that a service
         is starting or stopping with the volume, or that its host is working on it. Try again then. A volume
         never becomes smaller. A stack assertion requires a project owner.
       x-authorization:
@@ -1509,8 +1510,8 @@ components:
       enum: [desired, deleting]
     VolumeCondition:
       type: string
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet.
-      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full, restore_pending]
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free. Restore pending means that the snapshot is not in the volume yet. Node full means that the disk of its host has no room for the volume or for its growth. The host tries again until there is, and the data already in the volume is safe.
+      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full, node_full, restore_pending]
     VolumeObservation:
       type: object
       additionalProperties: false

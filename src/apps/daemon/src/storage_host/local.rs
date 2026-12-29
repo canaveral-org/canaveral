@@ -177,6 +177,7 @@ fn refusal(value: Refusal) -> Option<VolumeRefusal> {
         | Refusal::Interrupted
         | Refusal::OperationConflict
         | Refusal::OperationRetired
+        | Refusal::NoRoom
         | Refusal::InvalidCompaction => None,
     }
 }
@@ -280,6 +281,7 @@ impl VolumeDriver for LocalVolumeDriver {
                 })
             }
             (VolumeEffect::Observe, other) => Err(diverged(other)),
+            (_, Outcome::Refused(Refusal::NoRoom)) => Err(VolumeFault::Full),
             (_, Outcome::Refused(reason)) => match refusal(reason) {
                 Some(reason) => Ok(VolumeEvent::Refused { reason }),
                 None => Err(diverged(reason)),
