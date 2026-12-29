@@ -13,6 +13,7 @@ use canaveral_console::{
         Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
     },
     kit,
+    kit::app_menu::AppMenus,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -479,11 +480,14 @@ async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestApp
             .filter(|it| it.role() == Some(Role::ListItem))
             .map(|it| (it.label(), it.bounds()))
             .collect();
-        for text in [
+        let last = [
             "Health check passed",
             "Request complete",
             "Connection released",
-        ] {
+        ];
+        // Menus in the window take the height of one line and more.
+        let menus = usize::from(AppMenus::is_shown(window));
+        for text in &last[menus..] {
             assert!(
                 elements.iter().any(|it| {
                     it.role() == Some(Role::ListItem)
