@@ -468,6 +468,7 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_settings("listNodeSettings", None);
         self.answer_unmeasured();
     }
 
@@ -612,6 +613,16 @@ impl Fixture {
         let places = json!({ "places": [] });
         self.api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_settings("listProjectSettings", Some("listProjectSettingChanges"));
+    }
+
+    /// The settings that `list` reads and who changed them, once each.
+    pub fn answer_settings(&self, list: &'static str, changes: Option<&'static str>) {
+        self.api.reply(list, FakeResponse::new(200, settings()));
+        if let Some(changes) = changes {
+            self.api
+                .reply(changes, FakeResponse::new(200, setting_changes()));
+        }
     }
 }
 
@@ -1740,6 +1751,7 @@ impl Fixture {
                     .reply("getService", FakeResponse::new(200, service));
             }
             self.answer_project();
+            self.answer_settings("listSettings", Some("listSettingChanges"));
             self.answer_vms();
             self.answer_queue(true);
             // The dashboard reads four projects, and the panel of a service one.
@@ -1789,6 +1801,48 @@ impl Fixture {
             }
         }
     }
+}
+
+/// Two made-up settings, as the API lists them: a number that was chosen,
+/// with limits, and addresses that follow our default. The Console knows
+/// neither.
+pub fn settings() -> Value {
+    json!({
+        "version": 7,
+        "items": [
+            {
+                "key": "example.days", "name": "Example time",
+                "explanation": "How long an example is kept.",
+                "type": "integer", "unit": "days", "levels": ["cluster", "project"],
+                "takesEffect": "not_used_yet", "default": 14, "allowed": "1 to 365 days",
+                "minimum": 1, "maximum": 365, "value": 30, "source": "cluster",
+                "limited": false, "chosen": 30, "limits": { "minimum": null, "maximum": 60 },
+            },
+            {
+                "key": "example.servers", "name": "Example servers",
+                "explanation": "The servers of an example.",
+                "type": "public_addresses", "unit": "none", "levels": ["cluster"],
+                "takesEffect": "new_joins", "default": ["1.1.1.1", "9.9.9.9"],
+                "allowed": "1 to 3 different public IPv4 addresses",
+                "minimum": null, "maximum": null, "value": ["1.1.1.1", "9.9.9.9"],
+                "source": "default", "limited": false, "chosen": null, "limits": null,
+            },
+        ],
+    })
+}
+
+/// Ada Example chose 30 days.
+pub fn setting_changes() -> Value {
+    json!({
+        "items": [{
+            "id": "5e000000-0000-4000-8000-000000000001", "key": "example.days",
+            "level": "cluster", "nodeId": null,
+            "changedBy": { "accountId": ADA, "displayName": "Ada Example" },
+            "from": { "value": null, "limits": null },
+            "to": { "value": 30, "limits": null }, "changedAt": 1_765_756_800,
+        }],
+        "nextCursor": null, "watchCursor": null,
+    })
 }
 
 /// What `getServiceMetrics` answers about a service with no copy that was
