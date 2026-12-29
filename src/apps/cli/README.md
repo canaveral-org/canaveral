@@ -104,12 +104,12 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
-| `os` | Make an install medium for Canaveral OS (preview) |
+| `os` | Install Canaveral OS on a machine (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview), as in `canaveral connect web` |
+| `connect` | Reach a private service, or an app that is shown to you, from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
@@ -138,8 +138,7 @@ when `--seconds` are over.
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet. Services cannot use secrets yet, so a
-secret is only stored.
+while it holds a database, and databases cannot be deleted yet.
 
 ## Preview an upgrade
 

@@ -192,14 +192,16 @@ impl ConsensusGate for ControlRenewalGate {
         renewal_command(command).is_some()
     }
 
-    fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
-        // Only the control node that made the secrets key has it.
+    fn clock_bound(&self, Command::V2(body): &Command) -> bool {
         matches!(
             body.mutation,
-            Mutation::AdvanceClock { .. }
-                | Mutation::RemotePlacement { .. }
-                | Mutation::RegisterSecretsKey { .. }
+            Mutation::AdvanceClock { .. } | Mutation::RemotePlacement { .. }
         )
+    }
+
+    fn requires_single_voter(&self, Command::V2(body): &Command) -> bool {
+        // Only the control node that made the secrets key has it.
+        matches!(body.mutation, Mutation::RegisterSecretsKey { .. })
     }
 
     fn renewal_execution_key(&self, command: &Command) -> Option<uuid::Uuid> {

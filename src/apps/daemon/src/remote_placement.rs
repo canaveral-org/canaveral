@@ -272,6 +272,7 @@ pub(crate) async fn submit_at(
             controller,
             time,
             action: Box::new(action),
+            secret_files: true,
         },
     });
     let outcome = propose_command(store, replicated, command).await?;

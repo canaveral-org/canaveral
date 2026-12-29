@@ -25,6 +25,9 @@ const SERVED: &[Endpoint] = &[
     Endpoint::NodeUpdateSettings,
     Endpoint::GoBackNodeSystem,
     Endpoint::RestartNodeService,
+    Endpoint::NodeNetwork,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
 ];
 
 /// `socket` is where the system of this machine takes requests.

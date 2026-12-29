@@ -3,6 +3,8 @@
 
 #[path = "../access/model/account.rs"]
 pub mod account;
+#[path = "../dashboard/model/apps.rs"]
+pub mod apps;
 #[path = "../update/model/compatibility.rs"]
 pub mod compatibility;
 #[path = "../storage/model/databases.rs"]
@@ -23,6 +25,8 @@ pub mod palette;
 pub mod route;
 #[path = "../compute/model/screen_keys.rs"]
 pub mod screen_keys;
+#[path = "../storage/model/secrets.rs"]
+pub mod secrets;
 #[path = "../compute/model/service_create.rs"]
 pub mod service_create;
 #[path = "../compute/model/service_forms.rs"]

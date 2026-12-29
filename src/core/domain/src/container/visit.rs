@@ -1,6 +1,7 @@
 use crate::permanent::PermanentExecution;
 use canaveral_domain_cluster::PermanentRun;
 use canaveral_domain_container::{self as owner, ServiceSlot};
+use canaveral_domain_foundation::PermanentKind;
 pub use owner::{LostAction, LostPermit, VisitAction, VisitPlacement};
 
 fn slot(view: &PermanentExecution) -> ServiceSlot<&[PermanentRun]> {
@@ -34,5 +35,10 @@ pub fn plan_visit(
 }
 
 pub fn plan_lost(view: &PermanentExecution, lost: &LostPermit, replica: u16) -> LostAction {
+    let service = view.resource.spec.kind() == PermanentKind::Service;
+    if !service && slot_withdrawing(view, replica) != Some(true) {
+        // The disk of a VM is on its node, so a wanted one waits.
+        return LostAction::Wait;
+    }
     owner::plan_lost(&slot(view), lost, replica)
 }
