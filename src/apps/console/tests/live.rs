@@ -18,7 +18,7 @@ use canaveral_console::{
 use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
 use common::{
     click_within, open, operations, organisations_state, screen_title, settle, spoken, state,
-    visit, Fixture, BUILDER, LAB, PROJECT, WEB,
+    visit, Fixture, BUILDER, LAB, PROJECT, SERVICE, WEB,
 };
 use gpui_kit::TestAppContext;
 
@@ -317,6 +317,25 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
     let project = PROJECT.parse().unwrap();
     let builder = BUILDER.parse().unwrap();
     let web = WEB.parse().unwrap();
+    let service = SERVICE.parse().unwrap();
+    fixture.api.reply(
+        "getService",
+        FakeResponse::new(200, common::healthy_service()),
+    );
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture.api.reply(
+        "listShownApps",
+        FakeResponse::new(200, common::shown_apps(true)),
+    );
+    fixture.answer_secrets();
+    fixture.answer_volumes();
+    fixture.answer_services();
     for (route, operation, label, body) in [
         (
             Route::Organisation(lab),
@@ -335,6 +354,12 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
             "getVm",
             "Example Builder",
             common::builder(),
+        ),
+        (
+            Route::Service(lab, project, service),
+            "getService",
+            "example-api",
+            common::healthy_service(),
         ),
         (
             Route::RouteDetail(lab, project, web),
@@ -373,6 +398,21 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
                         .clone(),
                     cx,
                 ),
+                Route::Service(org, project, id) => {
+                    assert_eq!(
+                        screens.name(Route::Service(org, project, Id::nil()), cx),
+                        None
+                    );
+                    reload(
+                        screens
+                            .service(org, project, id)
+                            .unwrap()
+                            .read(cx)
+                            .service()
+                            .clone(),
+                        cx,
+                    );
+                }
                 Route::Vm(org, project, vm) => reload(
                     screens.vm(org, project, vm).unwrap().read(cx).vm().clone(),
                     cx,
@@ -394,6 +434,12 @@ async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut Tes
             }
         });
         assert_eq!(screen_title(cx, window), label);
+        if operation == "getService" {
+            response.send(FakeResponse::problem(503, "unavailable"));
+            settle(cx);
+            assert_eq!(screen_title(cx, window), label);
+            continue;
+        }
         if operation != "getRoute" {
             response.send(FakeResponse::new(200, body));
             settle(cx);
@@ -423,6 +469,31 @@ async fn detail_titles_survive_temporary_failures_but_clear_on_refusal(cx: &mut 
     fixture.answer_me();
     let (_window, _shell) = open(cx, fixture.connection()).await;
     settle(cx);
+    let place = (
+        LAB.parse().unwrap(),
+        PROJECT.parse().unwrap(),
+        SERVICE.parse().unwrap(),
+    );
+    fixture.api.reply(
+        "getService",
+        FakeResponse::new(200, common::healthy_service()),
+    );
+    let service = cx.update(|cx| live::service(place.0, place.1, place.2, cx));
+    settle(cx);
+    assert_eq!(
+        cx.update(|cx| service.read(cx).detail_name(cx).map(str::to_owned)),
+        Some("example-api".into())
+    );
+    fixture
+        .api
+        .reply("getService", FakeResponse::problem(503, "unavailable"));
+    service.update(cx, |service, cx| service.reload(cx));
+    settle(cx);
+    assert_eq!(
+        cx.update(|cx| service.read(cx).detail_name(cx).map(str::to_owned)),
+        Some("example-api".into())
+    );
+
     let id = LAB.parse().unwrap();
     for status in [429, 503, 403, 404, 401] {
         fixture.api.reply(

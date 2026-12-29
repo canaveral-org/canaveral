@@ -461,8 +461,12 @@ impl Screens {
             }
             Route::Service(organisation, project, id) => {
                 let service = self.service(organisation, project, id)?;
-                let read = service.read(cx).shown(cx)?;
-                Some(read.resource.spec.name.clone())
+                service
+                    .read(cx)
+                    .service()
+                    .read(cx)
+                    .detail_name(cx)
+                    .map(str::to_owned)
             }
             Route::Vm(organisation, project, id) => {
                 let read = self.vm(organisation, project, id)?.read(cx).vm().read(cx);

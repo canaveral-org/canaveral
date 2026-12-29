@@ -1018,6 +1018,7 @@ pub fn service(
             cx,
         )
         .described(errors::describe_services)
+        .named(|read: &WithSpec<ServiceResource>| &read.resource.spec.name)
     })
 }
 
