@@ -28,6 +28,9 @@ Operator setup writes a recovery key file named
 directory. **Move it offline and keep it secret.** Choose the path with
 `--recovery-key-file`.
 
+The next time, `canaveral login` alone signs in to the same account again. Give
+it the same `--api` or `--profile` if you used one.
+
 Passwords are prompted without echo. For automation use `--password-file` with
 a user-only file. Commands that create setup credentials or project keys show
 them once. Keep them private. `setup --accept` joins another organisation with
@@ -101,12 +104,12 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
-| `os` | Make an install medium for Canaveral OS (preview) |
+| `os` | Install Canaveral OS on a machine (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview), as in `canaveral connect web` |
+| `connect` | Reach a private service, or an app that is shown to you, from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |

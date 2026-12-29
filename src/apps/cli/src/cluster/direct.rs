@@ -63,7 +63,10 @@ fn parse(text: &str) -> Option<Saved> {
 fn known(folder: &Path) -> String {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let mut names: Vec<_> = files
-        .filter_map(|file| parse(read_credential(&file.path()).ok()?.expose()))
+        .map(|file| file.path())
+        // An installation keeps the earlier keys of a machine beside the new ones.
+        .filter(|path| path.extension().is_some_and(|end| end == "json"))
+        .filter_map(|path| parse(read_credential(&path).ok()?.expose()))
         .map(|saved| format!("{} ({})", saved.id, saved.name.escape_debug()))
         .collect();
     names.sort();
@@ -169,9 +172,15 @@ mod tests {
         assert!(failure.contains("somebody else"), "{failure}");
         only_owner(&path, true);
 
+        let earlier = folder.path().join(format!("{id}.previous"));
+        std::fs::copy(&path, &earlier).unwrap();
+        only_owner(&earlier, true);
         let other = Uuid::from_u128(0xdef);
         let failure = keys(folder.path(), other).err().unwrap().to_string();
-        assert!(failure.ends_with(&format!("{id} (node-1)")), "{failure}");
+        assert!(
+            failure.ends_with(&format!("for: {id} (node-1)")),
+            "{failure}"
+        );
         // A copy under another name is not for that machine.
         write(&other.simple().to_string(), saved.clone());
         assert!(keys(folder.path(), other).is_err());

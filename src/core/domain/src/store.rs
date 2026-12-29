@@ -201,6 +201,10 @@ pub enum QueryKind {
     /// ever used. Internal callers only.
     SecretsKey,
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
     ServiceArchitectures {
@@ -310,6 +314,7 @@ pub enum QueryKind {
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
     PriorityLevels,
     ProjectPriority(crate::ProjectScope),
@@ -493,6 +498,7 @@ pub enum View {
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {
@@ -541,6 +547,7 @@ pub enum View {
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
     WaitingToNote(Option<Vec<(crate::Object, u16)>>),
+    NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

@@ -68,6 +68,8 @@ where
 
 #[path = "http/access_table.rs"]
 mod access_table;
+#[path = "http/apps.rs"]
+mod apps;
 #[path = "http/capability_routes.rs"]
 mod capability_routes;
 #[path = "http/ephemeral.rs"]
@@ -1753,6 +1755,13 @@ fn volume_actor_id(actor: &str) -> Uuid {
     })
 }
 
+fn app_tile() -> Value {
+    json!({
+        "name": "Chat", "icon": "chat", "description": "Talk to each other.",
+        "opens": {"kind": "port", "port": "http"},
+    })
+}
+
 fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case {
     let mut ids = HashMap::from([
         ("nodeId", f.node),
@@ -1820,6 +1829,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
         })),
         "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
+        "setNodeNetwork" => Some(json!({
+            "bootId": id(1), "settings": {"port": "52:54:00:12:34:56"},
+        })),
+        "keepNodeNetwork" => Some(json!({"changeId": id(1)})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -1866,6 +1879,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "editVolume" => Some(json!({"sizeBytes":8192})),
         "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
+        "showApp" => Some(app_tile()),
+        "setAppFavourite" => Some(json!({"favourite": true})),
         "clearVolumeHold" | "discardVolumeCopy" => {
             let resource = if actor == "operator_member" { 996 } else { 995 };
             ids.insert("resourceId", id(resource));
@@ -2531,8 +2546,24 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
-        if name == "setWorkPriority" {
+        let shown = template.contains("/apps");
+        if shown || name == "setWorkPriority" {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+        }
+        // A member connects only to a service that they are shown.
+        if (shown || name == "connectService") && name != "showApp" {
+            proposal(
+                &f.s,
+                session_actor(f.auth("project_admin")),
+                Mutation::ShowApp {
+                    project: f.project,
+                    service_id: id(995),
+                    tile: serde_json::from_value(app_tile()).unwrap(),
+                },
+                None,
+                time(),
+            )
+            .await;
         }
         if template.starts_with("/models/") && name != "addModel" {
             for actor in ["operator", "operator_member"] {
@@ -2829,7 +2860,7 @@ async fn tenant_matrix() {
                         case.version = current.json()["generation"].as_u64();
                     }
                 }
-                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut")
+                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
                     || matches!(name, "setNodePlacement" | "setPriorityLevels")
                 {
                     // Confirm the current version independently using the correct
@@ -2942,6 +2973,9 @@ async fn tenant_matrix() {
                         | "restartNodeService"
                         | "readNodeLog"
                         | "getNodeHardware"
+                        | "getNodeNetwork"
+                        | "setNodeNetwork"
+                        | "keepNodeNetwork"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2998,6 +3032,9 @@ async fn tenant_matrix() {
                             | "restartNodeService"
                             | "readNodeLog"
                             | "getNodeHardware"
+                            | "getNodeNetwork"
+                            | "setNodeNetwork"
+                            | "keepNodeNetwork"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -3027,6 +3064,10 @@ async fn tenant_matrix() {
                         }
                         "readNodeLog" => format!("/nodes/{}/system/log", id(9999)),
                         "getNodeHardware" => format!("/nodes/{}/system/hardware", id(9999)),
+                        "getNodeNetwork" | "setNodeNetwork" => {
+                            format!("/nodes/{}/system/network", id(9999))
+                        }
+                        "keepNodeNetwork" => format!("/nodes/{}/system/network/keep", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -5444,6 +5485,32 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .iter()
         .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    // What stops a machine from going down is for operators only.
+    let maintenance = |auth: Auth| {
+        let server = &server;
+        async move {
+            server
+                .send(Method::GET, "/node-maintenance", &auth, None, None)
+                .await
+        }
+    };
+    let report = maintenance(f.auth("operator").clone()).await;
+    report.assert_status(200);
+    check_schema(
+        "getNodeMaintenance/200".to_owned(),
+        &contract()["components"]["schemas"]["NodeMaintenanceReport"],
+        &report.json(),
+    );
+    let node = &report.json()["items"][0];
+    assert_eq!(node["nodeId"], f.node.to_string());
+    let leaving = node["leaving"].as_array().unwrap();
+    assert_eq!(leaving.len(), 5);
+    assert!(leaving
+        .iter()
+        .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
+    maintenance(f.auth("project_key").clone())
+        .await
+        .assert_status(404);
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
     assert_eq!(seen.len(), 5);
     for item in seen {
@@ -6394,7 +6461,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         let expected: Vec<_> = (0..replicas)
             .map(|replica| json!({"replica":replica,"remotePlacement":step}))
             .collect();
-        for actor in ["project_admin", "member", "viewer", "project_key"] {
+        for actor in ["project_admin", "project_key"] {
             let shown = server
                 .send(Method::GET, &path, f.auth(actor), None, None)
                 .await
@@ -6501,19 +6568,29 @@ async fn members_use_a_project_and_only_its_admins_build() {
         .assert_status(200);
 
     set_role("member", 2).await;
-    for (method, path, body, version) in [
-        (Method::GET, output, None, None),
-        (Method::PUT, service(&base, 499), body(), None),
-        (Method::DELETE, path.clone(), None, Some(1)),
+    // A member no longer sees what they built, and still may not build.
+    let services = format!("{base}/services");
+    for (method, path, body, version, code) in [
+        (Method::GET, &output, None, None, ErrorCode::NotFound),
+        (Method::GET, &path, None, None, ErrorCode::NotFound),
+        (Method::DELETE, &path, None, Some(1), ErrorCode::NotFound),
+        (Method::GET, &services, None, None, ErrorCode::Forbidden),
+        (
+            Method::PUT,
+            &service(&base, 499),
+            body(),
+            None,
+            ErrorCode::Forbidden,
+        ),
     ] {
         server
-            .send(method, &path, member, body, version)
+            .send(method, path, member, body, version)
             .await
-            .code(ErrorCode::Forbidden);
+            .code(code);
     }
-    // What a member keeps: the apps that are there and borrowed environments.
+    // What a member keeps: the apps shown to them and borrowed environments.
     server
-        .send(Method::GET, &path, member, None, None)
+        .send(Method::GET, &format!("{base}/apps"), member, None, None)
         .await
         .assert_status(200);
     server
@@ -6557,8 +6634,8 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
                     None,
                 )
                 .await;
-            if !query.is_empty() && matches!(name, "member" | "viewer") {
-                reply.code(ErrorCode::Forbidden);
+            if matches!(name, "member" | "viewer") {
+                reply.code(ErrorCode::NotFound);
                 continue;
             }
             let resource = reply.json();
@@ -6602,7 +6679,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         server
             .send(Method::GET, &logs, fixture.auth(name), None, None)
             .await
-            .code(ErrorCode::Forbidden);
+            .code(ErrorCode::NotFound);
     }
     for name in ["foreign_organisation_owner", "foreign_project_key"] {
         let auth = fixture.auth(name);
@@ -6677,10 +6754,12 @@ async fn metrics_keep_machines_for_operators_and_services_for_their_admins() {
         assert_eq!(copies[1]["replica"], 1);
         assert_eq!(copies[1]["reason"], "not_placed");
     }
-    for name in ["member", "viewer"] {
-        get(&path, name).await.code(ErrorCode::Forbidden);
-    }
-    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+    for name in [
+        "member",
+        "viewer",
+        "foreign_organisation_owner",
+        "foreign_project_key",
+    ] {
         let reply = get(&path, name).await;
         assert_ne!(reply.status, 200, "{name}");
         reply.identical_problem(&get(&missing, name).await);
@@ -7016,18 +7095,20 @@ async fn service_image_and_environment_are_checked_shown_and_edited() {
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
         .await
         .assert_status(201);
-    // Whoever may read the service reads the values too.
-    for reader in ["project_admin", "viewer"] {
-        let shown = server
-            .send(Method::GET, &path, f.auth(reader), None, None)
-            .await
-            .json();
-        let shown = shown["spec"].pointer(container).unwrap().clone();
-        assert_eq!(
-            (&shown["image"], &shown["environment"]),
-            (&image, &greeting)
-        );
-    }
+    // Whoever may read the service reads the values too, and members may not.
+    let shown = server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .json();
+    let shown = shown["spec"].pointer(container).unwrap().clone();
+    assert_eq!(
+        (&shown["image"], &shown["environment"]),
+        (&image, &greeting)
+    );
+    server
+        .send(Method::GET, &path, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::NotFound);
     let mut edited = spec.pointer(container).unwrap().clone();
     edited["image"] = json!({"id": id(990)});
     edited.as_object_mut().unwrap().remove("environment");
@@ -7112,10 +7193,14 @@ async fn database_http_replay_scope_and_binding_versions() {
     assert_eq!(result.headers["etag"], "\"1\"");
     assert_eq!(result.json()["serviceId"], Value::Null);
     let list = server
-        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .send(Method::GET, &base, owner, None, None)
         .await
         .json();
     assert_eq!(list["items"][0], result.json());
+    server
+        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::Forbidden);
     for candidate in [&path, &format!("{base}/{}", id(6062))] {
         server
             .send(
@@ -8053,11 +8138,11 @@ async fn volume_http_replay_watch_and_missing_foreign_match() {
             Some(2),
         )
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     server
         .send(Method::DELETE, &path, viewer, None, Some(2))
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     let replay = server
         .send_id(Method::PATCH, &path, owner, Some(grow), Some(1), grow_id)
         .await;
@@ -9357,6 +9442,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         "services",
         "log",
         "hardware",
+        "network",
         "restart-service",
         "shut-down",
     ]
@@ -9384,6 +9470,12 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             "gateways": [], "nameServers": [],
         }],
     });
+    let network = json!({
+        "settings": {
+            "port": "52:54:00:12:34:56", "address": "192.0.2.7/24", "nameServers": ["192.0.2.1"],
+        },
+        "change": {"id": id(5), "state": "undone", "message": "It did not work."},
+    });
     for (what, asked, answer, field, value) in [
         (
             "services",
@@ -9406,6 +9498,13 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             "hardware",
             hardware,
         ),
+        (
+            "network",
+            json!({"request": "network"}),
+            json!({"answer": "network", "with": network}),
+            "network",
+            network,
+        ),
     ] {
         let (reply, ()) = tokio::join!(look(what), async {
             let job = hub.collect(node).await.unwrap();
@@ -9419,15 +9518,37 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         assert_eq!(reply.json()["outcome"], "answered");
         assert_eq!(reply.json()[field], value);
     }
-    for (what, body, asked) in [
+    for (method, what, body, asked) in [
         (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77), "settings": {
+                "port": "52:54:00:12:34:56", "address": "192.0.2.8/24", "router": "192.0.2.1",
+                "nameServers": ["192.0.2.1"],
+            }}),
+            "try_network",
+        ),
+        (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77)}),
+            "try_network",
+        ),
+        (
+            Method::POST,
+            "network/keep",
+            json!({"changeId": id(5)}),
+            "keep_network",
+        ),
+        (
+            Method::POST,
             "restart-service",
             json!({"service": "canaveral-core.service", "startId": "aa"}),
             "restart_service",
         ),
-        ("shut-down", boot.clone(), "shut_down"),
+        (Method::POST, "shut-down", boot.clone(), "shut_down"),
     ] {
-        let (reply, ()) = tokio::join!(send(Method::POST, what, body.clone()), async {
+        let (reply, ()) = tokio::join!(send(method, what, body.clone()), async {
             let job = hub.collect(node).await.unwrap();
             let mut heard = serde_json::to_value(&job.request).unwrap();
             assert_eq!(heard["request"], asked);
@@ -9439,6 +9560,15 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             job.answer.send(Answer::Accepted).unwrap();
         });
         assert_eq!(reply.json()["outcome"], "accepted");
+    }
+    for settings in [
+        json!({"port": "end0"}),
+        json!({"port": "52:54:00:12:34:56", "router": "192.0.2.1"}),
+        json!({"port": "52:54:00:12:34:56", "password": "example"}),
+    ] {
+        let wrong = json!({"bootId": id(77), "settings": settings});
+        let reply = send(Method::PUT, "network", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
     }
     let wrong = json!({"service": "canaveral-core.service; reboot"});
     send(Method::POST, "restart-service", wrong)

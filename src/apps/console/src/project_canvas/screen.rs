@@ -11,9 +11,10 @@ use std::{
 
 use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, WeakEntity, Window,
 };
 
 use super::{
@@ -21,7 +22,7 @@ use super::{
     applying::Waiting,
     details::{self, Joined},
     layout::covers,
-    map::{Answers, Map, Thing},
+    map::{uses_volume, Answers, Map, Thing},
     places::Places,
     provider::{ProjectBlocks, COPY},
     text as words,
@@ -41,7 +42,8 @@ use crate::{
         palette::Appearance,
         route::Route,
         session::Session as SessionState,
-        text,
+        text::{self, volumes as volume_words},
+        volumes,
     },
     screens::{self, new_service::NewServiceScreen, Navigate},
     service_panel::{self, ServicePanel},
@@ -49,6 +51,9 @@ use crate::{
 
 /// The entry in the menu of an empty spot that adds a service there.
 const ADD: &str = "add-service";
+
+/// Opens a dialog that changes a volume.
+type VolumeDialog = fn(screens::volume::Subject, &mut Window, &mut App);
 
 /// The canvas once it has been drawn, and what it knows of the project.
 struct Drawn {
@@ -953,6 +958,83 @@ impl ProjectCanvas {
         drawn.blocks.thing(block)
     }
 
+    /// How full a volume is, and what a person can do with it.
+    fn volume(&self, thing: Thing, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Thing::Volume(id) = thing else {
+            return None;
+        };
+        let (things, _) = self.known.as_ref()?;
+        let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+        let used = self.uses(id, things);
+        let space = screens::volume::space(volume, cx);
+        let (organisation, project) = self.place;
+        let button = |key: &'static str, label, spoken, dialog: VolumeDialog, unused: bool| {
+            let things = self.things.clone();
+            let subject = screens::volume::Subject {
+                volume: volume.clone(),
+                name: name.into(),
+                newest: Self::newest(id, unused, cx),
+                reload: Rc::new(move |cx: &mut App| {
+                    things.update(cx, |things, cx| things.reload(cx));
+                    live::reload_volumes(organisation, project, cx);
+                }),
+            };
+            let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                dialog(subject.clone(), window, cx);
+            };
+            kit::action(key, label, Some(spoken), !self.lost, open).into_any_element()
+        };
+        let mut buttons = Vec::new();
+        if volumes::grows(volume) {
+            let spoken = volume_words::grow_name(name);
+            let grow = screens::volume::grow;
+            buttons.push(button("grow", volume_words::GROW, spoken, grow, false));
+        }
+        if volumes::changes(volume) {
+            let spoken = volume_words::named(volume_words::RENAME, name);
+            let rename = screens::volume::rename;
+            buttons.push(button(
+                "rename",
+                volume_words::RENAME,
+                spoken,
+                rename,
+                false,
+            ));
+        }
+        let removes = volumes::removes(volume, used);
+        if removes {
+            let spoken = volume_words::named(volume_words::REMOVE, name);
+            let remove = screens::volume::remove;
+            buttons.push(button("remove", volume_words::REMOVE, spoken, remove, true));
+        }
+        let in_use = !removes && volumes::changes(volume) && volume.drift.is_none();
+        let in_use =
+            in_use.then(|| kit::paragraphs("in-use", vec![volume_words::IN_USE.into()], cx));
+        let buttons = (!buttons.is_empty()).then(|| kit::row("volume-actions", buttons));
+        let part = div().flex().flex_col().gap_3().children(space);
+        Some(part.children(buttons).children(in_use).into_any_element())
+    }
+
+    /// Whether something names a volume, or is about to: the edit of a service
+    /// does not ask whether the volume is still there.
+    fn uses(&self, volume: Id, things: &ProjectThings) -> bool {
+        uses_volume(volume, &things.services, &things.vms) || self.waiting.attaches(volume)
+    }
+
+    /// Reads a volume as it is by then. With `unused`, there is none once
+    /// something uses it.
+    fn newest(id: Id, unused: bool, cx: &Context<Self>) -> screens::volume::Newest {
+        let canvas = cx.weak_entity();
+        Rc::new(move |cx| {
+            let canvas = canvas.upgrade()?;
+            let canvas = canvas.read(cx);
+            let (things, _) = canvas.known.as_ref()?;
+            let used = unused && canvas.uses(id, things);
+            let volume = things.volumes.iter().find(|volume| volume.id == id);
+            volume.filter(|_| !used).cloned()
+        })
+    }
+
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
     fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
@@ -1000,6 +1082,8 @@ impl ProjectCanvas {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
+            // The space of a volume is drawn by itself.
+            BlockRow::Meter { .. } if matches!(thing, Thing::Volume(_)) => None,
             BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
                 Some((name.clone(), value.clone()))
             }
@@ -1038,6 +1122,7 @@ impl ProjectCanvas {
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
             address.map(details::address),
+            self.volume(thing, &shown.label, cx),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

@@ -341,6 +341,34 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /node-maintenance:
+    get:
+      operationId: getNodeMaintenance
+      x-domain-binding: QueryKind::NodeMaintenance
+      summary: Read whether each node can go down now, and whether it is back
+      description: Lists the active nodes in the order to update them, which is first those with the control role. For each node it says what runs there, whether the node is back after a restart, what outside the node stops it from going down, and what still runs on it. Drain a node, wait until its leaving list is empty, and only then stop it. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeMaintenanceReport'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /priority-levels:
     get:
       operationId: getPriorityLevels
@@ -420,7 +448,7 @@ paths:
       summary: Read the priority levels a project may choose
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -524,7 +552,7 @@ paths:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -988,6 +1016,104 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the network settings of one machine
+      description: The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeNetwork'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: setNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Try new network settings on one machine
+      description: Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network/keep:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: keepNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Keep the new network settings of one machine
+      description: Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkKeepRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
   /nodes/{nodeId}/usage:
@@ -1699,13 +1825,72 @@ components:
         addresses: {type: array, maxItems: 256, items: {type: string, maxLength: 256}, description: With the length of the prefix.}
         gateways: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
         nameServers: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+    NodeNetwork:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        network: {$ref: '#/components/schemas/NodeNetworkReport'}
+    NodeNetworkReport:
+      type: object
+      additionalProperties: false
+      properties:
+        settings:
+          description: The settings in use. Absent when every port asks its network for an address.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+        change:
+          description: The last change since the machine started.
+          $ref: '#/components/schemas/NodeNetworkChange'
+    NodeNetworkSettings:
+      type: object
+      additionalProperties: false
+      required: [port]
+      properties:
+        port: {type: string, pattern: '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$', description: "The hardwareAddress that getNodeHardware returned."}
+        address: {type: string, maxLength: 64, description: "With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one."}
+        router: {type: string, maxLength: 64, description: The way out of the network. Only with an address.}
+        nameServers: {type: array, maxItems: 3, items: {type: string, maxLength: 64}, description: "The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names."}
+    NodeNetworkChange:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          description: The Operation-Id of the setNodeNetwork that started it.
+          $ref: '#/components/schemas/Id'
+        state:
+          description: trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.
+          enum: [trying, waiting, kept, undone]
+        message: {type: string, maxLength: 512, description: Why the machine went back.}
+    NodeNetworkRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        settings:
+          description: Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+    NodeNetworkKeepRequest:
+      type: object
+      additionalProperties: false
+      required: [changeId]
+      properties:
+        changeId:
+          description: The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing.
+          $ref: '#/components/schemas/Id'
     NodeSystemReceipt:
       type: object
       additionalProperties: false
       required: [outcome, message]
       properties:
         outcome:
-          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
         message: {type: string, description: The outcome in plain words.}
     NodeUsage:
@@ -2243,6 +2428,89 @@ components:
       properties:
         id: {$ref: '#/components/schemas/PriorityLevelId'}
         name: {$ref: '#/components/schemas/PriorityLevelName'}
+    RunningProgram:
+      description: The start time is by the node's own clock and changes with every start.
+      type: object
+      additionalProperties: false
+      required: [version, startedAt]
+      properties:
+        version: {type: string}
+        build: {type: string, pattern: '^[0-9a-f]{16}$', description: The first 16 hexadecimal digits of the SHA-256 of the program file.}
+        stateFormat: {type: integer, minimum: 1, maximum: 4294967295, description: The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.}
+        startedAt: {$ref: '#/components/schemas/Timestamp'}
+    NodeSoftware:
+      description: What runs on a node. A node from before these reports has neither program.
+      type: object
+      additionalProperties: false
+      properties:
+        daemon: {$ref: '#/components/schemas/RunningProgram'}
+        executor: {$ref: '#/components/schemas/RunningProgram'}
+    MaintenanceBlockReason:
+      description: 'other_node_down: another node is not back. other_node_draining: another node is being emptied. control_majority: too few nodes with the control role would be left. app_not_ready: a copy of an app on another node, or on none, does not serve. no_room: a copy that runs here fits on no other node.'
+      type: string
+      enum: [other_node_down, other_node_draining, control_majority, app_not_ready, no_room]
+    MaintenanceBlocker:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {$ref: '#/components/schemas/MaintenanceBlockReason'}
+        nodeId: {$ref: '#/components/schemas/Id'}
+        work: {$ref: '#/components/schemas/WorkRef'}
+    LeavingHow:
+      description: 'moves: another copy serves elsewhere before this one stops. waits_with_data: its data is on this node, so it stops last and starts again when the node is back. stops: a virtual machine, which stops at once. ends: borrowed work, which ends by itself.'
+      type: string
+      enum: [moves, waits_with_data, stops, ends]
+    LeavingWork:
+      description: Borrowed work ends at the latest at the time in until, unless it is renewed.
+      type: object
+      additionalProperties: false
+      required: [work, how, onlyCopy]
+      properties:
+        work: {$ref: '#/components/schemas/WorkRef'}
+        how: {$ref: '#/components/schemas/LeavingHow'}
+        onlyCopy: {type: boolean, description: The app has no other copy.}
+        until: {$ref: '#/components/schemas/Timestamp'}
+    NotBackReason:
+      description: 'fenced: the cluster took it for lost and shut it out. no_contact: it has not reported for 45 seconds, or it has the control role and its own copy of the stored state is older than that. unhealthy: it reports a fault, such as a full disk. just_started: it started less than 20 seconds ago, so what is known about its apps can still be from before that.'
+      type: string
+      enum: [fenced, no_contact, unhealthy, just_started]
+    NodeMaintenance:
+      type: object
+      additionalProperties: false
+      required: [nodeId, name, control, host, draining, software, notBack, starting, blockers, leaving, pausesControl]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        control: {type: boolean, description: The node has the control role.}
+        host: {type: boolean, description: 'The node has a host role. One without runs no work, so it is never drained.'}
+        draining: {type: boolean}
+        software: {$ref: '#/components/schemas/NodeSoftware'}
+        notBack:
+          description: Empty once the node is back.
+          type: array
+          items: {$ref: '#/components/schemas/NotBackReason'}
+        starting:
+          description: Copies on this node that do not serve yet.
+          type: array
+          items: {$ref: '#/components/schemas/WorkRef'}
+        blockers:
+          description: Empty when nothing outside this node stops it from going down.
+          type: array
+          items: {$ref: '#/components/schemas/MaintenanceBlocker'}
+        leaving:
+          description: What still runs on this node. A draining node can go down once this is empty.
+          type: array
+          items: {$ref: '#/components/schemas/LeavingWork'}
+        pausesControl: {type: boolean, description: 'While this node is down the cluster decides nothing, because it has one or two nodes with the control role. Running apps go on.'}
+    NodeMaintenanceReport:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/NodeMaintenance'}
     RunningWork:
       type: object
       additionalProperties: false

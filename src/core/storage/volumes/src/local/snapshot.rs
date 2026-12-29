@@ -12,10 +12,11 @@
 
 use super::{
     no_space, usage, Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes,
-    MarkerState, Refusal, Root,
+    MarkerState, Refusal, Root, VolumeId,
 };
 use crate::disk::{
     full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
+    MARGIN,
 };
 use rustix::{
     fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
@@ -28,6 +29,7 @@ use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, Read, Write},
+    ops::Range,
     os::unix::fs::FileExt,
     path::Path,
     sync::{
@@ -58,8 +60,6 @@ const MAX_SNAPSHOTS: usize = 4096;
 const CHUNK: u64 = 4 << 20;
 /// Room is measured again after this many bytes were written.
 const ROOM_STEP: u64 = 16 * CHUNK;
-/// Part of the filesystem that no snapshot may use, as a divisor.
-const MARGIN: u64 = 20;
 /// Assumed speeds, those of a slow SD card, until a snapshot measured them.
 const WRITE_RATE: u64 = 15 << 20;
 const READ_RATE: u64 = 60 << 20;
@@ -274,6 +274,20 @@ impl LocalVolumes {
             return Err(SnapshotError::Refused(Refusal::Ownership));
         }
         Ok((entry, file))
+    }
+
+    /// Who uses this copy, used it last or, before that, made it.
+    pub fn latest(&self, volume: VolumeId, copy: CopyId, floors: &Floors) -> Result<Identity> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, _) = self.current_journal(floors)?;
+        journal
+            .entries
+            .iter()
+            .find(|entry| {
+                !entry.deleted && (entry.identity.volume, entry.identity.copy) == (volume, copy)
+            })
+            .map(|entry| entry.current())
+            .ok_or(SnapshotError::Refused(Refusal::Missing))
     }
 
     /// Open the volume for a snapshot. `id` names its latest writer, or its
@@ -633,8 +647,10 @@ impl Snapshots {
             }
             copy(&disk, None, &mut digests, |_| going(stop))?;
         } else {
-            // Read what the disk kept, not what memory still holds.
+            // Read what the disk kept, not what memory still holds. Space that
+            // the volume only holds would count as written while it is there.
             forget(&disk)?;
+            forget(&source.file)?;
             matches(&disk, &digests, |_| going(stop))?;
         }
         self.unchanged(source)?;
@@ -743,9 +759,10 @@ impl Snapshots {
 
     /// The room a snapshot of `file` takes. A volume can hold space that nothing
     /// was written to yet. A copy leaves that out, as far as nothing has read it
-    /// since the machine started; a clone may share it.
+    /// since the machine started, and so does a clone on XFS. One on Btrfs
+    /// shares it.
     fn needed(&self, file: &File) -> Result<u64> {
-        if self.clones {
+        if self.clones && shares_reserved(file)? {
             return Ok(usage(file)?.allocated);
         }
         let mut needed = 0;
@@ -811,6 +828,9 @@ impl Snapshots {
             Some(old) if old.done => return Ok(snapshot),
             Some(_) => {}
             None => {
+                // Reserved space that something has read counts as data for as
+                // long as it is in memory. What was written stays.
+                forget(file)?;
                 if next_data(file, 0)?.is_some() {
                     return Err(SnapshotError::Conflict);
                 }
@@ -1116,7 +1136,7 @@ fn copy(
                 clear(to.file, start, CHUNK.min(length - start))?;
             }
             if now != ZEROS {
-                (to.take)(chunk.len() as u64)?;
+                (to.take)(written(chunk).map(|part| part.len() as u64).sum())?;
                 write_data(to.file, start, chunk)?;
             }
         }
@@ -1137,22 +1157,30 @@ fn matches(file: &File, digests: &[Digest], before: impl FnMut(usize) -> Result<
 /// Write the parts of a chunk that are not zero, so that the copy stays as
 /// sparse as the volume.
 fn write_data(file: &File, start: u64, chunk: &[u8]) -> Result<()> {
-    const PART: usize = super::BLOCK as usize;
-    let mut run = 0..0;
-    for (index, part) in chunk.chunks(PART).enumerate() {
-        let at = index * PART;
-        if part.iter().any(|byte| *byte != 0) {
-            if run.is_empty() {
-                run = at..at;
-            }
-            run.end = at + part.len();
-        } else if !run.is_empty() {
-            file.write_all_at(&chunk[run.clone()], start + run.start as u64)?;
-            run = 0..0;
-        }
+    for part in written(chunk) {
+        file.write_all_at(&chunk[part.clone()], start + part.start as u64)?;
     }
-    file.write_all_at(&chunk[run.clone()], start + run.start as u64)?;
     Ok(())
+}
+
+/// The runs of blocks in `chunk` that hold something. The rest stays a hole.
+fn written(chunk: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
+    const PART: usize = super::BLOCK as usize;
+    let mut next = 0;
+    std::iter::from_fn(move || {
+        let empty = |at: usize| {
+            let part = &chunk[at..chunk.len().min(at + PART)];
+            part.iter().all(|byte| *byte == 0)
+        };
+        while next < chunk.len() && empty(next) {
+            next += PART;
+        }
+        let start = next;
+        while next < chunk.len() && !empty(next) {
+            next += PART;
+        }
+        (start < next).then(|| start..next.min(chunk.len()))
+    })
 }
 
 fn clear(file: &File, start: u64, length: u64) -> Result<()> {
@@ -1172,6 +1200,18 @@ fn clear(file: &File, start: u64, length: u64) -> Result<()> {
 #[cfg(target_os = "linux")]
 fn clone_file(to: &File, from: &File) -> Result<()> {
     Ok(fs::ioctl_ficlone(to, from)?)
+}
+
+/// Whether a clone also takes the space that nothing was written to yet.
+#[cfg(target_os = "linux")]
+fn shares_reserved(file: &File) -> Result<bool> {
+    const XFS: fs::FsWord = 0x5846_5342;
+    Ok(fs::fstatfs(file)?.f_type != XFS)
+}
+
+#[cfg(target_os = "macos")]
+fn shares_reserved(_: &File) -> Result<bool> {
+    Ok(true)
 }
 
 #[cfg(target_os = "macos")]

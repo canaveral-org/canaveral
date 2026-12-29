@@ -432,8 +432,13 @@ fn room_promised_to_volumes_is_not_used_for_snapshots() {
     assert!(plan.fits() && plan.needed >= 8192 && !plan.measured);
     assert_eq!(plan.pause, None);
 
-    // More than the test disk has free, although it uses nothing yet.
-    made(&engine, 2, other(2), 1 << 43);
+    // A volume from before space was reserved can be promised more than the test
+    // disk has free. The engine no longer makes one, so write it down.
+    made(&engine, 2, other(2), SIZE);
+    let mut journal = snapshots.journal().unwrap();
+    let old = |entry: &&mut Entry| entry.identity.name() == other(2).name();
+    journal.entries.iter_mut().find(old).unwrap().logical = 1 << 43;
+    engine.save(&journal, false).unwrap();
     assert!(!snapshots.plan(&source).unwrap().fits());
     assert!(matches!(
         snapshots.create(number(1), &source, 1_000, None, PAUSE, &RUN),
@@ -493,6 +498,16 @@ fn damage_is_found_before_a_volume_can_use_it() {
     byte(MANIFEST, MAGIC.len() as u64 + 40);
     assert_eq!(snapshots.list().unwrap(), [(number(1), None)]);
     assert!(snapshots.delete(number(1)).unwrap());
+}
+
+#[test]
+fn a_restore_fills_a_new_volume_that_something_has_read() {
+    let (_dir, engine, snapshots) = filled();
+    create(&engine, &snapshots, 1).unwrap();
+    made(&engine, 2, other(2), SIZE);
+    assert!(content(&engine, other(2)).iter().all(|byte| *byte == 0));
+    restore(&engine, &snapshots, 1).unwrap();
+    assert!(content(&engine, other(2)) == content(&engine, id(2)));
 }
 
 #[test]
@@ -574,14 +589,29 @@ fn space_that_a_volume_only_holds_is_not_copied() {
     reserve(id(1));
     let plan = snapshots.plan(&source).unwrap();
     let snapshot = create(&engine, &snapshots, 1).unwrap();
-    if plan.cloned {
+    if plan.cloned && shares_reserved(&source.file).unwrap() {
         assert!(plan.needed >= SIZE);
     } else {
         assert_eq!(plan.needed, written);
         assert!(snapshot.charged < CHUNK, "{}", snapshot.charged);
+        // The copy has read whole chunks. The next one is still as small.
+        assert_eq!(snapshots.plan(&source).unwrap().needed, written);
     }
     made(&engine, 2, other(2), SIZE);
     reserve(other(2));
     restore(&engine, &snapshots, 1).unwrap();
     assert!(content(&engine, other(2)) == before);
+}
+
+/// Room is asked for what is written, so the last snapshot that fits is made.
+#[test]
+fn only_the_blocks_that_hold_something_are_charged() {
+    let mut chunk = vec![0; 5 * 4096 + 100];
+    assert_eq!(written(&chunk).count(), 0);
+    chunk[4096] = 1;
+    chunk[3 * 4096 - 1] = 1;
+    chunk[5 * 4096 + 99] = 1;
+    let parts: Vec<_> = written(&chunk).collect();
+    assert_eq!(parts, [4096..3 * 4096, 5 * 4096..5 * 4096 + 100]);
+    assert_eq!(written(&[]).count(), 0);
 }

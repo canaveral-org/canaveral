@@ -13,7 +13,11 @@ use canaveral_sdk::types::{
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
-    model::services::{self, Rest},
+    model::{
+        services::{self, Rest},
+        text::volumes::SPACE,
+        volumes,
+    },
 };
 
 /// One thing of a project, by what it is and its ID.
@@ -252,23 +256,30 @@ impl Map {
             .iter()
             .filter_map(|used| used.destination.as_deref())
             .collect();
-        // It has no name in the API, so it goes by what it is used for.
-        let label = if folders.is_empty() {
-            text::volume_name(volume)
-        } else {
-            folders.into_iter().collect::<Vec<_>>().join(", ")
-        };
+        let folders: Vec<_> = folders.into_iter().collect();
+        let label = volumes::name(volume, &folders);
+        let folders = folders.join(", ");
+        if !folders.is_empty() && folders != label {
+            facts.push((text::FOLDER, folders));
+        }
         if let VolumePlacement::Local(local) = &volume.spec.placement {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = text::volume_state(volume, !uses.is_empty() || machine.is_some());
+        let state = text::volume_state(volume, user.is_some());
+        let share = volumes::Space::of(volume).and_then(|space| space.share);
+        let rows = share.into_iter().map(|share| BlockRow::Meter {
+            name: SPACE.into(),
+            value: text::volume_used(share),
+            share,
+        });
         self.blocks.insert(
             thing,
             BlockVisual {
                 label,
                 detail: Some(text::volume_of(volume.spec.size_bytes)),
                 state: Some(state),
+                rows: rows.collect(),
                 ..Default::default()
             },
         );
@@ -361,6 +372,13 @@ fn row(name: &str, value: String) -> BlockRow {
 fn used_by(service: &ServiceResource) -> impl Iterator<Item = &ServiceVolumeRef> {
     let containers = &service.spec.workload.config.containers;
     containers.iter().flat_map(|container| &container.volumes)
+}
+
+/// Whether a service or a virtual machine names a volume, running or not.
+pub fn uses_volume(volume: Id, services: &[ServiceResource], vms: &[VmResource]) -> bool {
+    let mut services = services.iter().flat_map(used_by);
+    let machines = vms.iter().map(|vm| &vm.spec.workload.config.volumes);
+    services.any(|used| used.id == volume) || machines.flatten().any(|used| used.id == volume)
 }
 
 fn has_port(service: &ServiceResource, name: &str) -> bool {

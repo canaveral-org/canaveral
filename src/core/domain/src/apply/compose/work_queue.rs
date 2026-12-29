@@ -21,21 +21,21 @@ const RUNNING_LIMIT: usize = 1_000;
 /// reserve it.
 type Host<'a> = (&'a Node, &'a CapacityLedger, PlacementRequest);
 
-struct Known {
-    work: WorkRef,
+pub(super) struct Known {
+    pub(super) work: WorkRef,
     project: ProjectScope,
-    until: Option<Timestamp>,
+    pub(super) until: Option<Timestamp>,
 }
 
 /// The level of each piece of work, with one read for each project.
-struct Ranks<'r, R> {
+pub(super) struct Ranks<'r, R> {
     reader: &'r R,
     levels: PriorityLevels,
     projects: BTreeMap<ProjectScope, ProjectLevels>,
 }
 
 impl<'r, R: Reader> Ranks<'r, R> {
-    fn new(reader: &'r R) -> Decision<Self> {
+    pub(super) fn new(reader: &'r R) -> Decision<Self> {
         Ok(Self {
             reader,
             levels: mutation::levels::levels(reader)?,
@@ -51,7 +51,7 @@ impl<'r, R: Reader> Ranks<'r, R> {
         })
     }
 
-    fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
+    pub(super) fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
         let kind = match value.spec.workload {
             PermanentConfig::Vm(_) => LevelKind::Vm,
             _ => LevelKind::App,
@@ -66,7 +66,7 @@ impl<'r, R: Reader> Ranks<'r, R> {
         Ok(environment::level_rank(&self.levels, &value.spec, maximum))
     }
 
-    fn shown(&self, rank: usize) -> WorkPriority {
+    pub(super) fn shown(&self, rank: usize) -> WorkPriority {
         let level = &self.levels.levels[rank];
         WorkPriority {
             id: level.id,
@@ -76,7 +76,7 @@ impl<'r, R: Reader> Ranks<'r, R> {
 }
 
 impl Known {
-    fn borrowed(&self) -> bool {
+    pub(super) fn borrowed(&self) -> bool {
         self.until.is_some()
     }
 }
@@ -94,11 +94,7 @@ pub(in crate::apply) fn read(
         Some(project) => (OperationId::GetProjectWorkQueue, Target::Project(project)),
     };
     check(reader, identity, route(operation).action(), target)?;
-    let mut sight = Sight {
-        reader,
-        identity,
-        projects: BTreeMap::new(),
-    };
+    let mut sight = Sight::new(reader, identity);
     let mut ranks = Ranks::new(reader)?;
     let hosts = machines(reader)?;
     let mut queue = WorkQueue::default();
@@ -201,7 +197,7 @@ pub(in crate::apply) fn unnoted(
 }
 
 /// The work behind a reservation, or nothing for one that no longer has any.
-fn running<R: Reader>(
+pub(super) fn running<R: Reader>(
     ranks: &mut Ranks<'_, R>,
     workload: Uuid,
     resources: Resources,
@@ -254,7 +250,7 @@ fn borrowed_work(value: &EphemeralRequest, level: WorkPriority) -> Known {
     }
 }
 
-fn permanent_work(
+pub(super) fn permanent_work(
     value: &PermanentResource,
     replica: u16,
     resources: Resources,
@@ -281,13 +277,21 @@ fn permanent_work(
 
 /// Which projects the reader may look into. An operator without a role in a
 /// project learns that its work takes room, and nothing else about it.
-struct Sight<'r, R> {
+pub(super) struct Sight<'r, R> {
     reader: &'r R,
     identity: Identity,
     projects: BTreeMap<ProjectScope, (bool, bool)>,
 }
 
-impl<R: Reader> Sight<'_, R> {
+impl<'r, R: Reader> Sight<'r, R> {
+    pub(super) fn new(reader: &'r R, identity: Identity) -> Self {
+        Self {
+            reader,
+            identity,
+            projects: BTreeMap::new(),
+        }
+    }
+
     fn sees(&mut self, project: ProjectScope, borrowed: bool) -> Decision<bool> {
         let (permanent, ephemeral) = match self.projects.get(&project) {
             Some(known) => *known,
@@ -310,7 +314,7 @@ impl<R: Reader> Sight<'_, R> {
         Ok(if borrowed { ephemeral } else { permanent })
     }
 
-    fn shown(&mut self, known: &Known) -> Decision<WorkRef> {
+    pub(super) fn shown(&mut self, known: &Known) -> Decision<WorkRef> {
         let mut work = known.work.clone();
         if !self.sees(known.project, known.borrowed())? {
             work.project_id = None;
