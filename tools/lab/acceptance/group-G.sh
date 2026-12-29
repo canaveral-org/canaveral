@@ -83,6 +83,10 @@ scenario() {
   }
   record_replaced() { ((restored > remove_at)) && printf 'after_force_remove_ms=%d replicas=6' "$((restored-remove_at))"; }
   record_priority() {
+    if ((seen_high == 0 || seen_low == 0)); then
+      printf 'high_ready=%d low_ready=%d' "$((seen_high > 0))" "$((seen_low > 0))"
+      return 1
+    fi
     printf 'high_ready_ms=%d low_ready_ms=%d' "$((seen_high-remove_at))" "$((seen_low-remove_at))"
     ((seen_high > 0 && seen_low > seen_high))
   }

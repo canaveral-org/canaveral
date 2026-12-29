@@ -87,6 +87,10 @@ probe_limit() {
   wait "$gate" 2>/dev/null || true
   return "$result"
 }
+defaults_reached() {
+  probe_limit 0 8 >/dev/null && probe_limit 2 8 >/dev/null || return 1
+  printf 'nodes=2 effective_connections=8'
+}
 record_rollout() {
   local count
   count=$(nodes_on_new) || return
@@ -160,5 +164,5 @@ scenario() {
   wait_for 90 upgrade_line 'Every machine runs'
   check 'one node at a time with continuous requests' record_rollout || true
   check 'chosen setting survives' probe_limit 1 16 || true
-  check 'new default reaches unconfigured nodes' probe_limit 2 8 || true
+  check 'new default reaches unconfigured nodes' defaults_reached || true
 }
