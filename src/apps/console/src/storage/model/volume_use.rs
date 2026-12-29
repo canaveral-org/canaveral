@@ -140,11 +140,13 @@ pub fn ready(volume: &VolumeResource) -> bool {
                 .size_bytes
                 .is_some_and(|size| size == volume.spec.size_bytes)
     });
-    // One condition that this Console does not know is no reason to refuse.
+    // One condition that this Console does not know is no reason to refuse. Nor
+    // is little space: it was measured while something used the volume, and
+    // only a service that has it again can free some.
     let waits = volume
         .conditions
         .iter()
-        .any(|one| !matches!(one, Unknown(_)));
+        .any(|one| !matches!(one, NearlyFull | Unknown(_)));
     volume.state == VolumeState::Desired && made && !waits
 }
 
@@ -474,6 +476,7 @@ mod tests {
         let ready = |changes| super::ready(&volume(1, ONE, changes));
         assert!(ready(json!({})));
         assert!(ready(json!({ "conditions": ["moved_away"] })));
+        assert!(ready(json!({ "conditions": ["nearly_full"] })));
         for not in [
             json!({ "state": "deleting" }),
             json!({ "observed": null }),
