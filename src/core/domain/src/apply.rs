@@ -2291,7 +2291,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ExplainEphemeral {
             project,
             request_id,
-        } => environment::explain(reader, identity, at, project, request_id)?,
+            ref offers,
+        } => environment::explain(reader, identity, at, project, request_id, offers.as_deref())?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)

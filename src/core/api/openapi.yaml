@@ -2784,6 +2784,7 @@ components:
           - failed
           - null
         fenced:
+          description: Its machine was removed or fenced off, so the environment is gone.
           type: boolean
         id:
           $ref: '#/components/schemas/Id'
@@ -2805,6 +2806,11 @@ components:
           - start_failed
         resumedUntil:
           description: Present while a resumed environment starts. If it cannot start, it is paused again until this time.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        silentSince:
+          description: On a read, control has not heard from its machine since this time, by the clock of the control machine. The environment cannot be reached and may be gone. If the machine comes back, control learns what happened. Otherwise the environment ends at its deadline.
           maximum: 9007199254740991
           minimum: 0
           type: integer
@@ -2849,10 +2855,12 @@ components:
         fits:
           type: boolean
         reason:
+          description: ephemeral_transition means the request is no longer waiting or its time is up. ephemeral_quota means its project or organisation has reached its quota. unavailable means no machine can take it now. platform_mismatch means no machine has KVM. A null reason means it fits.
           enum:
           - ephemeral_transition
           - ephemeral_quota
           - unavailable
+          - platform_mismatch
           - null
       required:
       - fits

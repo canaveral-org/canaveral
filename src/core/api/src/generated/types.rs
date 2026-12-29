@@ -5090,6 +5090,8 @@ pub struct EphemeralLease {
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_since: Option<u64>,
 }
 
 impl Validate for EphemeralLease {
@@ -5106,6 +5108,8 @@ impl Validate for EphemeralLease {
         self.pause_problem.validate().map_err(|e| e.within("pauseProblem"))?;
         validate::field(&self.resumed_until, "resumedUntil", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
+        validate::field(&self.silent_since, "silentSince", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.silent_since.validate().map_err(|e| e.within("silentSince"))?;
         Ok(())
     }
 }
@@ -5281,10 +5285,12 @@ pub enum EphemeralPlacementReason {
     EphemeralQuota,
     #[serde(rename = "unavailable")]
     Unavailable,
+    #[serde(rename = "platform_mismatch")]
+    PlatformMismatch,
 }
 
 impl EphemeralPlacementReason {
-    pub const ALL: &'static [Self] = &[Self::EphemeralTransition, Self::EphemeralQuota, Self::Unavailable];
+    pub const ALL: &'static [Self] = &[Self::EphemeralTransition, Self::EphemeralQuota, Self::Unavailable, Self::PlatformMismatch];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5292,6 +5298,7 @@ impl EphemeralPlacementReason {
             Self::EphemeralTransition => "ephemeral_transition",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::Unavailable => "unavailable",
+            Self::PlatformMismatch => "platform_mismatch",
         }
     }
 }

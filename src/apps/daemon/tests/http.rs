@@ -5574,6 +5574,235 @@ async fn edit_node_budget_refusal_matches_contract() {
 }
 
 #[tokio::test]
+async fn ephemeral_silence_is_only_on_reads_of_held_leases() {
+    let f = Fixture::build().await;
+    seed_ephemeral_matrix(&f, "releaseEphemeral").await;
+    let diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let offers = Arc::clone(&diagnostics.offers);
+    let listener = BoundListener::bind(ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let auth = f.auth("project_admin");
+    let list = format!("{}/ephemeral-requests", f.project_path());
+    let id = ephemeral_request_id("project_admin");
+    let path = format!("{list}/{id}");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    let query = Query {
+        actor: Actor::Session(verifier(CredentialKind::Session, token)),
+        at: time(),
+        kind: QueryKind::Get(Subject::Object(Object {
+            collection: Collection::Ephemeral { project: f.project },
+            id,
+        })),
+    };
+    let stored = async || {
+        let value = f.s.read(query.clone()).await.unwrap().unwrap().value;
+        let View::Resource(resource) = value else {
+            panic!("no request")
+        };
+        serde_json::to_vec(&resource).unwrap()
+    };
+    let before = stored().await;
+    let get = || server.send(Method::GET, &path, auth, None, None);
+    assert!(get().await.json()["lease"].get("silentSince").is_none());
+
+    for ago in [21, 12, 3] {
+        offers.attend(true, Instant::now() - Duration::from_secs(ago));
+    }
+    let clock = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let reply = get().await;
+    reply.assert_status(200);
+    let since = reply.json()["lease"]["silentSince"].as_u64().unwrap();
+    assert!((20..=22).contains(&(clock - since)), "{clock} {since}");
+    assert_eq!(reply.json()["state"], "admitted");
+    let replies = server
+        .send(Method::GET, &list, auth, None, None)
+        .await
+        .json();
+    let item = replies["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id.to_string())
+        .unwrap();
+    assert!(item["lease"]["silentSince"].is_u64(), "{item}");
+    assert!(replies["watchCursor"].is_null());
+    assert_eq!(stored().await, before);
+
+    let released = server
+        .send(
+            Method::PUT,
+            &format!("{path}/release"),
+            auth,
+            Some(json!({"generation": ephemeral_generation("project_admin")})),
+            None,
+        )
+        .await;
+    released.assert_status(200);
+    assert!(released.json()["lease"].get("silentSince").is_none());
+    let ended = get().await.json();
+    assert_eq!(ended["state"], "released");
+    assert!(ended["lease"].get("silentSince").is_none());
+    let local =
+        f.s.read(Query {
+            actor: Actor::Internal,
+            at: time(),
+            kind: QueryKind::LocalNode { node_id: f.node },
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    let View::Resource(Resource::Node(local)) = local else {
+        panic!("no local node")
+    };
+    let node = NodeActor {
+        node_id: f.node,
+        incarnation: local.cluster.incarnation,
+    };
+    let revision = local.cluster.ledger_revision;
+    let fenced = proposal(
+        &f.s,
+        Actor::Node(node),
+        Mutation::SetPlacementHold {
+            node,
+            expected_revision: revision,
+            hold: PlacementHold {
+                fenced: true,
+                draining: false,
+            },
+        },
+        Some(revision),
+        time(),
+    )
+    .await;
+    assert!(!matches!(fenced, Applied::Rejected(_)), "{fenced:?}");
+    let destroyed = get().await.json();
+    assert_eq!(destroyed["state"], "destroyed", "{destroyed}");
+    assert_eq!(destroyed["lease"]["fenced"], true);
+    assert!(destroyed["lease"].get("silentSince").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ephemeral_explanations_use_offers_once_control_has_listened() {
+    let f = Fixture::build().await;
+    let mut inventory = volume_matrix_node(&f, f.node).await.inventory;
+    inventory.platform = HostPlatform::Linux;
+    inventory.logical_cpus = 2;
+    inventory.memory_bytes = 1 << 30;
+    inventory.virtualisation = None;
+    inventory.disk = Some(DiskInventory {
+        total_bytes: 1 << 30,
+        available_bytes: 1 << 30,
+    });
+    let host = seed_host(&f, id(932), HostRole::Vm, inventory).await;
+    let node = NodeActor {
+        node_id: host.id,
+        incarnation: host.cluster.incarnation,
+    };
+    let spec = EphemeralSpec {
+        resources: Resources {
+            cpu_millicores: 1000,
+            memory_bytes: 1 << 20,
+            disk_bytes: 512,
+            gpu_memory_bytes: 0,
+        },
+        ..ephemeral_spec()
+    };
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node,
+            name: None,
+            tenancy: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: spec.resources,
+                ..Default::default()
+            }),
+        },
+        Some(host.version),
+        time(),
+    )
+    .await;
+    let request_id = ephemeral_request_id("project_admin");
+    let auth = f.auth("project_admin");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    proposal(
+        &f.s,
+        Actor::Session(verifier(CredentialKind::Session, token)),
+        Mutation::SubmitEphemeral {
+            project: f.project,
+            request_id,
+            spec: spec.clone(),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let offers = Arc::clone(&diagnostics.offers);
+    let listener = BoundListener::bind(ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let path = format!(
+        "{}/ephemeral-requests/{}/placement",
+        f.project_path(),
+        request_id
+    );
+    let explain = async || {
+        let reply = server.send(Method::GET, &path, auth, None, None).await;
+        reply.assert_status(200);
+        reply.json()
+    };
+    let now = Instant::now();
+    offers.attend(true, now);
+    let fits = json!({"fits": true, "reason": null});
+    assert_eq!(explain().await, fits);
+    offers.attend(false, now);
+    for ago in [21, 12, 3] {
+        offers.attend(true, now - Duration::from_secs(ago));
+    }
+    assert_eq!(
+        explain().await,
+        json!({"fits": false, "reason": "unavailable"})
+    );
+    offers.record(EphemeralOffer {
+        node,
+        kind: spec.kind,
+        workload_kind: spec.workload_kind,
+        access: spec.access,
+        largest: spec.resources,
+        images: [EphemeralImage {
+            project: Some(f.project),
+            name: spec.image,
+            architecture: spec.architecture,
+        }]
+        .into(),
+    });
+    assert_eq!(explain().await, fits);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     let f = Fixture::build().await;
     seed_ephemeral_matrix(&f, "releaseEphemeral").await;

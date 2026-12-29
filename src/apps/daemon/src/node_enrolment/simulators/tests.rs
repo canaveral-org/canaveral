@@ -509,6 +509,53 @@ impl Control {
 }
 
 #[tokio::test]
+async fn both_kinds_of_poll_count_even_when_the_worker_offers_nothing() {
+    let control = Control::new().await;
+    let (controller, node) = (control.controller, control.node);
+    let now = std::time::Instant::now();
+    let offers = &control.offers;
+    let microvms = super::super::microvm_agents::MicroVms::default();
+    for offers in [offers, microvms.offers.as_ref()] {
+        for ago in [30, 21, 12, 3] {
+            offers.attend(true, now - Duration::from_secs(ago));
+        }
+        assert!(offers.silence(node, now).is_some());
+    }
+    answer(
+        &control.store,
+        None,
+        offers,
+        controller,
+        node,
+        Poll {
+            architecture: std::env::consts::ARCH.into(),
+            devices: BTreeSet::new(),
+            memory_mib: 0,
+            reports: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    microvm::answer(
+        &control.store,
+        None,
+        &microvms,
+        controller,
+        node,
+        microvm::Poll {
+            capacity: None,
+            reports: vec![],
+        },
+    )
+    .await
+    .unwrap();
+    for offers in [offers, microvms.offers.as_ref()] {
+        assert_eq!(offers.silence(node, std::time::Instant::now()), None);
+        assert_eq!(offers.for_explanation(), Some(vec![]));
+    }
+}
+
+#[tokio::test]
 async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal() {
     let mac = Mac::new();
     let control = Control::new().await;

@@ -3514,6 +3514,8 @@ pub struct EphemeralLease {
     pub pause_problem: Option<EphemeralLeasePauseProblem>,
     #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
     pub resumed_until: Option<u64>,
+    #[serde(rename = "silentSince", default, skip_serializing_if = "Option::is_none")]
+    pub silent_since: Option<u64>,
 }
 
 impl Fits for EphemeralLease {
@@ -3529,6 +3531,7 @@ impl Fits for EphemeralLease {
             && self.notice_deadline.fits()
             && self.pause_problem.fits()
             && self.resumed_until.fits()
+            && self.silent_since.fits()
     }
 }
 
@@ -3598,6 +3601,7 @@ string_enum! {
         EphemeralTransition => "ephemeral_transition",
         EphemeralQuota => "ephemeral_quota",
         Unavailable => "unavailable",
+        PlatformMismatch => "platform_mismatch",
     }
 }
 

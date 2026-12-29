@@ -131,6 +131,7 @@ pub(super) fn query(
         Endpoint::ExplainEphemeral => Read::Query(QueryKind::ExplainEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
+            offers: offers.and_then(Offers::for_explanation),
         }),
         Endpoint::OrganisationEphemeralPolicy => {
             Read::Query(QueryKind::EphemeralPolicy(EphemeralScope::Organisation {
@@ -266,4 +267,21 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
         },
         _ => return Err(ErrorCode::Internal.into()),
     })
+}
+
+/// Says on a read that the machine of a request is silent. The time is that of
+/// this machine's own clock: the committed one stands still while control is off.
+pub(super) fn annotate(resource: &Resource, body: &mut serde_json::Value, offers: Option<&Offers>) {
+    let (Resource::Ephemeral(request), Some(offers)) = (resource, offers) else {
+        return;
+    };
+    let Some(lease) = request.lease.filter(|lease| lease.ended_as.is_none()) else {
+        return;
+    };
+    if request.state.running() || request.state.paused() || request.state == EphemeralState::Pausing
+    {
+        if let Some(elapsed) = offers.silence(lease.node, std::time::Instant::now()) {
+            body["lease"]["silentSince"] = crate::now().saturating_sub(elapsed.as_secs()).into();
+        }
+    }
 }

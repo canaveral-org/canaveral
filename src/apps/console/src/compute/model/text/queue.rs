@@ -233,10 +233,28 @@ fn stops(request: &EphemeralRequest) -> bool {
     matches!(request.state, Released | Expired | Preempted)
 }
 
+fn silent(since: u64) -> String {
+    format!(
+        "Control last heard from its machine {} and the environment may be gone.",
+        format::moment(since)
+    )
+}
+
 /// How a request does.
 pub fn standing(request: &EphemeralRequest) -> (Tone, String) {
     use EphemeralState::*;
     let how = request.lease.as_ref().and_then(|it| it.ended_as.as_ref());
+    if let Some(lease) = &request.lease {
+        if let Some(since) = lease.silent_since {
+            return (Tone::Warning, silent(since));
+        }
+        if request.state == Destroyed && lease.fenced {
+            return (
+                Tone::Warning,
+                "Its machine is gone, along with the environment and its files.".into(),
+            );
+        }
+    }
     if let (Destroyed, Some(how)) = (&request.state, how) {
         // Why it ended says more than that nothing is left of it.
         let tone = match how {
@@ -326,8 +344,12 @@ pub fn card_name(request: &EphemeralRequest) -> String {
 /// Every part of a request, under a plain label.
 pub fn details(request: &EphemeralRequest) -> Vec<(&'static str, String)> {
     let spec = &request.spec;
+    let mut standing = state(&request.state);
+    if let Some(since) = request.lease.as_ref().and_then(|it| it.silent_since) {
+        standing = format!("{standing}. {}", silent(since));
+    }
     let mut details = vec![
-        (permanent::STATE, state(&request.state)),
+        (permanent::STATE, standing),
         (KIND, kind(&spec.kind)),
         (WORKLOAD, workload(&spec.workload_kind)),
         (
@@ -419,6 +441,9 @@ pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
         }
         Some(EphemeralPlacementReason::Unavailable) => {
             "It waits because no machine can take it now.".into()
+        }
+        Some(EphemeralPlacementReason::PlatformMismatch) => {
+            "It waits because no machine has KVM.".into()
         }
         Some(EphemeralPlacementReason::Unknown(other)) => {
             format!("It waits for a reason this Console does not know ({other}).")
@@ -649,6 +674,27 @@ mod tests {
         assert_eq!(waiting_now(&policy, Some(0)), ("0 of 0".into(), None));
         policy.waiting.count = format::MAX_AMOUNT;
         assert_eq!(waiting_now(&policy, Some(3)), ("3".into(), None));
+    }
+
+    #[test]
+    fn a_request_says_when_its_machine_is_silent_or_gone() {
+        let mut ready = request("ready");
+        ready.lease.as_mut().unwrap().silent_since = Some(60);
+        let (tone, text) = standing(&ready);
+        assert!(matches!(tone, Tone::Warning));
+        assert_eq!(text, "Control last heard from its machine 1 January 1970, 00:01 UTC and the environment may be gone.");
+        assert_eq!(details(&ready)[0].1, format!("Ready. {text}"));
+        let mut destroyed = request("destroyed");
+        destroyed.lease.as_mut().unwrap().fenced = true;
+        assert!(standing(&destroyed).1.contains("environment and its files"));
+        let missing = EphemeralPlacement {
+            fits: false,
+            reason: Some(EphemeralPlacementReason::PlatformMismatch),
+        };
+        assert_eq!(
+            placement(&missing),
+            ["It waits because no machine has KVM."]
+        );
     }
 
     #[test]

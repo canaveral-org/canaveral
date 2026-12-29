@@ -66,6 +66,7 @@ pub(super) async fn answer(
     {
         return Err(Failure::Api(ErrorCode::InvalidRequest));
     }
+    offers.polled(node);
     microvm::commit(store, signal, node, poll.reports).await?;
     // The last offer must not be used while this one is made: a lease that is
     // admitted now takes memory that the worker counted as free.

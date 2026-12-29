@@ -817,7 +817,17 @@ components:
         noticeDeadline:
           anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]
         endedAs: {enum: [released, expired, preempted, failed, null]}
-        fenced: {type: boolean}
+        fenced:
+          type: boolean
+          description: Its machine was removed or fenced off, so the environment is gone.
+        silentSince:
+          description: >-
+            On a read, control has not heard from its machine since this time, by the clock of
+            the control machine. The environment cannot be reached and may be gone. If the machine
+            comes back, control learns what happened. Otherwise the environment ends at its deadline.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
         keptUntil:
           description: When the disk of a paused environment is wiped. Present while it is paused or resuming.
           type: integer
@@ -872,7 +882,14 @@ components:
       required: [fits, reason]
       properties:
         fits: {type: boolean}
-        reason: {enum: [ephemeral_transition, ephemeral_quota, unavailable, null]}
+        reason:
+          description: >-
+            ephemeral_transition means the request is no longer waiting or its time is up.
+            ephemeral_quota means its project or organisation has reached its quota.
+            unavailable means no machine can take it now.
+            platform_mismatch means no machine has KVM.
+            A null reason means it fits.
+          enum: [ephemeral_transition, ephemeral_quota, unavailable, platform_mismatch, null]
     EphemeralChoices:
       type: object
       additionalProperties: false

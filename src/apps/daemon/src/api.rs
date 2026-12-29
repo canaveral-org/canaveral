@@ -1068,7 +1068,7 @@ async fn dispatch<S: Store + 'static>(
             } else {
                 StatusCode::OK
             };
-            timed_resource_response(&state, status, resource, expiry).await
+            timed_resource_response(&state, status, resource, expiry, None).await
         }
         Applied::Empty => {
             let mut response = StatusCode::NO_CONTENT.into_response();
@@ -1091,6 +1091,7 @@ async fn timed_resource_response<S: Store>(
     status: StatusCode,
     resource: Resource,
     fallback: Option<Timestamp>,
+    offers: Option<&crate::ephemeral_scheduler::Offers>,
 ) -> ApiResult<Response> {
     let expires_at = match &resource {
         Resource::Ephemeral(value) => {
@@ -1102,7 +1103,7 @@ async fn timed_resource_response<S: Store>(
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
     };
-    let mut response = resource_response(status, resource)?;
+    let mut response = resource_response(status, resource, offers)?;
     if expires_at.is_some() {
         timing_headers(state, &mut response, expires_at).await?;
     }
@@ -1199,9 +1200,14 @@ async fn bounded_bytes(request: Request, limit: usize) -> ApiResult<axum::body::
     Ok(bytes)
 }
 
-fn resource_response(status: StatusCode, resource: Resource) -> ApiResult<Response> {
+fn resource_response(
+    status: StatusCode,
+    resource: Resource,
+    offers: Option<&crate::ephemeral_scheduler::Offers>,
+) -> ApiResult<Response> {
     let version = resource.version();
-    let body = resource.api_body().map_err(|_| ErrorCode::Internal)?;
+    let mut body = resource.api_body().map_err(|_| ErrorCode::Internal)?;
+    environment::annotate(&resource, &mut body, offers);
     let mut response = (status, Json(body)).into_response();
     set_etag(&mut response, version);
     Ok(response)
@@ -1243,6 +1249,7 @@ async fn get<S: Store>(
     actor: Actor,
     query: Option<&str>,
 ) -> ApiResult<Response> {
+    let offers = state.diagnostics.as_ref().map(|local| &*local.offers);
     let read = if let Some(read) = identity::query(state, endpoint, ids, actor, query).await? {
         read
     } else if let Some(read) = cluster::query(state, endpoint, ids, actor, query).await? {
@@ -1255,11 +1262,7 @@ async fn get<S: Store>(
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = environment::query(
-        endpoint,
-        ids,
-        state.diagnostics.as_ref().map(|local| &*local.offers),
-    )? {
+    } else if let Some(read) = environment::query(endpoint, ids, offers)? {
         read
     } else if let Some(read) = apps::query(endpoint, ids)? {
         read
@@ -1291,7 +1294,7 @@ async fn get<S: Store>(
     };
     match value {
         View::Resource(resource) => {
-            timed_resource_response(state, StatusCode::OK, resource, None).await
+            timed_resource_response(state, StatusCode::OK, resource, None, offers).await
         }
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
@@ -1393,11 +1396,16 @@ async fn list<S: Store>(
             )
         })
         .transpose()?;
+    let offers = state.diagnostics.as_ref().map(|local| &*local.offers);
     let items = page
         .items
         .iter()
-        .map(Resource::api_list_body)
-        .collect::<Result<Vec<_>, _>>()
+        .map(|resource| {
+            let mut body = resource.api_list_body()?;
+            environment::annotate(resource, &mut body, offers);
+            Ok(body)
+        })
+        .collect::<serde_json::Result<Vec<_>>>()
         .map_err(|_| ErrorCode::Internal)?;
     Ok(Json(json!({ "items": items, "nextCursor": next, "watchCursor": watch })).into_response())
 }

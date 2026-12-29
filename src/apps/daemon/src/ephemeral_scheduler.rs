@@ -17,26 +17,70 @@ use uuid::Uuid;
 /// second, so a node that stopped is soon left out of new plans.
 const OFFER_LIFETIME: Duration = Duration::from_secs(10);
 
-/// What each node last said it can start. Nothing here is committed: after a
-/// restart of control, nodes make their offers again within seconds.
+/// How long a node says nothing before control calls it silent.
+const SILENCE: Duration = Duration::from_secs(15);
+/// Control looks each second whether it is the one that nodes poll. After a
+/// longer gap it was itself stopped and could not hear them.
+const STALLED: Duration = Duration::from_secs(10);
+
+/// What nodes last said and when they polled. Nothing here is committed.
 #[derive(Default)]
-pub struct Offers(Mutex<BTreeMap<Uuid, (Instant, EphemeralOffer)>>);
+pub struct Offers(Mutex<Observations>);
+
+#[derive(Default)]
+struct Observations {
+    offers: BTreeMap<Uuid, (Instant, EphemeralOffer)>,
+    polled: BTreeMap<NodeActor, Instant>,
+    /// Since when, and when last, control was the one that all nodes poll.
+    attending: Option<(Instant, Instant)>,
+}
 
 impl Offers {
+    pub fn polled(&self, node: NodeActor) {
+        self.lock().polled.insert(node, Instant::now());
+    }
+
     pub fn record(&self, offer: EphemeralOffer) {
         self.lock()
+            .offers
             .insert(offer.node.node_id, (Instant::now(), offer));
     }
 
     pub fn withdraw(&self, node_id: Uuid) {
-        self.lock().remove(&node_id);
+        self.lock().offers.remove(&node_id);
+    }
+
+    /// Tells whether all nodes poll this control process. Called each second.
+    pub fn attend(&self, attending: bool, now: Instant) {
+        let mut observed = self.lock();
+        let since = observed.attending_since(now).unwrap_or(now);
+        observed.attending = attending.then_some((since, now));
+    }
+
+    /// How long control has not heard from `node`, when that is too long.
+    pub fn silence(&self, node: NodeActor, now: Instant) -> Option<Duration> {
+        let observed = self.lock();
+        let since = observed.attending_since(now)?;
+        let contact = observed.polled.get(&node).copied().unwrap_or(since);
+        let elapsed = now.saturating_duration_since(contact.max(since));
+        (elapsed > SILENCE).then_some(elapsed)
+    }
+
+    /// The offers to explain a waiting request with, or none while control may
+    /// not know them all.
+    pub fn for_explanation(&self) -> Option<Vec<EphemeralOffer>> {
+        let now = Instant::now();
+        let mut observed = self.lock();
+        let since = observed.attending_since(now)?;
+        // Before that, some nodes may not have made their offers yet.
+        (now.saturating_duration_since(since) > SILENCE).then(|| observed.current(now))
     }
 
     /// Count a new lease against the node's offer. The memory that simulators
     /// may take is known again only after the new one runs, so their node starts
     /// nothing else until it says so.
     pub fn spend(&self, node_id: Uuid) {
-        if let Some((_, offer)) = self.lock().get_mut(&node_id) {
+        if let Some((_, offer)) = self.lock().offers.get_mut(&node_id) {
             if offer.workload_kind == WorkloadKind::IosSimulator {
                 offer.largest.memory_bytes = 0;
             }
@@ -44,19 +88,29 @@ impl Offers {
     }
 
     pub fn current(&self) -> Vec<EphemeralOffer> {
-        self.at(Instant::now())
+        self.lock().current(Instant::now())
     }
 
-    fn at(&self, now: Instant) -> Vec<EphemeralOffer> {
-        let mut offers = self.lock();
-        offers.retain(|_, (made, _)| now.saturating_duration_since(*made) < OFFER_LIFETIME);
-        offers.values().map(|(_, offer)| offer.clone()).collect()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<Uuid, (Instant, EphemeralOffer)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Observations> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl Observations {
+    fn attending_since(&self, now: Instant) -> Option<Instant> {
+        let (since, last) = self.attending?;
+        (now.saturating_duration_since(last) < STALLED).then_some(since)
+    }
+
+    fn current(&mut self, now: Instant) -> Vec<EphemeralOffer> {
+        self.offers
+            .retain(|_, (made, _)| now.saturating_duration_since(*made) < OFFER_LIFETIME);
+        self.offers
+            .values()
+            .map(|(_, offer)| offer.clone())
+            .collect()
     }
 }
 

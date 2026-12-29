@@ -105,12 +105,23 @@ fn policy(path: &Path) -> Result<Body<EphemeralPolicy>, Failure> {
     Ok(Body::raw(value))
 }
 
-/// The state of a request, and why a paused one did not start.
+/// The state of a request, with any problem on its lease.
 fn state(request: &Value) -> String {
     let state = render::words(&request["state"]);
-    match request["lease"].get("pauseProblem") {
-        Some(problem) => format!("{state} ({})", render::words(problem)),
-        None => state,
+    let lease = &request["lease"];
+    let mut problems = Vec::new();
+    if lease["silentSince"].is_u64() {
+        problems.push("machine silent".into());
+    } else if request["state"] == "destroyed" && lease["fenced"] == true {
+        problems.push("machine gone".into());
+    }
+    if let Some(problem) = lease.get("pauseProblem") {
+        problems.push(render::words(problem));
+    }
+    if problems.is_empty() {
+        state
+    } else {
+        format!("{state} ({})", problems.join(", "))
     }
 }
 
@@ -128,7 +139,8 @@ static ENVIRONMENTS: Listing = Listing {
                 Some("refused" | "deadline_passed" | "preempted") => Tone::Bad,
                 _ => Tone::Plain,
             };
-            let problem = request["lease"].get("pauseProblem").is_some();
+            let problem = request["lease"].get("pauseProblem").is_some()
+                || render::lost_environment(request).is_some();
             Cell::toned(state(request), if problem { Tone::Bad } else { tone })
         }),
         ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
@@ -244,6 +256,18 @@ impl OrgPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_environment_list_says_its_machine_is_silent_or_gone() {
+        assert_eq!(
+            state(&json!({"state": "ready", "lease": {"silentSince": 1}})),
+            "ready (machine silent)"
+        );
+        assert_eq!(
+            state(&json!({"state": "destroyed", "lease": {"fenced": true}})),
+            "destroyed (machine gone)"
+        );
+    }
 
     #[test]
     fn a_paused_environment_that_did_not_start_says_why() {
