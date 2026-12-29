@@ -745,6 +745,7 @@ mod tests {
             state,
             observed: None,
             conditions: Vec::new(),
+            relocation: None,
         }
     }
 

@@ -322,6 +322,9 @@ components:
                   - app_limit
                   - app_target_invalid
                   - setting_level
+                  - volume_moving
+                  - volume_move_refused
+                  - volume_move_finished
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -3026,6 +3029,9 @@ components:
       - volume_not_ready
       - volume_writer_busy
       - volume_detach_held
+      - volume_moving
+      - volume_move_refused
+      - volume_move_finished
       - volume_report_stale
       - volume_report_authority
       - system_image_quota
@@ -9179,6 +9185,113 @@ components:
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       type: object
+    VolumeMove:
+      additionalProperties: false
+      description: The last move of the volume to another node.
+      properties:
+        downtimeSeconds:
+          description: How long the services are expected to be down.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        failure:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveFailure'
+          - type: 'null'
+        firstCopy:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveFirstCopy'
+          - type: 'null'
+        fromNodeId:
+          $ref: '#/components/schemas/Id'
+        id:
+          $ref: '#/components/schemas/Id'
+        keepSeconds:
+          maximum: 31536000
+          minimum: 0
+          type: integer
+        moved:
+          description: Whether the volume is on its new node.
+          type: boolean
+        phase:
+          $ref: '#/components/schemas/VolumeMovePhase'
+        removeAt:
+          anyOf:
+          - maximum: 9007199254740991
+            minimum: 0
+            type: integer
+          - type: 'null'
+          description: When the previous copy is removed, on the cluster's clock in seconds.
+        toNodeId:
+          $ref: '#/components/schemas/Id'
+        waiting:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveBlock'
+          - type: 'null'
+      required:
+      - id
+      - fromNodeId
+      - toNodeId
+      - phase
+      - moved
+      - failure
+      - waiting
+      - firstCopy
+      - downtimeSeconds
+      - keepSeconds
+      - removeAt
+      type: object
+    VolumeMoveBlock:
+      description: Why the volume cannot move to the node, or why its services were not stopped for it yet.
+      enum:
+      - move_in_progress
+      - snapshot_in_progress
+      - volume_not_ready
+      - placement_unsupported
+      - same_node
+      - node_not_found
+      - node_unsuitable
+      - node_unavailable
+      - source_unavailable
+      - node_outdated
+      - node_full
+      - several_volumes
+      - service_does_not_fit
+      type: string
+    VolumeMoveFailure:
+      description: Why the volume stayed where it was.
+      enum:
+      - cancelled
+      - source_failed
+      - target_failed
+      - target_full
+      - checksum_mismatch
+      - timed_out
+      type: string
+    VolumeMoveFirstCopy:
+      additionalProperties: false
+      properties:
+        seconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        sentBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - sentBytes
+      - seconds
+      type: object
+    VolumeMovePhase:
+      description: Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept. Removing waits while the node with the volume itself is away.
+      enum:
+      - copying
+      - finishing
+      - keeping
+      - removing
+      - ended
+      type: string
     VolumeName:
       description: Unique among the volumes of the project, including one that is being deleted.
       maxLength: 63
@@ -9305,6 +9418,8 @@ components:
           $ref: '#/components/schemas/Id'
         managedBy:
           $ref: '#/components/schemas/PermanentManager'
+        move:
+          $ref: '#/components/schemas/VolumeMove'
         observed:
           anyOf:
           - $ref: '#/components/schemas/VolumeObservation'
@@ -9352,6 +9467,7 @@ components:
       - volume_not_ready
       - volume_unused
       - snapshot_in_progress
+      - move_in_progress
       - node_unavailable
       - node_outdated
       - node_full

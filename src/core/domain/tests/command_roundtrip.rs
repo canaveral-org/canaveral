@@ -1678,6 +1678,10 @@ fn samples() -> Golden {
         proof_id: Some(id),
         size_bytes: None,
     };
+    let proof = VolumeMoveProof {
+        epoch: 2,
+        digest: Fingerprint::of(b"volume"),
+    };
     let database = database_object(project, id);
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
@@ -1988,6 +1992,85 @@ fn samples() -> Golden {
                 epoch: 2,
             },
         ),
+        (
+            Actor::Session(verifier),
+            Mutation::StartVolumeMove {
+                object: volume,
+                id,
+                copy_id: id,
+                node_id: id,
+                keep_seconds: 604_800,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CancelVolumeMove { object: volume, id },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveVolumeMoveCopy {
+                object: volume,
+                id,
+                even_if_last: false,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeMove {
+                object: volume,
+                id,
+                report: VolumeMoveReport::Access {
+                    digest: proof.digest,
+                },
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeMove {
+                object: volume,
+                id,
+                report: VolumeMoveReport::FirstCopied {
+                    sent_bytes: 4096,
+                    seconds: 2,
+                },
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeMove {
+                object: volume,
+                id,
+                report: VolumeMoveReport::Sent { proof },
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeMove {
+                object: volume,
+                id,
+                report: VolumeMoveReport::Received {
+                    digest: proof.digest,
+                },
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeMove {
+                object: volume,
+                id,
+                report: VolumeMoveReport::Failed {
+                    failure: VolumeMoveFailure::TargetFull,
+                },
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::AdvanceVolumeMove {
+                object: volume,
+                id,
+                give_up: true,
+            },
+        ),
     ];
     let commands = mutations
         .into_iter()
@@ -2055,6 +2138,26 @@ fn samples() -> Golden {
             ingress_routes: Vec::new(),
         }))
     });
+    let volume = Volume {
+        managed_by: Default::default(),
+        drift: None,
+        usage: None,
+        id,
+        project,
+        version,
+        generation: 2,
+        spec: named_volume_spec.clone(),
+        state: VolumeState::Desired,
+        observed: Some(VolumeObservation {
+            copy_id: id,
+            size_bytes: Some(4096),
+            attached: false,
+        }),
+        conditions: vec![VolumeCondition::DetachUnconfirmed],
+        relocation: None,
+        restored_from: None,
+        snapshot_schedule: None,
+    };
     let resources = [
         Resource::Model(Box::new(Model {
             id,
@@ -2103,6 +2206,25 @@ fn samples() -> Golden {
             scheduled: true,
         })),
         Resource::Volume(Box::new(Volume {
+            relocation: Some(VolumeMoveStatus {
+                id,
+                from_node_id: id,
+                to_node_id: id,
+                phase: VolumeMovePhase::Keeping,
+                moved: true,
+                failure: None,
+                waiting: None,
+                first_copy: Some(VolumeMoveFirstCopy {
+                    sent_bytes: 4096,
+                    seconds: 2,
+                }),
+                downtime_seconds: 32,
+                keep_seconds: 604_800,
+                remove_at: Some(at),
+            }),
+            ..volume.clone()
+        })),
+        Resource::Volume(Box::new(Volume {
             restored_from: Some(id),
             snapshot_schedule: Some(VolumeSnapshotSchedule {
                 every_hours: 24,
@@ -2129,7 +2251,7 @@ fn samples() -> Golden {
                 size_bytes: Some(4096),
                 attached: false,
             }),
-            conditions: vec![VolumeCondition::DetachUnconfirmed],
+            ..volume
         })),
         Resource::SettingChange(Box::new(settings::SettingChange {
             id,

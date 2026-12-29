@@ -1515,8 +1515,9 @@ fn migrate(
             // Format 84 gates the system images of a project.
             // Format 85 gates paused environments.
             // Format 86 gates starting the copies of a removed host elsewhere.
+            // Format 87 gates moving a volume to another node.
             // None of them changes the SQLite tables.
-            56..=86 => {
+            56..=87 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }
