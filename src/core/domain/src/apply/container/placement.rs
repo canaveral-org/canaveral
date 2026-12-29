@@ -1270,16 +1270,7 @@ fn due_move(
                     // the room, which is free again afterwards.
                     _ if change::in_place(&copies, home)
                         && !(covering && (serves || covered))
-                        && takes_over(
-                            reader,
-                            holds,
-                            object,
-                            value,
-                            home,
-                            clock,
-                            gate,
-                            secret_files,
-                        )? =>
+                        && takes_over(reader, holds, value, home, clock, gate, secret_files)? =>
                     {
                         Some(ServiceMove::Replace { replica: home })
                     }
@@ -1324,16 +1315,7 @@ fn due_move(
     let in_the_way = |leaving: &PermanentResource| -> Decision<Option<u16>> {
         let Some(slot) = stuck else { return Ok(None) };
         Ok((reservation(slot)?.is_some()
-            && takes_over(
-                reader,
-                holds,
-                object,
-                leaving,
-                slot,
-                clock,
-                gate,
-                secret_files,
-            )?)
+            && takes_over(reader, holds, leaving, slot, clock, gate, secret_files)?)
         .then_some(slot))
     };
     for (&slot, copy) in &moves.standins {
@@ -1557,14 +1539,13 @@ fn fits_after_release(
 fn takes_over(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
-    object: Object,
     value: &PermanentResource,
     slot: u16,
     clock: u64,
     gate: Gate,
     secret_files: bool,
 ) -> Decision<bool> {
-    let assignment = permanent_assignment(object, slot);
+    let assignment = permanent_assignment(permanent::resource_object(value), slot);
     let Some(held) = value_reservation(reader, assignment)? else {
         return Ok(true);
     };
