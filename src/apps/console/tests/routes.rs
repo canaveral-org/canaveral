@@ -589,7 +589,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     let (window, shell) = on_routes(cx, &fixture).await;
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shell", "2222", LEASED, "22"]
+    for (index, text) in ["example-shell", "2222", LEASED, "22"]
         .into_iter()
         .enumerate()
     {
@@ -615,7 +615,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     assert_eq!(
         create.body,
         json!({ "spec": {
-            "name": "Example Shell", "schemaVersion": 1,
+            "name": "example-shell", "schemaVersion": 1,
             "workload": { "kind": "route", "config": {
                 "listener": { "kind": "tcp", "port": 2222 },
                 "backend": { "kind": "environment", "requestId": LEASED, "port": 22 },
@@ -627,8 +627,15 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
 
     click(cx, window, "new-route-json");
     let dialog = list_dialog(cx, &shell);
-    let spec = common::web()["spec"].clone();
+    let mut spec = common::web()["spec"].clone();
     let json_field = field(cx, &dialog, 0);
+    retype(cx, window, &json_field, &spec.to_string());
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
+    spec["name"] = json!("example-web");
     // A spec of another kind is refused before sending.
     retype(
         cx,
@@ -807,7 +814,7 @@ async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext)
     visit(cx, window, &shell, Route::Routes);
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shop", "shop.example.com", "Example API", "80"]
+    for (index, text) in ["example-shop", "shop.example.com", "Example API", "80"]
         .into_iter()
         .enumerate()
     {
@@ -855,7 +862,7 @@ async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
     let (window, shell) = on_routes(cx, &fixture).await;
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shop", "shop.example.com", "Example Shop", "http"]
+    for (index, text) in ["example-route", "shop.example.com", "Example Shop", "http"]
         .into_iter()
         .enumerate()
     {

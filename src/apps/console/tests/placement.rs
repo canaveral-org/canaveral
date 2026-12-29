@@ -328,10 +328,14 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_placement(cx, &fixture).await;
     for (values, wording, focused) in [
-        (["two", "0", "0", "0"], errors::CPU_INVALID, cluster::CPU),
+        (
+            ["two", "0", "0", "0"],
+            errors::invalid_amount(0, None),
+            cluster::CPU,
+        ),
         (
             ["1", "0", "0", "many"],
-            errors::invalid_amount("GPU memory"),
+            errors::invalid_amount(3, None),
             cluster::GPU_MEMORY,
         ),
     ] {

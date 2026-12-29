@@ -332,7 +332,7 @@ impl RoutesScreen {
             shared::CREATE,
             Box::new(move |values, cx| {
                 let target = target_id(values, None, &services, cx)?;
-                let entry = specs::route(&route_form(values, &target))?;
+                let entry = specs::route(&route_form(values, &target), None)?;
                 let reload = reload.clone();
                 api::create_route(organisation, project, &entry, move |cx| reload(cx), cx)
             }),

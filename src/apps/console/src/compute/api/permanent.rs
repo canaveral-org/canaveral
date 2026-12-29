@@ -308,8 +308,8 @@ fn spec_object(text: &str) -> Result<Value, Wording> {
     }
 }
 
-fn check_json_name(kind: Kind, spec: &Value) -> Result<(), Wording> {
-    if matches!(kind, Kind::Service | Kind::Vm) && !spec["name"].as_str().is_some_and(label) {
+fn check_json_name(spec: &Value) -> Result<(), Wording> {
+    if !spec["name"].as_str().is_some_and(label) {
         return Err(errors::SERVICE_NAME_INVALID.at(0));
     }
     Ok(())
@@ -336,7 +336,7 @@ pub fn create_from_json(
     if workload.as_deref() != Some(kind.name()) {
         return Err(errors::SPEC_UNKNOWN.at(0));
     }
-    check_json_name(kind, &spec)?;
+    check_json_name(&spec)?;
     let client = client(cx)?;
     let body = json!({ "spec": spec });
     let id = Uuid::new_v4();
@@ -754,7 +754,7 @@ pub fn edit_from_json(
     let read = spec_object(read)?;
     let mut spec = spec_object(text).map_err(|error| error.at(0))?;
     if spec["name"] != read["name"] {
-        check_json_name(kind, &spec)?;
+        check_json_name(&spec)?;
     }
     take_out(&read, &mut spec);
     edit(kind, place, version, spec, reload, cx)

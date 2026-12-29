@@ -192,17 +192,9 @@ pub fn node_edit(
 }
 
 fn budget_amounts(group: &str, values: [&str; 4]) -> Result<ResourceAmounts, Wording> {
-    placement_amounts(values).map_err(|mut wording| {
-        let field =
-            ["CPU count", "memory", "disk", "GPU memory"][wording.field.expect("amount field")];
-        let example = if wording.field == Some(0) {
-            "as a number, such as 2 or 0.5"
-        } else {
-            "as a size, such as 8 GB"
-        };
-        wording.what = format!("Type the {field} for {group} {example}.").into();
-        wording.then = "".into();
-        wording
+    placement_amounts(values).map_err(|wording| {
+        let index = wording.field.expect("amount field");
+        errors::invalid_amount(index, Some(group))
     })
 }
 
@@ -260,11 +252,11 @@ pub fn placement_amounts(
 }
 
 pub fn amount_at(index: usize, value: &str) -> Result<u64, Wording> {
-    if index == 0 {
-        return format::parse_cpus(value).ok_or(errors::CPU_INVALID.at(index));
-    }
-    let field = ["Memory", "Disk", "GPU memory"][index - 1];
-    format::parse_bytes(value).ok_or_else(|| errors::invalid_amount(field).at(index))
+    let amount = match index {
+        0 => format::parse_cpus(value),
+        _ => format::parse_bytes(value),
+    };
+    amount.ok_or_else(|| errors::invalid_amount(index, None))
 }
 
 /// The account ID that a person typed, as `canaveral login` reads it.
@@ -384,9 +376,9 @@ mod tests {
             (2000, 4 << 30, 20 << 30)
         );
         for (wrong, wording) in [
-            (["2 CPUs", "0", "0", "0"], errors::CPU_INVALID),
-            (["1", "4 G", "0", "0"], errors::invalid_amount("Memory")),
-            (["1", "0", "0", ""], errors::invalid_amount("GPU memory")),
+            (["2 CPUs", "0", "0", "0"], errors::invalid_amount(0, None)),
+            (["1", "4 G", "0", "0"], errors::invalid_amount(1, None)),
+            (["1", "0", "0", ""], errors::invalid_amount(3, None)),
         ] {
             assert_eq!(placement_amounts(wrong), Err(wording));
         }

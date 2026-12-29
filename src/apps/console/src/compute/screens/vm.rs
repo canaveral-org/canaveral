@@ -125,7 +125,7 @@ impl VmScreen {
             }),
             shared::SAVE,
             Box::new(move |values, cx| {
-                let entry = specs::vm(&vm_form(values))?;
+                let entry = specs::vm(&vm_form(values), spec["name"].as_str())?;
                 let reload = reload.clone();
                 api::edit_vm(place, version, &spec, &entry, move |cx| reload(cx), cx)
             }),

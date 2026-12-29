@@ -218,7 +218,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         common::focused(cx, window),
         canaveral_console::model::text::NAME
     );
-    let typed = ["Example Runner", IMAGE, "1.5", "2 GB", "20 GB", "0", "", ""];
+    let typed = ["example-runner", IMAGE, "1.5", "2 GB", "20 GB", "0", "", ""];
     for (index, text) in typed.into_iter().enumerate() {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
@@ -243,7 +243,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
     let create = request(&fixture, "createVm");
     assert!(create.path.contains(PROJECT));
     let spec = &create.body["spec"];
-    assert_eq!(spec["name"], "Example Runner");
+    assert_eq!(spec["name"], "example-runner");
     assert_eq!(spec["schemaVersion"], 1);
     assert_eq!(spec["workload"]["kind"], "vm");
     let config = &spec["workload"]["config"];
@@ -341,6 +341,16 @@ async fn a_form_that_does_not_check_out_sends_nothing(cx: &mut TestAppContext) {
     retype(cx, window, &name, "Example Runner");
     let image = field(cx, &dialog, 1);
     retype(cx, window, &image, "not an id");
+    press(cx, window, &["enter"]);
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::NAME
+    );
+    retype(cx, window, &name, "example-runner");
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &dialog),
@@ -481,6 +491,11 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
         .simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(480.)));
     cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
     common::click_far(cx, window, "edit-json");
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
+    fixture
+        .api
+        .reply("editVm", FakeResponse::problem(403, "permission_denied"));
+    press(cx, window, &["secondary-enter"]);
     assert_eq!(common::walk::hidden_focus(cx, window), None);
 }
 

@@ -285,7 +285,8 @@ pub const IMAGE_RENAMED: Wording = w(
     "Look it up again, to see what it is and fill in the rest.",
 );
 
-/// A name that the contract does not take for a service.
+/// A name that the contract does not take for a service, a virtual machine or
+/// a route.
 pub const SERVICE_NAME_INVALID: Wording = w(
     "The name cannot be used.",
     "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as my-site.",
@@ -629,18 +630,19 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
     "Apply the change instead.",
 );
 
-/// A placement query whose CPU is not a whole number of millicores.
-pub const CPU_INVALID: Wording = w(
-    "The CPU amount is invalid.",
-    "Enter CPUs, such as 2 or 0.5, with up to three decimal places.",
-);
-
-/// The byte field that could not be read, with the supported units.
-pub fn invalid_amount(field: &str) -> Wording {
+/// Field `index` of an amount, in the order of [`super::forms::AMOUNT_FIELDS`],
+/// that could not be read. `of` names which amount, where a form has several.
+pub fn invalid_amount(index: usize, of: Option<&str>) -> Wording {
+    let field = ["CPU count", "memory", "disk", "GPU memory"][index];
+    let of = of.map(|of| format!(" for {of}")).unwrap_or_default();
+    let example = match index {
+        0 => "as a number, such as 2 or 0.5",
+        _ => "as a size, such as 8 GB",
+    };
     Wording {
-        field: None,
-        what: format!("{field} needs a size the Console can read.").into(),
-        then: "Enter bytes or a size such as 8 GB.".into(),
+        field: Some(index),
+        what: format!("Type the {field}{of} {example}.").into(),
+        then: "".into(),
     }
 }
 
