@@ -1656,6 +1656,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
                 request_id,
                 generation,
                 lease_id,
+                startup_millis: None,
+                admitted_at: None,
             };
             let pause = Mutation::PauseEphemeral {
                 project,

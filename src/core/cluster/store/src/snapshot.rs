@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP78` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP79` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -740,6 +740,7 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP76"
             | b"CNVSNP77"
             | b"CNVSNP78"
+            | b"CNVSNP79"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1140,6 +1141,7 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP76",
         b"CNVSNP77",
         b"CNVSNP78",
+        b"CNVSNP79",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1487,6 +1489,7 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP76",
         b"CNVSNP77",
         b"CNVSNP78",
+        b"CNVSNP79",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -1582,6 +1585,8 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
                 request_id: scope.request_id,
                 generation: 1,
                 lease_id,
+                startup_millis: Some(412),
+                admitted_at: Some(10),
             },
         ),
         (
@@ -1693,7 +1698,9 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
                         Collection::Ephemeral { .. } => match value {
                             Record::Resource(Resource::Ephemeral(request))
                                 if request.state == EphemeralState::PreemptionNotice
-                                    && request.lease.is_some_and(|lease| lease.id == lease_id) =>
+                                    && request.lease.is_some_and(|lease| {
+                                        lease.id == lease_id && lease.startup_millis == Some(412)
+                                    }) =>
                             {
                                 Some("lease")
                             }

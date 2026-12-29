@@ -154,6 +154,7 @@ pub(in crate::apply) fn bind(
             request_id,
             generation,
             lease_id,
+            ..
         }
         | Mutation::DestroyEphemeral {
             project,
@@ -479,6 +480,7 @@ pub(in crate::apply) fn prepare(
                 notice_hold: None,
                 ended_as: None,
                 fenced: false,
+                startup_millis: None,
                 kept_until: None,
                 resumed_until: None,
                 pause_problem: None,
@@ -550,20 +552,26 @@ pub(in crate::apply) fn prepare(
             project,
             request_id,
             generation,
+            startup_millis,
+            admitted_at,
             ..
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
-            if value.state != EphemeralState::Admitted
-                || value.lease.is_none_or(|lease| at >= lease.deadline)
-            {
+            let lease = value.lease.as_mut().ok_or(ErrorCode::EphemeralTransition)?;
+            if at >= lease.deadline || admitted_at.is_some_and(|at| at != lease.admitted_at) {
+                return Err(ErrorCode::EphemeralTransition.into());
+            }
+            // A retry without the measurement may already have made this start ready.
+            let measuring_ready = value.state == EphemeralState::Ready
+                && admitted_at.is_some()
+                && startup_millis.is_some()
+                && lease.startup_millis.is_none();
+            if value.state != EphemeralState::Admitted && !measuring_ready {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
             value.state = EphemeralState::Ready;
-            value
-                .lease
-                .as_mut()
-                .ok_or(StoreError::Corrupt)?
-                .resumed_until = None;
+            lease.resumed_until = None;
+            lease.startup_millis = *startup_millis;
             put_request(&mut plan, value)?;
         }
         Mutation::RenewEphemeral {

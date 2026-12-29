@@ -63,7 +63,9 @@ The API issues a lease key once. The process keeps it in memory only. If the
 process exits, or a claim reply is lost, release the lease and request a new
 one. The same applies if access to the project is lost and then restored. The
 server never renews a lease and does not release it on exit. A pause ends the
-key, and the process claims the next one after the resume.
+key, and the process claims the next one after the resume. The lease's
+`startupMillis` gives the time from when its machine saw the request for the
+last start until the agent answered.
 
 The ports of `ports_open` close with the process, when the lease ends or pauses,
 and when its channel is lost. A channel ends after five minutes without a call or

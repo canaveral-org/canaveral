@@ -314,6 +314,8 @@ pub struct EphemeralLease {
     pub notice_hold: Option<Uuid>,
     pub ended_as: Option<EphemeralState>,
     pub fenced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_millis: Option<u64>,
     /// When the disk of a paused environment is wiped. While it is set, the
     /// lease holds only disk space on its node.
     #[serde(default, skip_serializing_if = "Option::is_none")]

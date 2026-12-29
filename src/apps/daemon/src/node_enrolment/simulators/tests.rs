@@ -168,6 +168,7 @@ fn request() -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            startup_millis: None,
             kept_until: None,
             resumed_until: None,
             pause_problem: None,
@@ -659,6 +660,8 @@ fn a_full_list_of_devices_fits_one_poll() {
         generation: u64::MAX,
         lease_id: Uuid::nil(),
         outcome: LeaseOutcome::Removed,
+        startup_millis: None,
+        admitted_at: None,
     };
     let request = Request::SimulatorsV1 {
         poll: Poll {

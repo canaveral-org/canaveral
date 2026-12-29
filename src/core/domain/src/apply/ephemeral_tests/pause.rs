@@ -81,6 +81,8 @@ impl World {
                 request_id: id(request),
                 generation: LIVE,
                 lease_id,
+                startup_millis: None,
+                admitted_at: None,
             },
         );
         state(ready, EphemeralState::Ready);
@@ -279,6 +281,48 @@ impl World {
         assert_eq!(placement.fits, placement.reason.is_none());
         placement.reason
     }
+}
+
+#[test]
+fn a_new_start_replaces_the_measurement_and_an_old_report_cannot() {
+    let mut world = World::new();
+    world.ready(1, size(100, 100));
+    let first = world.lease(1);
+    let measured = |lease: EphemeralLease, millis| Mutation::ReadyEphemeral {
+        project: PROJECT,
+        request_id: id(1),
+        generation: LIVE,
+        lease_id: lease.id,
+        startup_millis: Some(millis),
+        admitted_at: Some(lease.admitted_at),
+    };
+    assert_eq!(first.startup_millis, None);
+    state(
+        world.send(HOST_ACTOR, measured(first, 412)),
+        EphemeralState::Ready,
+    );
+    assert_eq!(world.lease(1).startup_millis, Some(412));
+    assert_eq!(
+        world.send(HOST_ACTOR, measured(first, 999)),
+        Applied::Rejected(ErrorCode::EphemeralTransition)
+    );
+
+    state(world.pause(world.owner, 1), EphemeralState::Pausing);
+    state(world.stopped(1), EphemeralState::Paused);
+    assert_eq!(world.lease(1).startup_millis, Some(412));
+    tick_until(&mut world.tx, first.admitted_at + 1);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    assert_eq!(
+        world.send(HOST_ACTOR, measured(first, 999)),
+        Applied::Rejected(ErrorCode::EphemeralTransition)
+    );
+    let next = world.lease(1);
+    state(
+        world.send(HOST_ACTOR, measured(next, 201)),
+        EphemeralState::Ready,
+    );
+    assert_eq!(world.lease(1).startup_millis, Some(201));
 }
 
 #[test]

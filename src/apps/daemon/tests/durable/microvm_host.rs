@@ -397,6 +397,38 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
 
 #[tokio::test]
 #[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_worker_reports_the_time_of_each_microvm_start() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let measured = |shown: &Value| {
+        let millis = shown["lease"]["startupMillis"]
+            .as_u64()
+            .expect("start time");
+        assert!(millis < 60_000, "{shown}");
+        millis
+    };
+    let first = cluster.request(300).await;
+    let ready = cluster.until(&first, "ready").await;
+    let first_ms = measured(&ready);
+    cluster.release(&ready).await;
+    cluster.until(&first, "destroyed").await;
+
+    let second = cluster.request(300).await;
+    let ready = cluster.until(&second, "ready").await;
+    let second_ms = measured(&ready);
+    cluster.environment(&["pause", &second]).await;
+    cluster.until(&second, "paused").await;
+    cluster.environment(&["resume", &second]).await;
+    let ready = cluster.until(&second, "ready").await;
+    let resumed_ms = measured(&ready);
+    println!("microvm-start: first={first_ms} second={second_ms} resumed={resumed_ms}");
+    cluster.release(&ready).await;
+    cluster.until(&second, "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
 async fn a_person_runs_one_command_in_a_microvm() {
     let cluster = Cluster::new().await;
     let _host = cluster.host();

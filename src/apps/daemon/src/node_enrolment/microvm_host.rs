@@ -285,11 +285,55 @@ async fn wait_for_news(
     Ok(())
 }
 
+async fn poll_with_startup(
+    poll: Poll,
+    mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
+) -> Result<(Leases, bool), Failure> {
+    if !poll
+        .reports
+        .iter()
+        .any(|report| report.startup_millis.is_some())
+    {
+        return send(poll).await.map(|answer| (answer, true));
+    }
+    match send(poll.clone()).await {
+        Ok(answer) => Ok((answer, true)),
+        Err(_) => {
+            // Earlier control rejects reports with fields it cannot read.
+            let mut plain = poll;
+            for report in &mut plain.reports {
+                report.startup_millis = None;
+                report.admitted_at = None;
+            }
+            send(plain).await.map(|answer| (answer, false))
+        }
+    }
+}
+
+fn still_needs_startup(report: &Report, leases: &[EphemeralRequest]) -> bool {
+    report.startup_millis.is_some()
+        && leases.iter().any(|request| {
+            request.id == report.request_id
+                && request.generation == report.generation
+                && matches!(
+                    request.state,
+                    EphemeralState::Admitted | EphemeralState::Ready
+                )
+                && request.lease.is_some_and(|lease| {
+                    lease.id == report.lease_id
+                        && Some(lease.admitted_at) == report.admitted_at
+                        && (request.state == EphemeralState::Admitted
+                            || lease.startup_millis.is_none())
+                })
+        })
+}
+
 impl Worker {
     async fn run(mut self) -> Result<(), Failure> {
         let mut steps = tokio::task::JoinSet::<Step>::new();
         let mut busy = BTreeSet::new();
         let mut reports = BTreeMap::<Uuid, Report>::new();
+        let mut measurements = BTreeMap::<Uuid, Report>::new();
         let mut held = 0;
         loop {
             let full = held >= self.settings.max_microvms as usize;
@@ -304,7 +348,16 @@ impl Worker {
             };
             let poll = Poll {
                 capacity,
-                reports: reports.values().take(MAX_REPORTS).copied().collect(),
+                reports: reports
+                    .values()
+                    .chain(
+                        measurements
+                            .values()
+                            .filter(|report| !reports.contains_key(&report.lease_id)),
+                    )
+                    .take(MAX_REPORTS)
+                    .copied()
+                    .collect(),
             };
             let sent = poll.reports.clone();
             let member = enrolled(&self.state_dir);
@@ -316,18 +369,33 @@ impl Worker {
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
             let mut answered = Vec::new();
-            let request = Request::MicroVmV1 { poll };
-            match tokio::time::timeout(DEADLINE, exchange(member, request))
-                .await
-                .unwrap_or(Err(Failure::Network))
-            {
-                Ok(mut answer) => {
+            let answer = match member {
+                Ok(member) => {
+                    poll_with_startup(poll, async |poll| {
+                        tokio::time::timeout(
+                            DEADLINE,
+                            exchange(Ok(member.clone()), Request::MicroVmV1 { poll }),
+                        )
+                        .await
+                        .unwrap_or(Err(Failure::Network))
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match answer {
+                Ok((mut answer, took_measurements)) => {
                     self.join_agents(std::mem::take(&mut answer.agents));
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
+                    measurements.retain(|_, report| still_needs_startup(report, &answer.leases));
                     for report in &sent {
                         reports.remove(&report.lease_id);
+                        measurements.remove(&report.lease_id);
+                        if !took_measurements && still_needs_startup(report, &answer.leases) {
+                            measurements.insert(report.lease_id, *report);
+                        }
                     }
                     answered = sent;
                     held = answer.leases.len();
@@ -427,14 +495,7 @@ impl Worker {
             if busy.insert(lease.id) {
                 let runtime = Arc::clone(&self.runtime);
                 steps.spawn_blocking(move || {
-                    let outcome = step(&runtime, &request, at, sampled);
-                    let report = outcome.map(|outcome| Report {
-                        project: request.project,
-                        request_id: request.id,
-                        generation: request.generation,
-                        lease_id: lease.id,
-                        outcome,
-                    });
+                    let report = step(&runtime, &request, at, sampled);
                     (lease.id, report)
                 });
             }
@@ -447,10 +508,16 @@ fn step(
     request: &EphemeralRequest,
     at: canaveral_domain::Timestamp,
     sampled: ContinuousInstant,
-) -> Option<LeaseOutcome> {
+) -> Option<Report> {
+    let lease = request.lease?;
     let admitted = request.state == EphemeralState::Admitted;
-    match runtime.reconcile(request, at, sampled) {
-        Ok(LeaseProgress::Ready { .. }) => admitted.then_some(LeaseOutcome::Ready),
+    let mut startup_millis = None;
+    let outcome = match runtime.reconcile(request, at, sampled) {
+        Ok(LeaseProgress::Ready { startup }) if admitted => {
+            startup_millis = u64::try_from(startup.as_millis()).ok();
+            Some(LeaseOutcome::Ready)
+        }
+        Ok(LeaseProgress::Ready { .. }) => None,
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
         Ok(LeaseProgress::Kept) => (!request.state.paused()).then_some(LeaseOutcome::Paused),
@@ -475,7 +542,16 @@ fn step(
             tracing::warn!(condition = "microvm_host_step_failed", request = %request.id, ?error, "a microVM step failed and is retried");
             None
         }
-    }
+    }?;
+    Some(Report {
+        project: request.project,
+        request_id: request.id,
+        generation: request.generation,
+        lease_id: lease.id,
+        outcome,
+        startup_millis,
+        admitted_at: startup_millis.map(|_| lease.admitted_at),
+    })
 }
 
 async fn open_agent_channel(
@@ -509,6 +585,58 @@ fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {
+        let report = Report {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(1),
+                project_id: Uuid::from_u128(2),
+            },
+            request_id: Uuid::from_u128(3),
+            generation: 1,
+            lease_id: Uuid::from_u128(4),
+            outcome: LeaseOutcome::Ready,
+            startup_millis: Some(412),
+            admitted_at: Some(10),
+        };
+        let poll = Poll {
+            capacity: None,
+            reports: vec![report],
+        };
+        let mut sent = Vec::new();
+        let reply = || Leases {
+            at: 11,
+            leases: vec![],
+            agents: vec![],
+        };
+        for error in [Failure::Api(ErrorCode::InvalidRequest), Failure::Network] {
+            let mut first_error = Some(error);
+            let (_, took_measurements) = poll_with_startup(poll.clone(), async |poll| {
+                sent.push(poll.reports[0]);
+                first_error.take().map_or_else(|| Ok(reply()), Err)
+            })
+            .await
+            .unwrap();
+            assert!(!took_measurements);
+        }
+        let (_, took_measurements) = poll_with_startup(poll, async |poll| {
+            sent.push(poll.reports[0]);
+            Ok(reply())
+        })
+        .await
+        .unwrap();
+        assert!(took_measurements);
+        let plain = Report {
+            startup_millis: None,
+            admitted_at: None,
+            ..report
+        };
+        assert_eq!(sent, [report, plain, report, plain, report]);
+        let old_wire = serde_json::to_value(plain).unwrap();
+        assert!(old_wire.get("startupMillis").is_none());
+        assert!(old_wire.get("admittedAt").is_none());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_report_that_control_refused_waits_for_the_next_poll() {
         let report = |outcome| Report {
@@ -520,6 +648,8 @@ mod tests {
             generation: 1,
             lease_id: Uuid::from_u128(4),
             outcome,
+            startup_millis: None,
+            admitted_at: None,
         };
         let paused = report(LeaseOutcome::Paused);
         for (answered, wait) in [

@@ -385,6 +385,9 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
         (DEADLINE, format::moment(lease.deadline)),
         (MAX_DEADLINE, format::moment(lease.max_deadline)),
     ];
+    if let Some(millis) = lease.startup_millis {
+        details.push(("Start time", format!("{millis} ms")));
+    }
     if let Some(notice) = lease.notice_deadline {
         details.push((NOTICE, format::moment(notice)));
     }
@@ -669,6 +672,16 @@ mod tests {
         assert_eq!(waiting_now(&policy, Some(0)), ("0 of 0".into(), None));
         policy.waiting.count = format::MAX_AMOUNT;
         assert_eq!(waiting_now(&policy, Some(3)), ("3".into(), None));
+    }
+
+    #[test]
+    fn a_lease_shows_how_long_the_last_start_took() {
+        let mut shown = request("ready").lease.unwrap();
+        assert!(!lease(&shown)
+            .iter()
+            .any(|(label, _)| *label == "Start time"));
+        shown.startup_millis = Some(2_412);
+        assert!(lease(&shown).contains(&("Start time", "2412 ms".into())));
     }
 
     #[test]

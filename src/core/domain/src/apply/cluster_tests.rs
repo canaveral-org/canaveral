@@ -6309,7 +6309,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            9_862_108_045_714_282_234,
+            2_946_897_387_233_041_738,
         )
     );
 }

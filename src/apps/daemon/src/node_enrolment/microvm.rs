@@ -43,6 +43,10 @@ pub(super) struct Report {
     pub(super) generation: u64,
     pub(super) lease_id: Uuid,
     pub(super) outcome: LeaseOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) startup_millis: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) admitted_at: Option<canaveral_domain::Timestamp>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,8 @@ impl Report {
             generation,
             lease_id,
             outcome,
+            startup_millis,
+            admitted_at,
         } = self;
         match outcome {
             LeaseOutcome::Ready => Mutation::ReadyEphemeral {
@@ -86,6 +92,8 @@ impl Report {
                 request_id,
                 generation,
                 lease_id,
+                startup_millis,
+                admitted_at,
             },
             LeaseOutcome::Failed => Mutation::FailEphemeral {
                 project,
