@@ -267,24 +267,11 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
             .unwrap()
     };
     let service = parsed(shop.services[0]["id"].as_str().unwrap());
-    shop.answer_panel(&fixture, 0);
-    let selected = choose(cx, window, &screen, Thing::Service(service));
-    assert!(selected.contains("A stack file manages this"), "{selected}");
-    for action in ["change", "restart", "stop-or-start", "remove"] {
-        assert_eq!(disabled(cx, action), Some(true), "{action}");
-    }
-
     for (thing, operation, buttons, resource) in [
-        (
-            Thing::Service(service),
-            "manageService",
-            &[][..],
-            shop.services[0].clone(),
-        ),
         (
             Thing::Vm(parsed(shop.vms[0]["id"].as_str().unwrap())),
             "manageVm",
-            &["edit-managed", "remove-managed"],
+            &["edit-managed", "remove-managed"][..],
             shop.vms[0].clone(),
         ),
         (
@@ -299,8 +286,18 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
             &["edit-managed", "remove-managed"],
             shop.routes[0].clone(),
         ),
+        (
+            Thing::Service(service),
+            "manageService",
+            &["change", "restart", "stop-or-start", "remove"],
+            shop.services[0].clone(),
+        ),
     ] {
-        choose(cx, window, &screen, thing);
+        if matches!(thing, Thing::Service(_)) {
+            shop.answer_panel(&fixture, 0);
+        }
+        let selected = choose(cx, window, &screen, thing);
+        assert!(selected.contains("manages this"), "{selected}");
         for action in buttons {
             assert_eq!(disabled(cx, *action), Some(true), "{operation} {action}");
         }
@@ -324,13 +321,20 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
             Thing::Database(_) | Thing::Secret(_) => unreachable!(),
         }
         shop.answer(&fixture);
-        shop.answer_lists(&fixture);
+        if matches!(thing, Thing::Service(_)) {
+            shop.answer_lists(&fixture);
+        }
         click(cx, window, "submit");
         let sent = volume_changes(&fixture, operation);
         assert_eq!(sent.len(), 1, "{operation}");
         assert_eq!(sent[0].body, json!({ "manager": { "kind": "direct" } }));
         assert_eq!(sent[0].expected_version, resource["version"].as_u64());
-        assert_eq!(disabled(cx, "take-over"), None, "{operation}");
+        let still_managed = cx
+            .update_window(window, |_, window, _| {
+                window.try_find("take-over").is_some()
+            })
+            .unwrap();
+        assert!(!still_managed, "{operation}");
     }
 }
 
