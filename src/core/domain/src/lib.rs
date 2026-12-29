@@ -109,6 +109,7 @@ pub use canaveral_domain_storage::{
     VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES,
     MAX_SERVED_DATABASE_NAME, MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES,
     MIN_DATABASE_BYTES, SECRET_PADDING_BYTES, VOLUME_SNAPSHOT_FEATURE,
+    VOLUME_SNAPSHOT_FOLLOW_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

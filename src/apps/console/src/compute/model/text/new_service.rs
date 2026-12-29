@@ -49,6 +49,10 @@ pub const VARIABLE_VALUE: &str = "Value";
 pub const ADD_VARIABLE: &str = "Add variable";
 pub const REMOVE_VARIABLE: &str = "Remove";
 pub const CREATE: &str = "Create service";
+/// Beside a canvas, where nothing is made before the changes are applied.
+pub const ADD_TO_CANVAS: &str = "Add to the canvas";
+pub const DONE: &str = "Done";
+pub const NOT_WANTED: &str = "Take back";
 /// The name of the picture of the block, and of a block without a name.
 pub const PREVIEW: &str = "On the canvas";
 pub const NAMELESS: &str = "New service";
