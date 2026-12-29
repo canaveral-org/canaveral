@@ -1028,66 +1028,82 @@ impl ServicePanel {
     pub(super) fn head(
         &self,
         known: Option<(&ServiceResource, &[Copy])>,
+        low: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let name = known.map(|(service, _)| service.spec.name.clone());
-        div()
+        let compact = low && kit::text_size::percent(cx) > 100;
+        let title = known.map(|(service, _)| {
+            let name = SharedString::from(service.spec.name.clone());
+            div()
+                .id("name")
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(name.clone())
+                .min_w_0()
+                .when(!compact, |name| name.truncate())
+                .text_size(kit::points(20.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name)
+        });
+        let glance = known.map(|(service, copies)| self.glance(service, copies, false, cx));
+        let actions = div()
             .flex_none()
             .flex()
-            .items_start()
+            .justify_end()
+            .child(kit::icon_button_sized(
+                "own-screen",
+                Icon::Maximize,
+                words::OWN_SCREEN,
+                true,
+                &self.buttons[0],
+                compact,
+                cx.listener(|this, _, window, cx| {
+                    let (organisation, project, id) = this.place;
+                    let to = Route::Service(organisation, project, id);
+                    (this.navigate.clone())(to, window, cx);
+                }),
+            ))
+            .child(kit::icon_button_sized(
+                "close",
+                Icon::Close,
+                words::CLOSE,
+                true,
+                &self.buttons[1],
+                compact,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            ));
+        let head = div().flex_none().flex().px(kit::points(16.));
+        if compact {
+            return head
+                .flex_col()
+                .gap(kit::points(4.))
+                .py(kit::points(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(kit::points(4.))
+                        .children(title)
+                        .child(actions),
+                )
+                .children(glance)
+                .into_any_element();
+        }
+        let details = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(kit::points(4.))
+            .children(title)
+            .children(glance);
+        head.items_start()
             .gap(kit::points(12.))
-            .px(kit::points(16.))
-            .pt(kit::points(16.))
-            .pb(kit::points(16.))
+            .py(kit::points(16.))
             .child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(kit::points(4.))
-                    .children(name.map(|name| {
-                        let name = SharedString::from(name);
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name)
-                    }))
-                    .children(
-                        known.map(|(service, copies)| self.glance(service, copies, false, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .child(kit::icon_button(
-                        "own-screen",
-                        Icon::Maximize,
-                        words::OWN_SCREEN,
-                        true,
-                        &self.buttons[0],
-                        cx.listener(|this, _, window, cx| {
-                            let (organisation, project, id) = this.place;
-                            let to = Route::Service(organisation, project, id);
-                            (this.navigate.clone())(to, window, cx);
-                        }),
-                    ))
-                    .child(kit::icon_button(
-                        "close",
-                        Icon::Close,
-                        words::CLOSE,
-                        true,
-                        &self.buttons[1],
-                        cx.listener(|this, _, window, cx| this.close(window, cx)),
-                    )),
-            )
+            .child(details)
+            .child(actions)
             .into_any_element()
     }
 
@@ -1100,7 +1116,7 @@ impl ServicePanel {
     ) -> AnyElement {
         let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
-            Loaded::Not(state) => (self.head(None, cx), vec![state], None),
+            Loaded::Not(state) => (self.head(None, low, cx), vec![state], None),
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
@@ -1136,7 +1152,11 @@ impl ServicePanel {
                     .border_color(hsla(kit::palette(cx).edge))
                     .children(self.changes(&service, cx))
                     .child(self.actions(&service, cx));
-                (self.head(Some((&service, &copies)), cx), body, Some(foot))
+                (
+                    self.head(Some((&service, &copies)), low, cx),
+                    body,
+                    Some(foot),
+                )
             }
         };
         let switch = foot.as_ref().map(|_| self.switch_row(cx));

@@ -856,6 +856,7 @@ impl ServicePanel {
                     known
                         .as_ref()
                         .map(|(service, copies)| (service, copies.as_slice())),
+                    false,
                     cx,
                 )
             };

@@ -238,6 +238,13 @@ fn project_pictures() {
             ),
             (
                 FakeSession::SignedIn,
+                "service-head-200",
+                (720, 480),
+                200,
+                vec![Step::SelectManagedService],
+            ),
+            (
+                FakeSession::SignedIn,
                 "managed-service-200",
                 (1000, 800),
                 200,
