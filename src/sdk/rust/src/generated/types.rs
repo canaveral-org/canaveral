@@ -10195,6 +10195,8 @@ pub struct VolumeResource {
     pub project: ProjectScope,
     #[serde(rename = "restoredFrom")]
     pub restored_from: Option<Id>,
+    #[serde(rename = "snapshotSchedule")]
+    pub snapshot_schedule: Option<VolumeSnapshotSchedule>,
     #[serde(rename = "spec")]
     pub spec: VolumeSpec,
     #[serde(rename = "state")]
@@ -10216,6 +10218,7 @@ impl Fits for VolumeResource {
             && self.observed.fits()
             && self.project.fits()
             && self.restored_from.fits()
+            && self.snapshot_schedule.fits()
             && self.spec.fits()
             && self.state.fits()
             && self.usage.fits()
@@ -10310,6 +10313,25 @@ impl Fits for VolumeSnapshotPreview {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotProblem {
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "madeRoom")]
+    pub made_room: bool,
+    #[serde(rename = "reason")]
+    pub reason: VolumeSnapshotFailure,
+}
+
+impl Fits for VolumeSnapshotProblem {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.made_room.fits()
+            && self.reason.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSnapshotResource {
     #[serde(rename = "createdAt")]
     pub created_at: Timestamp,
@@ -10323,6 +10345,8 @@ pub struct VolumeSnapshotResource {
     pub project: ProjectScope,
     #[serde(rename = "result")]
     pub result: Option<VolumeSnapshotResult>,
+    #[serde(rename = "scheduled")]
+    pub scheduled: bool,
     #[serde(rename = "sizeBytes")]
     pub size_bytes: VolumeBytes,
     #[serde(rename = "state")]
@@ -10342,6 +10366,7 @@ impl Fits for VolumeSnapshotResource {
             && self.node_id.fits()
             && self.project.fits()
             && self.result.fits()
+            && self.scheduled.fits()
             && self.size_bytes.fits()
             && self.state.fits()
             && self.version.fits()
@@ -10371,6 +10396,47 @@ impl Fits for VolumeSnapshotResult {
             && self.stored_bytes.fits()
             && self.taken_at.fits()
             && self.took_seconds.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotSchedule {
+    #[serde(rename = "everyHours")]
+    pub every_hours: u64,
+    #[serde(rename = "keep")]
+    pub keep: u64,
+    #[serde(rename = "lastReadyAt")]
+    pub last_ready_at: Option<Timestamp>,
+    #[serde(rename = "nextAt")]
+    pub next_at: Timestamp,
+    #[serde(rename = "problem")]
+    pub problem: Option<VolumeSnapshotProblem>,
+}
+
+impl Fits for VolumeSnapshotSchedule {
+    fn fits(&self) -> bool {
+        true
+            && self.every_hours.fits()
+            && self.keep.fits()
+            && self.last_ready_at.fits()
+            && self.next_at.fits()
+            && self.problem.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotScheduleInput {
+    #[serde(rename = "everyHours", default, skip_serializing_if = "Option::is_none")]
+    pub every_hours: Option<u64>,
+    #[serde(rename = "keep", default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<u64>,
+}
+
+impl Fits for VolumeSnapshotScheduleInput {
+    fn fits(&self) -> bool {
+        true
+            && self.every_hours.fits()
+            && self.keep.fits()
     }
 }
 
@@ -11490,8 +11556,11 @@ pub fn round_trip(
         "VolumeSnapshotFailure" => again::<VolumeSnapshotFailure>(value),
         "VolumeSnapshotPage" => again::<VolumeSnapshotPage>(value),
         "VolumeSnapshotPreview" => again::<VolumeSnapshotPreview>(value),
+        "VolumeSnapshotProblem" => again::<VolumeSnapshotProblem>(value),
         "VolumeSnapshotResource" => again::<VolumeSnapshotResource>(value),
         "VolumeSnapshotResult" => again::<VolumeSnapshotResult>(value),
+        "VolumeSnapshotSchedule" => again::<VolumeSnapshotSchedule>(value),
+        "VolumeSnapshotScheduleInput" => again::<VolumeSnapshotScheduleInput>(value),
         "VolumeSnapshotSource" => again::<VolumeSnapshotSource>(value),
         "VolumeSnapshotState" => again::<VolumeSnapshotState>(value),
         "VolumeSpec" => again::<VolumeSpec>(value),

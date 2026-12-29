@@ -1724,6 +1724,20 @@ fn samples() -> Golden {
             Mutation::DeleteVolumeSnapshot { object: snapshot },
         ),
         (
+            Actor::Session(verifier),
+            Mutation::SetVolumeSnapshotSchedule {
+                object: volume,
+                times: Some(VolumeSnapshotTimes::default()),
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::RunVolumeSnapshotSchedule {
+                object: volume,
+                snapshot_id: id,
+            },
+        ),
+        (
             Actor::Node(node),
             Mutation::ReportVolumeSnapshot {
                 object: snapshot,
@@ -1954,9 +1968,21 @@ fn samples() -> Golden {
             created_at: 100,
             result: Some(snapshot_result),
             failure: None,
+            scheduled: true,
         })),
         Resource::Volume(Box::new(Volume {
             restored_from: Some(id),
+            snapshot_schedule: Some(VolumeSnapshotSchedule {
+                every_hours: 24,
+                keep: 7,
+                next_at: 200,
+                last_ready_at: Some(100),
+                problem: Some(VolumeSnapshotProblem {
+                    at: 100,
+                    reason: VolumeSnapshotFailure::NoRoom,
+                    made_room: true,
+                }),
+            }),
             managed_by: PermanentManager::Stack { id },
             drift: Some(PermanentManager::Direct),
             usage: Some(volume_usage),

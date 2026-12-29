@@ -211,6 +211,7 @@ enum Endpoint {
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
+    VolumeSnapshotSchedule,
     VolumeSnapshots,
     VolumeSnapshot,
     Secrets,
@@ -706,7 +707,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
-            | Self::VolumeSnapshotPreview => Collection::Volumes {
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule => Collection::Volumes {
                 project: ids.project()?,
             },
             Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
@@ -756,6 +758,7 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
@@ -901,6 +904,7 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
     ) || expected == Method::PATCH
@@ -1000,7 +1004,9 @@ async fn dispatch<S: Store + 'static>(
                     || cluster::replies_ok(endpoint)
                     || matches!(
                         endpoint,
-                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                        Endpoint::PermanentManagement(_)
+                            | Endpoint::VolumeManagement
+                            | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1769,8 +1775,10 @@ mod tests {
                     "manageVolume",
                     "previewVolumeSnapshot",
                     "removeModel",
+                    "removeVolumeSnapshotSchedule",
                     "replaceSecret",
                     "setModelNodes",
+                    "setVolumeSnapshotSchedule",
                 ],
             ),
             (

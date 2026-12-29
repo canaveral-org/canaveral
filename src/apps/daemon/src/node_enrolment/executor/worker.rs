@@ -4,6 +4,7 @@ use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
+use canaverald::compute::engine;
 use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -725,7 +726,13 @@ impl Worker {
         let machines: Arc<std::sync::OnceLock<_>> = Arc::default();
         // Without them the host still runs its containers. Control sends it
         // no machine, because it does not report the feature.
-        let _ = settings.open_machines(&machines, subject.installation_id, io.handle());
+        let _ = settings.open_machines(
+            &machines,
+            subject.installation_id,
+            io.handle(),
+            // The containers do not wait for a download.
+            engine::installed,
+        );
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
             super::publish_features(&queue.root, false, machines.get().is_some())?;
@@ -1004,15 +1011,22 @@ impl Drop for Background {
     }
 }
 
+/// Whether an executor accepts these settings for virtual machines.
+#[cfg(test)]
+pub(crate) fn reads_machines(settings: serde_json::Value) -> bool {
+    serde_json::from_value::<machine::Settings>(settings).is_ok()
+}
+
 impl Settings {
     fn open_machines(
         &self,
         machines: &std::sync::OnceLock<machine::Machines>,
         installation: Uuid,
         io: &tokio::runtime::Handle,
+        engine: machine::GetEngine,
     ) -> Result<(), Failure> {
         if let (Some(settings), None) = (&self.virtual_machines, machines.get()) {
-            let opened = settings.open(installation, &self.cgroup_parent, io)?;
+            let opened = settings.open(installation, &self.cgroup_parent, io, engine)?;
             // Only one caller at a time opens them.
             let _ = machines.set(opened);
         }
@@ -1066,7 +1080,7 @@ impl Host {
         // The runtime may not end inside a task of its own.
         let io = self.io.handle().clone();
         let later = machine::until_open(move || {
-            settings.open_machines(&machines, installation, &io)?;
+            settings.open_machines(&machines, installation, &io, engine::install)?;
             offers.publish(None)
         });
         Ok((door, Some(Background(self.io.spawn(later)))))
