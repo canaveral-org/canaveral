@@ -342,7 +342,7 @@ pub(super) fn ensure_permanent_stopped(reader: &impl Reader, workload: Uuid) -> 
     Ok(())
 }
 
-pub(super) fn execution_revision(reader: &impl Reader, key: RecordKey) -> StorageResult<Version> {
+fn execution_revision(reader: &impl Reader, key: RecordKey) -> StorageResult<Version> {
     match reader.get(&key)? {
         None => Ok(0),
         Some(Record::ExecutionRevision(revision)) => Ok(revision),
@@ -841,6 +841,13 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
         Record::ExecutionRevision(through),
     );
     Ok(())
+}
+
+/// Whether `work` got its permit before the last drain of its node. That stays
+/// so after the drain is over.
+pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
+    Ok(through >= work.permit.id)
 }
 
 pub(in crate::apply) fn runs(
