@@ -174,7 +174,7 @@ fn build_list() -> Vec<Value> {
         ),
         tool(
             "environment_wait",
-            "Wait for ready or a terminal state, up to 30 seconds.",
+            "Wait for ready, paused or a terminal state, up to 30 seconds.",
             &[request_id(), ("timeoutMs", integer(1, MAX_WAIT_MS), true)],
         ),
         tool(
@@ -190,6 +190,16 @@ fn build_list() -> Vec<Value> {
         tool(
             "environment_release",
             "Release an environment lease.",
+            &[request_id(), operation(), generation()],
+        ),
+        tool(
+            "environment_pause",
+            "Stop an environment and keep its files. Its lease key ends.",
+            &[request_id(), operation(), generation()],
+        ),
+        tool(
+            "environment_resume",
+            "Start a paused environment again with its files, once there is room.",
             &[request_id(), operation(), generation()],
         ),
         tool(
@@ -836,7 +846,7 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
                 loop {
                     let state = client.status(request).await?;
                     match state["state"].as_str() {
-                        Some("waiting" | "admitted") => sleep(POLL).await,
+                        Some("waiting" | "admitted" | "pausing" | "resuming") => sleep(POLL).await,
                         Some(_) => return Ok(state),
                         None => return Err(Problem::local("invalid_api_response")),
                     }
@@ -851,6 +861,17 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
         }
         "environment_renew" => {
             let call = api.renew_ephemeral(organisation, project, request, Body::raw(args.into()));
+            client.environment(call, operation).await
+        }
+        "environment_pause" => {
+            let call = api.pause_ephemeral(organisation, project, request, Body::raw(args.into()));
+            let paused = client.environment(call, operation).await?;
+            // Its key ended with the pause. After a resume it gets another.
+            client.forget(request, &paused).await;
+            Ok(paused)
+        }
+        "environment_resume" => {
+            let call = api.resume_ephemeral(organisation, project, request, Body::raw(args.into()));
             client.environment(call, operation).await
         }
         "environment_release" | "environment_cancel" => {

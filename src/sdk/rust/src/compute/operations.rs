@@ -82,6 +82,12 @@ crate::operations::operations! {
     cancel_ephemeral: CANCEL_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
+    /// Pause an ephemeral environment.
+    ///
+    /// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+    pause_ephemeral: PAUSE_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
+        -> crate::types::EphemeralRequest;
     /// Explain placement for an ephemeral request.
     ///
     /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
@@ -99,6 +105,12 @@ crate::operations::operations! {
     /// `renewEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew`
     renew_ephemeral: RENEW_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralRenew]
+        -> crate::types::EphemeralRequest;
+    /// Resume a paused ephemeral environment.
+    ///
+    /// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+    resume_ephemeral: RESUME_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
     /// Look up a public image by name.
     ///

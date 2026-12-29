@@ -258,6 +258,8 @@ components:
                   - permanent_placement_stale
                   - ephemeral_intent_conflict
                   - ephemeral_transition
+                  - ephemeral_pause_unsupported
+                  - ephemeral_paused_disk_full
                   - ephemeral_quota
                   - ephemeral_policy_denied
                   - ephemeral_unsatisfiable
@@ -2634,7 +2636,7 @@ components:
       - generation
       type: object
     EphemeralGenerationNumber:
-      description: Identifies one request among all the project has submitted under any request ID. Generations start at 1 and are never reused. A cancel, renew or release naming another generation than the request's current one returns ephemeral_transition and changes nothing.
+      description: Identifies one request among all the project has submitted under any request ID. Generations start at 1 and are never reused. A cancel, renew, pause, resume or release naming another generation than the request's current one returns ephemeral_transition and changes nothing.
       maximum: 9007199254740991
       minimum: 1
       type: integer
@@ -2666,12 +2668,27 @@ components:
           type: boolean
         id:
           $ref: '#/components/schemas/Id'
+        keptUntil:
+          description: When the disk of a paused environment is wiped. Present while it is paused or resuming.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
         maxDeadline:
           $ref: '#/components/schemas/Timestamp'
         noticeDeadline:
           anyOf:
           - $ref: '#/components/schemas/Timestamp'
           - type: 'null'
+        pauseProblem:
+          description: Why a paused environment did not start, or could not keep its files. files_missing means that its node does not find its disk now. start_failed means that it was resumed and did not start in time. Resuming it tries again.
+          enum:
+          - files_missing
+          - start_failed
+        resumedUntil:
+          description: Present while a resumed environment starts. If it cannot start, it is paused again until this time.
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
       required:
       - id
       - admittedAt
@@ -2896,6 +2913,9 @@ components:
       - expired
       - preemption_notice
       - preempted
+      - pausing
+      - paused
+      - resuming
       - destroyed
       - cancelled
       - deadline_passed
@@ -3122,6 +3142,8 @@ components:
       - permanent_placement_stale
       - ephemeral_intent_conflict
       - ephemeral_transition
+      - ephemeral_pause_unsupported
+      - ephemeral_paused_disk_full
       - ephemeral_quota
       - ephemeral_clock_unavailable
       - service_clock_unavailable
@@ -15910,6 +15932,91 @@ paths:
         - project_key
         scope: project
       x-domain-binding: Mutation::IssueLeaseKey
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause:
+    put:
+      description: Only a ready Linux sandbox can be paused. Its programs stop and its lease key ends. Its node keeps its disk until keptUntil and then wipes it. The disk still counts for the quota; processors and memory are returned. Pausing a resuming environment stops its wait.
+      operationId: pauseEphemeral
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EphemeralGeneration'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EphemeralRequest'
+          description: Success
+          headers:
+            Canaveral-Expires-At:
+              $ref: '#/components/headers/LogicalExpiry'
+            Canaveral-Logical-Time:
+              $ref: '#/components/headers/LogicalTime'
+            Canaveral-Remaining-Seconds:
+              $ref: '#/components/headers/RemainingSeconds'
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Pause an ephemeral environment
+      x-authorization:
+      - action: use_ephemeral
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: Mutation::PauseEphemeral
   /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement:
     get:
       operationId: explainEphemeral
@@ -16145,6 +16252,91 @@ paths:
         - project_key
         scope: project
       x-domain-binding: Mutation::RenewEphemeral
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume:
+    put:
+      description: Only the actor who submitted the request can resume it. It starts again on the node that keeps its disk, with the same files and a new deadline. Until that node and the quota have room it stays resuming, and its placement says why.
+      operationId: resumeEphemeral
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: requestId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EphemeralGeneration'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EphemeralRequest'
+          description: Success
+          headers:
+            Canaveral-Expires-At:
+              $ref: '#/components/headers/LogicalExpiry'
+            Canaveral-Logical-Time:
+              $ref: '#/components/headers/LogicalTime'
+            Canaveral-Remaining-Seconds:
+              $ref: '#/components/headers/RemainingSeconds'
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Resume a paused ephemeral environment
+      x-authorization:
+      - action: use_ephemeral
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: Mutation::ResumeEphemeral
   /organisations/{organisationId}/projects/{projectId}/image-lookup:
     get:
       description: Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.

@@ -585,6 +585,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CancelEphemeralPreemption { .. }
         | M::FinishEphemeralPreemption { .. }
         | M::FailEphemeral { .. }
+        | M::PauseEphemeral { .. }
+        | M::ResumeEphemeral { .. }
+        | M::PausedEphemeral { .. }
+        | M::AdmitResumedEphemeral { .. }
         | M::DestroyEphemeral { .. } => Owner::Environment,
     }
 }

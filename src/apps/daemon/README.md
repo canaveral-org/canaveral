@@ -156,6 +156,11 @@ and asks for whole processors and whole mebibytes. Without internet access, set
 Restart the process after you change the file or an image, and after the node
 joins again. Running microVMs stay when the node is still the same.
 
+A paused microVM keeps its disk on its node, and only that node can start it
+again. Together, paused microVMs use at most a fifth of the node's disk. Build
+your images again after an upgrade: with an older image, a pause stops the
+programs as a power cut does.
+
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
 Control hands out requests only while it has one voter.
 

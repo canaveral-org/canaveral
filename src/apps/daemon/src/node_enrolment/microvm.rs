@@ -20,7 +20,8 @@ pub(super) const REPLY_BYTES: usize = 1024 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Poll {
-    /// Absent while the node cannot start a microVM.
+    /// Absent while the node cannot start a microVM. Without images it can
+    /// start only what it paused before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) capacity: Option<Capacity>,
     pub(super) reports: Vec<Report>,
@@ -53,6 +54,10 @@ pub(super) enum LeaseOutcome {
     Failed,
     /// The lease had ended, and nothing of the microVM is left.
     Removed,
+    /// The microVM is stopped, and its disk is kept.
+    Paused,
+    /// The microVM is stopped, and the node does not find its disk now.
+    PausedWithoutFiles,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -93,6 +98,13 @@ impl Report {
                 request_id,
                 generation,
                 lease_id,
+            },
+            LeaseOutcome::Paused | LeaseOutcome::PausedWithoutFiles => Mutation::PausedEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+                files_missing: outcome == LeaseOutcome::PausedWithoutFiles,
             },
         }
     }

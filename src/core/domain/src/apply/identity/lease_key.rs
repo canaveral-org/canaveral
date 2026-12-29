@@ -103,6 +103,39 @@ pub(in crate::apply) fn remove(plan: &mut Plan, object: Object) {
     records::stage_prune(plan, LeaseCredentialKey::new(object));
 }
 
+/// Ends the key of a paused environment. The owner stays recorded and can
+/// claim another key once it runs again.
+pub(in crate::apply) fn withdraw(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<()> {
+    let key = LeaseCredentialKey::new(object);
+    if let Some(credential) = records::get(reader, key)? {
+        let credential = LeaseCredential {
+            issued: None,
+            ..credential
+        };
+        records::stage(plan, LeaseCredentialKey::new(object), credential);
+    }
+    Ok(())
+}
+
+/// Refuses everybody but the owner of a request, who also still needs access
+/// to its project.
+pub(in crate::apply) fn check_owner(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    object: Object,
+) -> Decision<()> {
+    let owner = credential(reader, object)?.owner;
+    if Owner::of(identity) != Some(owner) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    owner.check_access(reader, project)
+}
+
 pub(in crate::apply) fn previous(
     reader: &impl Reader,
     identity: Identity,
@@ -318,8 +351,9 @@ pub(in crate::apply) fn check_bulk(
 }
 
 /// Every lease-key record belongs to the live generation it was registered
-/// for: a waiting or running request of that generation, and an issued key
-/// names that request's current lease. Ending a request removes its record.
+/// for: a waiting, running or paused request of that generation, and an issued
+/// key names the current lease of a running one. Ending a request removes its
+/// record.
 #[cfg(any(test, feature = "testing"))]
 pub(in crate::apply) fn check_invariants(
     tx: &crate::store::MemoryTransaction,
@@ -338,7 +372,11 @@ pub(in crate::apply) fn check_invariants(
             other => return Err(format!("lease key {object:?} names {other:?}")),
         };
         if request.generation != credential.generation
-            || !(request.state == EphemeralState::Waiting || request.state.running())
+            || !(matches!(
+                request.state,
+                EphemeralState::Waiting | EphemeralState::Pausing
+            ) || request.state.running()
+                || request.state.paused())
         {
             return Err(format!(
                 "lease key {object:?} outlived generation {}",
