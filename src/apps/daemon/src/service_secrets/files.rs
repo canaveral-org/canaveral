@@ -5,6 +5,7 @@
 
 use super::{invalid_key, KeyBytes, WrappingKey, KEY_FILE_PREFIX, KEY_LEN};
 use crate::private_file;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use canaveral_domain::SecretsKeyId;
 use std::{
     fs, io,
@@ -43,6 +44,10 @@ impl KeyFiles {
     /// only copy of another key, so it stays and nothing else is used.
     pub(super) fn committed_key(&self, id: SecretsKeyId) -> io::Result<WrappingKey> {
         let _turn = self.turn();
+        match self.version(id) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            found => return found,
+        }
         let key = match WrappingKey::load(&self.path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let key = WrappingKey::load(&self.offered)?;
@@ -72,7 +77,122 @@ impl KeyFiles {
     /// Whether the key is on this disk, in either file.
     pub(super) fn has(&self, id: SecretsKeyId) -> bool {
         let _turn = self.turn();
-        self.any().is_ok_and(|key| key.id == id)
+        self.version(id).is_ok() || self.any().is_ok_and(|key| key.id == id)
+    }
+
+    fn version_path(&self, id: SecretsKeyId) -> PathBuf {
+        let mut path = self.path.clone().into_os_string();
+        path.push(".key-");
+        path.push(URL_SAFE_NO_PAD.encode(id.0));
+        path.into()
+    }
+
+    fn version(&self, id: SecretsKeyId) -> io::Result<WrappingKey> {
+        let key = WrappingKey::load(&self.version_path(id))?;
+        if key.id == id {
+            Ok(key)
+        } else {
+            Err(invalid_key("the file holds another key"))
+        }
+    }
+
+    /// Keep a second key independently of the files that hold the active key.
+    pub(super) fn keep_version(&self, id: SecretsKeyId, secret: &KeyBytes) -> io::Result<()> {
+        if WrappingKey::derive(&secret[..]).is_none_or(|key| key.id != id) {
+            return Err(invalid_key("the offered key is another one"));
+        }
+        let _turn = self.turn();
+        self.write_version(id, secret)
+    }
+
+    fn write_version(&self, id: SecretsKeyId, secret: &KeyBytes) -> io::Result<()> {
+        match self.version(id) {
+            Ok(_) => private_file::sync_parent(&self.path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                private_file::write_durable(&self.version_path(id), &contents(secret)[..], false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Reuse an uncommitted candidate on restart. Both copies are durable
+    /// before the leader may name this key in the log.
+    pub(super) fn candidate(
+        &self,
+        request: uuid::Uuid,
+        current: SecretsKeyId,
+    ) -> io::Result<SecretsKeyId> {
+        let _turn = self.turn();
+        let candidate = self.candidate_path(request);
+        let key = match WrappingKey::load(&candidate) {
+            Ok(key) => key,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let mut secret = Zeroizing::new([0; KEY_LEN]);
+                getrandom::fill(&mut secret[..])
+                    .map_err(|_| io::Error::other("no random bytes"))?;
+                private_file::write_durable(&candidate, &contents(&secret)[..], false)?;
+                WrappingKey::load(&candidate)?
+            }
+            Err(error) => return Err(error),
+        };
+        if key.id == current {
+            return Err(invalid_key("the new key matches the current one"));
+        }
+        self.write_version(key.id, &key.secret)?;
+        Ok(key.id)
+    }
+
+    /// A named candidate has a durable versioned file. The temporary alias
+    /// is no longer needed once the name is committed.
+    pub(super) fn named(&self, request: uuid::Uuid, id: SecretsKeyId) -> io::Result<()> {
+        let _turn = self.turn();
+        let path = self.candidate_path(request);
+        match WrappingKey::load(&path) {
+            Ok(key) if key.id == id => {
+                self.version(id)?;
+                private_file::remove_durable(&path)
+            }
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn candidate_path(&self, request: uuid::Uuid) -> PathBuf {
+        let mut path = self.path.clone().into_os_string();
+        path.push(format!(".candidate-{request}"));
+        path.into()
+    }
+
+    /// Drop every local copy of the retired key only once the successor is
+    /// independently readable on this disk. An unrecognized file stays.
+    pub(super) fn retire(&self, from: SecretsKeyId, to: SecretsKeyId) -> io::Result<()> {
+        let _turn = self.turn();
+        if from == to {
+            return Err(invalid_key("the successor and retired key are the same"));
+        }
+        self.version(to)?;
+        let version = self.version_path(from);
+        for path in [&self.path, &self.offered, &version] {
+            match WrappingKey::load(path) {
+                Ok(key) if key.id == from => private_file::remove_durable(path)?,
+                Ok(_) if path != &version => {}
+                Ok(_) => return Err(invalid_key("the file holds another key")),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        // Existing encrypted backups use the installation's usual key path.
+        // Keep the new key in both places until its own retirement.
+        match WrappingKey::load(&self.path) {
+            Ok(key) if key.id == to => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                fs::hard_link(self.version_path(to), &self.path)?;
+            }
+            Err(error) => return Err(error),
+            Ok(_) => return Err(invalid_key("another key file is in its place")),
+        }
+        private_file::sync_parent(&self.path)
     }
 
     fn any(&self) -> io::Result<WrappingKey> {

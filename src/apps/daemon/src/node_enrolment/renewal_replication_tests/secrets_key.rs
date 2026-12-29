@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::service_secrets::Custody;
-use canaveral_domain::{ProjectScope, SecretsKeyId};
+use canaveral_domain::{ProjectScope, Query, QueryKind, SecretsKeyChange, SecretsKeyId, View};
 use canaverald::{
     control_membership::{execute, SharedKey},
     ControlMembershipRequest, SecretCustody, SecretIntent,
@@ -178,4 +178,107 @@ async fn control_nodes_share_the_secrets_key_and_never_vote_without_it() {
     network.cut(id(leader), id(follower), true);
     assert!(custodies[leader].share_once().await.is_err());
     assert!(!offered(&voters[follower]).exists() && !key_file(&voters[follower]).exists());
+}
+
+#[tokio::test]
+async fn key_replacement_waits_for_an_absent_control_and_survives_election() {
+    let _cluster = CLUSTER.lock().await;
+    let (voters, stores, network, _checkpoint, operator) = fixed_voters_with_clock(
+        VoterFixture::Membership,
+        Arc::new(TokioClock),
+        tempfile::tempdir,
+    )
+    .await;
+    let custodies: Vec<_> = voters
+        .iter()
+        .zip(&stores)
+        .map(|(voter, store)| Arc::new(Custody::new(store.clone(), key_file(voter))))
+        .collect();
+    let id = |index: usize| voters[index].subject.node_id;
+    let leader = elected(&voters, &stores, None).await;
+    let absent = (leader + 2) % 3;
+    for (index, custody) in custodies.iter().enumerate() {
+        if index != absent {
+            custody.listen();
+        }
+    }
+    let old = seal(&custodies[leader]).await.unwrap();
+    assert_eq!(
+        tests::setup_write(
+            &stores[leader],
+            None,
+            operator,
+            Mutation::ReplaceSecretsKey,
+            operation(510)
+        )
+        .await,
+        Applied::Empty,
+    );
+    let state = |index: usize| {
+        let store = &stores[index];
+        async move {
+            let reply = store
+                .read(Query {
+                    actor: Actor::Internal,
+                    at: 0,
+                    kind: QueryKind::SecretsKey,
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            let View::SecretsKey(Some(state)) = reply.value else {
+                panic!("no secrets key")
+            };
+            state
+        }
+    };
+    custodies[leader].rotate_once().await.unwrap();
+    custodies[leader].rotate_once().await.unwrap();
+    let distributing = state(leader).await;
+    assert_eq!(distributing.sealing(), old);
+    assert_eq!(distributing.rotation.unwrap().waiting, [id(absent)]);
+    custodies[absent].listen();
+    custodies[leader].rotate_once().await.unwrap();
+    let sealing = state(leader).await;
+    let new = sealing.sealing();
+    assert_ne!(old, new);
+    assert_eq!(
+        sealing.change(),
+        Some(SecretsKeyChange::Sealing { to: new, left: 0 })
+    );
+
+    for index in (0..3).filter(|index| *index != leader) {
+        network.cut(id(index), id(leader), true);
+        network.cut(id(leader), id(index), true);
+    }
+    let successor = elected(&voters, &stores, Some(leader)).await;
+    custodies[successor].rotate_once().await.unwrap();
+    custodies[successor].rotate_once().await.unwrap();
+    let retiring = state(successor).await;
+    assert_eq!(
+        retiring.change(),
+        Some(SecretsKeyChange::Retiring { from: old })
+    );
+    assert_eq!(retiring.rotation.unwrap().waiting, [id(leader)]);
+    assert_eq!(seal(&custodies[successor]).await, Ok(new));
+    for index in (0..3).filter(|index| *index != leader) {
+        network.cut(id(index), id(leader), false);
+        network.cut(id(leader), id(index), false);
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(45), async {
+        loop {
+            let current = elected(&voters, &stores, None).await;
+            let _ = custodies[current].rotate_once().await;
+            if state(current).await.change() == Some(SecretsKeyChange::Complete) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("retirement resumes when the isolated controller returns");
+    for custody in custodies {
+        assert_eq!(seal(&custody).await, Ok(new));
+    }
+    assert!(same_key(&key_file(&voters[0]), &key_file(&voters[1])));
+    assert!(same_key(&key_file(&voters[0]), &key_file(&voters[2])));
 }

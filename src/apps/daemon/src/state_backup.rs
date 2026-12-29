@@ -157,6 +157,36 @@ async fn secrets_problem(store: &SqliteStore, files: &Files) -> Result<Option<St
     }
 }
 
+/// A backup has one key-file slot. Wait until it can open every value in
+/// the image, and check again after copying the database.
+async fn backup_secrets_key(
+    store: &SqliteStore,
+) -> Result<Option<canaveral_domain::SecretsKeyId>, String> {
+    let query = Query {
+        actor: Actor::Internal,
+        at: 0,
+        kind: QueryKind::SecretsKey,
+    };
+    match store.read(query).await {
+        Ok(Ok(reply)) => match reply.value {
+            View::SecretsKey(None) => Ok(None),
+            View::SecretsKey(Some(state))
+                if matches!(
+                    state.change(),
+                    None | Some(canaveral_domain::SecretsKeyChange::Complete)
+                ) =>
+            {
+                Ok(Some(state.key_id))
+            }
+            View::SecretsKey(Some(_)) => {
+                Err("the secrets key is being replaced; the backup will retry".into())
+            }
+            _ => Err("could not read the state".into()),
+        },
+        _ => Err("could not read the state".into()),
+    }
+}
+
 fn describe(error: BackupError) -> String {
     match error {
         BackupError::RecoveryKeyUnregistered => {
@@ -217,6 +247,7 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
     // The store is read last. A roster in the node's files is then never
     // newer than the state, and an unchanged second read shows that both
     // belong together.
+    let secrets_key = backup_secrets_key(store).await?;
     let files = node_files(settings).map_err(failed)?;
     let scratch = tempfile::Builder::new()
         .prefix(IMAGE)
@@ -227,7 +258,9 @@ async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<Pat
         .write_backup_image(image.clone())
         .await
         .map_err(describe)?;
-    if node_files(settings).map_err(failed)? != files {
+    if node_files(settings).map_err(failed)? != files
+        || backup_secrets_key(store).await? != secrets_key
+    {
         return Err("the node's own files changed; trying again soon".into());
     }
     tokio::task::spawn_blocking(move || {

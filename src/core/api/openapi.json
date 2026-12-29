@@ -4671,6 +4671,7 @@
           "secret_unresolved",
           "secrets_single_control",
           "secrets_key_unavailable",
+          "secrets_key_changing",
           "lease_key_already_issued",
           "lease_key_claim_raced",
           "capability_not_found",
@@ -11396,6 +11397,52 @@
         "type": "string",
         "writeOnly": true
       },
+      "SecretsRotationStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "oldKeyRetired": {
+            "type": "boolean"
+          },
+          "readyNodes": {
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          },
+          "remaining": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "enum": [
+              "idle",
+              "requested",
+              "distributing",
+              "sealing",
+              "retiring",
+              "complete"
+            ],
+            "type": "string"
+          },
+          "waitingNodes": {
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "remaining",
+          "readyNodes",
+          "waitingNodes",
+          "oldKeyRetired"
+        ],
+        "type": "object"
+      },
       "ServiceChangeActor": {
         "oneOf": [
           {
@@ -16443,6 +16490,113 @@
           }
         ],
         "x-domain-binding": "Mutation::RegisterRecoveryKey"
+      }
+    },
+    "/installation/secrets-key": {
+      "get": {
+        "operationId": "getSecretsKey",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretsRotationStatus"
+                }
+              }
+            },
+            "description": "Progress"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the progress of a secrets key replacement",
+        "x-authorization": [
+          {
+            "action": "read_installation",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "QueryKind::SecretsKeyStatus"
+      },
+      "post": {
+        "operationId": "replaceSecretsKey",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Replacement requested"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Begin replacing the key that seals project secrets",
+        "x-authorization": [
+          {
+            "action": "edit_installation",
+            "actors": [
+              "operator"
+            ],
+            "scope": "installation"
+          }
+        ],
+        "x-domain-binding": "Mutation::ReplaceSecretsKey"
       }
     },
     "/installation/setting-changes": {

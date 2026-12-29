@@ -9266,6 +9266,42 @@ impl Fits for SecretResource {
 
 pub type SecretValue = String;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SecretsRotationStatus {
+    #[serde(rename = "oldKeyRetired")]
+    pub old_key_retired: bool,
+    #[serde(rename = "readyNodes")]
+    pub ready_nodes: Vec<Id>,
+    #[serde(rename = "remaining")]
+    pub remaining: Option<u64>,
+    #[serde(rename = "state")]
+    pub state: SecretsRotationStatusState,
+    #[serde(rename = "waitingNodes")]
+    pub waiting_nodes: Vec<Id>,
+}
+
+impl Fits for SecretsRotationStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.old_key_retired.fits()
+            && self.ready_nodes.fits()
+            && self.remaining.fits()
+            && self.state.fits()
+            && self.waiting_nodes.fits()
+    }
+}
+
+string_enum! {
+    SecretsRotationStatusState {
+        Idle => "idle",
+        Requested => "requested",
+        Distributing => "distributing",
+        Sealing => "sealing",
+        Retiring => "retiring",
+        Complete => "complete",
+    }
+}
+
 union! {
     ServiceChangeActor {
         Person(ServiceChangeActorPerson),
@@ -12652,6 +12688,8 @@ pub fn round_trip(
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "SecretsRotationStatus" => again::<SecretsRotationStatus>(value),
+        "SecretsRotationStatusState" => again::<SecretsRotationStatusState>(value),
         "ServiceChangeActor" => again::<ServiceChangeActor>(value),
         "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
         "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),

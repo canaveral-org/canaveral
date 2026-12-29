@@ -3676,7 +3676,10 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
             ),
             (
                 ask(Actor::Internal, QueryKind::SecretsKey),
-                View::SecretsKey(Some(key_id)),
+                View::SecretsKey(Some(canaveral_domain::SecretsKeyState {
+                    key_id,
+                    rotation: None,
+                })),
             ),
         ];
         for (query, expected) in queries {

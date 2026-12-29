@@ -19798,6 +19798,24 @@ coverage:
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
   - capabilities:
+      - api:getSecretsKey
+      - api:replaceSecretsKey
+      - cli:installation replace-secrets-key
+      - command:ReplaceSecretsKey
+      - command:ChangeSecretsKey
+      - query:SecretsKeyStatus
+      - query:OldSecretValues
+      - error:secrets_key_changing
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::secrets_key::key_replacement_waits_for_an_absent_control_and_survives_election
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::secret_tests::secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - feature:service-secret-environment-variable
     checks:
       - job: core/foundation

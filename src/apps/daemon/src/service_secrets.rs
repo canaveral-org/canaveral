@@ -15,8 +15,8 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_domain::{
     Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, Mutation, Outcome, Query,
-    QueryKind, SealedSecret, SecretsKeyId, ServiceSecrets, StorageResult, Store, StoreError, View,
-    MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
+    QueryKind, SealedSecret, SecretsKeyId, SecretsKeyState, ServiceSecrets, StorageResult, Store,
+    StoreError, View, MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
 use canaverald::{
@@ -37,6 +37,7 @@ use crate::private_file;
 
 mod files;
 mod handover;
+mod rotation;
 
 use files::KeyFiles;
 
@@ -78,6 +79,7 @@ pub(crate) struct Custody {
     store: Arc<SqliteStore>,
     files: KeyFiles,
     ready: Mutex<Option<WrappingKey>>,
+    sharing: Mutex<()>,
     receiving: handover::Receiving,
 }
 
@@ -87,11 +89,16 @@ impl Custody {
             store,
             files: KeyFiles::new(key_file),
             ready: Mutex::new(None),
+            sharing: Mutex::new(()),
             receiving: Default::default(),
         }
     }
 
     async fn committed(&self) -> StorageResult<Option<SecretsKeyId>> {
+        Ok(self.key_state().await?.map(|state| state.key_id))
+    }
+
+    async fn key_state(&self) -> StorageResult<Option<SecretsKeyState>> {
         let query = Query {
             actor: Actor::Internal,
             at: 0,
@@ -114,8 +121,8 @@ impl Custody {
     ) -> Result<(SealedSecret, Fingerprint), ErrorCode> {
         // Held to the end, so two first requests cannot make two keys.
         let mut ready = self.ready.lock().await;
-        let committed = match self.committed().await.map_err(unavailable)? {
-            Some(key_id) => key_id,
+        let committed = match self.key_state().await.map_err(unavailable)? {
+            Some(state) => state.sealing(),
             // Nothing to replace in an installation that never sealed a value.
             None if intent.revision != 1 => return Err(ErrorCode::NotFound),
             None => self.have_first_made(&mut ready).await?,
@@ -140,8 +147,11 @@ impl Custody {
     /// delivery goes on record, so a node without the key records none.
     pub(crate) async fn can_open(&self) -> Result<(), ErrorCode> {
         let mut ready = self.ready.lock().await;
-        if let Some(committed) = self.committed().await.map_err(unavailable)? {
-            self.key(&mut ready, committed)?;
+        if let Some(state) = self.key_state().await.map_err(unavailable)? {
+            self.key(&mut ready, state.key_id)?;
+            if let Some(canaveral_domain::SecretsKeyChange::Sealing { to, .. }) = state.change() {
+                self.key(&mut ready, to)?;
+            }
         }
         Ok(())
     }
@@ -156,16 +166,20 @@ impl Custody {
             return Ok(Vec::new());
         }
         let mut ready = self.ready.lock().await;
-        let committed = self
-            .committed()
+        let state = self
+            .key_state()
             .await
             .map_err(unavailable)?
             .ok_or(ErrorCode::Internal)?;
-        let key = self.key(&mut ready, committed)?;
         delivery
             .values
             .iter()
             .map(|secret| {
+                let id = secret.sealed.key_id();
+                if !state.allows(id) {
+                    return Err(ErrorCode::SecretsKeyUnavailable);
+                }
+                let key = self.key(&mut ready, id)?;
                 let context = SecretContext {
                     installation_id: self.store.identity().installation_id,
                     project_id: delivery.project.project_id,

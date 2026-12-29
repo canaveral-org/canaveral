@@ -1,4 +1,50 @@
 paths:
+  /installation/secrets-key:
+    get:
+      operationId: getSecretsKey
+      x-domain-binding: "QueryKind::SecretsKeyStatus"
+      summary: Read the progress of a secrets key replacement
+      x-authorization:
+        - action: read_installation
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Progress
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecretsRotationStatus"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    post:
+      operationId: replaceSecretsKey
+      x-domain-binding: "Mutation::ReplaceSecretsKey"
+      summary: Begin replacing the key that seals project secrets
+      x-authorization:
+        - action: edit_installation
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      responses:
+        "204": {description: Replacement requested}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /models:
     get:
       operationId: listModels
@@ -1536,6 +1582,20 @@ paths:
         "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    SecretsRotationStatus:
+      type: object
+      additionalProperties: false
+      required: [state, remaining, readyNodes, waitingNodes, oldKeyRetired]
+      properties:
+        state: {type: string, enum: [idle, requested, distributing, sealing, retiring, complete]}
+        remaining: {type: [integer, "null"], minimum: 0}
+        readyNodes:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        waitingNodes:
+          type: array
+          items: {$ref: "#/components/schemas/Id"}
+        oldKeyRetired: {type: boolean}
     ModelPut:
       type: object
       additionalProperties: false

@@ -59,6 +59,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
     (OperationId::DeleteVolumeSnapshot, Endpoint::VolumeSnapshot),
     (OperationId::ListSecrets, Endpoint::Secrets),
+    (OperationId::GetSecretsKey, Endpoint::SecretsKey),
+    (OperationId::ReplaceSecretsKey, Endpoint::SecretsKey),
     (OperationId::GetSecret, Endpoint::Secret),
     (OperationId::CreateSecret, Endpoint::SealSecret),
     (OperationId::ReplaceSecret, Endpoint::SealSecret),
@@ -158,6 +160,7 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
+        Endpoint::SecretsKey => Read::Query(QueryKind::SecretsKeyStatus),
         Endpoint::Databases
         | Endpoint::Volumes
         | Endpoint::VolumeSnapshots
@@ -432,6 +435,7 @@ async fn decode(
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,
         },
+        (SecretsKey, &Method::POST) => Mutation::ReplaceSecretsKey,
         (Secret, &Method::DELETE) => Mutation::DeleteSecret {
             object: endpoint.object(ids)?,
         },

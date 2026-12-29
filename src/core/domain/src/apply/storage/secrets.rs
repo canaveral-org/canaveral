@@ -33,6 +33,15 @@ pub(in crate::apply) fn access(object: Object, route: HttpRoute, create: bool) -
 pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> Decision<Plan> {
     match &command.mutation {
         Mutation::RegisterSecretsKey { key_id } => register_key(reader, *key_id),
+        Mutation::ReplaceSecretsKey => ask_for_another_key(
+            reader,
+            command
+                .operation
+                .as_ref()
+                .ok_or(ErrorCode::InvalidRequest)?
+                .id,
+        ),
+        Mutation::ChangeSecretsKey { step } => change_key(reader, step),
         Mutation::CreateSecret {
             object,
             name,
@@ -48,12 +57,292 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
     }
 }
 
-pub(in crate::apply) fn key(reader: &impl Reader) -> StorageResult<Option<SecretsKeyId>> {
+pub(in crate::apply) fn key(reader: &impl Reader) -> StorageResult<Option<SecretsKeyState>> {
+    let rotation = match reader.get(&RecordKey::SecretsKeyChange)? {
+        None => None,
+        Some(Record::SecretsKeyChange(change)) => Some(change),
+        _ => return Err(StoreError::Corrupt),
+    };
     match reader.get(&RecordKey::SecretsKey)? {
-        None => Ok(None),
-        Some(Record::SecretsKey(key_id)) => Ok(Some(key_id)),
+        None if rotation.is_none() => Ok(None),
+        Some(Record::SecretsKey(key_id)) => Ok(Some(SecretsKeyState { key_id, rotation })),
         _ => Err(StoreError::Corrupt),
     }
+}
+
+fn put_rotation(plan: &mut Plan, rotation: SecretsRotation) {
+    plan.put(
+        RecordKey::SecretsKeyChange,
+        Record::SecretsKeyChange(rotation),
+    );
+}
+
+fn ask_for_another_key(reader: &impl Reader, request: Uuid) -> Decision<Plan> {
+    if request.is_nil() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let state = key(reader)?.ok_or(ErrorCode::NotFound)?;
+    let mut plan = Plan::new(Applied::Empty);
+    if matches!(state.change(), None | Some(SecretsKeyChange::Complete)) {
+        put_rotation(
+            &mut plan,
+            SecretsRotation {
+                request,
+                change: SecretsKeyChange::Asked,
+                ready: Vec::new(),
+                waiting: Vec::new(),
+            },
+        );
+    }
+    Ok(plan)
+}
+
+pub(in crate::apply) fn rotation_status(
+    reader: &impl Reader,
+) -> StorageResult<SecretsRotationStatus> {
+    let rotation = key(reader)?.and_then(|state| state.rotation);
+    let (state, remaining) = match rotation.as_ref().map(|rotation| rotation.change) {
+        None => ("idle", None),
+        Some(SecretsKeyChange::Asked) => ("requested", None),
+        Some(SecretsKeyChange::Distributing { .. }) => ("distributing", None),
+        Some(SecretsKeyChange::Sealing { left, .. }) => ("sealing", Some(left)),
+        Some(SecretsKeyChange::Retiring { .. }) => ("retiring", Some(0)),
+        Some(SecretsKeyChange::Complete) => ("complete", Some(0)),
+    };
+    let (ready_nodes, waiting_nodes) = rotation.map_or_else(Default::default, |rotation| {
+        (rotation.ready, rotation.waiting)
+    });
+    Ok(SecretsRotationStatus {
+        state,
+        remaining,
+        ready_nodes,
+        waiting_nodes,
+        old_key_retired: state == "complete",
+    })
+}
+
+/// Every collection of secrets, in the order of the projects.
+fn each_project(
+    reader: &impl Reader,
+    mut visit: impl FnMut(ProjectScope) -> StorageResult<bool>,
+) -> StorageResult<()> {
+    let all = |collection, visit: &mut dyn FnMut(Uuid) -> StorageResult<bool>| {
+        let mut after = None;
+        while let Some(id) = reader.next_object_id(collection, after)? {
+            if !visit(id)? {
+                return Ok(false);
+            }
+            after = Some(id);
+        }
+        Ok(true)
+    };
+    all(Collection::Organisations, &mut |organisation_id| {
+        all(
+            Collection::Projects { organisation_id },
+            &mut |project_id| {
+                visit(ProjectScope {
+                    organisation_id,
+                    project_id,
+                })
+            },
+        )
+    })?;
+    Ok(())
+}
+
+fn total(reader: &impl Reader) -> StorageResult<u64> {
+    let mut total = 0_u64;
+    each_project(reader, |project| {
+        total = total
+            .checked_add(count(reader, project)?)
+            .ok_or(StoreError::Corrupt)?;
+        Ok(true)
+    })?;
+    Ok(total)
+}
+
+fn value(reader: &impl Reader, object: Object) -> StorageResult<(Version, SealedSecret)> {
+    match reader.get(&RecordKey::SecretValue(object))? {
+        Some(Record::SecretValue { revision, sealed }) => Ok((revision, sealed)),
+        _ => Err(StoreError::Corrupt),
+    }
+}
+
+/// Values that the newest key does not seal, for the leader to seal again.
+pub(in crate::apply) fn old_values(
+    reader: &impl Reader,
+    after: Option<Object>,
+    limit: usize,
+) -> Decision<Vec<OldSecretValue>> {
+    let Some(state) = key(reader)? else {
+        return Ok(Vec::new());
+    };
+    let mut passed = after.map(scope).transpose()?;
+    let mut last = after.map(|object| object.id);
+    let mut values = Vec::new();
+    each_project(reader, |project| {
+        // Nothing that another project keeps comes before the cursor.
+        if passed.is_some_and(|passed| passed != project) {
+            return Ok(true);
+        }
+        passed = None;
+        let mut from = last.take();
+        while count(reader, project)? > 0 {
+            let collection = Collection::Secrets { project };
+            let Some(id) = reader.next_object_id(collection, from)? else {
+                break;
+            };
+            from = Some(id);
+            let object = secret_object(project, id);
+            if object_resource(reader, object)?.is_none() {
+                continue;
+            }
+            let (revision, sealed) = value(reader, object)?;
+            if sealed.key_id() != state.sealing() {
+                values.push(OldSecretValue {
+                    object,
+                    revision,
+                    sealed,
+                });
+                if values.len() == limit {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    })?;
+    Ok(values)
+}
+
+fn change_key(reader: &impl Reader, step: &SecretsKeyStep) -> Decision<Plan> {
+    use SecretsKeyChange as Phase;
+    use SecretsKeyStep as Step;
+
+    let state = key(reader)?.ok_or(ErrorCode::NotFound)?;
+    let mut plan = Plan::new(Applied::Empty);
+    let request = state
+        .rotation
+        .as_ref()
+        .ok_or(ErrorCode::SecretsKeyChanging)?
+        .request;
+    let status = |change, ready: &Vec<Uuid>, waiting: &Vec<Uuid>| SecretsRotation {
+        request,
+        change,
+        ready: ready.clone(),
+        waiting: waiting.clone(),
+    };
+    let next = match (step, state.change()) {
+        (Step::Distribute { from, to }, Some(Phase::Asked))
+            if *from == state.key_id && to != from =>
+        {
+            SecretsRotation {
+                request,
+                change: Phase::Distributing { to: *to },
+                ready: Vec::new(),
+                waiting: Vec::new(),
+            }
+        }
+        (Step::Prepared { to, ready, waiting }, Some(Phase::Distributing { to: expected }))
+            if *to == expected =>
+        {
+            let change = if waiting.is_empty() && !ready.is_empty() {
+                Phase::Sealing {
+                    to: *to,
+                    left: total(reader)?,
+                }
+            } else {
+                Phase::Distributing { to: *to }
+            };
+            status(change, ready, waiting)
+        }
+        (
+            Step::Reseal {
+                object,
+                revision,
+                sealed,
+            },
+            Some(Phase::Sealing { to, .. }),
+        ) if sealed.key_id() == to => {
+            scope(*object)?;
+            // A replace or delete can win the race with a reseal. Its command
+            // counted the old value and the stale reseal must do nothing.
+            if object_resource(reader, *object)?.is_none() {
+                return Ok(plan);
+            }
+            let (stored, previous) = value(reader, *object)?;
+            if stored != *revision || previous.key_id() == to {
+                return Ok(plan);
+            }
+            if previous.key_id() != state.key_id {
+                return Err(StoreError::Corrupt.into());
+            }
+            count_down(&mut plan, &state, &previous)?;
+            plan.put(
+                RecordKey::SecretValue(*object),
+                Record::SecretValue {
+                    revision: stored,
+                    sealed: sealed.clone(),
+                },
+            );
+            return Ok(plan);
+        }
+        (
+            Step::Finish { to },
+            Some(Phase::Sealing {
+                to: expected,
+                left: 0,
+            }),
+        ) if *to == expected => {
+            let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
+            rotation.change = Phase::Retiring { from: state.key_id };
+            plan.put(RecordKey::SecretsKey, Record::SecretsKey(*to));
+            rotation
+        }
+        (Step::Retired { to, ready, waiting }, Some(Phase::Retiring { from }))
+            if *to == state.key_id =>
+        {
+            let change = if waiting.is_empty() && !ready.is_empty() {
+                Phase::Complete
+            } else {
+                Phase::Retiring { from }
+            };
+            status(change, ready, waiting)
+        }
+        _ => return Err(ErrorCode::SecretsKeyChanging.into()),
+    };
+    if !next.valid() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if state.rotation.as_ref() != Some(&next) {
+        put_rotation(&mut plan, next);
+    }
+    Ok(plan)
+}
+
+/// Count down only when an old value stops being needed.
+fn count_down(
+    plan: &mut Plan,
+    state: &SecretsKeyState,
+    previous: &SealedSecret,
+) -> StorageResult<()> {
+    if previous.key_id() == state.sealing() {
+        return Ok(());
+    }
+    let mut rotation = state.rotation.clone().ok_or(StoreError::Corrupt)?;
+    let SecretsKeyChange::Sealing { to, left } = &mut rotation.change else {
+        return Err(StoreError::Corrupt);
+    };
+    if previous.key_id() != state.key_id || previous.key_id() == *to {
+        return Err(StoreError::Corrupt);
+    }
+    *left = left.checked_sub(1).ok_or(StoreError::Corrupt)?;
+    put_rotation(plan, rotation);
+    Ok(())
+}
+
+fn forget_value(plan: &mut Plan, reader: &impl Reader, object: Object) -> StorageResult<()> {
+    let state = key(reader)?.ok_or(StoreError::Corrupt)?;
+    count_down(plan, &state, &value(reader, object)?.1)
 }
 
 pub(in crate::apply) fn count(reader: &impl Reader, project: ProjectScope) -> StorageResult<u64> {
@@ -70,14 +359,14 @@ fn register_key(reader: &impl Reader, key_id: SecretsKeyId) -> Decision<Plan> {
     let mut plan = Plan::new(Applied::Empty);
     match key(reader)? {
         None => plan.put(RecordKey::SecretsKey, Record::SecretsKey(key_id)),
-        Some(current) if current == key_id => {}
+        Some(current) if current.key_id == key_id => {}
         Some(_) => return Err(ErrorCode::SecretsKeyUnavailable.into()),
     }
     Ok(plan)
 }
 
 fn require_key(reader: &impl Reader, sealed: &SealedSecret) -> Decision<()> {
-    if key(reader)? != Some(sealed.key_id()) {
+    if key(reader)?.map(|state| state.sealing()) != Some(sealed.key_id()) {
         return Err(ErrorCode::SecretsKeyUnavailable.into());
     }
     Ok(())
@@ -169,6 +458,7 @@ fn replace(
     }
     require_key(reader, sealed)?;
     let mut plan = Plan::returning(Subject::Object(object), Resource::Secret(secret));
+    forget_value(&mut plan, reader, object)?;
     plan.put(
         RecordKey::SecretValue(object),
         Record::SecretValue {
@@ -194,6 +484,7 @@ fn delete(reader: &impl Reader, object: Object, version: Option<Version>) -> Dec
     let mut plan = Plan::new(Applied::Empty);
     plan.delete(object, secret.version)?;
     plan.put(RecordKey::SecretName(project, secret.name), Record::Pruned);
+    forget_value(&mut plan, reader, object)?;
     plan.put(RecordKey::SecretValue(object), Record::Pruned);
     stage(&mut plan, DeliveriesKey(object), None);
     plan.put(

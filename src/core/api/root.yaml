@@ -532,6 +532,7 @@ components:
         - secret_unresolved
         - secrets_single_control
         - secrets_key_unavailable
+        - secrets_key_changing
         - lease_key_already_issued
         - lease_key_claim_raced
         - capability_not_found

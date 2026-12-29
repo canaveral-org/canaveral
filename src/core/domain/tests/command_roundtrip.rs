@@ -1740,6 +1740,26 @@ fn samples() -> Golden {
                 key_id: SecretsKeyId([7; 32]),
             },
         ),
+        (Actor::Session(verifier), Mutation::ReplaceSecretsKey),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Distribute {
+                    from: SecretsKeyId([6; 32]),
+                    to: SecretsKeyId([7; 32]),
+                },
+            },
+        ),
+        (
+            Actor::Internal,
+            Mutation::ChangeSecretsKey {
+                step: SecretsKeyStep::Reseal {
+                    object: secret,
+                    revision: 1,
+                    sealed: sealed.clone(),
+                },
+            },
+        ),
         (
             Actor::Session(verifier),
             Mutation::CreateSecret {

@@ -229,7 +229,10 @@ fn the_first_key_stays_and_only_its_values_are_stored() {
     assert_eq!(register(&mut f, other), unavailable);
     assert_eq!(
         read_as(&f.tx, Actor::Internal, QueryKind::SecretsKey),
-        Ok(View::SecretsKey(Some(KEY)))
+        Ok(View::SecretsKey(Some(SecretsKeyState {
+            key_id: KEY,
+            rotation: None
+        })))
     );
     let register_key = Mutation::RegisterSecretsKey { key_id: other };
     assert!(matches!(
@@ -258,6 +261,172 @@ fn the_first_key_stays_and_only_its_values_are_stored() {
             sealed: sealed(KEY, 1)
         })
     );
+}
+
+#[test]
+fn secrets_key_replacement_resumes_each_phase_with_concurrent_secret_edits() {
+    let operator = fixture().1;
+    let next = SecretsKeyId([8; 32]);
+    let nodes = vec![id(1), id(2), id(3)];
+    for seed in 0..64 {
+        let mut rng = Rng(333 + seed);
+        let mut f = with_key();
+        let objects = [801, 802, 803].map(|number| secret_object(f.project, id(number)));
+        for (index, object) in objects.into_iter().enumerate() {
+            secret(f.send(f.owner, None, create(object, &format!("old-{index}"))));
+        }
+        let request = command(operator, 812, None, Mutation::ReplaceSecretsKey);
+        let read = |f: &Fixture| {
+            let Ok(View::SecretsKey(Some(state))) =
+                read_as(&f.tx, Actor::Internal, QueryKind::SecretsKey)
+            else {
+                panic!("no secrets key state");
+            };
+            state
+        };
+        let submit = |f: &mut Fixture, step| {
+            let command = Command::V2(CommandV2 {
+                actor: Actor::Internal,
+                at: AT,
+                operation: None,
+                if_match: None,
+                mutation: Mutation::ChangeSecretsKey { step },
+            });
+            let outcome = apply_under(&mut f.tx, command, CommandRules::CURRENT).unwrap();
+            assert_eq!(outcome, Outcome::V1(Applied::Empty), "seed {seed}");
+        };
+        // A restart reconstructs only committed rows. The new controller can
+        // submit a request whose first reply disappeared after commitment.
+        let restart = |f: &mut Fixture| {
+            f.tx = MemoryTransaction::from_rows(f.tx.rows().clone());
+        };
+        assert_eq!(run(&mut f.tx, request.clone()), Applied::Empty);
+        restart(&mut f);
+        assert_eq!(run(&mut f.tx, request.clone()), Applied::Empty);
+        assert_eq!(read(&f).sealing(), KEY);
+        submit(
+            &mut f,
+            SecretsKeyStep::Distribute {
+                from: KEY,
+                to: next,
+            },
+        );
+        restart(&mut f);
+        let missing = rng.next(3) as usize;
+        let ready = nodes
+            .iter()
+            .copied()
+            .filter(|node| *node != nodes[missing])
+            .collect();
+        submit(
+            &mut f,
+            SecretsKeyStep::Prepared {
+                to: next,
+                ready,
+                waiting: vec![nodes[missing]],
+            },
+        );
+        restart(&mut f);
+        assert_eq!(read(&f).sealing(), KEY);
+        assert_eq!(read(&f).rotation.unwrap().waiting, [nodes[missing]]);
+        submit(
+            &mut f,
+            SecretsKeyStep::Prepared {
+                to: next,
+                ready: nodes.clone(),
+                waiting: vec![],
+            },
+        );
+        restart(&mut f);
+
+        assert_eq!(read(&f).sealing(), next);
+        assert_eq!(
+            f.send(
+                f.owner,
+                None,
+                create(secret_object(f.project, id(805)), "late")
+            ),
+            Applied::Rejected(ErrorCode::SecretsKeyUnavailable)
+        );
+        let old = |f: &Fixture| match read_as(
+            &f.tx,
+            Actor::Internal,
+            QueryKind::OldSecretValues {
+                after: None,
+                limit: 16,
+            },
+        ) {
+            Ok(View::OldSecretValues(values)) => values,
+            _ => panic!("missing rotation work"),
+        };
+        let mut values = old(&f);
+        let first = values.swap_remove(rng.next(3) as usize);
+        if rng.next(2) == 0 {
+            secret(f.send(
+                f.owner,
+                Some(1),
+                Mutation::ReplaceSecret {
+                    object: first.object,
+                    revision: 2,
+                    sealed: sealed(next, 3),
+                },
+            ));
+        } else {
+            assert_eq!(
+                f.send(
+                    f.owner,
+                    Some(1),
+                    Mutation::DeleteSecret {
+                        object: first.object
+                    }
+                ),
+                Applied::Empty
+            );
+        }
+        values.push(first);
+        for value in values {
+            let step = SecretsKeyStep::Reseal {
+                object: value.object,
+                revision: value.revision,
+                sealed: sealed(next, 4),
+            };
+            submit(&mut f, step.clone());
+            restart(&mut f);
+            submit(&mut f, step);
+        }
+        assert!(old(&f).is_empty());
+        assert_eq!(
+            read(&f).change(),
+            Some(SecretsKeyChange::Sealing { to: next, left: 0 })
+        );
+        submit(&mut f, SecretsKeyStep::Finish { to: next });
+        restart(&mut f);
+        assert!(!read(&f).allows(KEY));
+        submit(
+            &mut f,
+            SecretsKeyStep::Retired {
+                to: next,
+                ready: vec![nodes[0]],
+                waiting: nodes[1..].to_vec(),
+            },
+        );
+        restart(&mut f);
+        assert_eq!(
+            read(&f).change(),
+            Some(SecretsKeyChange::Retiring { from: KEY })
+        );
+        submit(
+            &mut f,
+            SecretsKeyStep::Retired {
+                to: next,
+                ready: nodes.clone(),
+                waiting: vec![],
+            },
+        );
+        restart(&mut f);
+        assert_eq!(run(&mut f.tx, request), Applied::Empty);
+        assert_eq!(read(&f).change(), Some(SecretsKeyChange::Complete));
+    }
 }
 
 /// The value is bound to the revision the control node expected. If another
