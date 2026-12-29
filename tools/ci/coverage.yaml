@@ -18498,6 +18498,11 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
           - canaverald-bin::node_enrolment::control::tests::a_virtual_machine_on_a_higher_level_gets_room_before_an_app
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::vms_of_two_lost_hosts_move_by_level
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::hosts_that_wait_for_the_mesh_together_are_compared
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::a_host_that_is_ready_a_moment_later_takes_the_next_turn
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::a_lost_host_that_is_not_ready_keeps_nothing_from_another
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::moves_of_several_lost_hosts_stop_at_the_budget_and_go_on
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level

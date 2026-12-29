@@ -1370,7 +1370,7 @@ async fn vms_of_a_lost_machine_move_by_level() {
             .unwrap(),
         Applied::Empty.into()
     );
-    let room = async |id, cpu_millicores| {
+    let room = async |id, survivor: canaveral_domain::NodeActor, cpu_millicores| {
         let nodes = store.read_control_snapshot().await.unwrap().unwrap().nodes;
         let node = nodes.iter().find(|node| node.id == survivor.node_id);
         assert!(matches!(
@@ -1402,7 +1402,7 @@ async fn vms_of_a_lost_machine_move_by_level() {
         ));
     };
     // Room for one small VM.
-    room(next(), 10).await;
+    room(next(), survivor, 10).await;
     let roster = LeasePosition {
         index: authority.membership.index,
         term: authority.membership.term,
@@ -1448,14 +1448,49 @@ async fn vms_of_a_lost_machine_move_by_level() {
             .await
             .unwrap();
     }
-    let mut observation = ReplacementObservation::default();
-    let mut advance = async || {
+    // The second machine has no room until the end.
+    let second = super::super::mesh_fencing::enrol_host(store, 91, 1, "level-second").await;
+    room(next(), second, 0).await;
+    // Only a machine that reported a moment ago takes over a VM.
+    for machine in [survivor, second] {
+        let nodes = store.read_control_snapshot().await.unwrap().unwrap().nodes;
+        let node = nodes.into_iter().find(|node| node.id == machine.node_id);
+        let mut inventory = node.unwrap().inventory;
+        inventory.platform = canaveral_domain::HostPlatform::Linux;
+        let reported = store
+            .propose(command(
+                Actor::Node(machine),
+                next(),
+                None,
+                Mutation::ObserveHost {
+                    node: machine,
+                    received_at: 100,
+                    previous_revision: 0,
+                    inventory,
+                },
+            ))
+            .await
+            .unwrap();
+        assert!(
+            matches!(reported, Outcome::V1(Applied::Resource(_) | Applied::Empty)),
+            "{reported:?}"
+        );
+    }
+    let observation = tokio::sync::Mutex::new(ReplacementObservation::default());
+    let advance = async || {
         store
-            .advance_stateless_replacement(target, &mut observation)
+            .advance_stateless_replacement_at(target, &mut *observation.lock().await, 100)
             .await
             .unwrap()
     };
-    assert_eq!(advance().await, ReplacementStep::Revoked);
+    let prepare = async || {
+        store
+            .prepare_stateless_replacement_at(target, &mut *observation.lock().await, 100)
+            .await
+            .unwrap()
+    };
+    // Asking what is next does everything that comes before a move.
+    assert_eq!(prepare().await, ReplacementStep::Revoked);
     let revocation = store.mesh_exclusion(target, || None).await.unwrap();
     let revocation = revocation.unwrap().revision;
     for node in store.read_control_snapshot().await.unwrap().unwrap().nodes {
@@ -1481,16 +1516,67 @@ async fn vms_of_a_lost_machine_move_by_level() {
         moved
     };
     let full = ReplacementStep::Refused(ErrorCode::InsufficientFailoverReserve);
+    // High is the second level in the list and Low the last.
+    assert_eq!(prepare().await, ReplacementStep::Ready(1));
+    assert!(moved().await.is_empty());
     assert_eq!(advance().await, ReplacementStep::Placed);
     assert_eq!(moved().await, ["small"]);
     assert_eq!(advance().await, full);
-    room(next(), 50).await;
+    // Only the second machine has room for the large one, and it is held for
+    // other work. The low one fits on the first.
+    room(next(), second, 40).await;
+    room(next(), survivor, 20).await;
+    hold(&group, second, Some(low.object)).await;
+    assert_eq!(prepare().await, ReplacementStep::Ready(3));
     assert_eq!(advance().await, ReplacementStep::Placed);
-    assert_eq!(moved().await, ["large", "small"]);
-    assert_eq!(advance().await, full);
-    room(next(), 60).await;
+    assert_eq!(moved().await, ["low", "small"]);
+    assert_eq!(
+        advance().await,
+        ReplacementStep::Refused(ErrorCode::Unavailable)
+    );
+    hold(&group, second, None).await;
     assert_eq!(advance().await, ReplacementStep::Placed);
     assert_eq!(moved().await, ["low", "large", "small"]);
-    assert_eq!(advance().await, ReplacementStep::Complete);
+    assert_eq!(prepare().await, ReplacementStep::Complete);
     group.close().await;
+}
+
+/// Holds a machine for this other work on every voter, or lets it go.
+async fn hold(
+    group: &Group,
+    machine: canaveral_domain::NodeActor,
+    work: Option<canaveral_domain::Object>,
+) {
+    let applied = group.node(0).health().await.unwrap().last_applied.unwrap();
+    for replica in 0..3 {
+        group.applied(replica, applied).await;
+        group
+            .node(replica)
+            .database
+            .run(move |handle| {
+                let tx = handle
+                    .connection
+                    .transaction()
+                    .map_err(crate::database::sql_error)?;
+                let mut rows = crate::records::Rows::new(&tx, None);
+                let record = work.map_or(Record::Pruned, |work| {
+                    let trigger = canaveral_domain::EphemeralPreemption::HigherPriority {
+                        project: work.collection.project().unwrap(),
+                        request_id: Uuid::from_u128(93_900),
+                        generation: 1,
+                    };
+                    let held = serde_json::json!({
+                        "trigger": trigger,
+                        "expires_at": u32::MAX,
+                        "deadline_key": work,
+                        "victims": [],
+                    });
+                    Record::EphemeralHold(serde_json::from_value(held).unwrap())
+                });
+                rows.put(RecordKey::EphemeralHold(machine.node_id), record)?;
+                tx.commit().map_err(crate::database::sql_error)
+            })
+            .await
+            .unwrap();
+    }
 }
