@@ -166,7 +166,9 @@ impl Mutations {
                 let then = entry.then.clone();
                 if entry.let_go {
                     // This is the task, which has to run to its end.
-                    entry._sending.take().map(Task::detach);
+                    if let Some(sending) = entry._sending.take() {
+                        sending.detach();
+                    }
                     this.forget(id);
                 }
                 then
