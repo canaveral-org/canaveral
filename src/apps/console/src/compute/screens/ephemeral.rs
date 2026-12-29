@@ -383,6 +383,11 @@ impl Render for EphemeralScreen {
                 kit::paragraphs("no-lease", vec![words::NO_LEASE.into()], cx).into_any_element()
             }
         });
+        #[cfg(not(target_arch = "wasm32"))]
+        let screen = {
+            let simulator = read.as_ref().is_some_and(words::simulator);
+            (simulator || self.screen.is_some()).then(|| self.screen_part(cx))
+        };
         let request = self.request.clone();
         let details = kit::live(
             "request-data",
@@ -423,8 +428,7 @@ impl Render for EphemeralScreen {
             details_part = details_part.child(kit::paragraphs("wipe", vec![wipe], cx));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if read.as_ref().is_some_and(words::simulator) || self.screen.is_some() {
-            let screen = self.screen_part(cx);
+        if let Some(screen) = screen {
             content = content.child(kit::wide_section(
                 "simulator-screen",
                 words::SCREEN_SECTION,
