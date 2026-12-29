@@ -6444,7 +6444,7 @@ fn a_vm_turns_off_and_on_and_keeps_its_settings() {
         value.conditions.iter().map(|entry| entry.kind).collect()
     };
 
-    // An entry logged before schema 64 keeps its refusal.
+    // An entry logged before schema 70 keeps its refusal.
     for config in [
         serde_json::json!({"stopped": true}),
         serde_json::json!({"sshKeys": []}),

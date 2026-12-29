@@ -446,7 +446,7 @@ impl ServiceVolume {
         linux::grow_ext4(mount.device.as_fd(), mount.open_exact()?.as_fd(), bytes)
     }
 
-    fn mounted_path(&self) -> io::Result<&Path> {
+    pub(crate) fn mounted_path(&self) -> io::Result<&Path> {
         let mount = self
             .mount
             .as_ref()

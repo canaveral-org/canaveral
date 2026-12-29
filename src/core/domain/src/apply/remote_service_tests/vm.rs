@@ -5,7 +5,7 @@ use super::stop::{drive, execution, held, only, report, runnable, start, stop, t
 use super::*;
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
-fn vm_with_disk() -> ServiceWithVolume {
+pub(super) fn vm_with_disk() -> ServiceWithVolume {
     let (mut tx, other_service, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = other_service.collection.project().unwrap();
     let vm = object(project, PermanentKind::Vm, 1_402);
@@ -13,6 +13,7 @@ fn vm_with_disk() -> ServiceWithVolume {
     give_volume_room(&mut tx, 4096);
     provision_service_volume(&mut tx, owner, volume, id(1_404), 2);
     let mut desired = spec(PermanentKind::Vm, 10);
+    desired.name = "build-box".into();
     let PermanentConfig::Vm(settings) = &mut desired.workload else {
         unreachable!()
     };
@@ -39,7 +40,7 @@ fn vm_with_disk() -> ServiceWithVolume {
 }
 
 /// The VM runs on SECOND, under the lease of that host's executor.
-fn running_vm() -> (ServiceWithVolume, PermanentWork) {
+pub(super) fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     let mut f = vm_with_disk();
     for host in [HOST, SECOND] {
         report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
@@ -70,7 +71,7 @@ fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     (f, work)
 }
 
-fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     crate::cluster_records::retired_container_execution(tx, work)
         .unwrap()
         .is_some()
@@ -138,6 +139,68 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
         checked_admission(&f.tx, &admission(&offered.spec)),
         Err(LeaseRefusal::NotAdmitted)
     );
+}
+
+#[test]
+fn a_linux_vm_looks_up_the_names_of_its_project() {
+    let (mut f, work) = running_vm();
+    let names = |tx: &_, work: PermanentWork| {
+        read_as(
+            tx,
+            Actor::Node(work.node()),
+            QueryKind::ProjectEndpoints { consumer: work },
+        )
+        .map(|view| {
+            let View::ProjectEndpoints(page) = view else {
+                panic!("no project view");
+            };
+            let names = crate::network::project_endpoint_aliases(tx, &page).unwrap();
+            assert_eq!(names.len(), page.endpoints.len());
+            (page.endpoints.iter().map(|row| row.service_id)).collect::<Vec<_>>()
+        })
+    };
+    // It is one of the names itself, until its host has not been heard for
+    // a while. That never spoils the names of the others.
+    let vm = f.service.id;
+    // It and a service of the project find each other.
+    let mut both = f.tx.clone();
+    let service = f.other_service;
+    let pinned = RemotePlacement::ResolveImages {
+        failure: None,
+        object: service,
+        generation: 1,
+        images: Some(images()),
+    };
+    resource_reply(remote(&mut both, CONTROL, pinned));
+    for host in [HOST, SECOND] {
+        let mut features = SERVICE_FEATURES.to_vec();
+        features.push(LINUX_VM_FEATURE);
+        report_features(&mut both, host, &features);
+        attest(&mut both, host);
+    }
+    drive(&mut both, service);
+    let server = self::work(&both, service, 0);
+    for (sequence, result) in [(1, RemoteResult::Accepted), (2, RemoteResult::Started)] {
+        report(&mut both, server, sequence, result);
+    }
+    let mut all = vec![vm, service.id];
+    all.sort_unstable();
+    for asking in [work, server] {
+        assert_eq!(names(&both, asking), Ok(all.clone()));
+    }
+    // It does so from a host that runs VMs only, and only while it runs.
+    let mut node = fixture_node(&f.tx, SECOND);
+    node.cluster.roles.host.remove(&HostRole::Container);
+    put_node(&mut f.tx, node);
+    assert_eq!(names(&f.tx, work), Ok(vec![vm]));
+    let mut silent = f.tx.clone();
+    tick(&mut silent, 60);
+    assert_eq!(names(&silent, work), Ok(vec![]));
+    let mut other = work;
+    other.permit.id += 1;
+    assert_eq!(names(&f.tx, other), Err(ErrorCode::NotFound));
+    stop(&mut f.tx, f.owner, f.service, 50);
+    assert_eq!(names(&f.tx, work), Err(ErrorCode::NotFound));
 }
 
 #[test]

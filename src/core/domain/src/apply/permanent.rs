@@ -1029,23 +1029,21 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
     }
 }
 
-/// The permit of a service replica when its node can never report it again.
-/// This is no stop proof either: the container runs on until its lease ends.
+/// The permit of a service replica, or of a VM that a host's executor runs,
+/// when its node can never report it again. This is no stop proof either: it
+/// runs on until its lease ends.
 pub(super) fn lost_permit(
     reader: &impl Reader,
     object: Object,
     replica: u16,
 ) -> Decision<Option<crate::LostPermit>> {
-    let service = matches!(
-        object.collection,
-        Collection::Permanent {
-            resource_kind: PermanentKind::Service,
-            ..
-        }
-    );
-    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+    let Some(permit) = report_permit(reader, object, replica)? else {
         return Ok(None);
     };
+    // A VM that moves between hosts is settled on its own path.
+    if !container::placement::for_executor(reader, object, &row(reader, object)?)? {
+        return Ok(None);
+    }
     let work = PermanentWork {
         object,
         replica,
