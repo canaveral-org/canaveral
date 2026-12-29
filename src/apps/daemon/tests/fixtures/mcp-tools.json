@@ -48,6 +48,11 @@
           ],
           "type": "string"
         },
+        "level": {
+          "maximum": 10000,
+          "minimum": 1,
+          "type": "integer"
+        },
         "operationId": {
           "format": "uuid",
           "maxLength": 36,
@@ -128,7 +133,6 @@
         "resources",
         "durationSeconds",
         "access",
-        "priority",
         "preemptible"
       ],
       "type": "object"

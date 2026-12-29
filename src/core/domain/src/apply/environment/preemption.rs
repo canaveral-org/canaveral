@@ -38,7 +38,7 @@ pub(super) fn victims(
                 || at >= value.spec.queue_deadline
                 || !organisation(reader, project.organisation_id)?
                     .is_some_and(|org| org.state == OrganisationState::Active)
-                || load_scopes(reader, *project, queue(reader)?)?
+                || load_scopes(reader, *project, &queue(reader)?)?
                     .iter()
                     .any(|scope| !admission_fits(scope, &value))
             {

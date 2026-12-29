@@ -4,6 +4,8 @@ use crate::persistence::check_snapshot_row;
 
 #[path = "storage_tests/growth.rs"]
 mod growth;
+#[path = "storage_tests/schedule.rs"]
+mod schedule;
 #[path = "storage_tests/snapshots.rs"]
 mod snapshots;
 

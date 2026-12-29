@@ -8,20 +8,33 @@ use canaveral_domain::{
 
 /// Place three VM replicas on the same host enrolled after the voter roster is pinned.
 pub(super) async fn placed(store: &SqliteStore) -> [VmExecutionFixture; 3] {
-    place(store, [false; 3]).await
+    place(store, [false; 3], [None; 3]).await
 }
 
 pub(super) async fn placed_cluster(store: &SqliteStore) -> [VmExecutionFixture; 3] {
     assert!(store.enable_vm_dispatch().await.unwrap());
-    place(store, [true; 3]).await
+    place(store, [true; 3], [None; 3]).await
+}
+
+/// Cluster VMs of which each may ask for its own CPU.
+pub(super) async fn placed_sizes(
+    store: &SqliteStore,
+    cpu: [Option<u64>; 3],
+) -> [VmExecutionFixture; 3] {
+    assert!(store.enable_vm_dispatch().await.unwrap());
+    place(store, [true; 3], cpu).await
 }
 
 pub(super) async fn placed_mixed(store: &SqliteStore) -> [VmExecutionFixture; 3] {
     assert!(store.enable_vm_dispatch().await.unwrap());
-    place(store, [true, true, false]).await
+    place(store, [true, true, false], [None; 3]).await
 }
 
-async fn place(store: &SqliteStore, clustered: [bool; 3]) -> [VmExecutionFixture; 3] {
+async fn place(
+    store: &SqliteStore,
+    clustered: [bool; 3],
+    cpu: [Option<u64>; 3],
+) -> [VmExecutionFixture; 3] {
     let at = committed_clock(store).await;
     let View::Resource(Resource::Node(local)) = store
         .read(Query {
@@ -164,8 +177,18 @@ async fn place(store: &SqliteStore, clustered: [bool; 3]) -> [VmExecutionFixture
     }
 
     let mut fixtures = Vec::with_capacity(plans.len());
-    for (plan, clustered) in plans.into_iter().zip(clustered) {
+    for ((plan, clustered), cpu) in plans.into_iter().zip(clustered).zip(cpu) {
         let mut create = plan.create();
+        if let Some(cpu) = cpu {
+            let Command::V2(body) = &mut create;
+            let Mutation::CreatePermanent { spec, .. } = &mut body.mutation else {
+                unreachable!();
+            };
+            let canaveral_domain::PermanentConfig::Vm(vm) = &mut spec.workload else {
+                unreachable!();
+            };
+            vm.resources.cpu_millicores = cpu;
+        }
         if clustered {
             let Command::V2(body) = &mut create;
             let Mutation::CreatePermanent {

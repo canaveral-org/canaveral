@@ -2635,7 +2635,9 @@ pub(super) async fn poll_client(
     };
     match offer {
         None => Ok(None),
-        Some(offer) if offer.work.node() == subject.actor() && offer.port != 0 => {
+        Some(offer)
+            if offer.work.node() == subject.actor() && offer.door != ClientDoor::Port(0) =>
+        {
             Ok(Some((offer, stream)))
         }
         Some(_) => Err(crypto_error()),

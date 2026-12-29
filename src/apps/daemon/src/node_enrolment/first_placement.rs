@@ -751,6 +751,7 @@ mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            temporary_folders: None,
         });
         grant.admission.binding = LeaseBinding::Container {
             work,
@@ -853,6 +854,7 @@ mod tests {
                 access: VolumeAccess::Ready,
             },
             restart_due: false,
+            drained: false,
             granted_volumes: vec![],
         };
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);

@@ -1934,7 +1934,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
     Some(match mutation {
         Mutation::ReportInventory { .. } => Report,
         Mutation::ConfigureNode { .. } => Configure,
-        Mutation::SetNodeDefaults { .. } => Defaults,
+        Mutation::SetNodeDefaults { .. }
+        | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ChangeSetting { .. } => Defaults,
         Mutation::CreateJoinToken { .. } => CreateToken,
         Mutation::RevokeJoinToken { .. } => RevokeToken,
         Mutation::EnrolNode { .. } => Enrol,
@@ -1959,6 +1961,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::Initialise { .. }
         | Mutation::RefreshOperatorSetup { .. }
         | Mutation::EditInstallation { .. }
+        | Mutation::SetPriorityLevels { .. }
+        | Mutation::SetProjectPriorityMaximum { .. }
+        | Mutation::SetWorkPriority { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::RegisterRecoveryKey { .. }
         | Mutation::RotateRecoveryKey { .. }
         | Mutation::CreateOrganisation { .. }
@@ -1997,6 +2003,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
+        | Mutation::AddOwnImage { .. }
+        | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
@@ -2004,6 +2012,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::SetVolumeSnapshotSchedule { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
@@ -4900,10 +4910,14 @@ mod canvas_tests;
 mod database_tests;
 #[path = "model_tests.rs"]
 mod model_tests;
+#[path = "own_image_tests.rs"]
+mod own_image_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
 #[path = "secret_tests.rs"]
 mod secret_tests;
+#[path = "settings_tests.rs"]
+mod settings_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 
@@ -6205,6 +6219,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     duration_seconds: 100,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     pause_at_end: false,
                     queue_deadline: 500,
@@ -6286,7 +6301,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            14_393_083_998_178_455_762,
+            9_862_108_045_714_282_234,
         )
     );
 }

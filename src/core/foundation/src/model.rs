@@ -57,6 +57,10 @@ pub enum Collection {
     Secrets {
         project: ProjectScope,
     },
+    /// The system images a project added itself.
+    OwnImages {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -105,7 +109,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u8,
+        priority: u16,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -131,6 +135,10 @@ pub enum Collection {
     },
     SetupCredentials {
         organisation_id: Uuid,
+    },
+    /// Of one project, or of the cluster and its machines.
+    SettingChanges {
+        project: Option<ProjectScope>,
     },
 }
 
@@ -164,6 +172,7 @@ impl Collection {
             Self::OrganisationMembers { organisation_id }
             | Self::Projects { organisation_id }
             | Self::SetupCredentials { organisation_id } => Some(organisation_id),
+            Self::SettingChanges { project } => project.map(|project| project.organisation_id),
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
@@ -175,6 +184,7 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -194,9 +204,11 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
+            Self::SettingChanges { project } => project,
             _ => None,
         }
     }
@@ -232,11 +244,18 @@ errors! {
     VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SystemImageQuota => ("system_image_quota", 409, "Project system image limit reached"),
+    SystemImageInUse => ("system_image_in_use", 409, "A virtual machine still uses this system image"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
-    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Most control nodes must have the secrets key before the first secret"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "A control node does not have the secrets key"),
+    SettingUnknown => ("setting_unknown", 404, "There is no setting with this key"),
+    SettingLevel => ("setting_level", 409, "This setting cannot be changed at this level"),
+    SettingType => ("setting_type", 422, "This is not a value of the type of the setting"),
+    SettingOutOfRange => ("setting_out_of_range", 422, "Value is outside the allowed range of the setting"),
+    SettingOutsideLimits => ("setting_outside_limits", 422, "Value is outside the limits that the cluster allows"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -315,10 +334,10 @@ errors! {
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
-    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
-    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
-    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
-    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine it runs on did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The connection was not accepted"),
     ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
@@ -326,6 +345,7 @@ errors! {
     EphemeralPauseUnsupported => ("ephemeral_pause_unsupported", 409, "This kind of environment cannot be paused"),
     EphemeralPausedDiskFull => ("ephemeral_paused_disk_full", 409, "Paused environments use all the disk they may use on this machine"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
+    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),
