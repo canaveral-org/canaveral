@@ -18,7 +18,10 @@ use serde_json::{json, Value};
 use std::{
     os::unix::fs::PermissionsExt,
     process::Stdio,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use tokio::{io::AsyncWriteExt, net::TcpListener, process::Command, time::timeout};
@@ -33,8 +36,7 @@ printf '%s\n' "$(basename "$0")" "$@"
 for argument in "$@"; do
   case $argument in ProxyCommand=*) proxy=${argument#ProxyCommand=} ;; esac
 done
-printf hello | /bin/sh -c "exec $(printf %s "$proxy" | /usr/bin/sed 's/%%/%/g')"
-exit $?
+printf hello | /bin/sh -c "exec $(printf %s "$proxy" | /usr/bin/sed 's/%%/%/g')" || exit 255
 "#;
 
 #[derive(Clone, Default)]
@@ -42,6 +44,8 @@ struct Api {
     refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
     /// The virtual machine of each connection.
     seen: Arc<Mutex<Vec<String>>>,
+    /// Whether the machine closes the connection first.
+    hangs_up: Arc<AtomicBool>,
 }
 
 async fn connect(
@@ -56,7 +60,23 @@ async fn connect(
         let status = StatusCode::from_u16(status).unwrap();
         return (status, kind, body.to_string()).into_response();
     }
-    upgrade.protocols(["canaveral.connect.v1"]).on_upgrade(echo)
+    let upgrade = upgrade.protocols(["canaveral.connect.v1"]);
+    if api.hangs_up.load(Ordering::Relaxed) {
+        upgrade.on_upgrade(hang_up)
+    } else {
+        upgrade.on_upgrade(echo)
+    }
+}
+
+/// The machine says one thing and closes. The API passes that on, and waits
+/// for the other side.
+async fn hang_up(mut socket: WebSocket) {
+    let event = |kind| Message::Text(json!({ "type": kind }).to_string().into());
+    socket.send(event("open")).await.unwrap();
+    let last = Message::Binary("goodbye".into());
+    socket.send(last).await.unwrap();
+    socket.send(event("half_close")).await.unwrap();
+    while let Some(Ok(_)) = socket.recv().await {}
 }
 
 /// The machine sends back what it gets, and ends when the other side does.
@@ -182,7 +202,10 @@ async fn ssh_and_scp_reach_the_machine_through_the_api() {
     assert!(words
         .iter()
         .any(|word| word.starts_with("UserKnownHostsFile=\"") && word.ends_with("known_vms\"")));
-    assert_eq!(words[words.len() - 5..], [VM, "ls", "-l", "/srv", "hello"]);
+    assert_eq!(
+        words[words.len() - 6..],
+        ["--", VM, "ls", "-l", "/srv", "hello"]
+    );
 
     let copy = ["copy", VM, "-r", "-i", "key", "site", ":/srv/web site"];
     let (code, output, problem) = fixture.run(&path, &copy).await;
@@ -203,6 +226,16 @@ async fn ssh_and_scp_reach_the_machine_through_the_api() {
     assert_eq!(*fixture.api.seen.lock().unwrap(), [VM, VM]);
 }
 
+/// It restarts, or its SSH server is full. ssh keeps its side open until this
+/// program ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_connection_ends_when_the_machine_closes_it() {
+    let fixture = Fixture::start(&["web"]).await;
+    fixture.api.hangs_up.store(true, Ordering::Relaxed);
+    let ended = fixture.run("/nowhere", &["stream", VM]).await;
+    assert_eq!(ended, (0, "goodbye".into(), String::new()));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_machine_that_cannot_be_reached_says_why() {
     let fixture = Fixture::start(&["web", "same", "same"]).await;
@@ -221,7 +254,7 @@ async fn a_machine_that_cannot_be_reached_says_why() {
 
     *fixture.api.refusal.lock().unwrap() = Some((403, "forbidden"));
     let (code, _, problem) = fixture.run(&path, &["ssh", "web"]).await;
-    // The proxy command says it, beside what ssh says itself.
-    assert_eq!(code, 3, "{problem}");
+    // The proxy command says it, and ssh ends with its own code.
+    assert_eq!(code, 255, "{problem}");
     assert!(problem.contains("forbidden"), "{problem}");
 }

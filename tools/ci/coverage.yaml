@@ -2411,6 +2411,7 @@ coverage:
         tests:
           - vm::ssh_and_scp_reach_the_machine_through_the_api
           - vm::a_machine_that_cannot_be_reached_says_why
+          - vm::the_connection_ends_when_the_machine_closes_it
           - canaveral-bin::cli::vm::tests::a_copy_has_one_side_in_the_machine
   - capabilities:
       - cli:connect

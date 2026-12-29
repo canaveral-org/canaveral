@@ -10,11 +10,12 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     process::Command as Program,
+    sync::Arc,
     task::{ready, Context, Poll},
 };
 use tokio::{
-    io::{AsyncRead, ReadBuf},
-    sync::mpsc,
+    io::{AsyncRead, AsyncWrite, ReadBuf, Stdout},
+    sync::{mpsc, Notify},
 };
 use uuid::Uuid;
 
@@ -107,8 +108,18 @@ impl Command {
         let (name, vm, login) = match &self {
             Self::Stream { id } => {
                 let stream = client.open_vm_ssh(organisation, project, *id).await?;
-                let mut local = tokio::io::join(Input::open(), tokio::io::stdout());
-                return Ok(stream.relay(&mut local).await?);
+                let ended = Arc::new(Notify::new());
+                let output = Output {
+                    stdout: tokio::io::stdout(),
+                    ended: ended.clone(),
+                };
+                let mut local = tokio::io::join(Input::open(), output);
+                // ssh waits for this program to end, with its own side open.
+                tokio::select! {
+                    done = stream.relay(&mut local) => done?,
+                    () = ended.notified() => {}
+                }
+                return Ok(());
             }
             Self::Ssh { vm, login, .. } => ("ssh", vm, login),
             Self::Copy { vm, login, .. } => ("scp", vm, login),
@@ -140,7 +151,8 @@ impl Command {
                 }
             }
             _ => {
-                program.arg(id.to_string());
+                // Without the dashes ssh takes options from the command too.
+                program.arg("--").arg(id.to_string());
             }
         }
         Err(become_program(program.args(words)))
@@ -295,6 +307,38 @@ impl AsyncRead for Input {
         let part = self.chunk.len().min(into.remaining());
         into.put_slice(&self.chunk[..part]);
         self.chunk.drain(..part);
+        Poll::Ready(Ok(()))
+    }
+}
+
+/// Standard output, which says so once it has the machine's last bytes.
+struct Output {
+    stdout: Stdout,
+    ended: Arc<Notify>,
+}
+
+impl AsyncWrite for Output {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stdout).poll_write(context, bytes)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stdout).poll_flush(context)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        ready!(Pin::new(&mut self.stdout).poll_flush(context))?;
+        self.ended.notify_one();
         Poll::Ready(Ok(()))
     }
 }

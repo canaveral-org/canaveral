@@ -224,6 +224,9 @@ A file cannot name secrets for a container yet.
 | 9 | Upgrade preview incomplete |
 | 10 | `--wait` ended before the change was finished, or could not see it. The change itself stays |
 
+`vm ssh` and `vm copy` exit as `ssh` and `scp` do: with the code of the command
+in the VM, or 255 when they can't reach it.
+
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the
 signal, after it removed the microVM. Once the request has ended, another signal
