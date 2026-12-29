@@ -9256,10 +9256,15 @@ coverage:
           - service_panel::logs::logs_wait_for_a_frame_before_following_again
           - service_panel::logs::logs_only_say_they_are_empty_after_a_readable_copy_answers
           - service_panel::logs::logs_recover_once_from_a_rejected_cursor_and_keep_other_errors
+          - service_panel::logs::logs_pause_while_every_position_is_refused
+          - service_panel::logs::logs_start_again_at_once_after_a_position_was_accepted
+          - service_panel::logs::logs_of_one_copy_say_nothing_about_another
           - service_panel::logs::another_service_starts_in_overview_and_cannot_show_a_late_answer
           - canaveral_console::service_panel::model::logs::tests::logs_merge_across_pages_without_reordering_a_copy
           - canaveral_console::service_panel::model::logs::tests::a_copy_that_disappears_leaves_its_lines_from_before
           - canaveral_console::service_panel::model::logs::tests::runs_and_missing_lines_survive_empty_reads
+          - canaveral_console::service_panel::model::logs::tests::a_search_counts_what_arrived_and_left_while_it_ran
+          - canaveral_console::service_panel::model::logs::tests::each_copy_counts_the_lines_that_are_kept
           - canaveral_console::service_panel::model::logs::tests::both_retention_limits_evict_the_oldest_rows
           - canaveral_console::service_panel::model::logs::tests::searches_ignore_case_and_highlight_original_characters
           - canaveral_console::service_panel::model::logs::tests::only_tabs_and_backslashes_are_unescaped

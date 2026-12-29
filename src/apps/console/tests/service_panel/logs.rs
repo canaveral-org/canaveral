@@ -647,30 +647,104 @@ async fn logs_recover_once_from_a_rejected_cursor_and_keep_other_errors(cx: &mut
     expect(&failed, &["Before reset", "Reading logs failed"]);
     assert!(!failed.contains("did not allow"));
     assert_eq!(requests(&fixture), [None, Some("stale".into()), None]);
-    reply(
-        &fixture,
-        log_page(
-            "reset",
-            false,
-            vec![copy_with(vec![output(1, "After reset")])],
-        ),
-    );
+    // A new start gives the oldest lines again, and they are not there twice.
+    let again = || copy_with(vec![output(0, "Before reset"), output(1, "After reset")]);
+    reply(&fixture, log_page("reset", false, vec![again()]));
     advance(cx, window, 9);
     assert_eq!(requests(&fixture).len(), 3);
     advance(cx, window, 1);
     assert_eq!(requests(&fixture), [None, Some("stale".into()), None, None]);
+    let lines_once = |text: &str| {
+        for line in ["Before reset", "After reset"] {
+            assert_eq!(text.matches(line).count(), 1, "{line}: {text}");
+        }
+        assert!(!text.contains("missing here"), "{text}");
+    };
     let current = said(cx, window);
-    let positions = [
-        "Before reset",
-        "Some lines are missing here.",
-        "After reset",
-    ]
-    .map(|text| {
-        current
-            .find(text)
-            .unwrap_or_else(|| panic!("missing {text}: {current}"))
-    });
-    assert!(positions[0] < positions[1] && positions[1] < positions[2]);
+    lines_once(&current);
+    assert!(!current.contains("Reading logs failed"));
+}
+
+/// Answer the next read of logs with one line.
+fn page(fixture: &Fixture, cursor: &str, more: bool) {
+    let copy = copy_with(vec![output(0, "Only line")]);
+    reply(fixture, log_page(cursor, more, vec![copy]));
+}
+
+/// Refuse the position of the next read of logs.
+fn refuse(fixture: &Fixture) {
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::problem(400, "invalid_request"),
+    );
+}
+
+async fn with_one_line(cx: &mut TestAppContext, fixture: &Fixture) -> AnyWindowHandle {
+    let (window, _) = beside(cx, fixture, common::healthy_service()).await;
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    page(fixture, "first", false);
+    open_logs(cx, window);
+    window
+}
+
+fn shows_the_line_once(text: &str) {
+    assert_eq!(text.matches("Only line").count(), 1, "{text}");
+}
+
+#[gpui_kit::test]
+async fn logs_pause_while_every_position_is_refused(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_one_line(cx, &fixture).await;
+    refuse(&fixture);
+    page(&fixture, "second", true);
+    refuse(&fixture);
+    advance(cx, window, 2);
+    // The next read starts once a frame showed the page before it.
+    advance(cx, window, 0);
+    let asked = [None, Some("first".into()), None, Some("second".into())];
+    assert_eq!(requests(&fixture), asked);
+    let failed = said(cx, window);
+    shows_the_line_once(&failed);
+    expect(&failed, &["Reading logs failed"]);
+    page(&fixture, "third", false);
+    advance(cx, window, 9);
+    assert_eq!(requests(&fixture), asked);
+    advance(cx, window, 1);
+    assert_eq!(requests(&fixture)[4..], [None]);
+    let text = said(cx, window);
+    shows_the_line_once(&text);
+    assert!(!text.contains("Reading logs failed"), "{text}");
+}
+
+#[gpui_kit::test]
+async fn logs_start_again_at_once_after_a_position_was_accepted(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_one_line(cx, &fixture).await;
+    refuse(&fixture);
+    page(&fixture, "second", false);
+    advance(cx, window, 2);
+    reply(&fixture, log_page("third", false, vec![copy_with(vec![])]));
+    advance(cx, window, 2);
+    refuse(&fixture);
+    page(&fixture, "fourth", false);
+    advance(cx, window, 2);
+    assert_eq!(
+        requests(&fixture),
+        [
+            None,
+            Some("first".into()),
+            None,
+            Some("second".into()),
+            Some("third".into()),
+            None,
+        ]
+    );
+    let text = said(cx, window);
+    shows_the_line_once(&text);
+    assert!(!text.contains("Reading logs failed"), "{text}");
 }
 
 #[gpui_kit::test]
@@ -720,4 +794,67 @@ async fn another_service_starts_in_overview_and_cannot_show_a_late_answer(cx: &m
         .requests()
         .iter()
         .any(|it| it.path.ends_with(&format!("/{NODE_TWO}/logs"))));
+}
+
+#[gpui_kit::test]
+async fn logs_of_one_copy_say_nothing_about_another(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    let off = || log_copy(1, NODE_TWO, "host_unreachable", vec![]);
+    let nothing_claimed = |text: &str| {
+        expect(text, &["Copy 2", "does not answer"]);
+        for claim in [
+            "There are no logs",
+            "No matching lines",
+            "No copy has reported",
+        ] {
+            assert!(!text.contains(claim), "{claim}: {text}");
+        }
+    };
+    // Copy 1 can be read and wrote nothing, which says nothing about copy 2.
+    reply(
+        &fixture,
+        log_page("one", false, vec![copy_with(vec![]), off()]),
+    );
+    open_logs(cx, window);
+    nothing_claimed(&said(cx, window));
+
+    let lines = copy_with(vec![output(0, "From copy 1")]);
+    reply(&fixture, log_page("two", false, vec![lines, off()]));
+    advance(cx, window, 2);
+    expect(&said(cx, window), &["From copy 1"]);
+    click(cx, window, "log-copy");
+    choose(cx, window, "Copy 2");
+    nothing_claimed(&said(cx, window));
+    focus(cx, window, "Search logs");
+    cx.update_window(window, |_, window, cx| window.input("copy", cx))
+        .unwrap();
+    settle(cx);
+    nothing_claimed(&said(cx, window));
+
+    // Lines that were read before can be searched while the machine is off.
+    let before = log_copy(
+        1,
+        NODE_TWO,
+        "available",
+        vec![log_run(2, vec![output(1, "Kept")])],
+    );
+    reply(
+        &fixture,
+        log_page("three", false, vec![copy_with(vec![]), before]),
+    );
+    advance(cx, window, 2);
+    reply(
+        &fixture,
+        log_page("four", false, vec![copy_with(vec![]), off()]),
+    );
+    advance(cx, window, 2);
+    expect(
+        &said(cx, window),
+        &["does not answer", "No matching lines."],
+    );
 }

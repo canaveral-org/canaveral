@@ -24,7 +24,7 @@ use crate::{
 use super::{
     model::{
         log_words as words,
-        logs::{Entry, Filter, History, Key, PageChanges, Sources},
+        logs::{brought_up, collect_keys, Entry, Filter, History, Key, PageChanges, Sources},
     },
     view::said,
     Close, ServicePanel,
@@ -41,6 +41,7 @@ pub(super) struct LogView {
     shown: Vec<Key>,
     seen: u64,
     revision: u64,
+    history_number: u64,
     shown_lines: usize,
     new_lines: usize,
     last: ReadState,
@@ -83,8 +84,7 @@ impl LogView {
                 },
                 window,
                 cx,
-            )
-            .compact(),
+            ),
             filter: Filter::default(),
             applied: Filter::default(),
             filtering: false,
@@ -92,6 +92,7 @@ impl LogView {
             shown: Vec::new(),
             seen: 0,
             revision: 0,
+            history_number: 0,
             shown_lines: 0,
             new_lines: 0,
             last: ReadState::Loading,
@@ -193,15 +194,19 @@ impl LogView {
         let reader = self.reader.read(cx);
         if matches!(state, ReadState::Refused | ReadState::Missing) {
             self.replace(Vec::new(), 0, cx);
-        } else if reader.revision == self.revision + 1 {
+        } else if reader.revision == self.revision + 1
+            && reader.history_number == self.history_number
+        {
             self.apply_page(&reader.history, &reader.changes);
         } else if reader.revision != self.revision {
-            // A coalesced notification can skip a page's changes.
+            // A coalesced notification can skip a page's changes, and a new
+            // history has none of the rows from before.
             let (shown, lines) = self.project_all(&reader.history);
             self.replace(shown, lines, cx);
         }
         let reader = self.reader.read(cx);
         self.revision = reader.revision;
+        self.history_number = reader.history_number;
         if reader.changes.provenance_changed {
             self.list.remeasure();
         }
@@ -290,7 +295,8 @@ impl LogView {
             return;
         }
         let reader = self.reader.read(cx);
-        let revision = reader.revision;
+        let history_number = reader.history_number;
+        let serial = reader.history.serial;
         let filter = self.filter.clone();
         let rows: Vec<_> = reader
             .history
@@ -300,12 +306,12 @@ impl LogView {
             .collect();
         self.filtering = true;
         cx.spawn(async move |this, cx| {
-            let (filter, keys, lines) = cx
+            let (filter, found) = cx
                 .background_executor()
                 .spawn(async move {
-                    let (keys, lines) =
-                        collect_keys(&filter, rows.iter().map(|(key, row)| (*key, &**row)));
-                    (filter, keys, lines)
+                    let rows = rows.iter().map(|(key, row)| (*key, &**row));
+                    let (found, _) = collect_keys(&filter, rows);
+                    (filter, found)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -316,10 +322,13 @@ impl LogView {
                 {
                     return;
                 }
-                if this.filter != filter || reader.revision != revision {
+                if this.filter != filter || reader.history_number != history_number {
                     this.refilter(cx);
                     cx.notify();
                 } else {
+                    // Lines that arrived or left meanwhile do not start the
+                    // search again: it would never end while many arrive.
+                    let (keys, lines) = brought_up(found, serial, &filter, &reader.history);
                     this.applied = filter;
                     this.replace(keys, lines, cx);
                 }
@@ -542,22 +551,8 @@ fn divider(
         .into_any_element()
 }
 
-fn collect_keys<'a>(
-    filter: &Filter,
-    rows: impl Iterator<Item = (Key, &'a super::model::logs::Row)>,
-) -> (Vec<Key>, usize) {
-    let mut keys = Vec::new();
-    let mut lines = 0;
-    for (key, row) in rows {
-        if filter.shows(key, row) {
-            keys.push(key);
-            lines += usize::from(matches!(row.entry, Entry::Line(_)));
-        }
-    }
-    (keys, lines)
-}
-
 fn pick<T: Clone + PartialEq + 'static>(
+    compact: bool,
     (id, name, all): (&'static str, &'static str, &'static str),
     options: Vec<T>,
     chosen: Option<&T>,
@@ -577,25 +572,26 @@ fn pick<T: Clone + PartialEq + 'static>(
         })
         .collect();
     let view = cx.weak_entity();
+    let selected = Some(selected.map_or(0, |i| i + 1));
+    let choose = move |index: usize, _: &mut Window, cx: &mut App| {
+        let value = index
+            .checked_sub(1)
+            .and_then(|index| options.get(index).cloned());
+        let _ = view.update(cx, |this, cx| {
+            apply(&mut this.filter, value);
+            this.refilter(cx);
+        });
+    };
+    let choice = if compact {
+        kit::pick_compact(id, name, choices, selected, choose).into_any_element()
+    } else {
+        kit::pick(id, name, choices, selected, choose).into_any_element()
+    };
     Some(
         div()
             .min_w_0()
             .max_w_full()
-            .child(kit::pick_compact(
-                id,
-                name,
-                choices,
-                Some(selected.map_or(0, |i| i + 1)),
-                move |index, _, cx| {
-                    let value = index
-                        .checked_sub(1)
-                        .and_then(|index| options.get(index).cloned());
-                    let _ = view.update(cx, |this, cx| {
-                        apply(&mut this.filter, value);
-                        this.refilter(cx);
-                    });
-                },
-            ))
+            .child(choice)
             .into_any_element(),
     )
 }
@@ -603,6 +599,8 @@ fn pick<T: Clone + PartialEq + 'static>(
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.compact = kit::is_low(window, cx);
+        self.search.set_compact(self.compact);
+        let space = px(if self.compact { 4. } else { 8. });
         let frame = div()
             .id("logs")
             .test_support()
@@ -646,17 +644,25 @@ impl Render for LogView {
         });
         let reader = self.reader.read(cx);
         let (shown, newer) = (self.shown_lines, self.new_lines);
-        let readable_copy = reader.history.copies.iter().any(|(&number, copy)| {
-            self.applied.copy.is_none_or(|selected| selected == number)
-                && copy.state == Some(ServiceReplicaLogsState::Available)
-        });
-        let has_lines = !reader.history.containers.is_empty();
+        // Only the chosen copies count. What another one wrote says nothing
+        // about a copy whose machine does not answer.
+        let (mut readable_copy, mut unread_copy, mut has_lines) = (false, false, false);
+        for (&number, copy) in &reader.history.copies {
+            use ServiceReplicaLogsState::{Available, NoOutput};
+            if self.applied.copy.is_none_or(|selected| selected == number) {
+                readable_copy |= copy.state == Some(Available);
+                unread_copy |= !matches!(copy.state, None | Some(Available | NoOutput));
+                has_lines |= copy.lines > 0;
+            }
+        }
         let empty = match reader.state {
             ReadState::Loading => Some(words::LOADING),
             ReadState::Missing => Some(words::MISSING),
             ReadState::Refused => Some(words::REFUSED),
             _ if shown > 0 => None,
             _ if self.filtering => None,
+            // The notice about the copy says why.
+            _ if unread_copy && !has_lines => None,
             _ if self.applied.searching() && (has_lines || readable_copy) => Some(words::NO_MATCH),
             _ if has_lines => Some(words::NONE_SHOWN),
             ReadState::Current if readable_copy && !reader.history.trimmed => Some(words::EMPTY),
@@ -683,21 +689,21 @@ impl Render for LogView {
             .flex()
             .items_center()
             .flex_wrap()
-            .gap(px(4.))
+            .gap(space)
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_w(kit::points(if self.compact { 190. } else { 160. }))
                     .items_center()
-                    .gap(px(4.))
+                    .gap(space)
                     .child(div().flex_1().min_w_0().child(search))
                     .child(kit::action_sized(
                         "copy-logs",
                         words::COPY,
                         Some(words::COPY_LINES.into()),
                         shown > 0,
-                        true,
+                        self.compact,
                         cx.listener(|this, _, _, cx| this.copy(cx)),
                     )),
             )
@@ -709,6 +715,7 @@ impl Render for LogView {
                     .items_center()
                     .gap(px(4.))
                     .children(pick(
+                        self.compact,
                         ("log-copy", words::COPIES, words::ALL_COPIES),
                         copies,
                         self.filter.copy.as_ref(),
@@ -717,6 +724,7 @@ impl Render for LogView {
                         cx,
                     ))
                     .children(pick(
+                        self.compact,
                         ("log-container", words::CONTAINERS, words::ALL_CONTAINERS),
                         containers,
                         self.filter.container.as_ref(),
@@ -821,7 +829,7 @@ impl ServicePanel {
         let switch = |status| {
             div()
                 .px(px(16.))
-                .pb(px(4.))
+                .pb(px(if compact { 4. } else { 8. }))
                 .flex_none()
                 .flex()
                 .items_center()

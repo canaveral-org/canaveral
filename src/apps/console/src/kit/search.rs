@@ -53,9 +53,8 @@ impl SearchField {
         }
     }
 
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
+    pub fn set_compact(&mut self, compact: bool) {
+        self.compact = compact;
     }
 
     pub fn value(&self, cx: &App) -> String {

@@ -30,11 +30,17 @@ pub(crate) struct LogReader {
     session: Entity<Session>,
     sign_in: Option<(canaveral_sdk::types::Id, u64)>,
     cursor: Option<String>,
+    /// The position was refused, so the next answer replaces the history.
+    again: bool,
+    /// No position was accepted since one was refused.
+    refused: bool,
     reading: Option<Task<()>>,
     pub(crate) history: History,
     pub(crate) state: ReadState,
     pub(crate) changes: PageChanges,
     pub(crate) revision: u64,
+    /// Counts the times that the history was thrown away.
+    pub(crate) history_number: u64,
     drawn: bool,
     held: bool,
     _session: Subscription,
@@ -54,11 +60,14 @@ impl LogReader {
             session,
             sign_in,
             cursor: None,
+            again: false,
+            refused: false,
             reading: None,
             history: History::default(),
             state: ReadState::Loading,
             changes: PageChanges::default(),
             revision: 0,
+            history_number: 0,
             drawn: false,
             held: true,
         }
@@ -68,8 +77,13 @@ impl LogReader {
         self.sign_in.is_some() && self.sign_in == self.session.read(cx).confirmed_sign_in()
     }
 
-    fn clear(&mut self, cx: &mut Context<Self>) {
+    fn forget(&mut self) {
         self.history = History::default();
+        self.history_number += 1;
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        self.forget();
         self.changes = PageChanges::default();
         self.revision += 1;
         self.cursor = None;
@@ -121,6 +135,12 @@ impl LogReader {
         }));
     }
 
+    fn behind(&mut self) {
+        if !matches!(self.state, ReadState::Behind(_)) {
+            self.state = ReadState::Behind(format::now());
+        }
+    }
+
     fn answered(
         &mut self,
         answer: Result<ServiceLogs, Error>,
@@ -135,6 +155,12 @@ impl LogReader {
         let delay = match answer {
             Ok(mut answer) => {
                 let delay = if answer.more { Duration::ZERO } else { FOLLOW };
+                if std::mem::take(&mut self.again) {
+                    // It starts at the oldest line that a machine has, so the
+                    // lines from before would all be there twice.
+                    self.forget();
+                }
+                self.refused &= self.cursor.is_none();
                 self.cursor = Some(std::mem::take(&mut answer.cursor));
                 self.changes = self.history.add(answer);
                 self.state = ReadState::Current;
@@ -156,13 +182,16 @@ impl LogReader {
             Err(error)
                 if matches!(error.status(), Some(400 | 410)) && self.cursor.take().is_some() =>
             {
-                self.history.interrupted();
-                Some(Duration::ZERO)
+                self.again = true;
+                if std::mem::replace(&mut self.refused, true) {
+                    self.behind();
+                    Some(RETRY)
+                } else {
+                    Some(Duration::ZERO)
+                }
             }
             Err(error) => {
-                if !matches!(self.state, ReadState::Behind(_)) {
-                    self.state = ReadState::Behind(format::now());
-                }
+                self.behind();
                 let interval = if error.is_transient() { FOLLOW } else { RETRY };
                 Some(interval.max(error.retry_after().unwrap_or_default()))
             }

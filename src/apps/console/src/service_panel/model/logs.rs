@@ -74,10 +74,14 @@ impl Row {
 pub struct CopyLog {
     pub state: Option<ServiceReplicaLogsState>,
     pub machine: Option<Id>,
+    /// How many of its lines are kept.
+    pub lines: usize,
     gap: Option<bool>,
+    ends_in_gap: bool,
     has_position: bool,
     run: Option<Id>,
-    restart: Option<Key>,
+    /// Restarts and gaps that no line followed yet. They move along with it.
+    waiting: Vec<Key>,
     time: u64,
 }
 
@@ -109,13 +113,6 @@ pub struct PageChanges {
 }
 
 impl History {
-    /// Mark the boundary when the server could not resume from our position.
-    pub fn interrupted(&mut self) {
-        for log in self.copies.values_mut().filter(|log| log.has_position) {
-            log.gap = Some(false);
-        }
-    }
-
     pub fn add(&mut self, answer: ServiceLogs) -> PageChanges {
         let mut changes = PageChanges::default();
         let mut seen = 0u32;
@@ -137,7 +134,7 @@ impl History {
                     || (log.state == Some(ServiceReplicaLogsState::HostUnreachable))
                         != (replica.state == ServiceReplicaLogsState::HostUnreachable));
             if replica.state == ServiceReplicaLogsState::Available {
-                if replica.dropped {
+                if replica.dropped && !log.ends_in_gap {
                     log.gap.get_or_insert(!log.has_position);
                 }
                 log.has_position = true;
@@ -157,11 +154,14 @@ impl History {
                     );
                 }
                 if log.run.replace(run.id).is_some_and(|id| id != run.id) {
+                    log.waiting.clear();
                     let key = self.insert(copy, &mut log, first, Entry::Restart, &mut changes);
-                    log.restart = first.is_none().then_some(key);
-                } else if let Some((key, millis)) = log.restart.zip(first) {
-                    log.restart = None;
-                    if let Some(row) = self.rows.remove(&key) {
+                    log.waiting.extend(first.is_none().then_some(key));
+                } else if let Some(millis) = first {
+                    for key in std::mem::take(&mut log.waiting) {
+                        let Some(row) = self.rows.remove(&key) else {
+                            continue;
+                        };
                         log.time = log.time.max(millis);
                         let next = (log.time, copy, key.2);
                         self.rows.insert(
@@ -169,7 +169,10 @@ impl History {
                             Arc::new(Row {
                                 millis: Some(millis),
                                 machine: row.machine,
-                                entry: Entry::Restart,
+                                entry: match row.entry {
+                                    Entry::Gap { oldest } => Entry::Gap { oldest },
+                                    _ => Entry::Restart,
+                                },
                             }),
                         );
                         changes.moved.push(key);
@@ -184,6 +187,13 @@ impl History {
                     });
                     self.insert(copy, &mut log, Some(line.at_millis), entry, &mut changes);
                 }
+            }
+            // Nothing came after it yet, and a quiet copy may never say more.
+            if log.gap == Some(false) {
+                log.gap = None;
+                let entry = Entry::Gap { oldest: false };
+                let key = self.insert(copy, &mut log, None, entry, &mut changes);
+                log.waiting.push(key);
             }
             self.copies.insert(copy, log);
         }
@@ -215,8 +225,10 @@ impl History {
             entry,
         };
         self.bytes += row.bytes();
+        log.ends_in_gap = matches!(row.entry, Entry::Gap { .. });
         if let Entry::Line(line) = &row.entry {
             *self.containers.entry(line.container.clone()).or_default() += 1;
+            log.lines += 1;
         }
         self.rows.insert(key, Arc::new(row));
         changes.added.push(key);
@@ -233,12 +245,63 @@ impl History {
                 if *count == 0 {
                     self.containers.remove(&line.container);
                 }
+                if key.1 == copy {
+                    log.lines -= 1;
+                } else {
+                    let other = self.copies.get_mut(&key.1).expect("retained copy");
+                    other.lines -= 1;
+                }
             }
             changes.evicted.push((key, is_line));
             self.trimmed = true;
         }
         key
     }
+}
+
+/// The rows that a filter shows, and how many of them are lines.
+pub fn collect_keys<'a>(
+    filter: &Filter,
+    rows: impl Iterator<Item = (Key, &'a Row)>,
+) -> (Vec<Key>, usize) {
+    let mut keys = Vec::new();
+    let mut lines = 0;
+    for (key, row) in rows {
+        if filter.shows(key, row) {
+            keys.push(key);
+            lines += usize::from(matches!(row.entry, Entry::Line(_)));
+        }
+    }
+    (keys, lines)
+}
+
+/// What a search `found` in the rows up to `serial`, as if it had read the
+/// history of now.
+pub fn brought_up(
+    mut found: Vec<Key>,
+    serial: u64,
+    filter: &Filter,
+    history: &History,
+) -> (Vec<Key>, usize) {
+    // A restart moves once its first line is known, so its key can be old.
+    let is_line = |key: &Key| {
+        matches!(
+            history.rows.get(key).map(|row| &row.entry),
+            Some(Entry::Line(_))
+        )
+    };
+    found.retain(is_line);
+    let mut lines = found.len();
+    let later = history
+        .rows
+        .iter()
+        .map(|(&key, row)| (key, &**row))
+        .filter(|(key, row)| key.2 > serial || !matches!(row.entry, Entry::Line(_)));
+    let (later, later_lines) = collect_keys(filter, later);
+    lines += later_lines;
+    found.extend(later);
+    found.sort_unstable();
+    (found, lines)
 }
 
 /// Decode in one pass so a literal backslash cannot create a new escape.
@@ -406,8 +469,14 @@ mod tests {
 
         let mut empty = copy(0, vec![run(2, vec![])]);
         empty.dropped = true;
+        // It shows at once, and only once while nothing follows it.
+        history.add(page(vec![empty.clone()]));
         history.add(page(vec![empty]));
-        assert_eq!(history.rows.len(), 3);
+        assert_eq!(history.rows.len(), 4);
+        assert!(matches!(
+            history.rows.last_key_value().unwrap().1.entry,
+            Entry::Gap { oldest: false }
+        ));
 
         history.add(page(vec![copy(0, vec![run(2, vec![line(20, "again")])])]));
         let mut later = copy(0, vec![run(2, vec![line(30, "last")])]);
@@ -438,6 +507,58 @@ mod tests {
         assert!(changes.provenance_changed);
         assert!(history.copies[&0].state.is_none());
         assert!(history.copies[&0].from_before(history.rows.first_key_value().unwrap().1));
+    }
+
+    #[test]
+    fn a_search_counts_what_arrived_and_left_while_it_ran() {
+        let mut history = History::default();
+        history.add(page(vec![copy(
+            0,
+            vec![
+                run(1, vec![line(10, "hit"), line(20, "miss")]),
+                run(2, vec![]),
+            ],
+        )]));
+        for text in ["hit", ""] {
+            let mut filter = Filter::default();
+            filter.search(text);
+            let rows = |history: &History| {
+                let rows = history.rows.iter().map(|(&key, row)| (key, row.clone()));
+                rows.collect::<Vec<_>>()
+            };
+            let all = |history: &History| {
+                let rows = rows(history);
+                collect_keys(&filter, rows.iter().map(|(key, row)| (*key, &**row)))
+            };
+            let (found, _) = all(&history);
+            let serial = history.serial;
+            // The restart moves to its first line, a gap comes, and the
+            // oldest line leaves.
+            let mut later = copy(0, vec![run(2, vec![line(30, "hit"), line(40, "miss")])]);
+            later.dropped = true;
+            history.add(page(vec![later]));
+            history.rows.pop_first();
+            assert_eq!(brought_up(found, serial, &filter, &history), all(&history));
+        }
+    }
+
+    #[test]
+    fn each_copy_counts_the_lines_that_are_kept() {
+        let mut history = History::default();
+        let lines = |from: u64, count: u64| (from..from + count).map(|at| line(at, "x")).collect();
+        history.add(page(vec![
+            copy(0, vec![run(1, lines(1, 5))]),
+            copy(1, vec![run(2, lines(100, 5))]),
+        ]));
+        assert_eq!([0, 1].map(|copy| history.copies[&copy].lines), [5, 5]);
+        history.add(page(vec![copy(
+            1,
+            vec![run(2, lines(200, MAX_ROWS as u64 - 3))],
+        )]));
+        assert_eq!(
+            [0, 1].map(|copy| history.copies[&copy].lines),
+            [0, MAX_ROWS]
+        );
     }
 
     #[test]
