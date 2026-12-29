@@ -54,7 +54,7 @@ cleanup_container_fixture() {
   # Limit unmounts to worker queues created by the native executor fixture.
   sudo -n bash -c '
     result=0
-    for pin in "$1"/host-executor/run-*/{,unaccepted/}queue/*/{netns,secrets}; do
+    for pin in "$1"/host-executor/run-*/{,unaccepted/}queue/*/{netns,secrets,model-*}; do
       if mountpoint -q -- "$pin"; then
         umount -- "$pin" || result=1
       fi

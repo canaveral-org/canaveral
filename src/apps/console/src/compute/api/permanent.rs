@@ -191,6 +191,7 @@ pub fn create_route(
 fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let check = |check: &CheckEntry| PermanentHealthCheck {
         port: check.port.clone(),
+        path: None,
         interval_seconds: check.interval_seconds,
         timeout_seconds: check.timeout_seconds,
         failure_threshold: check.failure_threshold,
@@ -220,6 +221,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
         volumes: Vec::new(),
         temporary_folders: None,
         secrets: Vec::new(),
+        model: None,
     };
     ServiceSpec {
         name: entry.name.clone(),

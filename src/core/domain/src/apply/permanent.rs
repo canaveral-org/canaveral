@@ -2846,6 +2846,7 @@ pub(super) fn prepare_under(
         {
             return Err(ErrorCode::AlreadyExists.into());
         }
+        storage::models::require(reader, spec.model_ids())?;
         update_quota(&mut plan, reader, quota, project, None, Some(spec))?;
         storage::update_references(
             &mut plan,
@@ -3004,6 +3005,16 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for an AI model or an HTTP health path before schema 88.
+            if !rules.service_models()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                if service.containers.iter().any(|member| {
+                    member.model.is_some()
+                        || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
+                }))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Likewise for a port open to clients before schema 67.
             if !rules.service_client_ports()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
@@ -3051,6 +3062,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
             if value.spec != spec {
+                // A service whose model is gone can still be stopped or edited.
+                let known = value.spec.model_ids();
+                storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
                 // Which ports are open to clients changes nothing that runs, so

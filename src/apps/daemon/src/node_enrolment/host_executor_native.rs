@@ -932,6 +932,27 @@ async fn set_stopped(store: &impl Store, operator: Actor, object: Object, stoppe
     );
 }
 
+/// The model that the managed service reads at `/run/model`.
+const MODEL: Uuid = Uuid::from_u128(940);
+const MODEL_FILE: (&str, &[u8]) = ("tiny.gguf", b"fixture-model-marker\n");
+
+/// Puts the model on this host as a finished download leaves it.
+fn stock_model(daemon: &Path) -> canaveral_image_cache::models::shelf::Shelf {
+    use std::os::unix::fs::PermissionsExt;
+    let root = daemon.join(crate::node_enrolment::models::FOLDER);
+    let shelf = canaveral_image_cache::models::shelf::Shelf::open(&root).unwrap();
+    let folder = root.join("models").join(MODEL.to_string());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = folder.join(MODEL_FILE.0);
+    std::fs::write(&file, MODEL_FILE.1).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // A download makes this too, before the model appears.
+    std::fs::create_dir(root.join("holds").join(MODEL.to_string())).unwrap();
+    assert_eq!(shelf.list().unwrap(), [MODEL]);
+    shelf
+}
+
 /// The one volume the fixture's executor has mounted.
 fn mounted_volume(root: &Path) -> Option<PathBuf> {
     // A flush in progress has a file here too.
@@ -1209,6 +1230,7 @@ async fn run(case: Case) {
     };
     let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
     let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
+    let shelf = volume.map(|_| stock_model(&daemon));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1290,6 +1312,7 @@ async fn run(case: Case) {
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
                                 success_threshold: 2,
+                                path: None,
                                 failure_threshold: 1,
                             }),
                             restart_policy: if managed {
@@ -1332,6 +1355,7 @@ async fn run(case: Case) {
                                     value: "hello from the service".into(),
                                 }]
                             }),
+                            model: volume.map(|_| canaveral_domain::ServiceModelRef { id: MODEL }),
                         }],
                         stopped: false,
                         internet_access: false,
@@ -1374,6 +1398,39 @@ async fn run(case: Case) {
             .unwrap();
         }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
+            let add = Mutation::AddModel {
+                id: MODEL,
+                spec: Box::new(ModelSpec {
+                    repository: "example/tiny".into(),
+                    revision: "0".repeat(40),
+                    license: None,
+                    files: vec![ModelFile {
+                        path: MODEL_FILE.0.into(),
+                        size_bytes: MODEL_FILE.1.len() as u64,
+                        sha256: hex(MODEL_FILE.1),
+                    }],
+                }),
+                nodes: vec![subject.node_id],
+            };
+            let operation = Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(b"fixture model"),
+            };
+            let store = fixture.store.as_ref();
+            propose(store, None, fixture.operator, add, Some(operation))
+                .await
+                .unwrap();
+            let ready = Mutation::ReportModel {
+                node: subject.actor(),
+                id: MODEL,
+                report: ModelReport::Held {
+                    progress: ModelProgress::Ready,
+                    in_use: false,
+                },
+            };
+            propose(store, None, Actor::Node(subject.actor()), ready, None)
+                .await
+                .unwrap();
             propose(
                 fixture.store.as_ref(),
                 None,
@@ -1900,6 +1957,8 @@ async fn run(case: Case) {
                     // While it runs, the value is in one directory in memory
                     // and in no file of the executor or of containerd.
                     assert_eq!(search_for_the_secret(&root), 1);
+                    let shelf = shelf.as_ref().unwrap();
+                    assert!(shelf.held(MODEL).unwrap(), "the model must stay in use");
                     if case == Case::VolumeAfterRestart {
                         println!(
                             "killed the executor of a service that waits to write to its paused volume"
@@ -2070,6 +2129,12 @@ async fn run(case: Case) {
         assert_eq!(mounted_volume(&root), None);
         assert_eq!(search_for_the_secret(&root), 0, "a directory stayed behind");
         assert_eq!(search_for_the_secret(fixture.directory.path()), 0);
+        // Nothing uses the model now, and its file is as it was.
+        let shelf = shelf.unwrap();
+        assert!(!shelf.held(MODEL).unwrap());
+        let file = shelf.path(MODEL).unwrap().join(MODEL_FILE.0);
+        assert_eq!(std::fs::read(file).unwrap(), MODEL_FILE.1);
+        assert!(shelf.remove(MODEL).unwrap());
         if case == Case::VolumeAfterRestart {
             let name = format!("volume-{}-", volume_engine_id(restored));
             let disk = std::fs::read_dir(local.path().join("disks"))
@@ -2532,6 +2597,7 @@ async fn run(case: Case) {
                         STEADY_SECONDS.to_string(),
                     ]),
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 }],
                 stopped: false,

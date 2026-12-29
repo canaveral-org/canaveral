@@ -751,6 +751,7 @@ mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         });
         grant.admission.binding = LeaseBinding::Container {

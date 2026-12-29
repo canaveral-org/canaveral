@@ -52,6 +52,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 }],
                 stopped: false,
@@ -479,7 +480,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("service_folders"));
+    assert!(logged(&lost, 822).unwrap().contains("service_models"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);

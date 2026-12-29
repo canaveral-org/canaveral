@@ -447,6 +447,7 @@ fn why_blocked(reason: &str) -> String {
         ImageSourceNotAllowed => "its image source is not allowed",
         ImagesUnresolved => "its images are not resolved yet",
         VolumeUnavailable => "a volume it needs is unavailable",
+        ModelNotReady => "no node has its AI model yet",
         Unknown(other) => return other.replace('_', " "),
     };
     text.into()

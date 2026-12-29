@@ -114,6 +114,7 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `stack` | A whole app from one file (preview) |
 | `vm` | A terminal in a VM, and its files (preview) |
 | `database`, `volume` | Storage (preview) |
+| `model` | AI models, and `model serve` to give a project one (preview) |
 | `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 

@@ -72,6 +72,8 @@ mod resources;
 mod run;
 #[path = "storage/secret.rs"]
 mod secret;
+#[path = "storage/serve.rs"]
+mod serve;
 #[path = "compute/service_image.rs"]
 mod service_image;
 #[path = "cluster/settings.rs"]

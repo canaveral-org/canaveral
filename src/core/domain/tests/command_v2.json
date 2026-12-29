@@ -431,6 +431,7 @@
     {"version":"1","outcome":{"kind":"rejected","value":"ingress_claim_stale"}},
     {"version":"1","outcome":{"kind":"rejected","value":"model_in_use"}},
     {"version":"1","outcome":{"kind":"rejected","value":"model_removing"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"model_unresolved"}},
     {"version":"1","outcome":{"kind":"rejected","value":"model_not_found"}},
     {"version":"1","outcome":{"kind":"rejected","value":"model_publisher_unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"internal"}},
