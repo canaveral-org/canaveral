@@ -228,11 +228,11 @@ impl Palette {
 
         let [good, warning, danger, service, database, volume, vm, secret] = if dark {
             [
-                0x4cc38a, 0xe0b13d, 0xf2756a, 0x7fb0f5, 0xf09a68, 0xb79af0, 0x5cc7c4, 0xffedf5,
+                0x4cc38a, 0xe0b13d, 0xf2756a, 0x7fb0f5, 0xf09a68, 0xb79af0, 0x5cc7c4, 0xe890d0,
             ]
         } else {
             [
-                0x1f7a4a, 0x7d6200, 0xbf2f26, 0x2b5fb0, 0xa1440e, 0x7447b8, 0x0b6b6b, 0x3e0629,
+                0x1f7a4a, 0x7d6200, 0xbf2f26, 0x2b5fb0, 0xa1440e, 0x7447b8, 0x0b6b6b, 0x97307f,
             ]
         }
         .map(|colour| Rgb(colour).readable(&grounds, end, text_level));
@@ -541,13 +541,40 @@ mod tests {
                     let [_, r2, g2, b2] = channels(customised);
                     assert_eq!([r1.cmp(&g1), g1.cmp(&b1)], [r2.cmp(&g2), g2.cmp(&b2)]);
                 }
-                assert!(
-                    first.secret.contrast(first.warning) > 1.4,
-                    "{appearance:?} {contrast:?}: {} and {}",
-                    first.secret.hex(),
-                    first.warning.hex()
-                );
-                assert!(first.secret.contrast(first.danger) > 1.4);
+            }
+        }
+    }
+
+    /// Where a colour is on the wheel, in degrees. Grey is nowhere.
+    fn hue(Rgb(colour): Rgb) -> Option<f64> {
+        let [_, r, g, b] = colour.to_be_bytes().map(f64::from);
+        let most = r.max(g).max(b);
+        let spread = most - r.min(g).min(b);
+        if spread < 40. {
+            return None;
+        }
+        let sixth = if most == r {
+            (g - b) / spread
+        } else if most == g {
+            (b - r) / spread + 2.
+        } else {
+            (r - g) / spread + 4.
+        };
+        Some((sixth * 60.).rem_euclid(360.))
+    }
+
+    #[test]
+    fn a_secret_has_a_hue_that_nothing_beside_it_has() {
+        for theme in BuiltIn::ALL {
+            for contrast in [Contrast::Usual, Contrast::More] {
+                let p = Palette::derive(&theme.theme(), contrast).palette;
+                let secret = hue(p.secret).expect("a colour and not a grey");
+                for other in [p.danger, p.warning, p.change, p.volume, p.service] {
+                    let apart = (secret - hue(other).unwrap()).abs();
+                    let apart = apart.min(360. - apart);
+                    let pair = format!("{} and {}", p.secret.hex(), other.hex());
+                    assert!(apart >= 40., "{theme:?} {contrast:?}: {pair}, {apart}");
+                }
             }
         }
     }

@@ -251,7 +251,7 @@ impl Screens {
                 .into_any_element(),
             Route::Appearance => self
                 .appearance
-                .get_or_insert_with(|| cx.new(|_| appearance::AppearanceScreen::default()))
+                .get_or_insert_with(|| cx.new(|_| appearance::AppearanceScreen))
                 .clone()
                 .into_any_element(),
             Route::Installation => self

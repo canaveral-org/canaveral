@@ -8853,6 +8853,7 @@ coverage:
           - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
           - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
           - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance
+          - canaveral_console::model::palette::tests::a_secret_has_a_hue_that_nothing_beside_it_has
           - canaveral_console::model::themes::tests::theme_text_round_trips_and_ignores_unknown_fields
           - canaveral_console::model::themes::tests::malformed_fields_and_long_text_are_refused
           - canaveral_console::model::themes::tests::removing_or_editing_a_theme_keeps_both_choices_valid

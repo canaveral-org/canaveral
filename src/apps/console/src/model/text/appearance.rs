@@ -35,8 +35,14 @@ pub const ACCENT: &str = "Accent (#rrggbb, optional)";
 pub const THEME_TEXT: &str = "Theme text";
 pub const PASTE: &str = "Paste the text of a theme to preview and save it.";
 pub const PREVIEW: &str = "Preview";
-pub const SAMPLE_TEXT: &str = "Text";
-pub const SAMPLE_ACTION: &str = "Action";
+pub const SAMPLE_ACTION: &str = "Deploy";
+/// The blocks of the preview: a name and how it does.
+pub const SAMPLE_WELL: (&str, &str) = ("web", "Healthy");
+pub const SAMPLE_TROUBLE: (&str, &str) = ("mailer", "Keeps stopping");
+pub const SAMPLE_WAITING: (&str, &str) = ("api", "Not applied yet");
+/// What a screen reader says for it.
+pub const SAMPLE: &str =
+    "Three blocks and a button in these colours: one healthy, one in trouble and one that waits.";
 pub const MOVED: &str = "Some colours were changed to stay readable.";
 pub const DAMAGED: &str = "The saved appearance could not be read. The neutral themes are in use.";
 pub const WRITE_FAILED: &str = "The appearance could not be saved on this computer.";

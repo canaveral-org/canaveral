@@ -283,7 +283,7 @@ fn kinds() -> [BlockKind; 6] {
     let database = BlockKind {
         name: DATABASE,
         icon: "icons/database.svg",
-        color: color(0x885327, 0xf3b27e),
+        color: BlockColor::Kind(Kind::Database),
         ports: DATABASE_PORTS,
     };
     [route, service_kind(), vm, volume, secret, database]

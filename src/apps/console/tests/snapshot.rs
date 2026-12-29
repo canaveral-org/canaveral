@@ -93,6 +93,7 @@ fn main() {
             reported: false,
             vms: 0,
             lone: false,
+            canvas_databases: false,
         };
         let image = render(&snapshot).unwrap();
         let expected = Palette::derive(&choice.theme(), Contrast::Usual).palette;

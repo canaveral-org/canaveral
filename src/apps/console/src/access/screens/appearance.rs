@@ -1,14 +1,15 @@
 //! The appearance of this Console, with a place to try colours before keeping them.
 
 use gpui_kit::{
-    div, rgb, App, AppContext as _, Context, Div, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window,
+    div, rgb, App, AppContext as _, Context, Div, ElementId, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
 use crate::{
     kit::{self, points, theme, Field},
     model::{
+        look::Tone,
         palette::{Appearance, Palette},
         text::{appearance as words, CANCEL},
         themes::{BuiltIn, Choice, Mode, Theme, ThemeError},
@@ -16,9 +17,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub struct AppearanceScreen {
-    editor: Option<WeakEntity<Editor>>,
-}
+pub struct AppearanceScreen;
 
 impl AppearanceScreen {
     fn open(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
@@ -31,8 +30,6 @@ impl AppearanceScreen {
         let weak = editor.downgrade();
         let scroll = editor.read(cx).scroll.clone();
         let first = editor.read(cx).fields[0].clone();
-        cx.observe(&editor, |_, _, cx| cx.notify()).detach();
-        self.editor = Some(weak.clone());
         kit::open_dialog_with_footer(
             title,
             editor.into(),
@@ -135,7 +132,7 @@ impl AppearanceScreen {
         )
     }
 
-    fn own(&self, editor: Option<&Editor>, cx: &Context<Self>) -> impl IntoElement {
+    fn own(&self, cx: &Context<Self>) -> impl IntoElement {
         let actions = kit::row(
             "theme-actions",
             vec![
@@ -216,26 +213,16 @@ impl AppearanceScreen {
                 .gap_3()
                 .child(kit::quiet(words::INTRO, cx))
                 .child(actions)
-                .children(rows)
-                .children(
-                    editor
-                        .and_then(|editor| editor.preview(cx))
-                        .map(|item| preview(&item, cx)),
-                ),
+                .children(rows),
             cx,
         )
     }
 }
 
 impl Render for AppearanceScreen {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let labels = Mode::ALL.map(words::mode);
         let chosen = theme::choices(cx).mode;
-        let editor = self.editor.as_ref().and_then(WeakEntity::upgrade);
-        let editor = editor
-            .as_ref()
-            .filter(|_| kit::has_dialog(window, cx))
-            .map(|editor| editor.read(cx));
         let display = Mode::ALL
             .into_iter()
             .zip(labels)
@@ -296,7 +283,7 @@ impl Render for AppearanceScreen {
             ))
             .child(self.offered(Appearance::Light, cx))
             .child(self.offered(Appearance::Dark, cx))
-            .child(self.own(editor, cx))
+            .child(self.own(cx))
     }
 }
 
@@ -331,10 +318,53 @@ fn swatch(palette: &Palette) -> Div {
         .child(div().w_5().h_3().rounded_sm().bg(rgb(palette.action.0)))
 }
 
+/// A block of the preview: its name, and its state with the mark of it.
+fn block((name, state): (&'static str, &'static str), tone: Option<Tone>, p: &Palette) -> Div {
+    let ink = match tone {
+        Some(Tone::Danger) => p.danger,
+        _ => p.quiet,
+    };
+    let mark = tone.map_or(p.change, |tone| tone.mark(p));
+    let block = div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .rounded_md()
+        .bg(rgb(p.raised.0))
+        .border_1()
+        .border_color(rgb(tone.map_or(p.change, |_| p.edge).0))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(points(12.5))
+                .text_color(rgb(ink.0))
+                .child(kit::mark::mark_in(
+                    tone.unwrap_or(Tone::Active),
+                    8.,
+                    rgb(mark.0).into(),
+                ))
+                .child(state),
+        );
+    match tone {
+        Some(_) => block,
+        None => block.border_dashed(),
+    }
+}
+
+/// A piece of a project in the colours of `item`: what does well, what is in
+/// trouble, what waits, and the main button.
 fn preview(item: &Theme, cx: &App) -> impl IntoElement {
     let derived = Palette::derive(item, kit::system::contrast(cx));
     let p = derived.palette;
     let sample = div()
+        .id("theme-sample")
+        .test_support()
+        .role(Role::Image)
+        .aria_label(words::SAMPLE)
         .flex()
         .flex_wrap()
         .items_center()
@@ -343,13 +373,9 @@ fn preview(item: &Theme, cx: &App) -> impl IntoElement {
         .rounded_md()
         .bg(rgb(p.canvas.0))
         .text_color(rgb(p.ink.0))
-        .child(
-            div()
-                .p_2()
-                .rounded_md()
-                .bg(rgb(p.raised.0))
-                .child(words::SAMPLE_TEXT),
-        )
+        .child(block(words::SAMPLE_WELL, Some(Tone::Active), &p))
+        .child(block(words::SAMPLE_TROUBLE, Some(Tone::Danger), &p))
+        .child(block(words::SAMPLE_WAITING, None, &p))
         .child(
             div()
                 .px_3()
