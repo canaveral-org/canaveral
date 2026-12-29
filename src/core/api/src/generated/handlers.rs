@@ -3550,6 +3550,22 @@ pub fn register_manage_volume<R: Registrar + ?Sized>(registrar: &mut R, handler:
     registrar.add(operation(OperationId::ManageVolume), call);
 }
 
+/// `openVmScreen`: GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen.
+pub trait OpenVmScreen: Send + Sync {
+    fn open_vm_screen(&self, cx: &Context, params: OpenVmScreenParams) -> impl Future<Output = Result<OpenVmScreenResponse, Problem>> + Send;
+}
+
+// `openVmScreen` upgrades to a WebSocket: the daemon keeps its upgrade handler,
+// so it has no register helper.
+
+/// `openVmSsh`: GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh.
+pub trait OpenVmSsh: Send + Sync {
+    fn open_vm_ssh(&self, cx: &Context, params: OpenVmSshParams) -> impl Future<Output = Result<OpenVmSshResponse, Problem>> + Send;
+}
+
+// `openVmSsh` upgrades to a WebSocket: the daemon keeps its upgrade handler,
+// so it has no register helper.
+
 /// `pauseEphemeral`: PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause.
 pub trait PauseEphemeral: Send + Sync {
     fn pause_ephemeral(&self, cx: &Context, params: PauseEphemeralParams, body: PauseEphemeralRequest) -> impl Future<Output = Result<PauseEphemeralResponse, Problem>> + Send;
@@ -4973,6 +4989,9 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
 
 /// Every `compute` operation the API registers: implement each trait and
 /// pass the handler to [`register_compute`].
+///
+/// Its WebSocket operations (`OpenVmScreen`, `OpenVmSsh`) are implemented and registered by
+/// the daemon on their own.
 pub trait ComputeApi: AddSystemImage + CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm + RemoveSystemImage {}
 
 impl<T: ?Sized + AddSystemImage + CreateVm + DeleteVm + EditVm + GetVm + ListSystemImages + ListVms + ManageVm + RemoveSystemImage> ComputeApi for T {}

@@ -346,6 +346,22 @@ pub struct PermanentExecution {
     pub restart_due: bool,
 }
 
+/// How a person gets into a virtual machine from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VmDoor {
+    Screen,
+    Ssh,
+}
+
+impl From<VmDoor> for crate::ClientDoor {
+    fn from(door: VmDoor) -> Self {
+        match door {
+            VmDoor::Screen => Self::Screen {},
+            VmDoor::Ssh => Self::Port(22),
+        }
+    }
+}
+
 impl PermanentSpec {
     /// The stateless shape accepted by the cluster VM lane.
     pub fn cluster_vm(&self) -> bool {

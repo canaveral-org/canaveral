@@ -2910,10 +2910,10 @@ async fn tenant_matrix() {
                     answers.check(operation, policy, actor, status);
                     continue;
                 }
-                if name == "connectService" {
+                if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
                     let reply = server.connect_request(&case.path, f.auth(actor)).await;
                     if is_allowed(actor) {
-                        // The port is open and no copy runs.
+                        // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
                         answers.check(operation, policy, actor, 200);
                     } else {

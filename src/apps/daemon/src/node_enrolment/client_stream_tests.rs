@@ -89,7 +89,7 @@ async fn client_connection() {
                 generation: 1,
             },
         },
-        port: 8080,
+        door: ClientDoor::Port(8080),
     };
     let own = offer(organisation_id, subject.actor());
 

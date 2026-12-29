@@ -1738,6 +1738,26 @@ pub(crate) const MANAGE_VM: Route = Route {
     body: true,
 };
 
+/// `openVmScreen`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen`
+pub(crate) const OPEN_VM_SCREEN: Route = Route {
+    operation_id: "openVmScreen",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `openVmSsh`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh`
+pub(crate) const OPEN_VM_SSH: Route = Route {
+    operation_id: "openVmSsh",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
 pub(crate) const LIST_VOLUME_SNAPSHOTS: Route = Route {
     operation_id: "listVolumeSnapshots",
@@ -2173,6 +2193,8 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_VM,
     DELETE_VM,
     MANAGE_VM,
+    OPEN_VM_SCREEN,
+    OPEN_VM_SSH,
     LIST_VOLUME_SNAPSHOTS,
     GET_VOLUME_SNAPSHOT,
     CREATE_VOLUME_SNAPSHOT,

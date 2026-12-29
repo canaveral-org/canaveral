@@ -223,6 +223,7 @@ enum Endpoint {
     PermanentManagement(PermanentKind),
     ServiceLogs,
     ServiceConnection,
+    VmConnection(VmDoor),
     ServiceMetrics,
     ServiceRestart,
     ImageLookup,
@@ -705,6 +706,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
+            Self::VmConnection(_) => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Vm,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -780,7 +785,8 @@ impl Endpoint {
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
-            | Self::ServiceConnection => ids.resource_id,
+            | Self::ServiceConnection
+            | Self::VmConnection(_) => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -813,8 +819,11 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
-    if matches!(endpoint, Endpoint::ServiceConnection) {
-        return container::connect(state, parts).await;
+    if matches!(
+        endpoint,
+        Endpoint::ServiceConnection | Endpoint::VmConnection(_)
+    ) {
+        return container::connect(state, endpoint, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -1811,6 +1820,8 @@ mod tests {
                     "listSystemImages",
                     "listVms",
                     "manageVm",
+                    "openVmScreen",
+                    "openVmSsh",
                     "removeSystemImage",
                 ],
             ),

@@ -4314,6 +4314,23 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
   - capabilities:
+      - api:openVmScreen
+      - api:openVmSsh
+      - query:VmTarget
+      - feature:vm-screen-and-ssh-for-project-admins
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::only_an_admin_of_its_project_enters_a_running_vm
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::a_virtual_machine_has_a_screen_and_an_ssh_server
+          - canaverald::client_stream::tests::an_offer_names_a_port_or_the_screen
+          - canaverald-bin::node_enrolment::executor::worker::clients::tests::a_machine_is_reached_from_where_the_bridges_are
+      - job: core/project-network-native
+        tests:
+          - project_network_native::virtual_machine_packets
+  - capabilities:
       - feature:vm-read-names-its-node
     checks:
       - job: core/foundation-store
@@ -8961,6 +8978,25 @@ coverage:
           - canaveral_console::model::text::installation::tests::every_diagnostic_has_a_label
           - canaveral_console::model::format::tests::sizes_have_the_units_that_people_know
           - canaveral_console::model::format::tests::durations_name_their_two_largest_units
+  - capabilities:
+      - feature:console-settings
+    checks:
+      - job: core/console
+        tests:
+          - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
+          - settings::a_change_sends_only_what_changed_and_reads_again
+          - settings::one_action_goes_back_to_our_default
+          - settings::only_an_operator_reads_the_settings_of_the_cluster
+          - settings::a_machine_changes_only_itself
+          - settings::a_project_changes_only_itself
+          - settings::who_may_only_see_a_project_gets_no_buttons_and_no_history
+          - canaveral_console::api::live::settings::tests::a_setting_of_an_unknown_kind_does_not_hide_the_others
+          - canaveral_console::model::settings::tests::every_kind_of_value_has_a_form_that_reads_back
+          - canaveral_console::model::settings::tests::only_what_changed_is_sent
+          - canaveral_console::model::settings::tests::a_number_is_whole_and_without_its_unit
+          - canaveral_console::model::text::settings::tests::a_setting_says_where_its_value_comes_from_and_what_limits_it
+          - canaveral_console::model::text::settings::tests::a_default_that_the_limits_change_is_not_called_our_default
+          - canaveral_console::model::text::settings::tests::a_change_says_who_changed_what
   - capabilities:
       - feature:console-organisations
     checks:
