@@ -100,6 +100,7 @@ coverage:
           - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+          - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
   - capabilities:
       - feature:openapi-probe
     checks:
@@ -13754,6 +13755,22 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - state:VolumeCondition.NodeFull
+      - state:VolumeEvent.NoRoom
+      - feature:volume-waits-for-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_says_that_its_node_is_full_until_there_is_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::growth_without_room_does_not_keep_a_service_from_starting
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::disk::tests::a_worker_without_room_says_so_and_keeps_its_work
+          - canaverald::storage_compose::substitution::fake::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::local::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::fake::a_volume_that_never_fitted_can_be_deleted
+          - canaverald::storage_compose::substitution::local::a_volume_that_never_fitted_can_be_deleted
+  - capabilities:
       - feature:volume-grow-in-use
     checks:
       - job: core/host-executor-native
@@ -13898,6 +13915,33 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
+  - capabilities:
+      - volume-refusal:NoRoom
+      - feature:volume-space-is-reserved
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room
+          - canaveral_volume::local::tests::a_volume_that_never_fitted_can_be_deleted
+          - canaveral_volume::local::tests::volumes_leave_a_small_part_of_every_disk_free
+          - canaveral_volume::local::tests::a_provision_that_waited_for_room_survives_a_crash_at_any_step
+          - canaveral_volume::local::tests::an_attachment_takes_the_space_a_volume_still_misses
+          - canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full
+  - capabilities:
+      - feature:volume-usage-and-nearly-full
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::service::enrolled::tests::usage_is_news_only_when_it_tells_people_something
+          - canaverald::storage_host::service::enrolled::tests::a_volume_that_keeps_changing_does_not_hide_the_others
+          - canaverald::storage_host::member::disk::tests::volumes_with_constant_news_never_keep_other_work_waiting
+          - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
   - capabilities:
       - volume-operation:grow_attached
       - feature:local-volume-grow-in-use

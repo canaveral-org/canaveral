@@ -548,6 +548,8 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
     let busy = |condition: &VolumeCondition| !matches!(condition, ManagementDrift | NearlyFull);
     if volume.conditions.iter().any(broken) {
         Tone::Danger
+    } else if volume.conditions.contains(&NodeFull) {
+        Tone::Warning
     } else if volume.conditions.iter().any(busy) || volume.state == VolumeState::Deleting {
         Tone::Busy
     } else if volume.conditions.contains(&NearlyFull) {
