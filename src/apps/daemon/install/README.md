@@ -179,6 +179,9 @@ A control node needs more steps, because the cluster must admit it first:
    `hostname-wrapping-key` in its state directory, with the daemon's account as
    its owner and mode 0600. Then restart the service. Certificates are not
    renewed while a control node without both leads.
+7. If the cluster has secrets, also copy `service-secrets-wrapping-key`, with
+   the same owner and mode. This needs no restart. A control node without it
+   can't store or read a secret while it leads.
 
 ### The mesh network (Linux)
 
