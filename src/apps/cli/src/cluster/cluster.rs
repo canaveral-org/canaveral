@@ -193,6 +193,9 @@ pub(super) enum Node {
         #[arg(long)]
         endpoint: Vec<String>,
     },
+    /// Show whether each node is back and whether it can go down now.
+    Maintenance,
+    Upgrade(super::upgrade::Upgrade),
     /// Empty a node: control moves its services and VMs to other nodes. A
     /// service with volumes stops last and waits for the node. Pass
     /// --operation-id to retry the same drain safely.
@@ -697,7 +700,11 @@ fn role_names(roles: &Value) -> String {
 
 impl Node {
     pub(super) fn listing(&self) -> Option<&'static Listing> {
-        matches!(self, Self::List { .. }).then_some(&NODES)
+        match self {
+            Self::List { .. } => Some(&NODES),
+            Self::Maintenance | Self::Upgrade(_) => Some(&super::upgrade::MACHINES),
+            _ => None,
+        }
     }
 
     /// The machine that this is about, for what that machine does itself.
@@ -754,6 +761,8 @@ impl Node {
     async fn run_over(self, api: &Api, moved: Option<&Api>) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
+            Self::Maintenance => client.get_node_maintenance().untyped(),
+            Self::Upgrade(upgrade) => return upgrade.run(api).await,
             Self::ControlSet => client
                 .get_control_set()
                 .untyped()

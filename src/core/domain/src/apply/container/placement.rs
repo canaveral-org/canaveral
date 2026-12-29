@@ -1149,6 +1149,21 @@ fn replicas_by_node(
     Ok(held)
 }
 
+/// Whether the copy waits for the machine that keeps its volume, because
+/// that machine is being emptied.
+pub(in crate::apply) fn waits_for_drained_host(
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> Decision<bool> {
+    let value = permanent::slot_resource(reader, object, value, replica)?;
+    match volume_target(reader, &value, replica)?.required {
+        Some(node) => super::moves::draining(reader, node),
+        None => Ok(false),
+    }
+}
+
 struct VolumesPlacement {
     required: Option<NodeActor>,
     blocked: Option<ErrorCode>,
