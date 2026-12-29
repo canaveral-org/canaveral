@@ -328,8 +328,8 @@ impl ProjectCanvas {
             None => self.plan_service(window, cx),
         };
         let thing = Thing::Service(id);
-        let (map, shown) = (self.map(), self.shown(cx));
-        let at = at.filter(|at| !covers(&map, &shown, thing, *at));
+        let (map, taken) = (self.map(), self.taken(cx));
+        let at = at.filter(|at| !covers(&map, &taken, thing, *at));
         self.adding.at = at.map(|at| (id, at));
         self.draw(cx);
         self.select(thing, cx);
@@ -507,6 +507,14 @@ impl ProjectCanvas {
 
     /// Where every block is drawn now of which the project keeps the place.
     fn shown(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
+        let mut shown = self.taken(cx);
+        shown.retain(|thing, _| places::is_kept(*thing));
+        shown
+    }
+
+    /// Where a new block can't go: at every block of the project, also one
+    /// of which the project does not keep the place.
+    fn taken(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
         let Some(drawn) = &self.drawn else {
             return BTreeMap::new();
         };
@@ -514,7 +522,6 @@ impl ProjectCanvas {
         let blocks = drawn.blocks.all();
         blocks
             .filter(|(thing, _)| !self.is_planned(*thing))
-            .filter(|(thing, _)| places::is_kept(*thing))
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect()
     }

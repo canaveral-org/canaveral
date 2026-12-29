@@ -8,8 +8,9 @@ use canaveral_console::{
     screens,
 };
 use canaveral_sdk::testing::FakeRequest;
+use gpui_kit::{point, px};
 
-use super::*;
+use super::{adding::right_click, *};
 
 fn password() -> Thing {
     Thing::Secret(parsed(common::DATABASE_PASSWORD))
@@ -189,6 +190,31 @@ async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
     let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
     assert_eq!(kinds.len(), 5, "{saved}");
     assert!(!saved.to_string().contains(common::MAIL_KEY), "{saved}");
+}
+
+#[gpui_kit::test]
+async fn a_new_service_does_not_push_a_secret_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(5).with_secrets();
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    spoken(cx, window);
+    let before = positions(cx, &screen);
+    // An empty spot so close above the unused secret that a block would cover it.
+    let at = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        let bounds = view.block_bounds(BlockId(6)).unwrap();
+        point(bounds.left() + px(4.), bounds.top() - px(6.))
+    });
+    right_click(cx, window, at);
+    expect(&spoken(cx, window), &["New service"]);
+    press(cx, window, &["down", "enter"]);
+    expect(
+        &spoken(cx, window),
+        &["New service, Service, Not created yet"],
+    );
+    let after = positions(cx, &screen);
+    assert_eq!(after.len(), 8);
+    assert_eq!(after[..7], before, "nothing else moves");
 }
 
 #[gpui_kit::test]
