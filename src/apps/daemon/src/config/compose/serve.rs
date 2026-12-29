@@ -669,6 +669,9 @@ pub(super) struct Launch {
 
 /// Starts the listeners and tasks and waits for shutdown.
 pub(super) async fn run(composition: Composition, launch: Launch) -> Result<(), Failure> {
+    // The control role seals and opens the values of service secrets.
+    crate::service_secrets::keep_out_of_dumps()
+        .map_err(|_| local("could not turn off core dumps"))?;
     match composition {
         Composition::Member(member) => run_member(*member).await,
         // Boxed: the control role future is too deep to lay out inline.
@@ -877,6 +880,16 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let systems = Arc::clone(&enrolment.systems);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
+        let custody = Arc::new(crate::service_secrets::Custody::new(
+            Arc::clone(&store),
+            service_secrets_key_file,
+        ));
+        enrolment.set_secrets(Arc::clone(&custody));
+        let secrets_key = {
+            let custody = Arc::clone(&custody);
+            async move { custody.share().await }
+        };
+        let shared_key = Arc::clone(&custody);
         let microvms = Arc::clone(&enrolment.microvms);
         let lines = Arc::clone(&enrolment.lines);
         let agents = Arc::clone(&microvms);
@@ -914,16 +927,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         let inventory = async {
-            if host {
-                let node = bootstrap.node;
-                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
-                    host_role.is_none()
-                        || node_enrolment::reports_from_its_store(&store, node.actor()).await
-                })
-                .await;
-                return Err(local("host role stopped"));
-            }
-            std::future::pending::<Result<(), Failure>>().await
+            let node = bootstrap.node;
+            let volumes = host && !local_volumes;
+            node.report(&*store, &state, change_signal.clone(), volumes, async || {
+                host_role.is_none()
+                    || node_enrolment::reports_from_its_store(&store, node.actor()).await
+            })
+            .await;
+            Err(local("node report stopped"))
         };
         let control_plane = async {
             if let Some(listener) = listener {
@@ -941,10 +952,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.offers = Arc::clone(&microvms.offers);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
-                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
-                    Arc::clone(&store),
-                    service_secrets_key_file,
-                )));
+                diagnostics.secrets = Some(custody);
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
                         tracing::warn!("models cannot be looked up: no usable TLS client");
@@ -955,11 +963,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     diagnostics =
                         diagnostics.with_replication(Arc::new(move |store, id, request| {
                             let directory = directory.clone();
+                            let shared_key = Arc::clone(&shared_key);
                             Box::pin(async move {
                                 canaverald::control_membership::execute(
                                     store,
                                     id,
                                     request,
+                                    Some(&*shared_key),
                                     async |position| {
                                         node_enrolment::BootstrapReplica::collect_checkpoint(
                                             store, &directory, position,
@@ -1092,6 +1102,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
+                () = secrets_key => Err(local("sharing the secrets key stopped")),
                 error = fence.stopped() => Err(error),
                 () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
@@ -1112,6 +1123,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     }
     .await;
 
+    // An answer to another control node also holds the store.
+    store.stop_answering().await;
     let close = match Arc::try_unwrap(store) {
         Ok(store) => store
             .shutdown()

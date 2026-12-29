@@ -43,6 +43,8 @@ pub(super) struct ExecutionDriver {
     pub(super) execution: containers::Execution,
     pub(super) clock: BootClock,
     pub(super) engine: Engine,
+    pub(super) writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    pub(super) work: PermanentWork,
     pub(super) owner: SupervisorToken,
     pub(super) phase: Mutex<Phase>,
     pub(super) armed_until: AtomicU64,
@@ -83,12 +85,16 @@ impl ExecutionDriver {
     }
 
     /// Stops taking exits as natural ones, before the task is asked to end.
+    /// It can write its last, so no snapshot holds back its volume from here.
     pub(super) fn ending(&self) {
+        if let Some(writers) = &self.writers {
+            writers.let_go(self.work);
+        }
         self.forced.store(true, Ordering::Release);
     }
 
     pub(super) fn fence(&self) {
-        self.forced.store(true, Ordering::Release);
+        self.ending();
         let armed = self.armed_until.swap(0, Ordering::AcqRel) != 0;
         // Cleanup halts a machine before it does anything else.
         let Engine::Containers { watchdog, kept, .. } = &self.engine else {
@@ -115,7 +121,7 @@ impl ExecutionDriver {
             .is_ok_and(|phase| *phase == Phase::Released)
             && self.exit.lock().is_ok_and(|exit| exit.is_none())
         {
-            self.forced.store(true, Ordering::Release);
+            self.ending();
             let armed_until = self.armed_until.load(Ordering::Acquire);
             machine.shut_down(|| {
                 self.clock

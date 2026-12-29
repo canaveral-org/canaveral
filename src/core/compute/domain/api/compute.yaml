@@ -13,7 +13,7 @@ paths:
         started from it.
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -47,7 +47,7 @@ paths:
       summary: List VM resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -86,7 +86,7 @@ paths:
       summary: Read VM resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []

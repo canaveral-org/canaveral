@@ -13,6 +13,7 @@ use canaveral_image_cache::{
     },
     Limits, MediaKind, ProjectLimits,
 };
+use canaverald::compute::engine::Engine;
 use canaverald::compute::linux_vm::{self, Guest, Hypervisor, Link, Machine, Refusal};
 
 /// The images leave this much of the host's disk alone.
@@ -24,12 +25,12 @@ pub(super) struct Settings {
     root: PathBuf,
     image_root: PathBuf,
     image_cache_bytes: u64,
-    qemu: Tool,
-    #[serde(default)]
-    bundle: Option<PathBuf>,
-    firmware_code: PathBuf,
-    firmware_variables: PathBuf,
+    /// The folder for this release's QEMU, which need not be there yet.
+    engine_root: PathBuf,
 }
+
+/// How to come by the QEMU in a folder.
+pub(super) type GetEngine = fn(&Path) -> std::io::Result<Engine>;
 
 /// What this host needs to run machines.
 pub(super) struct Machines {
@@ -54,7 +55,12 @@ impl Settings {
         installation: Uuid,
         cgroups: &Path,
         io: &tokio::runtime::Handle,
+        engine: GetEngine,
     ) -> Result<Machines, Failure> {
+        // Most hosts for containers stay like this, so it is no error.
+        if !engine::has_kvm() {
+            return Err(local("host_executor_without_kvm"));
+        }
         let unavailable = |step: &'static str| {
             move |error: &dyn std::fmt::Display| {
                 tracing::error!(condition = UNAVAILABLE, step, %error,
@@ -62,9 +68,9 @@ impl Settings {
                 local(UNAVAILABLE)
             }
         };
-        self.qemu
-            .container()
-            .map_err(|error| unavailable("hypervisor program")(&error))?;
+        let engine = self
+            .engine(engine)
+            .map_err(|error| unavailable("QEMU")(&error))?;
         private_file::private_state_dir(&self.root)
             .map_err(|error| unavailable("state folder")(&error))?;
         let subtree = cgroups.join("vm");
@@ -77,10 +83,10 @@ impl Settings {
         let hypervisor = Hypervisor::open(linux_vm::Settings {
             installation,
             root: self.root.clone(),
-            qemu: self.qemu.path.clone(),
-            bundle: self.bundle.clone(),
-            firmware_code: self.firmware_code.clone(),
-            firmware_variables: self.firmware_variables.clone(),
+            qemu: engine.program().0,
+            bundle: Some(engine.directory.clone()),
+            firmware_code: engine.firmware_code(),
+            firmware_variables: engine.firmware_variables(),
             helper: helper().map_err(|error| unavailable("helper")(&error))?,
             cgroup: subtree,
         })
@@ -101,13 +107,25 @@ impl Settings {
             io.clone(),
         )
         .map_err(|error| unavailable("images")(&error))?;
+        // This only clears away sets that nothing uses any more.
+        if let Err(error) = engine.use_now() {
+            tracing::warn!(%error, "an older QEMU could not be removed");
+        }
         Ok(Machines { hypervisor, images })
+    }
+
+    fn engine(
+        &self,
+        get: impl FnOnce(&Path) -> std::io::Result<Engine>,
+    ) -> std::io::Result<Engine> {
+        private_file::private_state_dir(&self.engine_root)?;
+        get(&self.engine_root)
     }
 }
 
 /// Tries again until `open` succeeds. What was missing can come after the
-/// executor started, such as KVM itself, and a restart would leave the
-/// containers alone for a while.
+/// executor started, such as KVM itself or a connection to download QEMU, and
+/// a restart would leave the containers alone for a while.
 pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + Sync + 'static) {
     const LONGEST: Duration = Duration::from_secs(300);
     let open = Arc::new(open);
@@ -116,7 +134,12 @@ pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + S
         tokio::time::sleep(pause).await;
         pause = (pause * 2).min(LONGEST);
         let open = open.clone();
-        if let Ok(Ok(())) = tokio::task::spawn_blocking(move || open()).await {
+        let (done, opened) = tokio::sync::oneshot::channel();
+        // An executor that ends would wait for a blocking task of its runtime.
+        std::thread::spawn(move || {
+            let _ = done.send(open());
+        });
+        if let Ok(Ok(())) = opened.await {
             tracing::info!("this host can run virtual machines now");
             return;
         }

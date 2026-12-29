@@ -190,6 +190,87 @@ impl Validate for AppCrashRead {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppFavourite {
+    pub favourite: bool,
+}
+
+impl Validate for AppFavourite {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.favourite.validate().map_err(|e| e.within("favourite"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AppIcon {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "book")]
+    Book,
+    #[serde(rename = "calendar")]
+    Calendar,
+    #[serde(rename = "camera")]
+    Camera,
+    #[serde(rename = "chart")]
+    Chart,
+    #[serde(rename = "chat")]
+    Chat,
+    #[serde(rename = "checklist")]
+    Checklist,
+    #[serde(rename = "code")]
+    Code,
+    #[serde(rename = "document")]
+    Document,
+    #[serde(rename = "folder")]
+    Folder,
+    #[serde(rename = "game")]
+    Game,
+    #[serde(rename = "home")]
+    Home,
+    #[serde(rename = "mail")]
+    Mail,
+    #[serde(rename = "music")]
+    Music,
+    #[serde(rename = "shop")]
+    Shop,
+    #[serde(rename = "video")]
+    Video,
+}
+
+impl AppIcon {
+    pub const ALL: &'static [Self] = &[Self::App, Self::Book, Self::Calendar, Self::Camera, Self::Chart, Self::Chat, Self::Checklist, Self::Code, Self::Document, Self::Folder, Self::Game, Self::Home, Self::Mail, Self::Music, Self::Shop, Self::Video];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Book => "book",
+            Self::Calendar => "calendar",
+            Self::Camera => "camera",
+            Self::Chart => "chart",
+            Self::Chat => "chat",
+            Self::Checklist => "checklist",
+            Self::Code => "code",
+            Self::Document => "document",
+            Self::Folder => "folder",
+            Self::Game => "game",
+            Self::Home => "home",
+            Self::Mail => "mail",
+            Self::Music => "music",
+            Self::Shop => "shop",
+            Self::Video => "video",
+        }
+    }
+}
+
+impl Validate for AppIcon {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AppId {
     pub app: String,
 }
@@ -331,6 +412,128 @@ impl Validate for AppPage {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum AppState {
+    #[serde(rename = "works")]
+    Works,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "updating")]
+    Updating,
+    #[serde(rename = "broken")]
+    Broken,
+}
+
+impl AppState {
+    pub const ALL: &'static [Self] = &[Self::Works, Self::Starting, Self::Updating, Self::Broken];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Works => "works",
+            Self::Starting => "starting",
+            Self::Updating => "updating",
+            Self::Broken => "broken",
+        }
+    }
+}
+
+impl Validate for AppState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum AppTarget {
+    Port(AppTargetPort),
+    Address(AppTargetAddress),
+}
+
+impl<'de> Deserialize<'de> for AppTarget {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<AppTargetPort>(&value) {
+            if valid {
+                return Ok(Self::Port(variant));
+            }
+            fallback.get_or_insert(Self::Port(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<AppTargetAddress>(&value) {
+            if valid {
+                return Ok(Self::Address(variant));
+            }
+            fallback.get_or_insert(Self::Address(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of AppTarget"))
+    }
+}
+
+impl Validate for AppTarget {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::Port(value) => value.validate(),
+            Self::Address(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppTargetAddress {
+    pub kind: String,
+    pub route_id: Id,
+}
+
+impl Validate for AppTargetAddress {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.kind, "kind", &[Check::Const("\"address\"")])?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.route_id.validate().map_err(|e| e.within("routeId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppTargetPort {
+    pub kind: String,
+    pub port: String,
+}
+
+impl Validate for AppTargetPort {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.kind, "kind", &[Check::Const("\"port\"")])?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        validate::field(&self.port, "port", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
+        self.port.validate().map_err(|e| e.within("port"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppTile {
+    pub description: String,
+    pub icon: AppIcon,
+    pub name: String,
+    pub opens: AppTarget,
+}
+
+impl Validate for AppTile {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.description, "description", &[Check::MinLength(1), Check::MaxLength(160), Check::Pattern("[^\\s]")])?;
+        self.description.validate().map_err(|e| e.within("description"))?;
+        self.icon.validate().map_err(|e| e.within("icon"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(64), Check::Pattern("[^\\s]")])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.opens.validate().map_err(|e| e.within("opens"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BearerSession {
@@ -436,10 +639,12 @@ pub enum CanvasKind {
     Volume,
     #[serde(rename = "database")]
     Database,
+    #[serde(rename = "secret")]
+    Secret,
 }
 
 impl CanvasKind {
-    pub const ALL: &'static [Self] = &[Self::Service, Self::Vm, Self::Route, Self::Volume, Self::Database];
+    pub const ALL: &'static [Self] = &[Self::Service, Self::Vm, Self::Route, Self::Volume, Self::Database, Self::Secret];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -449,6 +654,7 @@ impl CanvasKind {
             Self::Route => "route",
             Self::Volume => "volume",
             Self::Database => "database",
+            Self::Secret => "secret",
         }
     }
 }
@@ -5025,6 +5231,8 @@ pub struct EphemeralSpec {
     pub image: String,
     pub image_source: EphemeralImageSource,
     pub kind: EphemeralKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
     pub preemptible: bool,
     pub priority: u64,
     pub queue_deadline: Timestamp,
@@ -5043,6 +5251,8 @@ impl Validate for EphemeralSpec {
         self.image.validate().map_err(|e| e.within("image"))?;
         self.image_source.validate().map_err(|e| e.within("imageSource"))?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        validate::field(&self.level, "level", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(10000))])?;
+        self.level.validate().map_err(|e| e.within("level"))?;
         self.preemptible.validate().map_err(|e| e.within("preemptible"))?;
         validate::field(&self.priority, "priority", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(7))])?;
         self.priority.validate().map_err(|e| e.within("priority"))?;
@@ -5144,8 +5354,11 @@ pub struct EphemeralSubmit {
     pub image: String,
     pub image_source: EphemeralImageSource,
     pub kind: EphemeralKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
     pub preemptible: bool,
-    pub priority: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_ttl_seconds: Option<u64>,
     pub resources: ResourceAmounts,
@@ -5163,6 +5376,8 @@ impl Validate for EphemeralSubmit {
         self.image.validate().map_err(|e| e.within("image"))?;
         self.image_source.validate().map_err(|e| e.within("imageSource"))?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        validate::field(&self.level, "level", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(10000))])?;
+        self.level.validate().map_err(|e| e.within("level"))?;
         self.preemptible.validate().map_err(|e| e.within("preemptible"))?;
         validate::field(&self.priority, "priority", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(7))])?;
         self.priority.validate().map_err(|e| e.within("priority"))?;
@@ -5397,6 +5612,10 @@ pub enum ErrorCode {
     LastOwner,
     #[serde(rename = "last_admin")]
     LastAdmin,
+    #[serde(rename = "app_limit")]
+    AppLimit,
+    #[serde(rename = "app_target_invalid")]
+    AppTargetInvalid,
     #[serde(rename = "last_operator")]
     LastOperator,
     #[serde(rename = "cursor_expired")]
@@ -5521,6 +5740,8 @@ pub enum ErrorCode {
     ServiceClockUnavailable,
     #[serde(rename = "hostname_wrapping_key_unavailable")]
     HostnameWrappingKeyUnavailable,
+    #[serde(rename = "priority_level_not_allowed")]
+    PriorityLevelNotAllowed,
     #[serde(rename = "client_port_closed")]
     ClientPortClosed,
     #[serde(rename = "client_no_healthy_copy")]
@@ -5568,7 +5789,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::VolumeSnapshotInProgress, Self::VolumeSnapshotInUse, Self::VolumeSnapshotNotReady, Self::VolumeSnapshotUnsupported, Self::SecretQuota, Self::SecretInUse, Self::SecretUnresolved, Self::SecretsSingleControl, Self::SecretsKeyUnavailable, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::LastAdmin, Self::AppLimit, Self::AppTargetInvalid, Self::LastOperator, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ImageNameInvalid, Self::ImageNotFound, Self::ImageAccessDenied, Self::ImageUnsupported, Self::ImageRegistryUnavailable, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::PriorityLevelNotAllowed, Self::ClientPortClosed, Self::ClientNoHealthyCopy, Self::ClientHostUnreachable, Self::ClientCopyLost, Self::ClientConnectionRefused, Self::ClientConnectionLimit, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::ModelInUse, Self::ModelRemoving, Self::ModelNotFound, Self::ModelPublisherUnavailable, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5669,6 +5890,8 @@ impl ErrorCode {
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::LastOwner => "last_owner",
             Self::LastAdmin => "last_admin",
+            Self::AppLimit => "app_limit",
+            Self::AppTargetInvalid => "app_target_invalid",
             Self::LastOperator => "last_operator",
             Self::CursorExpired => "cursor_expired",
             Self::VersionConflict => "version_conflict",
@@ -5731,6 +5954,7 @@ impl ErrorCode {
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+            Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ClientPortClosed => "client_port_closed",
             Self::ClientNoHealthyCopy => "client_no_healthy_copy",
             Self::ClientHostUnreachable => "client_host_unreachable",
@@ -6204,6 +6428,38 @@ impl Validate for FirstOwnerSetupPut {
         self.token.validate().map_err(|e| e.within("token"))?;
         validate::field(&self.ttl_seconds, "ttlSeconds", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(86400))])?;
         self.ttl_seconds.validate().map_err(|e| e.within("ttlSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum GivesWay {
+    #[serde(rename = "nothing")]
+    Nothing,
+    #[serde(rename = "unload")]
+    Unload,
+    #[serde(rename = "pause")]
+    Pause,
+    #[serde(rename = "stop")]
+    Stop,
+}
+
+impl GivesWay {
+    pub const ALL: &'static [Self] = &[Self::Nothing, Self::Unload, Self::Pause, Self::Stop];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Unload => "unload",
+            Self::Pause => "pause",
+            Self::Stop => "stop",
+        }
+    }
+}
+
+impl Validate for GivesWay {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -7541,6 +7797,58 @@ impl Validate for KeyAction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum LeavingHow {
+    #[serde(rename = "moves")]
+    Moves,
+    #[serde(rename = "waits_with_data")]
+    WaitsWithData,
+    #[serde(rename = "stops")]
+    Stops,
+    #[serde(rename = "ends")]
+    Ends,
+}
+
+impl LeavingHow {
+    pub const ALL: &'static [Self] = &[Self::Moves, Self::WaitsWithData, Self::Stops, Self::Ends];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Moves => "moves",
+            Self::WaitsWithData => "waits_with_data",
+            Self::Stops => "stops",
+            Self::Ends => "ends",
+        }
+    }
+}
+
+impl Validate for LeavingHow {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LeavingWork {
+    pub how: LeavingHow,
+    pub only_copy: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    pub work: WorkRef,
+}
+
+impl Validate for LeavingWork {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.how.validate().map_err(|e| e.within("how"))?;
+        self.only_copy.validate().map_err(|e| e.within("onlyCopy"))?;
+        self.until.validate().map_err(|e| e.within("until"))?;
+        self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LifecycleSnapshot {
@@ -7563,6 +7871,60 @@ pub struct LifecycleSnapshotId {
 impl Validate for LifecycleSnapshotId {
     fn validate(&self) -> Result<(), Invalid> {
         self.snapshot.validate().map_err(|e| e.within("snapshot"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MaintenanceBlockReason {
+    #[serde(rename = "other_node_down")]
+    OtherNodeDown,
+    #[serde(rename = "other_node_draining")]
+    OtherNodeDraining,
+    #[serde(rename = "control_majority")]
+    ControlMajority,
+    #[serde(rename = "app_not_ready")]
+    AppNotReady,
+    #[serde(rename = "no_room")]
+    NoRoom,
+}
+
+impl MaintenanceBlockReason {
+    pub const ALL: &'static [Self] = &[Self::OtherNodeDown, Self::OtherNodeDraining, Self::ControlMajority, Self::AppNotReady, Self::NoRoom];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OtherNodeDown => "other_node_down",
+            Self::OtherNodeDraining => "other_node_draining",
+            Self::ControlMajority => "control_majority",
+            Self::AppNotReady => "app_not_ready",
+            Self::NoRoom => "no_room",
+        }
+    }
+}
+
+impl Validate for MaintenanceBlockReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MaintenanceBlocker {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    pub reason: MaintenanceBlockReason,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkRef>,
+}
+
+impl Validate for MaintenanceBlocker {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.work.validate().map_err(|e| e.within("work"))?;
         Ok(())
     }
 }
@@ -9018,6 +9380,52 @@ impl Validate for NodeLookOutcome {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMaintenance {
+    pub blockers: Vec<MaintenanceBlocker>,
+    pub control: bool,
+    pub draining: bool,
+    pub host: bool,
+    pub leaving: Vec<LeavingWork>,
+    pub name: Name,
+    pub node_id: Id,
+    pub not_back: Vec<NotBackReason>,
+    pub pauses_control: bool,
+    pub software: NodeSoftware,
+    pub starting: Vec<WorkRef>,
+}
+
+impl Validate for NodeMaintenance {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.blockers.validate().map_err(|e| e.within("blockers"))?;
+        self.control.validate().map_err(|e| e.within("control"))?;
+        self.draining.validate().map_err(|e| e.within("draining"))?;
+        self.host.validate().map_err(|e| e.within("host"))?;
+        self.leaving.validate().map_err(|e| e.within("leaving"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.not_back.validate().map_err(|e| e.within("notBack"))?;
+        self.pauses_control.validate().map_err(|e| e.within("pausesControl"))?;
+        self.software.validate().map_err(|e| e.within("software"))?;
+        self.starting.validate().map_err(|e| e.within("starting"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMaintenanceReport {
+    pub items: Vec<NodeMaintenance>,
+}
+
+impl Validate for NodeMaintenanceReport {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeMetrics {
     pub capacity: NodeMetricsCapacity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9415,6 +9823,23 @@ impl Validate for NodeServices {
         self.outcome.validate().map_err(|e| e.within("outcome"))?;
         validate::field(&self.services, "services", &[Check::MaxItems(256)])?;
         self.services.validate().map_err(|e| e.within("services"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeSoftware {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<RunningProgram>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<RunningProgram>,
+}
+
+impl Validate for NodeSoftware {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.daemon.validate().map_err(|e| e.within("daemon"))?;
+        self.executor.validate().map_err(|e| e.within("executor"))?;
         Ok(())
     }
 }
@@ -9856,6 +10281,38 @@ impl Validate for NodeUsage {
         self.headroom.validate().map_err(|e| e.within("headroom"))?;
         self.ledger_revision.validate().map_err(|e| e.within("ledgerRevision"))?;
         self.permanent.validate().map_err(|e| e.within("permanent"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NotBackReason {
+    #[serde(rename = "fenced")]
+    Fenced,
+    #[serde(rename = "no_contact")]
+    NoContact,
+    #[serde(rename = "unhealthy")]
+    Unhealthy,
+    #[serde(rename = "just_started")]
+    JustStarted,
+}
+
+impl NotBackReason {
+    pub const ALL: &'static [Self] = &[Self::Fenced, Self::NoContact, Self::Unhealthy, Self::JustStarted];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fenced => "fenced",
+            Self::NoContact => "no_contact",
+            Self::Unhealthy => "unhealthy",
+            Self::JustStarted => "just_started",
+        }
+    }
+}
+
+impl Validate for NotBackReason {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -10402,7 +10859,7 @@ pub struct PermanentContainer {
     pub ports: Vec<PermanentServicePort>,
     pub resources: PermanentResourceAmounts,
     pub restart_policy: PermanentRestartPolicy,
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     pub volumes: Vec<ServiceVolumeRef>,
 }
 
@@ -11685,6 +12142,264 @@ impl Validate for PlacementProblemCode {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityDefaults {
+    pub app: PriorityLevelId,
+    pub browser: PriorityLevelId,
+    pub database: PriorityLevelId,
+    pub desktop: PriorityLevelId,
+    pub model: PriorityLevelId,
+    pub sandbox: PriorityLevelId,
+    pub simulator: PriorityLevelId,
+    pub vm: PriorityLevelId,
+}
+
+impl Validate for PriorityDefaults {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.app.validate().map_err(|e| e.within("app"))?;
+        self.browser.validate().map_err(|e| e.within("browser"))?;
+        self.database.validate().map_err(|e| e.within("database"))?;
+        self.desktop.validate().map_err(|e| e.within("desktop"))?;
+        self.model.validate().map_err(|e| e.within("model"))?;
+        self.sandbox.validate().map_err(|e| e.within("sandbox"))?;
+        self.simulator.validate().map_err(|e| e.within("simulator"))?;
+        self.vm.validate().map_err(|e| e.within("vm"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevel {
+    pub gives_way: GivesWay,
+    pub id: PriorityLevelId,
+    pub name: PriorityLevelName,
+}
+
+impl Validate for PriorityLevel {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.gives_way.validate().map_err(|e| e.within("givesWay"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "u64", into = "u64")]
+pub struct PriorityLevelId(u64);
+
+impl PriorityLevelId {
+    pub const CHECKS: &'static [Check] = &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(10000))];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: u64) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &u64 {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> u64 {
+        self.0
+    }
+}
+
+impl TryFrom<u64> for PriorityLevelId {
+    type Error = Invalid;
+
+    fn try_from(value: u64) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<PriorityLevelId> for u64 {
+    fn from(value: PriorityLevelId) -> Self {
+        value.0
+    }
+}
+
+impl Validate for PriorityLevelId {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PriorityLevelName(String);
+
+impl PriorityLevelName {
+    pub const CHECKS: &'static [Check] = &[Check::MinLength(1), Check::MaxLength(64)];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for PriorityLevelName {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<PriorityLevelName> for String {
+    fn from(value: PriorityLevelName) -> Self {
+        value.0
+    }
+}
+
+impl Validate for PriorityLevelName {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelOption {
+    pub allowed: bool,
+    pub gives_way: GivesWay,
+    pub id: PriorityLevelId,
+    pub name: PriorityLevelName,
+}
+
+impl Validate for PriorityLevelOption {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.allowed.validate().map_err(|e| e.within("allowed"))?;
+        self.gives_way.validate().map_err(|e| e.within("givesWay"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelPut {
+    pub gives_way: GivesWay,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<PriorityLevelPutId>,
+    pub name: PriorityLevelName,
+}
+
+impl Validate for PriorityLevelPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.gives_way.validate().map_err(|e| e.within("givesWay"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelPutId {
+}
+
+impl Validate for PriorityLevelPutId {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelReplacement {
+    pub by: PriorityLevelId,
+    pub id: PriorityLevelId,
+}
+
+impl Validate for PriorityLevelReplacement {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.by.validate().map_err(|e| e.within("by"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevels {
+    pub defaults: PriorityDefaults,
+    pub levels: Vec<PriorityLevel>,
+    pub project_maximum: PriorityLevelsProjectMaximum,
+    pub version: Version,
+}
+
+impl Validate for PriorityLevels {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.defaults.validate().map_err(|e| e.within("defaults"))?;
+        validate::field(&self.levels, "levels", &[Check::MinItems(1), Check::MaxItems(16)])?;
+        self.levels.validate().map_err(|e| e.within("levels"))?;
+        self.project_maximum.validate().map_err(|e| e.within("projectMaximum"))?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelsProjectMaximum {
+}
+
+impl Validate for PriorityLevelsProjectMaximum {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityLevelsPut {
+    pub defaults: PriorityDefaults,
+    pub levels: Vec<PriorityLevelPut>,
+    pub project_maximum: PriorityLevelId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<Vec<PriorityLevelReplacement>>,
+}
+
+impl Validate for PriorityLevelsPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.defaults.validate().map_err(|e| e.within("defaults"))?;
+        validate::field(&self.levels, "levels", &[Check::MinItems(1), Check::MaxItems(16)])?;
+        self.levels.validate().map_err(|e| e.within("levels"))?;
+        self.project_maximum.validate().map_err(|e| e.within("projectMaximum"))?;
+        validate::field(&self.replace, "replace", &[Check::MaxItems(16)])?;
+        self.replace.validate().map_err(|e| e.within("replace"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PriorityMaximumPut {
+    #[serde(deserialize_with = "validate::present")]
+    pub level: Option<PriorityLevelId>,
+}
+
+impl Validate for PriorityMaximumPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.level.validate().map_err(|e| e.within("level"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Problem {
     pub code: ErrorCode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -11935,6 +12650,37 @@ impl Validate for ProjectPage {
         self.items.validate().map_err(|e| e.within("items"))?;
         self.next_cursor.validate().map_err(|e| e.within("nextCursor"))?;
         self.watch_cursor.validate().map_err(|e| e.within("watchCursor"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectPriority {
+    pub defaults: PriorityDefaults,
+    pub levels: Vec<PriorityLevelOption>,
+    pub maximum: ProjectPriorityMaximum,
+    pub work: Vec<WorkPriority>,
+}
+
+impl Validate for ProjectPriority {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.defaults.validate().map_err(|e| e.within("defaults"))?;
+        validate::field(&self.levels, "levels", &[Check::MaxItems(16)])?;
+        self.levels.validate().map_err(|e| e.within("levels"))?;
+        self.maximum.validate().map_err(|e| e.within("maximum"))?;
+        self.work.validate().map_err(|e| e.within("work"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectPriorityMaximum {
+}
+
+impl Validate for ProjectPriorityMaximum {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -12445,6 +13191,29 @@ impl Validate for RouteWrite {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RunningProgram {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    pub started_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_format: Option<u64>,
+    pub version: String,
+}
+
+impl Validate for RunningProgram {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.build, "build", &[Check::Pattern("^[0-9a-f]{16}$")])?;
+        self.build.validate().map_err(|e| e.within("build"))?;
+        self.started_at.validate().map_err(|e| e.within("startedAt"))?;
+        validate::field(&self.state_format, "stateFormat", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(4294967295))])?;
+        self.state_format.validate().map_err(|e| e.within("stateFormat"))?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RunningWork {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
@@ -12579,6 +13348,8 @@ impl Validate for SecretRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecretResource {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_on: Option<Vec<Id>>,
     pub name: SecretName,
     pub project: ProjectScope,
     pub version: Version,
@@ -12587,6 +13358,8 @@ pub struct SecretResource {
 impl Validate for SecretResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.left_on, "leftOn", &[Check::MinItems(1), Check::UniqueItems])?;
+        self.left_on.validate().map_err(|e| e.within("leftOn"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -13117,6 +13890,23 @@ impl Validate for ServiceResource {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceSecretRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+    pub id: Id,
+}
+
+impl Validate for ServiceSecretRef {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.environment_variable, "environmentVariable", &[Check::MinLength(1), Check::MaxLength(128), Check::Pattern("^[A-Za-z_][A-Za-z0-9_]*$")])?;
+        self.environment_variable.validate().map_err(|e| e.within("environmentVariable"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceSpec {
     pub name: String,
     pub schema_version: u64,
@@ -13554,6 +14344,64 @@ impl Validate for SharedWebListeners {
         self.addresses.validate().map_err(|e| e.within("addresses"))?;
         validate::field(&self.ports, "ports", &[Check::MaxItems(2), Check::UniqueItems, Check::Items(&[Check::Enum(&["80", "443"])])])?;
         self.ports.validate().map_err(|e| e.within("ports"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShownApp {
+    pub description: String,
+    pub favourite: bool,
+    pub icon: AppIcon,
+    pub id: Id,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<AppTarget>,
+    #[serde(deserialize_with = "validate::present")]
+    pub reported_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_by: Option<String>,
+    #[serde(deserialize_with = "validate::present")]
+    pub since: Option<Timestamp>,
+    pub state: AppState,
+    #[serde(deserialize_with = "validate::present")]
+    pub url: Option<String>,
+}
+
+impl Validate for ShownApp {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.description.validate().map_err(|e| e.within("description"))?;
+        self.favourite.validate().map_err(|e| e.within("favourite"))?;
+        self.icon.validate().map_err(|e| e.within("icon"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.opens.validate().map_err(|e| e.within("opens"))?;
+        self.reported_at.validate().map_err(|e| e.within("reportedAt"))?;
+        self.reported_by.validate().map_err(|e| e.within("reportedBy"))?;
+        self.since.validate().map_err(|e| e.within("since"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        self.url.validate().map_err(|e| e.within("url"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShownApps {
+    pub admins: Vec<String>,
+    pub clock: Timestamp,
+    pub items: Vec<ShownApp>,
+    pub manages: bool,
+}
+
+impl Validate for ShownApps {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.admins.validate().map_err(|e| e.within("admins"))?;
+        self.clock.validate().map_err(|e| e.within("clock"))?;
+        validate::field(&self.items, "items", &[Check::MaxItems(50)])?;
+        self.items.validate().map_err(|e| e.within("items"))?;
+        self.manages.validate().map_err(|e| e.within("manages"))?;
         Ok(())
     }
 }
@@ -14521,6 +15369,8 @@ pub struct VolumeResource {
     pub project: ProjectScope,
     #[serde(deserialize_with = "validate::present")]
     pub restored_from: Option<Id>,
+    #[serde(deserialize_with = "validate::present")]
+    pub snapshot_schedule: Option<VolumeSnapshotSchedule>,
     pub spec: VolumeSpec,
     pub state: VolumeState,
     #[serde(deserialize_with = "validate::present")]
@@ -14538,6 +15388,7 @@ impl Validate for VolumeResource {
         self.observed.validate().map_err(|e| e.within("observed"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.restored_from.validate().map_err(|e| e.within("restoredFrom"))?;
+        self.snapshot_schedule.validate().map_err(|e| e.within("snapshotSchedule"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.usage.validate().map_err(|e| e.within("usage"))?;
@@ -14691,6 +15542,23 @@ impl Validate for VolumeSnapshotPreview {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotProblem {
+    pub at: Timestamp,
+    pub made_room: bool,
+    pub reason: VolumeSnapshotFailure,
+}
+
+impl Validate for VolumeSnapshotProblem {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        self.made_room.validate().map_err(|e| e.within("madeRoom"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSnapshotResource {
     pub created_at: Timestamp,
     #[serde(deserialize_with = "validate::present")]
@@ -14700,6 +15568,7 @@ pub struct VolumeSnapshotResource {
     pub project: ProjectScope,
     #[serde(deserialize_with = "validate::present")]
     pub result: Option<VolumeSnapshotResult>,
+    pub scheduled: bool,
     pub size_bytes: VolumeBytes,
     pub state: VolumeSnapshotState,
     pub version: Version,
@@ -14714,6 +15583,7 @@ impl Validate for VolumeSnapshotResource {
         self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.result.validate().map_err(|e| e.within("result"))?;
+        self.scheduled.validate().map_err(|e| e.within("scheduled"))?;
         self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
@@ -14743,6 +15613,50 @@ impl Validate for VolumeSnapshotResult {
         self.taken_at.validate().map_err(|e| e.within("takenAt"))?;
         validate::field(&self.took_seconds, "tookSeconds", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.took_seconds.validate().map_err(|e| e.within("tookSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotSchedule {
+    pub every_hours: u64,
+    pub keep: u64,
+    #[serde(deserialize_with = "validate::present")]
+    pub last_ready_at: Option<Timestamp>,
+    pub next_at: Timestamp,
+    #[serde(deserialize_with = "validate::present")]
+    pub problem: Option<VolumeSnapshotProblem>,
+}
+
+impl Validate for VolumeSnapshotSchedule {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.every_hours, "everyHours", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(720))])?;
+        self.every_hours.validate().map_err(|e| e.within("everyHours"))?;
+        validate::field(&self.keep, "keep", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(90))])?;
+        self.keep.validate().map_err(|e| e.within("keep"))?;
+        self.last_ready_at.validate().map_err(|e| e.within("lastReadyAt"))?;
+        self.next_at.validate().map_err(|e| e.within("nextAt"))?;
+        self.problem.validate().map_err(|e| e.within("problem"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeSnapshotScheduleInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every_hours: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<u64>,
+}
+
+impl Validate for VolumeSnapshotScheduleInput {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.every_hours, "everyHours", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(720))])?;
+        self.every_hours.validate().map_err(|e| e.within("everyHours"))?;
+        validate::field(&self.keep, "keep", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(90))])?;
+        self.keep.validate().map_err(|e| e.within("keep"))?;
         Ok(())
     }
 }
@@ -15511,6 +16425,114 @@ impl Validate for WatchUpsertResource {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkLevel {
+    pub id: PriorityLevelId,
+    pub name: PriorityLevelName,
+}
+
+impl Validate for WorkLevel {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkPriority {
+    pub id: Id,
+    pub kind: WorkPriorityKind,
+    pub level: PriorityLevelId,
+}
+
+impl Validate for WorkPriority {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.level.validate().map_err(|e| e.within("level"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkPriorityKind {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "vm")]
+    Vm,
+    #[serde(rename = "database")]
+    Database,
+}
+
+impl WorkPriorityKind {
+    pub const ALL: &'static [Self] = &[Self::App, Self::Vm, Self::Database];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Vm => "vm",
+            Self::Database => "database",
+        }
+    }
+}
+
+impl Validate for WorkPriorityKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkPriorityPut {
+    pub id: Id,
+    pub kind: WorkPriorityPutKind,
+    #[serde(deserialize_with = "validate::present")]
+    pub level: Option<PriorityLevelId>,
+}
+
+impl Validate for WorkPriorityPut {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.level.validate().map_err(|e| e.within("level"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkPriorityPutKind {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "vm")]
+    Vm,
+    #[serde(rename = "database")]
+    Database,
+}
+
+impl WorkPriorityPutKind {
+    pub const ALL: &'static [Self] = &[Self::App, Self::Vm, Self::Database];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Vm => "vm",
+            Self::Database => "database",
+        }
+    }
+}
+
+impl Validate for WorkPriorityPutKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkQueue {
     pub running: Vec<RunningWork>,
     pub truncated: bool,
@@ -15534,6 +16556,7 @@ pub struct WorkRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<Id>,
     pub kind: WorkRefKind,
+    pub level: WorkLevel,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     pub organisation_id: Id,
@@ -15547,6 +16570,7 @@ impl Validate for WorkRef {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.level.validate().map_err(|e| e.within("level"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;

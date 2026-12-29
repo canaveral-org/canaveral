@@ -61,6 +61,8 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
+/// Draws what the change will make of what the form holds now.
+pub type Preview = Box<dyn Fn(&Values, &App) -> AnyElement>;
 /// Draws a part of the form, told whether it can be changed now.
 pub type Draw = Rc<dyn Fn(bool, &mut App) -> AnyElement>;
 
@@ -80,6 +82,8 @@ pub struct Form {
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
+    /// Drawn again each time the form changes.
+    pub preview: Option<Preview>,
     pub content: Option<Content>,
 }
 
@@ -89,6 +93,15 @@ pub struct Values {
     pub text: Vec<String>,
     pub choices: Vec<Option<usize>>,
     pub checks: Vec<bool>,
+}
+
+/// A field may hold a secret, so what was read of it is wiped.
+impl Drop for Values {
+    fn drop(&mut self) {
+        for text in &mut self.text {
+            drop(Secret::new(std::mem::take(text)));
+        }
+    }
 }
 
 impl Deref for Values {
@@ -174,6 +187,7 @@ pub struct ChangeDialog {
     fields: Vec<Field>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
+    preview: Option<Preview>,
     content: Option<Content>,
     checks: (&'static str, Vec<CheckSpec>),
     note: Vec<String>,
@@ -291,14 +305,25 @@ impl ChangeDialog {
             .chain(inside)
             .map(|field| field.on_submit(window, cx, |this, window, cx| this.submit(window, cx)))
             .collect();
+        if form.preview.is_some() {
+            let drawn_again = |_: &mut Self, cx: &mut Context<Self>| cx.notify();
+            subscriptions.extend(fields.iter().map(|field| field.on_change(cx, drawn_again)));
+        }
         let mutations = Mutations::global(cx);
         subscriptions.push(cx.observe_in(&mutations, window, |this, _, window, cx| {
             this.mutation_changed(window, cx);
         }));
         // A dialog that closes forgets a change that has settled. One that is
         // on its way, or whose answer was lost and can be tried again, stays
-        // in the store, so its outcome still lands.
-        subscriptions.push(cx.on_release(|this, cx| this.forget_settled(cx)));
+        // in the store, so its outcome still lands. One that holds a secret
+        // goes as soon as it settles, because only this dialog tries it again.
+        let secret = change.fields.iter().any(|field| field.secret);
+        subscriptions.push(cx.on_release(move |this, cx| {
+            this.forget_settled(cx);
+            if let Some(id) = this.mutation.filter(|_| secret) {
+                Mutations::global(cx).update(cx, |mutations, _| mutations.let_go(id));
+            }
+        }));
         Self {
             fixed_version: false,
             destructive: false,
@@ -313,6 +338,7 @@ impl ChangeDialog {
             fields,
             choices: form.choices,
             choice_help: form.choice_help,
+            preview: form.preview,
             content: form.content,
             checks: form.checks,
             note: form.note,
@@ -381,6 +407,14 @@ impl ChangeDialog {
         &self.fields
     }
 
+    fn values(&self, cx: &App) -> Values {
+        Values {
+            text: self.fields.iter().map(|field| field.value(cx)).collect(),
+            choices: self.choices.iter().map(|choice| choice.selected).collect(),
+            checks: self.checks.1.iter().map(|check| check.checked).collect(),
+        }
+    }
+
     /// The button that sends the change.
     fn main_action(
         &self,
@@ -408,11 +442,7 @@ impl ChangeDialog {
         }
         // The change sent before has settled: a new one replaces it.
         self.forget_settled(cx);
-        let values = Values {
-            text: self.fields.iter().map(|field| field.value(cx)).collect(),
-            choices: self.choices.iter().map(|choice| choice.selected).collect(),
-            checks: self.checks.1.iter().map(|check| check.checked).collect(),
-        };
+        let values = self.values(cx);
         match (self.send)(&values, cx) {
             Ok(id) => {
                 self.mutation = Some(id);
@@ -603,6 +633,7 @@ impl Render for ChangeDialog {
             .when(!checks.is_empty(), |this| {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
+            .children(self.preview.as_ref().map(|draw| draw(&self.values(cx), cx)))
             .when_some(problem, |this, wording| {
                 this.child(kit::problem("problem", &wording, cx))
             })

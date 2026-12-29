@@ -843,9 +843,17 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
     Ok(())
 }
 
-/// Whether `work` got its permit before the last drain of its node. That stays
-/// so after the drain is over.
+/// Whether `work` is the run of a VM that got its permit before the last drain
+/// of its node, which has to end it. That stays so after the drain is over: the
+/// VM comes back under a new permit.
 pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let Collection::Permanent {
+        resource_kind: PermanentKind::Vm,
+        ..
+    } = work.object.collection
+    else {
+        return Ok(false);
+    };
     let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
     Ok(through >= work.permit.id)
 }
@@ -2341,6 +2349,17 @@ pub(super) fn execution(
         retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
+        drained: match permit {
+            Some(permit) => drained(
+                reader,
+                PermanentWork {
+                    object,
+                    replica,
+                    permit,
+                },
+            )?,
+            None => false,
+        },
         resource,
         permit,
         runnable,
@@ -2927,7 +2946,7 @@ pub(super) fn prepare_under(
             // Likewise for a registry image or a variable before schema 61.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
+                    if service.names_image_or_environment())
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
@@ -2936,6 +2955,14 @@ pub(super) fn prepare_under(
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.ports)
                         .any(|port| port.clients.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for the variable of a secret before it had a rule of its own.
+            if !rules.secret_variables()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.secrets)
+                        .any(|secret| secret.environment_variable.is_some()))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

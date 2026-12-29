@@ -318,6 +318,16 @@ pub(crate) const REMOVE_MODEL: Route = Route {
     body: false,
 };
 
+/// `getNodeMaintenance`: `GET /node-maintenance`
+pub(crate) const GET_NODE_MAINTENANCE: Route = Route {
+    operation_id: "getNodeMaintenance",
+    method: "GET",
+    path: "/node-maintenance",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listNodeMetrics`: `GET /node-metrics`
 pub(crate) const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
@@ -818,6 +828,66 @@ pub(crate) const DELETE_PROJECT: Route = Route {
     body: false,
 };
 
+/// `listShownApps`: `GET /organisations/{organisationId}/projects/{projectId}/apps`
+pub(crate) const LIST_SHOWN_APPS: Route = Route {
+    operation_id: "listShownApps",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `showApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+pub(crate) const SHOW_APP: Route = Route {
+    operation_id: "showApp",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `hideApp`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+pub(crate) const HIDE_APP: Route = Route {
+    operation_id: "hideApp",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setAppFavourite`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite`
+pub(crate) const SET_APP_FAVOURITE: Route = Route {
+    operation_id: "setAppFavourite",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `reportApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+pub(crate) const REPORT_APP: Route = Route {
+    operation_id: "reportApp",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `clearAppReport`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+pub(crate) const CLEAR_APP_REPORT: Route = Route {
+    operation_id: "clearAppReport",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
 pub(crate) const GET_PROJECT_CANVAS: Route = Route {
     operation_id: "getProjectCanvas",
@@ -1153,6 +1223,36 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
     operation_id: "setIngressPermission",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `getProjectPriority`: `GET /organisations/{organisationId}/projects/{projectId}/priority`
+pub(crate) const GET_PROJECT_PRIORITY: Route = Route {
+    operation_id: "getProjectPriority",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setProjectPriorityMaximum`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+pub(crate) const SET_PROJECT_PRIORITY_MAXIMUM: Route = Route {
+    operation_id: "setProjectPriorityMaximum",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/maximum",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setWorkPriority`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+pub(crate) const SET_WORK_PRIORITY: Route = Route {
+    operation_id: "setWorkPriority",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/work",
     query: &[],
     versioned: false,
     body: true,
@@ -1678,6 +1778,26 @@ pub(crate) const PREVIEW_VOLUME_SNAPSHOT: Route = Route {
     body: false,
 };
 
+/// `setVolumeSnapshotSchedule`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const SET_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "setVolumeSnapshotSchedule",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `removeVolumeSnapshotSchedule`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const REMOVE_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "removeVolumeSnapshotSchedule",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
 pub(crate) const GET_PROJECT_WORK_QUEUE: Route = Route {
     operation_id: "getProjectWorkQueue",
@@ -1726,6 +1846,26 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
     query: &["architecture", "role", "bucket", "cpuMillicores", "memoryBytes", "diskBytes", "gpuMemoryBytes", "organisationId", "workloadKind", "preemptible", "failover", "requiredNode", "excludedNodes"],
     versioned: false,
     body: false,
+};
+
+/// `getPriorityLevels`: `GET /priority-levels`
+pub(crate) const GET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "getPriorityLevels",
+    method: "GET",
+    path: "/priority-levels",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setPriorityLevels`: `PUT /priority-levels`
+pub(crate) const SET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "setPriorityLevels",
+    method: "PUT",
+    path: "/priority-levels",
+    query: &[],
+    versioned: true,
+    body: true,
 };
 
 /// `listGrantCandidates`: `GET /projects/{projectId}/grant-candidates`
@@ -1791,6 +1931,7 @@ pub(crate) const ROUTES: &[Route] = &[
     ADD_MODEL,
     SET_MODEL_NODES,
     REMOVE_MODEL,
+    GET_NODE_MAINTENANCE,
     LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
@@ -1841,6 +1982,12 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_PROJECT,
     EDIT_PROJECT,
     DELETE_PROJECT,
+    LIST_SHOWN_APPS,
+    SHOW_APP,
+    HIDE_APP,
+    SET_APP_FAVOURITE,
+    REPORT_APP,
+    CLEAR_APP_REPORT,
     GET_PROJECT_CANVAS,
     PLACE_CANVAS_BLOCKS,
     LIST_DATABASES,
@@ -1875,6 +2022,9 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_PROJECT_MEMBER,
     GET_INGRESS_PERMISSION,
     SET_INGRESS_PERMISSION,
+    GET_PROJECT_PRIORITY,
+    SET_PROJECT_PRIORITY_MAXIMUM,
+    SET_WORK_PRIORITY,
     LIST_PROJECT_ROLE_CHANGES,
     LIST_ROUTES,
     GET_ROUTE,
@@ -1927,11 +2077,15 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_VOLUME,
     GET_VOLUME_RECOVERY,
     PREVIEW_VOLUME_SNAPSHOT,
+    SET_VOLUME_SNAPSHOT_SCHEDULE,
+    REMOVE_VOLUME_SNAPSHOT_SCHEDULE,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
+    GET_PRIORITY_LEVELS,
+    SET_PRIORITY_LEVELS,
     LIST_GRANT_CANDIDATES,
     WATCH_RESOURCES,
     GET_WORK_QUEUE,

@@ -89,19 +89,42 @@ impl Engine {
     }
 }
 
+/// Without KVM a host runs no virtual machines. It can also come later, with
+/// its module or a setting of the firmware.
+pub fn has_kvm() -> bool {
+    Path::new("/dev/kvm").exists()
+}
+
 /// The pinned set under `root`, a directory only root can change. It is
 /// downloaded when it is not there yet. Every other set stays: one of them
 /// can be running.
 pub fn install(root: &Path) -> io::Result<Engine> {
-    let pins: Pins = serde_json::from_str(PINS)?;
-    let set = pins
-        .processors
-        .get(std::env::consts::ARCH)
-        .ok_or_else(|| io::Error::other("this release has no QEMU for this processor"))?;
-    install_set(root, set, |package| {
+    let mut pins: Pins = serde_json::from_str(PINS)?;
+    let set = pins.set()?;
+    install_set(root, &set, |package| {
         let urls = [&pins.mirror, &pins.archive].map(|base| format!("{base}{}", package.path));
         fetch_pinned(&urls, package.bytes, &package.sha256)
     })
+}
+
+/// The pinned set under `root`, if it is there. This uses no network.
+pub fn installed(root: &Path) -> io::Result<Engine> {
+    let set = serde_json::from_str::<Pins>(PINS)?.set()?;
+    installed_set(root, &set)
+}
+
+fn installed_set(root: &Path, set: &Set) -> io::Result<Engine> {
+    set.verified(root.join(set.name()))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "QEMU is not downloaded yet"))
+}
+
+impl Pins {
+    /// The set for this processor.
+    fn set(&mut self) -> io::Result<Set> {
+        self.processors
+            .remove(std::env::consts::ARCH)
+            .ok_or_else(|| io::Error::other("this release has no QEMU for this processor"))
+    }
 }
 
 impl Set {
@@ -155,10 +178,13 @@ fn install_set(
     set: &Set,
     fetch: impl Fn(&Package) -> io::Result<Vec<u8>> + Sync,
 ) -> io::Result<Engine> {
-    let target = root.join(set.name());
-    if let Some(engine) = set.verified(target.clone()) {
+    // The installer and a running executor can both be at it.
+    let alone = File::open(root)?;
+    alone.lock()?;
+    if let Ok(engine) = installed_set(root, set) {
         return Ok(engine);
     }
+    let target = root.join(set.name());
     // A crash leaves only this directory, which the next run removes.
     let stage = root.join(".new");
     remove(&stage)?;
@@ -409,6 +435,43 @@ mod tests {
             assert_ne!(fs::read(&damaged).unwrap(), b"changed");
         }
         assert_eq!(fetches.load(Relaxed), 6);
+    }
+
+    #[test]
+    fn a_failed_download_is_made_good_by_the_next_one() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("9.0.0-old");
+        fs::create_dir(&old).unwrap();
+        let unreachable = |package: &Package| match package.path.as_str() {
+            "libc" => Err(io::Error::other("no route")),
+            _ => served(package),
+        };
+        let error = install_set(root.path(), &set(), unreachable).unwrap_err();
+        assert_eq!(error.to_string(), "libc: no route");
+        let error = installed_set(root.path(), &set()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert!(old.exists());
+
+        let engine = install_set(root.path(), &set(), served).unwrap();
+        let kept = installed_set(root.path(), &set()).unwrap();
+        assert_eq!(kept.directory, engine.directory);
+    }
+
+    #[test]
+    fn two_that_install_at_once_wait_for_each_other() {
+        let root = tempfile::tempdir().unwrap();
+        let fetches = AtomicUsize::new(0);
+        let fetch = |package: &Package| {
+            fetches.fetch_add(1, Relaxed);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            served(package)
+        };
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| install_set(root.path(), &set(), fetch).unwrap());
+            }
+        });
+        assert_eq!(fetches.load(Relaxed), 2);
     }
 
     #[test]

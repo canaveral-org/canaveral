@@ -1548,6 +1548,7 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
                     queue_deadline: 500,
                 },
@@ -6552,3 +6553,6 @@ fn only_whole_public_keys_reach_a_linux_vm() {
 
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

@@ -34,9 +34,13 @@ impl Session {
 
     /// The file, and the account that is signed in. The others see no place.
     fn kept(&self, file: &str) -> Option<(PathBuf, Id)> {
-        let account = self.state.me().filter(|_| self.keeps_places)?.account.id;
-        let (profiles, name) = (self.profiles.as_ref()?, self.profile.as_ref()?);
-        Some((profiles.root().join(name.as_str()).join(file), account))
+        Some((self.in_profile(file)?, self.state.me()?.account.id))
+    }
+
+    fn in_profile(&self, file: &str) -> Option<PathBuf> {
+        let name = self.profile.as_ref().filter(|_| self.keeps_places)?;
+        let profiles = self.profiles.as_ref()?;
+        Some(profiles.root().join(name.as_str()).join(file))
     }
 
     fn read_kept(&self, file: &str) -> Option<String> {
@@ -77,21 +81,20 @@ impl Session {
         self.keep(PROJECT, &format!("{organisation} {project}"));
     }
 
-    /// Each account has its own, so nobody writes over those of another.
-    fn drafts(&self, project: Id) -> Option<PathBuf> {
-        let account = self.state.me()?.account.id;
-        let (file, _) = self.kept(&format!("{DRAFTS}-{account}-{project}"))?;
-        Some(file)
+    /// Each account has its own, so nobody writes over those of another. The
+    /// screen says whose they are: a lost connection does not end its drafts.
+    fn drafts(&self, account: Id, project: Id) -> Option<PathBuf> {
+        self.in_profile(&format!("{DRAFTS}-{account}-{project}"))
     }
 
-    /// The changes that waited on the canvas of this project.
-    pub fn last_drafts(&self, project: Id) -> Option<String> {
-        fs::read_to_string(self.drafts(project)?).ok()
+    /// The changes of this account that waited on the canvas of this project.
+    pub fn last_drafts(&self, account: Id, project: Id) -> Option<String> {
+        fs::read_to_string(self.drafts(account, project)?).ok()
     }
 
     /// Keeps the changes that wait on the canvas of this project, if any do.
-    pub fn keep_drafts(&self, project: Id, drafts: Option<&str>) {
-        let Some(file) = self.drafts(project) else {
+    pub fn keep_drafts(&self, account: Id, project: Id, drafts: Option<&str>) {
+        let Some(file) = self.drafts(account, project) else {
             return;
         };
         let _ = match drafts {

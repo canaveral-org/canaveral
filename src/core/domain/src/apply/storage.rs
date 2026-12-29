@@ -7,6 +7,7 @@ pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
+pub(in crate::apply) mod schedule;
 pub(super) mod secrets;
 pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
@@ -58,7 +59,8 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
         }
         Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
-        | Mutation::BeginVolumeOperation { .. } => host(reader, identity).map(|_| ()),
+        | Mutation::BeginVolumeOperation { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. } => host(reader, identity).map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -254,7 +256,8 @@ pub(super) fn volume_scan(
         {
             return Err(StoreError::Corrupt.into());
         }
-        (!copy.stale && copy.node == node).then_some(object)
+        let live = !copy.stale && copy.node == node;
+        (live && !snapshots::out_of_reach(reader, object, copy)?).then_some(object)
     };
     Ok(View::VolumeScan {
         object,
@@ -1096,6 +1099,7 @@ pub(super) fn prepare(
                 observed: None,
                 usage: None,
                 restored_from: *snapshot_id,
+                snapshot_schedule: None,
                 conditions: Vec::new(),
             },
             None,

@@ -115,6 +115,7 @@ pub(crate) enum Owner {
     Container,
     Storage,
     Network,
+    Access,
     /// The execution owner by kind, for keys and handlers that carry no
     /// permanent kind, until CVRL-97 and CVRL-98 split them.
     Execution,
@@ -205,6 +206,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
+    row(Co, C, "project_priority", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
     row(Co, E, "ephemeral_policy", Composed),
@@ -269,6 +271,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
+        | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
         | K::PinnedServiceImages(_)
@@ -295,6 +298,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
+        | K::PriorityLevels
+        | K::ProjectPriority(_)
+        | K::WaitingForRoom
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
         | K::HostContact(_)
@@ -406,6 +412,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,
+        Collection::ShownApps { .. } => Owner::Access,
     }
 }
 
@@ -471,6 +478,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ClearVolumeHold { .. }
         | M::CreateVolumeSnapshot { .. }
         | M::DeleteVolumeSnapshot { .. }
+        | M::SetVolumeSnapshotSchedule { .. }
+        | M::RunVolumeSnapshotSchedule { .. }
         | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
@@ -483,6 +492,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
+        M::ShowApp { .. }
+        | M::HideApp { .. }
+        | M::SetAppFavourite { .. }
+        | M::ReportApp { .. }
+        | M::ClearAppReport { .. } => Owner::Access,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt
@@ -494,6 +508,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
+        | M::SetPriorityLevels { .. }
+        | M::SetProjectPriorityMaximum { .. }
+        | M::SetWorkPriority { .. }
+        | M::NoteWaiting { .. }
         | M::CreateJoinToken { .. }
         | M::RevokeJoinToken { .. }
         | M::EnrolNode { .. }

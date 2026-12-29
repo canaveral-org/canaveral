@@ -853,6 +853,7 @@ mod tests {
                 access: VolumeAccess::Ready,
             },
             restart_due: false,
+            drained: false,
             granted_volumes: vec![],
         };
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);

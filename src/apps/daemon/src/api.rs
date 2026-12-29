@@ -35,6 +35,7 @@ macro_rules! input {
     };
 }
 
+mod apps;
 mod capabilities;
 mod capability_display;
 mod capability_network;
@@ -192,6 +193,10 @@ enum Endpoint {
     IngressDelegation,
     IngressPermission,
     IngressPublication,
+    ShownApps,
+    ShownApp,
+    AppFavourite,
+    AppReport,
     Installation,
     Diagnostics,
     ModelLookup,
@@ -206,6 +211,7 @@ enum Endpoint {
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
+    VolumeSnapshotSchedule,
     VolumeSnapshots,
     VolumeSnapshot,
     Secrets,
@@ -227,7 +233,12 @@ enum Endpoint {
     Nodes,
     Placement,
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -302,6 +313,7 @@ type Binding = (OperationId, Endpoint);
 /// edits one fragment and adds one binding to that owner's group.
 const BINDINGS: &[(&str, &[Binding])] = &[
     ("access", capabilities::BINDINGS),
+    ("access", apps::BINDINGS),
     ("cluster", cluster::BINDINGS),
     ("compute", compute::BINDINGS),
     ("container", container::BINDINGS),
@@ -699,7 +711,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
-            | Self::VolumeSnapshotPreview => Collection::Volumes {
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule => Collection::Volumes {
                 project: ids.project()?,
             },
             Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
@@ -749,6 +762,7 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
@@ -894,8 +908,10 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -993,7 +1009,9 @@ async fn dispatch<S: Store + 'static>(
                     || cluster::replies_ok(endpoint)
                     || matches!(
                         endpoint,
-                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                        Endpoint::PermanentManagement(_)
+                            | Endpoint::VolumeManagement
+                            | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1192,6 +1210,8 @@ async fn get<S: Store>(
         state.diagnostics.as_ref().map(|local| &*local.offers),
     )? {
         read
+    } else if let Some(read) = apps::query(endpoint, ids)? {
+        read
     } else {
         match endpoint {
             Endpoint::OpenApi => {
@@ -1222,6 +1242,7 @@ async fn get<S: Store>(
         View::Resource(resource) => {
             timed_resource_response(state, StatusCode::OK, resource, None).await
         }
+        View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
@@ -1247,6 +1268,8 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
+        View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralChoices(items) => {
@@ -1643,6 +1666,7 @@ mod tests {
                 "environment" => {
                     environment::query(endpoint, &ids, None).map(|read| read.is_some())
                 }
+                "apps" => apps::query(endpoint, &ids).map(|read| read.is_some()),
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1659,6 +1683,7 @@ mod tests {
             "compute" => compute::mutation(endpoint, &method, &ids, request).await,
             "container" => container::mutation(endpoint, &method, &ids, request).await,
             "environment" => environment::mutation(endpoint, &method, &ids, request).await,
+            "apps" => apps::mutation(endpoint, &method, &ids, request).await,
             _ => unreachable!(),
         };
         decoded.is_ok()
@@ -1710,6 +1735,11 @@ mod tests {
         adapter_serves_its_group("environment", environment::BINDINGS, environment::SPECIAL).await;
     }
 
+    #[tokio::test]
+    async fn apps_adapter_serves_every_app_operation() {
+        adapter_serves_its_group("apps", apps::BINDINGS, apps::SPECIAL).await;
+    }
+
     fn group_ids(group: &[Binding]) -> Vec<&str> {
         let mut ids: Vec<&str> = group.iter().map(|(id, _)| id.as_str()).collect();
         ids.sort_unstable();
@@ -1751,8 +1781,10 @@ mod tests {
                     "manageVolume",
                     "previewVolumeSnapshot",
                     "removeModel",
+                    "removeVolumeSnapshotSchedule",
                     "replaceSecret",
                     "setModelNodes",
+                    "setVolumeSnapshotSchedule",
                 ],
             ),
             (

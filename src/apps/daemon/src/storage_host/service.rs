@@ -11,10 +11,14 @@ use uuid::Uuid;
 mod bindings;
 #[cfg(target_os = "linux")]
 pub(super) mod enrolled;
+#[cfg(target_os = "linux")]
+mod pause;
 #[cfg(any(test, target_os = "linux"))]
 pub use bindings::{
     ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet,
 };
+#[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
+pub(super) use pause::Pauses;
 
 /// The executor's volume effects. Only the live holder can mount or release
 /// a writer. Release must flush and unmount before giving up the disk lock.
@@ -100,6 +104,7 @@ impl<H> ServiceVolumeSlot<H> {
 
     /// The disk of a virtual machine takes all the room of its volume from the
     /// first start. Only the guest knows how full it is.
+    #[cfg(target_os = "linux")]
     fn holds_a_machine(&self) -> bool {
         matches!(
             self.work.object.collection,
