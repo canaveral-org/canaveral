@@ -494,6 +494,10 @@ enum Action {
 }
 
 impl Action {
+    fn releases(self) -> bool {
+        matches!(self, Self::Detach(_) | Self::Resolve(_))
+    }
+
     fn uses_reserve(self) -> bool {
         matches!(
             self,
@@ -1130,8 +1134,16 @@ impl LocalVolumes {
             attachment: None,
         };
         let mut waited = false;
+        let mut retry_release = false;
         if let Some(receipt) = journal.receipts.get(&request.operation) {
-            if receipt.identity != request.identity || receipt.action != action {
+            let busy_release =
+                receipt.outcome == Outcome::Refused(Refusal::Busy) && receipt.action.releases();
+            let resolve_lost_handle = busy_release
+                && matches!((receipt.action, action),
+                (Action::Detach(Some(previous)), Action::Resolve(proof)) if previous == proof);
+            if receipt.identity != request.identity
+                || (receipt.action != action && !resolve_lost_handle)
+            {
                 return Ok(response(Outcome::Refused(Refusal::OperationConflict)));
             }
             // Try again what only waited for room, until a later operation on
@@ -1142,7 +1154,8 @@ impl LocalVolumes {
                     .range(request.operation..)
                     .skip(1)
                     .any(|(_, later)| later.identity.key() == request.identity.key());
-            if !waited {
+            retry_release = busy_release;
+            if !waited && !retry_release {
                 return Ok(response(receipt.outcome.clone()));
             }
         }
@@ -1176,7 +1189,7 @@ impl LocalVolumes {
             self.record_outcome(&mut journal, intent, Outcome::Compacted, use_reserve)?;
             return Ok(response(Outcome::Compacted));
         }
-        if !waited && journal.receipts.len() == self.limits.max_receipts {
+        if !waited && !retry_release && journal.receipts.len() == self.limits.max_receipts {
             return Err(Error::ReceiptLimit);
         }
 
@@ -1233,18 +1246,33 @@ impl LocalVolumes {
                 request.identity,
                 exposure,
             )?,
-            Action::Detach(proof) => response(self.detach_intent(
-                &mut journal.entries[slot.ok_or(Error::Journal)?],
-                attachment,
-                proof,
-                Outcome::Detached,
-            )?),
-            Action::Resolve(proof) => response(self.detach_intent(
-                &mut journal.entries[slot.ok_or(Error::Journal)?],
-                None,
-                Some(proof),
-                Outcome::Resolved,
-            )?),
+            Action::Detach(_) | Action::Resolve(_) => {
+                let (proof, outcome): (_, fn(CopyFloor) -> Outcome) = match action {
+                    Action::Detach(proof) => (proof, Outcome::Detached),
+                    Action::Resolve(proof) => (Some(proof), Outcome::Resolved),
+                    _ => return Err(Error::Journal),
+                };
+                match self.detach_intent(
+                    &mut journal.entries[slot.ok_or(Error::Journal)?],
+                    attachment,
+                    proof,
+                    outcome,
+                ) {
+                    Err(Error::Busy) => {
+                        // Keep the accepted request after closing its handle.
+                        // A retry can prove the exact release without closing
+                        // another writer or blocking unrelated operations.
+                        self.record_outcome(
+                            &mut journal,
+                            intent,
+                            Outcome::Refused(Refusal::Busy),
+                            use_reserve,
+                        )?;
+                        return Err(Error::Busy);
+                    }
+                    result => response(result?),
+                }
+            }
             Action::Observe | Action::Compact(_) => return Err(Error::Journal),
         };
         self.boundary(Boundary::Effect)?;
@@ -1312,6 +1340,17 @@ impl LocalVolumes {
         let holds = |handle: &Attachment| {
             handle.identity == id && handle.root == self.root.id && handle.file.is_some()
         };
+        let retrying_detach = || {
+            attachment.is_none()
+                && journal
+                    .receipts
+                    .get(&intent.request.operation)
+                    .is_some_and(|receipt| {
+                        receipt.identity == id
+                            && receipt.action == intent.action
+                            && receipt.outcome == Outcome::Refused(Refusal::Busy)
+                    })
+        };
         match intent.action {
             Action::Attach(_) | Action::Delete if entry.attached.is_some() && !lapsed => {
                 return refused(Refusal::NotDetached)
@@ -1334,7 +1373,7 @@ impl LocalVolumes {
             Action::Detach(_)
                 if entry.attached.is_none()
                     || entry.last_holder != Some(id)
-                    || !attachment.is_some_and(holds) =>
+                    || !(attachment.is_some_and(holds) || retrying_detach()) =>
             {
                 return refused(Refusal::AttachmentRequired)
             }
@@ -1508,7 +1547,7 @@ impl LocalVolumes {
             return Ok(Outcome::Refused(Refusal::JournalBehind));
         }
         let Some(_held) = exclusive(&file)? else {
-            return Ok(Outcome::Refused(Refusal::Busy));
+            return Err(Error::Busy);
         };
         entry.attached = None;
         if proof.is_some() {

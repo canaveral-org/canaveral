@@ -896,6 +896,60 @@ fn observe_leaves_pending_journal_for_recovery() {
 }
 
 #[test]
+fn a_busy_detach_or_resolution_can_finish_with_the_same_operation() {
+    for resolve in [false, true] {
+        let (_dir, engine) = fixture();
+        provision(&engine);
+        let mut holder = attach(&engine);
+        let duplicate = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+        let request = req(3, 2);
+        let result = if resolve {
+            drop(holder);
+            engine.resolve_detach(request, proof(2), NO)
+        } else {
+            engine.detach(request, Some(&mut holder), None, NO)
+        };
+        assert!(matches!(result, Err(Error::Busy)), "{result:?}");
+        let retry = |engine: &LocalVolumes| {
+            if resolve {
+                engine.resolve_detach(request, proof(2), NO)
+            } else {
+                engine.detach(request, None, None, NO)
+            }
+        };
+        assert!(matches!(retry(&engine), Err(Error::Busy)));
+        drop(duplicate);
+        let engine = reopen(&engine).unwrap();
+        let expected = if resolve { resolved(2) } else { detached(2) };
+        assert_eq!(retry(&engine).unwrap(), expected);
+        assert_eq!(retry(&engine).unwrap(), expected);
+    }
+}
+
+#[test]
+fn a_busy_proven_detach_can_be_resolved_after_executor_restart() {
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let mut holder = attach_as(&engine, req(2, 2), Exposure::Path);
+    let duplicate = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+    let request = req(3, 2);
+    assert!(matches!(
+        engine.detach(request, Some(&mut holder), Some(proof(2)), NO),
+        Err(Error::Busy)
+    ));
+    drop(duplicate);
+    let engine = reopen(&engine).unwrap();
+    assert_eq!(
+        engine.resolve_detach(request, proof(3), NO).unwrap(),
+        Outcome::Refused(Refusal::OperationConflict)
+    );
+    assert_eq!(
+        engine.resolve_detach(request, proof(2), NO).unwrap(),
+        resolved(2)
+    );
+}
+
+#[test]
 fn writer_handoff_preserves_data_and_requires_stop_proof() {
     let (_dir, engine) = fixture();
     provision(&engine);
@@ -915,10 +969,10 @@ fn writer_handoff_preserves_data_and_requires_stop_proof() {
         engine.grow(req(5, 2), 16 * BLOCK, NO).unwrap(),
         Outcome::Refused(Refusal::NotDetached)
     );
-    assert_eq!(
-        detach(&engine, req(6, 2), &mut holder),
-        Outcome::Refused(Refusal::Busy)
-    );
+    assert!(matches!(
+        engine.detach(req(6, 2), Some(&mut holder), None, NO),
+        Err(Error::Busy)
+    ));
     assert_eq!(state(&engine), VolumeState::AttachedLive);
     drop(duplicate);
     assert_eq!(state(&engine), VolumeState::AttachedUncertain);

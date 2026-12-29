@@ -5,7 +5,7 @@
 
 use canaveral_volume::{
     Confinement, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
-    ProofId, Refusal, Request, StopAttestation, VolumeId, VolumeState,
+    ProofId, Request, StopAttestation, VolumeId, VolumeState,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::num::NonZeroU64;
@@ -131,17 +131,17 @@ fn recovery_observes_another_process_and_holds_after_exit() {
         proof: ProofId::try_from(Uuid::from_u128(99)).unwrap(),
         stopped: id(2),
     };
-    assert_eq!(
-        restored.resolve_detach(req(3, 2), proof, NO).unwrap(),
-        Outcome::Refused(Refusal::Busy)
-    );
+    assert!(matches!(
+        restored.resolve_detach(req(3, 2), proof, NO),
+        Err(canaveral_volume::Error::Busy)
+    ));
     child.0.stdin.take().unwrap().write_all(&[1]).unwrap();
     eof.recv_timeout(Duration::from_secs(60)).unwrap();
     assert!(child.0.wait().unwrap().success());
     reader.join().unwrap();
     assert_eq!(state(&restored), VolumeState::AttachedUncertain);
     assert!(matches!(
-        restored.resolve_detach(req(4, 2), proof, NO).unwrap(),
+        restored.resolve_detach(req(3, 2), proof, NO).unwrap(),
         Outcome::Resolved(floor) if floor.epoch().get() == 2
     ));
     assert_eq!(state(&restored), VolumeState::Ready);
