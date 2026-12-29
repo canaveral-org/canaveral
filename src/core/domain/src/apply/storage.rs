@@ -293,11 +293,14 @@ pub(super) fn volume_scan(
         else {
             return Err(StoreError::Corrupt.into());
         };
-        let (copy, _) = copy_named(reader, object, floor.copy_id)?;
+        let (copy, second) = copy_named(reader, object, floor.copy_id)?;
         if copy.engine_volume(object) != floor.volume_id || copy.node.node_id != node.node_id {
             return Err(StoreError::Corrupt.into());
         }
-        (!copy.stale && copy.node == node).then_some(object)
+        let live = !copy.stale && copy.node == node;
+        // The second copy of a move is filled from the first, not from a snapshot.
+        let reachable = second.is_some() || !snapshots::out_of_reach(reader, object, copy)?;
+        (live && reachable).then_some(object)
     };
     Ok(View::VolumeScan {
         object,

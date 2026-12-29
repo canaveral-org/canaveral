@@ -241,6 +241,7 @@ impl From<Object> for WireSubject {
             },
             Collection::Ephemeral { .. } => "ephemeral",
             Collection::ProjectRoleChanges { .. }
+            | Collection::ShownApps { .. }
             | Collection::Models
             | Collection::Operators
             | Collection::LiveVolumes { .. }

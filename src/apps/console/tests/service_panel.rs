@@ -8,7 +8,9 @@ mod volumes;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
+    api::live,
     model::{
+        errors,
         route::Route,
         text::{services::standing, volume_use as volume_words, TRY_AGAIN},
     },
@@ -18,7 +20,7 @@ use canaveral_console::{
     },
 };
 use canaveral_sdk::{
-    testing::FakeResponse,
+    testing::{FakeRequest, FakeResponse},
     types::{Id, ServiceResource},
 };
 use common::{
@@ -71,6 +73,7 @@ async fn beside_project(
     fixture
         .api
         .reply("listNodes", FakeResponse::new(200, common::nodes()));
+    fixture.answer_no_choice();
     let asked = Asked::default();
     let (closed, went_to) = (asked.closed.clone(), asked.went_to.clone());
     let opened = cx.update(|cx| {
@@ -349,6 +352,129 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     for gone in unread {
         assert!(!tree.contains(gone), "shows {gone}: {tree}");
     }
+}
+
+/// The changes of a volume that were sent.
+fn volume_edits(fixture: &Fixture) -> Vec<FakeRequest> {
+    let requests = fixture.api.requests().into_iter();
+    requests
+        .filter(|sent| sent.operation == "editVolume")
+        .collect()
+}
+
+/// The panel of example-api, whose first volume has `free` bytes left.
+async fn with_filling_volume(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    free: u64,
+) -> AnyWindowHandle {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::filling_volumes(free, 2));
+    answer("listServices", common::service_resources());
+    answer("getServiceMetrics", common::no_use());
+    let service = common::healthy_service();
+    beside_project(cx, fixture, service).await.0
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_fills_up_is_said_first(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 0).await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            "uploads",
+            "/var/lib/uploads",
+            "Full",
+            "9.2 GB used, 0 bytes free",
+            "Less than 1% is free, so new data may not be saved.",
+            "Make uploads larger",
+        ],
+    );
+    let place = |text: &str| tree.find(text).unwrap();
+    assert!(
+        place("/var/lib/uploads") < place(words::PROCESSOR),
+        "{tree}"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_volume_grows_while_its_machine_goes_on_reporting(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    let grow = format!("grow-{}", common::UPLOADS);
+    click(cx, window, grow.clone());
+    expect(
+        &said(cx, window),
+        &[
+            "uploads is 10 GB now: 8.8 GB used, 500 MB free.",
+            "It cannot be made smaller later.",
+        ],
+    );
+    // A report of its machine while the dialog is open is no other volume.
+    answer("listVolumes", common::filling_volumes(400 << 20, 3));
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    let mut grown = common::filling_volumes(400 << 20, 4);
+    grown["items"][0]["spec"]["sizeBytes"] = json!(20_u64 << 30);
+    grown["items"][0]["conditions"] = json!(["growth_pending", "nearly_full"]);
+    answer("editVolume", grown["items"][0].clone());
+    answer("listVolumes", grown);
+    click(cx, window, "submit");
+    let edits = volume_edits(&fixture);
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].body, json!({ "sizeBytes": 20_u64 << 30 }));
+    assert_eq!(edits[0].expected_version, Some(3));
+    assert!(!dialog_open(cx, window));
+    expect(&said(cx, window), &["20 GB", "Growing"]);
+
+    // Someone else made it larger since the dialog opened, so nothing is sent.
+    click(cx, window, grow);
+    let mut other = common::filling_volumes(400 << 20, 5);
+    other["items"][0]["spec"]["sizeBytes"] = json!(30_u64 << 30);
+    answer("listVolumes", other);
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    click(cx, window, "submit");
+    assert_eq!(volume_edits(&fixture).len(), 1);
+    expect(&said(cx, window), &[&errors::REOPEN_CHANGED.what]);
+}
+
+#[gpui_kit::test]
+async fn a_volume_of_a_stack_is_made_larger_in_the_stack(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    let mut volumes = common::filling_volumes(0, 3);
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    volumes["items"][0]["managedBy"] = stack;
+    let answer = FakeResponse::new(200, volumes);
+    fixture.api.reply("listVolumes", answer);
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &["Full", "Make it larger in the stack that manages it,"],
+    );
+    assert!(!tree.contains("Make uploads larger"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_may_not_grow_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    click(cx, window, format!("grow-{}", common::UPLOADS));
+    let refused = FakeResponse::problem(409, "volume_quota");
+    fixture.api.reply("editVolume", refused);
+    click(cx, window, "submit");
+    assert!(dialog_open(cx, window));
+    expect(
+        &said(cx, window),
+        &["This is more than the volumes of the project may have together."],
+    );
 }
 
 /// The panel of `service`, whose copies used what `used` says.

@@ -2922,7 +2922,7 @@ pub(super) fn prepare_under(
             // Likewise for a registry image or a variable before schema 61.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
+                    if service.names_image_or_environment())
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

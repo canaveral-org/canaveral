@@ -13,6 +13,8 @@ use super::*;
 /// Careful speeds, those of a slow SD card, until a node measured its own.
 const READ_BYTES_PER_SECOND: u64 = 60_000_000;
 const WRITE_BYTES_PER_SECOND: u64 = 15_000_000;
+/// A node that follows the writes keeps up to 32 MiB for the pause.
+const FOLLOWED_PAUSE_SECONDS: u64 = 2;
 
 fn scope(object: Object) -> Decision<ProjectScope> {
     match object.collection {
@@ -188,7 +190,7 @@ pub(in crate::apply) fn preview(
     let value = super::row(reader, object)?;
     let current = copy(reader, object)?;
     let size = value.spec.size_bytes;
-    let (block, node_id) = match obstacle(reader, object, &value, current)? {
+    let (block, node) = match obstacle(reader, object, &value, current)? {
         Err(block) => (Some(block), None),
         Ok((_, node)) => {
             let fits = ClusterReservations::reading(reader).probe_volume(&node, size)?;
@@ -199,12 +201,16 @@ pub(in crate::apply) fn preview(
                 (Ok(()), None) => Some(VolumeSnapshotBlock::NodeFull),
                 (Ok(()), Some(_)) => None,
             };
-            (block, Some(node.id))
+            (block, Some(node))
         }
     };
     let needed = value.usage.map_or(size, |usage| usage.used_bytes);
-    let last = match node_id {
-        Some(node_id) => last_result(reader, project, node_id)?,
+    let follows = node.as_ref().is_some_and(|node| {
+        let features = &node.inventory.features;
+        features.contains(VOLUME_SNAPSHOT_FOLLOW_FEATURE)
+    });
+    let last = match node {
+        Some(node) => last_result(reader, project, node.id)?,
         None => None,
     };
     let scaled = |bytes: u64, amount: u64| {
@@ -212,11 +218,16 @@ pub(in crate::apply) fn preview(
             .unwrap_or(u64::MAX)
     };
     let read = needed.div_ceil(READ_BYTES_PER_SECOND);
+    let pause = if follows {
+        read.min(FOLLOWED_PAUSE_SECONDS)
+    } else {
+        read
+    };
     let in_use = current.is_some_and(|copy| copy.attachment.is_some());
     let measured_pause = last.and_then(|last| {
         let paused = last.paused_milliseconds?;
-        // A shared copy waits for the filesystem, not for the data.
-        Some(match last.shares_data {
+        // Such a copy waits for the filesystem, not for all of the data.
+        Some(match last.shares_data || follows {
             true => paused,
             false => scaled(last.stored_bytes, paused),
         })
@@ -228,7 +239,7 @@ pub(in crate::apply) fn preview(
         copy_seconds: last.map_or(read * 2 + needed.div_ceil(WRITE_BYTES_PER_SECOND), |last| {
             scaled(last.stored_bytes, last.took_seconds.max(1))
         }),
-        pause_seconds: in_use.then(|| measured_pause.map_or(read, |pause| pause.div_ceil(1000))),
+        pause_seconds: in_use.then(|| measured_pause.map_or(pause, |pause| pause.div_ceil(1000))),
         max_pause_seconds: MAX_SNAPSHOT_PAUSE_SECONDS,
         measured: last.is_some() && (!in_use || measured_pause.is_some()),
     }))
@@ -590,6 +601,24 @@ pub(super) fn unclaim(plan: &mut Plan, reader: &impl Reader, volume: &Volume) ->
         }
     }
     Ok(())
+}
+
+/// Whether the node of a volume has nothing to do for it because its software
+/// is too old to fill it. Older software cannot even read the work it was
+/// given, and would stop looking at its other volumes.
+pub(super) fn out_of_reach(
+    reader: &impl Reader,
+    object: Object,
+    copy: VolumeCopy,
+) -> Decision<bool> {
+    let value = super::row(reader, object)?;
+    // One that is being deleted is not filled, which every software can do.
+    let filled = copy.provisioned || value.restored_from.is_none();
+    if filled || value.state != VolumeState::Desired {
+        return Ok(false);
+    }
+    let node = live_copy_node(reader, copy)?;
+    Ok(!fits_source(reader, &value, &node)?)
 }
 
 /// Whether the node can hold the volume: one that is filled from a snapshot

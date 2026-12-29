@@ -2106,15 +2106,36 @@ fn verifies_release_with_literal_0_10_0_manifest() {
     // The literal manifest records no group prefix, as 0.10.0-rc.1 wrote it,
     // and that installer named the group cnv-<marker>.
     host.state.borrow_mut().legacy_group = true;
-    let fixture = include_bytes!("../fixtures/manifest-0.10.0.json");
-    host.file(host.layout.manifest, fixture, 0o600, 0, 0);
+    let fixture = include_str!("../fixtures/manifest-0.10.0.json");
+    // That release's service could swap. Its unit is otherwise this one.
+    let current = host.layout.definition(true);
+    let released = current.replace("MemorySwapMax=0\n", "");
+    let digest = hash(released.as_bytes());
+    assert_ne!(released, current);
+    assert!(fixture.contains(&digest));
+    // A manifest of its form that names this unit stays as it is.
+    let same_unit = fixture.replace(&digest, &hash(current.as_bytes()));
+    host.file(host.layout.manifest, same_unit.as_bytes(), 0o600, 0, 0);
     assert_eq!(
         installer.install("0.10.0").unwrap().change,
         InstallChange::Verified
     );
     assert_eq!(
         host.read(host.layout.manifest, DOCUMENT_LIMIT).unwrap(),
-        fixture
+        same_unit.as_bytes()
+    );
+
+    // An upgrade of the literal release replaces its unit.
+    let assets = [hash(current.as_bytes()), digest].map(|digest| installer.asset(&digest));
+    host.remove_file(&assets[0]).unwrap();
+    host.file(&assets[1], released.as_bytes(), 0o600, 0, 0);
+    host.file(host.layout.definition, released.as_bytes(), 0o644, 0, 0);
+    host.file(host.layout.manifest, fixture.as_bytes(), 0o600, 0, 0);
+    host.state.borrow_mut().image = NEW.into();
+    installer.install("1.1.0").unwrap();
+    assert_eq!(
+        host.read(host.layout.definition, DOCUMENT_LIMIT).unwrap(),
+        current.as_bytes()
     );
 }
 

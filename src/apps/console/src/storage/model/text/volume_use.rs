@@ -17,6 +17,8 @@ pub const ONE_COPY: &str =
 pub const NEW: &str = "New volume";
 pub const NEW_INTRO: &str =
     "Room on a machine that stays when the app is replaced. After this, you give it to the service.";
+/// A volume without a name goes by its folder.
+pub const NAME_FIELD: &str = "Name, such as uploads (you can leave it empty)";
 pub const SIZE_FIELD: &str = "Size in GB";
 /// The size that is proposed.
 pub const SIZE: &str = "10";
@@ -64,7 +66,7 @@ pub fn full(several: bool) -> String {
     format!("It cannot have more volumes. {each} takes at most {PER_CONTAINER}.")
 }
 
-/// A volume to choose, such as "volume-0000, 10 GB, on Birch".
+/// A volume to choose, such as "uploads, 10 GB, on Birch".
 pub fn offer(offer: &Offer, nodes: &[Node]) -> String {
     let mut words = vec![offer.name.clone(), format::bytes(offer.size)];
     let node = nodes.iter().find(|node| Some(node.id) == offer.machine);

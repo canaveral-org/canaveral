@@ -1539,6 +1539,11 @@ fn a_restored_volume_moves_without_its_snapshot() {
     assert_eq!(model.move_block(HOST), None);
     let started = model.start(HOST);
     assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    let found = model.live_scan(HOST);
+    assert!(
+        matches!(found, View::VolumeScan { object: Some(object), .. } if object == restored),
+        "the snapshot is not on the target, which still has work: {found:?}"
+    );
     assert_eq!(provision(&mut model, HOST), None);
     assert!(model.other().unwrap().provisioned);
     assert_eq!(model.volume().restored_from, Some(snapshot.id));
