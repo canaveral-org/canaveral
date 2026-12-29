@@ -60,7 +60,7 @@ async fn a_slow_learner_is_refused_a_vote_until_it_answers_in_time_again() {
             },
         };
         let archive = async |_| panic!("a prepared change needs no signature yet");
-        execute(store, Uuid::from_u128(operation), request, archive).await
+        execute(store, Uuid::from_u128(operation), request, None, archive).await
     };
 
     let local = store.marker().node_id;

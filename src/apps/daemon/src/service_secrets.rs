@@ -5,6 +5,7 @@
 //! identifier is never used.
 
 use std::{
+    collections::BTreeSet,
     fmt,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -17,8 +18,11 @@ use canaveral_domain::{
     QueryKind, SealedSecret, SecretsKeyId, ServiceSecrets, StorageResult, Store, StoreError, View,
     MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
-use canaveral_store::SqliteStore;
-use canaverald::{SecretCustody, SecretIntent};
+use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
+use canaverald::{
+    control_membership::{Allowing, SharedKey},
+    SecretCustody, SecretIntent,
+};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305},
     hkdf::{Salt, HKDF_SHA256},
@@ -30,6 +34,11 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::private_file;
+
+mod files;
+mod handover;
+
+use files::KeyFiles;
 
 const KEY_FILE_PREFIX: &[u8] = b"canaveral-service-secrets-key-v1\0";
 const KEY_LEN: usize = 32;
@@ -67,16 +76,18 @@ pub(crate) fn keep_out_of_swap() -> io::Result<()> {
 /// before every use.
 pub(crate) struct Custody {
     store: Arc<SqliteStore>,
-    key_file: PathBuf,
+    files: KeyFiles,
     ready: Mutex<Option<WrappingKey>>,
+    receiving: handover::Receiving,
 }
 
 impl Custody {
     pub(crate) fn new(store: Arc<SqliteStore>, key_file: PathBuf) -> Self {
         Self {
             store,
-            key_file,
+            files: KeyFiles::new(key_file),
             ready: Mutex::new(None),
+            receiving: Default::default(),
         }
     }
 
@@ -107,7 +118,7 @@ impl Custody {
             Some(key_id) => key_id,
             // Nothing to replace in an installation that never sealed a value.
             None if intent.revision != 1 => return Err(ErrorCode::NotFound),
-            None => self.register().await?,
+            None => self.have_first_made(&mut ready).await?,
         };
         let key = self.key(&mut ready, committed)?;
         let context = SecretContext {
@@ -188,53 +199,35 @@ impl Custody {
     ) -> Result<&'a WrappingKey, ErrorCode> {
         let key = match ready.take() {
             Some(key) if key.id == committed => key,
-            _ => WrappingKey::load(&self.key_file)
-                .and_then(|key| {
-                    if key.id == committed {
-                        Ok(key)
-                    } else {
-                        Err(invalid_key("the file holds another key"))
-                    }
-                })
-                .map_err(|error| {
-                    self.key_unavailable(
-                        &error,
-                        "this control node does not have the key of this installation's secrets",
-                    )
-                })?,
+            _ => self.files.committed_key(committed).map_err(|error| {
+                self.key_unavailable(
+                    &error,
+                    "this control node does not have the key of this installation's secrets",
+                )
+            })?,
         };
         Ok(ready.insert(key))
     }
 
-    /// Write the key and sync it, then commit its identifier. The commit names
-    /// the leader and the voters it was decided under, and apply keeps the
-    /// first identifier, so two leaders cannot both succeed.
-    async fn register(&self) -> Result<SecretsKeyId, ErrorCode> {
-        let replicated = self.store.local_raft_role_term().is_some();
-        let leader = if replicated {
-            Some(self.store.leader_command_authority().await)
-        } else {
-            None
-        };
-        // Another control node would not have the key, and losing this one
-        // would lose every secret.
-        if !self.store.is_sole_voter().await.map_err(unavailable)? {
-            return Err(ErrorCode::SecretsSingleControl);
-        }
-        let key = WrappingKey::load_or_create(&self.key_file).map_err(|error| {
-            self.key_unavailable(&error, "could not create or read the secrets key file")
-        })?;
+    /// Commit the identifier of the first key. The commit names the leader and
+    /// the voters it was decided under, and apply keeps the first identifier,
+    /// so two leaders cannot both succeed.
+    async fn commit(
+        &self,
+        leader: Option<LeaderCommandAuthority>,
+        key_id: SecretsKeyId,
+    ) -> Result<SecretsKeyId, ErrorCode> {
         let command = Command::V2(CommandV2 {
             actor: Actor::Internal,
             at: 0,
             operation: None,
             if_match: None,
-            mutation: Mutation::RegisterSecretsKey { key_id: key.id },
+            mutation: Mutation::RegisterSecretsKey { key_id },
         });
         let outcome = match leader {
             Some(leader) => {
                 self.store
-                    .propose_leader_command(leader.map_err(unavailable)?, command)
+                    .propose_leader_command(leader, command)
                     .await
                     .map_err(unavailable)?
                     .outcome
@@ -255,7 +248,7 @@ impl Custody {
     fn key_unavailable(&self, error: &io::Error, message: &'static str) -> ErrorCode {
         tracing::error!(
             condition = "secrets_key_unavailable",
-            path = %self.key_file.display(),
+            path = %self.files.path().display(),
             %error,
             "{message}"
         );
@@ -277,6 +270,16 @@ fn unavailable(error: StoreError) -> ErrorCode {
 impl SecretCustody for Custody {
     fn seal<'a>(&'a self, intent: SecretIntent<'a>) -> canaverald::Sealing<'a> {
         Box::pin(async move { self.seal_intent(&intent).await })
+    }
+}
+
+impl SharedKey for Custody {
+    fn allows_voters<'a>(
+        &'a self,
+        before: &'a BTreeSet<Uuid>,
+        after: &'a BTreeSet<Uuid>,
+    ) -> Allowing<'a> {
+        Box::pin(self.allows(before, after))
     }
 }
 
@@ -354,7 +357,10 @@ impl fmt::Debug for SecretValue {
     }
 }
 
+type KeyBytes = Zeroizing<[u8; KEY_LEN]>;
+
 struct WrappingKey {
+    secret: KeyBytes,
     cipher: LessSafeKey,
     id: SecretsKeyId,
     intents: hmac::Key,
@@ -375,25 +381,6 @@ impl WrappingKey {
         Self::derive(&bytes[KEY_FILE_PREFIX.len()..]).ok_or_else(malformed)
     }
 
-    /// Load the key, or create it where no file exists. A file that exists and
-    /// cannot be used stays as it is: it may be the only copy of a key.
-    fn load_or_create(path: &Path) -> io::Result<Self> {
-        let missing = private_file::open_owned_credential(path)
-            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
-        if missing {
-            let mut bytes = Zeroizing::new([0; KEY_FILE_PREFIX.len() + KEY_LEN]);
-            let (prefix, key) = bytes.split_at_mut(KEY_FILE_PREFIX.len());
-            prefix.copy_from_slice(KEY_FILE_PREFIX);
-            getrandom::fill(key).map_err(|_| io::Error::other("no random bytes"))?;
-            private_file::write(path, &bytes[..], false)?;
-        }
-        let key = Self::load(path)?;
-        // Also for a file that was already there: the process that wrote it
-        // may have been killed before it got this far.
-        private_file::sync_parent(path)?;
-        Ok(key)
-    }
-
     /// Every use has its own key, and the identifier gives none of them away.
     fn derive(secret: &[u8]) -> Option<Self> {
         let key = Salt::new(HKDF_SHA256, PURPOSE).extract(secret);
@@ -404,6 +391,7 @@ impl WrappingKey {
             .ok()?;
         let intents = key.expand(&[b"fingerprint"], hmac::HMAC_SHA256).ok()?;
         Some(Self {
+            secret: Zeroizing::new(secret.try_into().ok()?),
             cipher: LessSafeKey::new(UnboundKey::from(cipher)),
             id: SecretsKeyId(id),
             intents: intents.into(),
@@ -694,7 +682,7 @@ mod tests {
             assert!(load(dir.path()).is_err());
             // Nor is a file that cannot be used ever replaced.
             if before.is_some() {
-                assert!(WrappingKey::load_or_create(&path).is_err());
+                assert!(KeyFiles::new(path.clone()).first_key().is_err());
                 assert_eq!(fs::read(&path).ok(), before);
             }
         };

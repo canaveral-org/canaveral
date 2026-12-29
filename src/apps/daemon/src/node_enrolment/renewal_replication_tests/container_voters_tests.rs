@@ -494,7 +494,13 @@ async fn request(
                 change: change.clone(),
             };
             let answer =
-                control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()));
+                control_membership::execute(
+                    store,
+                    id,
+                    request,
+                    None,
+                    async |_| Ok(BTreeMap::new()),
+                );
             match answer.await {
                 Err(refused)
                     if matches!(

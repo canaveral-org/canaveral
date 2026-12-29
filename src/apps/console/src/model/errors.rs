@@ -1734,11 +1734,11 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Choose a secret of this project.",
         ),
         SecretsSingleControl => w(
-            "Secrets need a cluster with one control node for now.",
+            "Too few control nodes answered. Most of them must have the key for secrets first.",
             ASK_OPERATOR,
         ),
         SecretsKeyUnavailable => w(
-            "This control node does not have the key that protects secrets.",
+            "A control node does not have the key that protects secrets.",
             ASK_OPERATOR,
         ),
         SharedWebListenerRequired => w(
