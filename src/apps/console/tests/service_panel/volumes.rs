@@ -153,7 +153,8 @@ async fn a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready(
     click(cx, window, "submit");
     assert!(sent(&fixture, "createVolume").is_empty());
     expect(&said(cx, window), &[&errors::VOLUME_SIZE_INVALID.what]);
-    press(cx, window, &["tab"]);
+    assert_eq!(common::focused(cx, window), volume_words::SIZE_FIELD);
+    press(cx, window, &["secondary-a"]);
     typed(cx, window, "20");
     let made = FakeResponse::new(201, volume(FREE, NODE_ONE, false));
     fixture.api.reply("createVolume", made);

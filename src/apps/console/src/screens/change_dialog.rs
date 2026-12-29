@@ -702,12 +702,21 @@ impl ChangeDialog {
             }
             index += group.len();
         }
-        let ends_with = if wording == &errors::NAME_MISSING {
+        let ends_with = if [
+            &errors::NAME_MISSING,
+            &errors::SECRET_NAME_INVALID,
+            &errors::VOLUME_NAME_INVALID,
+            &errors::DATABASE_NAME_INVALID,
+        ]
+        .contains(&wording)
+        {
             "-name"
         } else if wording == &errors::ROLES_INVALID {
             "-roles"
         } else if wording == &errors::IMAGE_ID_INVALID {
             "-image"
+        } else if wording == &errors::VOLUME_SIZE_INVALID {
+            "-size"
         } else {
             return None;
         };
