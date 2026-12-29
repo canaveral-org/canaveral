@@ -20,9 +20,10 @@ use super::{
 use crate::canvas::{
     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
     ConnectionId, ConnectionRequest, ConnectionState, Direction, Endpoint, Port, PortType,
-    Provider, Refusal, RegistrationError, Registry, RemovalState, RemovalSubmissionId, Rgb, Side,
+    Provider, Refusal, RegistrationError, Registry, RemovalState, RemovalSubmissionId, Side,
     SubmissionId, Zoom,
 };
+use crate::model::look::Kind;
 
 /// A connection to a port of a service.
 const TRAFFIC: PortType = PortType("traffic");
@@ -88,13 +89,6 @@ const VOLUME: &str = "volume";
 const SECRET: &str = "secret";
 const DATABASE: &str = "database";
 
-const fn color(light: u32, dark: u32) -> BlockColor {
-    BlockColor {
-        light: Rgb(light),
-        dark: Rgb(dark),
-    }
-}
-
 fn kind(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => ROUTE,
@@ -124,7 +118,7 @@ pub fn service_kind() -> BlockKind {
     BlockKind {
         name: SERVICE,
         icon: "icons/box.svg",
-        color: color(0x2b5fb0, 0x7fb0f5),
+        color: BlockColor::Kind(Kind::Service),
         ports: SERVICE_PORTS,
     }
 }
@@ -265,25 +259,25 @@ fn kinds() -> [BlockKind; 6] {
     let route = BlockKind {
         name: ROUTE,
         icon: "icons/globe.svg",
-        color: color(0x57534d, 0xd6d2cb),
+        color: BlockColor::Kind(Kind::Address),
         ports: ROUTE_PORTS,
     };
     let vm = BlockKind {
         name: VM,
         icon: "icons/monitor.svg",
-        color: color(0x0b6b6b, 0x67cbc9),
+        color: BlockColor::Kind(Kind::Vm),
         ports: VM_PORTS,
     };
     let volume = BlockKind {
         name: VOLUME,
         icon: "icons/hard-drive.svg",
-        color: color(0x7447b8, 0xc29bf2),
+        color: BlockColor::Kind(Kind::Volume),
         ports: VOLUME_PORTS,
     };
     let secret = BlockKind {
         name: SECRET,
         icon: "icons/key-round.svg",
-        color: color(0x8a5a00, 0xe0b04a),
+        color: BlockColor::Kind(Kind::Secret),
         ports: SECRET_PORTS,
     };
     let database = BlockKind {

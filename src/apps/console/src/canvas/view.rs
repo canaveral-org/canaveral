@@ -11,7 +11,7 @@ use gpui_kit::{
     rgb, size, App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
     ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, TestSupportExt as _, Window, WindowAppearance,
+    Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 use super::{
@@ -402,12 +402,8 @@ impl CanvasView {
         cx.notify();
     }
 
-    pub(super) fn appearance(&self, window: &Window) -> Appearance {
-        self.appearance
-            .unwrap_or_else(|| match window.appearance() {
-                WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,
-                WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,
-            })
+    pub(super) fn appearance(&self, cx: &App) -> Appearance {
+        self.appearance.unwrap_or_else(|| kit::theme::shown(cx))
     }
 
     /// Shows the whole graph, no larger than 100%.
@@ -1022,8 +1018,8 @@ impl Render for CanvasView {
             self.search = None;
         }
         self.focused = self.focus.is_focused(window) || self.menu.is_some();
-        let appearance = self.appearance(window);
-        let palette = Palette::of(appearance, kit::system::contrast(cx));
+        let appearance = self.appearance(cx);
+        let palette = kit::theme::palette_for(appearance, cx);
         let view = cx.entity();
         let cursor = match &self.gesture {
             Gesture::Pan { moved: true, .. } | Gesture::Map { .. } => CursorStyle::ClosedHand,

@@ -26,6 +26,7 @@ pub mod search;
 pub mod system;
 pub mod text_size;
 pub mod theme;
+mod theme_store;
 pub mod tile;
 pub mod timeline;
 

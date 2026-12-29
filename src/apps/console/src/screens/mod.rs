@@ -11,6 +11,8 @@
 
 #[path = "../access/screens/account.rs"]
 pub mod account;
+#[path = "../access/screens/appearance.rs"]
+pub mod appearance;
 pub mod change_dialog;
 #[path = "../access/screens/connection.rs"]
 pub mod connection;
@@ -124,6 +126,7 @@ pub struct Screens {
     home: Option<Entity<HomeScreen>>,
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
+    appearance: Option<Entity<appearance::AppearanceScreen>>,
     installation: Option<Entity<InstallationScreen>>,
     organisations: Option<Entity<OrganisationsScreen>>,
     /// The last organisation visited.
@@ -164,6 +167,7 @@ impl Screens {
             home: None,
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
+            appearance: None,
             installation: None,
             organisations: None,
             organisation: None,
@@ -243,6 +247,11 @@ impl Screens {
                     let navigate = self.navigate.clone();
                     cx.new(|cx| AccountScreen::new(navigate, cx))
                 })
+                .clone()
+                .into_any_element(),
+            Route::Appearance => self
+                .appearance
+                .get_or_insert_with(|| cx.new(|_| appearance::AppearanceScreen::default()))
                 .clone()
                 .into_any_element(),
             Route::Installation => self

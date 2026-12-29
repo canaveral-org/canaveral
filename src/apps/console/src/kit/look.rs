@@ -19,8 +19,8 @@ use crate::model::{
 };
 
 /// The palette in use.
-pub fn palette(cx: &App) -> &'static Palette {
-    Palette::of(super::theme::shown(cx), super::system::contrast(cx))
+pub fn palette(cx: &App) -> &Palette {
+    super::theme::palette_for(super::theme::shown(cx), cx)
 }
 
 pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
@@ -99,7 +99,7 @@ impl Symbol {
             Symbol::Key => IconName::KeyRound,
             Symbol::Invitation => IconName::Mail,
             Symbol::Json => IconName::Braces,
-            Symbol::Secret => IconName::KeyRound,
+            Symbol::Secret | Symbol::Kind(Kind::Secret) => IconName::KeyRound,
             Symbol::Kind(Kind::Service) => IconName::Box,
             Symbol::Kind(Kind::Volume) => IconName::HardDrive,
             Symbol::Kind(Kind::Vm) => IconName::Monitor,
@@ -124,6 +124,7 @@ pub fn kind_color(kind: Kind, cx: &App) -> Hsla {
 pub fn symbol_tile(symbol: Symbol, cx: &App) -> impl IntoElement {
     let color = match symbol {
         Symbol::Kind(kind) => kind_color(kind, cx),
+        Symbol::Secret => hsla(palette(cx).secret),
         _ => cx.theme().foreground,
     };
     div()

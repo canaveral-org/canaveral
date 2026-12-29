@@ -15,7 +15,7 @@ use std::{fs, path::Path};
 const COUNTER: BlockId = BlockId(1);
 const READOUT: BlockId = BlockId(2);
 const OTHER_COUNTER: BlockId = BlockId(3);
-const PLAIN: BlockColor = BlockColor {
+const PLAIN: BlockColor = BlockColor::Fixed {
     light: Rgb(0x57534d),
     dark: Rgb(0xd6d2cb),
 };

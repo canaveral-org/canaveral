@@ -69,6 +69,39 @@ fn main() {
         assert!(shades.len() > 50, "{appearance:?}: {} shades", shades.len());
         images.push(image);
     }
+    use canaveral_console::model::themes::BuiltIn;
+    for (appearance, choice, id) in [
+        (Appearance::Light, BuiltIn::Clay, "Clay"),
+        (Appearance::Dark, BuiltIn::Harbour, "Harbour"),
+    ] {
+        let snapshot = Snapshot {
+            route: Route::Appearance,
+            appearance,
+            contrast: Contrast::Usual,
+            session: FakeSession::SignedIn,
+            service: FakeService::Mixed,
+            panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
+            size: (1000, 700),
+            scale: 1.,
+            machines: None,
+            projects: None,
+            steps: vec![Step::Click(id.into())],
+            blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
+        };
+        let image = render(&snapshot).unwrap();
+        let expected = Palette::derive(&choice.theme(), Contrast::Usual).palette;
+        let [_, r, g, b] = expected.canvas.0.to_be_bytes();
+        assert_eq!(image.get_pixel(999, 699).0, [r, g, b, 255]);
+        let [_, r, g, b] = expected.action.0.to_be_bytes();
+        assert!(image.pixels().any(|pixel| pixel.0 == [r, g, b, 255]));
+        images.push(image);
+    }
     // The sheet of shared pieces has every kind and every state on it, each in
     // the colour that the palette in use gives it.
     for appearance in [Appearance::Light, Appearance::Dark] {
@@ -351,6 +384,7 @@ fn canvas_pictures() {
             Appearance::Light => Rgb(0x99500f),
             Appearance::Dark => Rgb(0xeda06a),
         };
+        let readout = palette.firm(Contrast::Usual, readout);
         for moment in [Moment::Rest, Moment::Fits] {
             canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
                 .unwrap()
@@ -370,7 +404,7 @@ fn canvas_pictures() {
             // The meter of the first readout has the colour of its kind.
             assert_eq!(at(700, 239), colour(readout), "{context}");
             // The line that is being drawn leaves the third counter.
-            let drawn = at(450, 490) == colour(palette.accent);
+            let drawn = at(450, 490) == colour(palette.focus);
             assert_eq!(drawn, moment == Moment::Fits, "{context}");
         }
     }
