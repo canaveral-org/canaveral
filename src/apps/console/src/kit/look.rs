@@ -31,8 +31,8 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 icon_assets!(
     Pictures,
     [
-        House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        AppWindow, Braces, Building2, Users, KeyRound, Mail
+        House, Rocket, Network, Settings, LayoutGrid, Server, Database, CircleUser, Box, HardDrive,
+        Monitor, Globe, Lock, AppWindow, Braces, Building2, Users, KeyRound, Mail
     ]
 );
 
@@ -61,6 +61,9 @@ impl AssetSource for Assets {
 /// A picture for a place, a kind of thing or a way to do something.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Symbol {
+    Rocket,
+    Canvas,
+    Settings,
     Home,
     Projects,
     Cluster,
@@ -87,6 +90,9 @@ impl Symbol {
     /// The drawing, for something that paints it itself.
     pub fn svg(self) -> Cow<'static, [u8]> {
         let name = match self {
+            Symbol::Rocket => IconName::Rocket,
+            Symbol::Canvas => IconName::Network,
+            Symbol::Settings => IconName::Settings,
             Symbol::Home => IconName::House,
             Symbol::Projects => IconName::LayoutGrid,
             Symbol::Cluster => IconName::Server,

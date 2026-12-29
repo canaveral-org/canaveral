@@ -62,11 +62,16 @@ fn main() {
         let pixels = scale as u32;
         assert_eq!(image.dimensions(), (800 * pixels, 600 * pixels));
 
-        // An empty corner shows the canvas of the palette that was asked for.
-        let Rgb(canvas) = Palette::of(appearance, Contrast::Usual).canvas;
-        let [_, red, green, blue] = canvas.to_be_bytes();
+        // The outside corner lies on the surround, and the inset work is deeper.
+        let palette = Palette::of(appearance, Contrast::Usual);
+        let [_, red, green, blue] = palette.chrome.0.to_be_bytes();
         let corner = image.get_pixel(image.width() - 1, image.height() - 1);
         assert_eq!(corner.0, [red, green, blue, 255], "{appearance:?}");
+        let [_, red, green, blue] = palette.canvas.0.to_be_bytes();
+        assert_eq!(
+            image.get_pixel(780 * pixels, 580 * pixels).0,
+            [red, green, blue, 255]
+        );
 
         // Text has many shades at its edges, and plain surfaces only a few.
         let shades: HashSet<_> = image.pixels().collect();
@@ -101,10 +106,53 @@ fn main() {
         };
         let image = render(&snapshot).unwrap();
         let expected = Palette::derive(&choice.theme(), Contrast::Usual).palette;
-        let [_, r, g, b] = expected.canvas.0.to_be_bytes();
+        let [_, r, g, b] = expected.chrome.0.to_be_bytes();
         assert_eq!(image.get_pixel(999, 699).0, [r, g, b, 255]);
         let [_, r, g, b] = expected.action.0.to_be_bytes();
         assert!(image.pixels().any(|pixel| pixel.0 == [r, g, b, 255]));
+        images.push(image);
+    }
+    // At 2x, the narrow rail can be compared directly to the full frame.
+    let output = std::env::var_os("CANAVERAL_CONSOLE_SNAPSHOTS").map(std::path::PathBuf::from);
+    let draw_frame = |route, appearance| {
+        render(&Snapshot {
+            route,
+            appearance,
+            contrast: Contrast::Usual,
+            session: FakeSession::SignedIn,
+            service: FakeService::Mixed,
+            panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
+            size: (1056, 688),
+            scale: 2.,
+            machines: None,
+            projects: (route == Route::Projects).then_some(4),
+            steps: Vec::new(),
+            blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
+            canvas_databases: false,
+        })
+        .unwrap()
+    };
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let image = draw_frame(render::detail("canvas").unwrap(), appearance);
+        let palette = Palette::of(appearance, Contrast::Usual);
+        let [_, r, g, b] = palette.chrome.0.to_be_bytes();
+        assert_eq!(image.get_pixel(12, 144).0, [r, g, b, 255]);
+        let [_, r, g, b] = palette.selected.0.to_be_bytes();
+        assert_eq!(image.get_pixel(25, 144).0, [r, g, b, 255]);
+        if let Some(output) = &output {
+            image
+                .save(output.join(format!("project-frame-{appearance:?}-2x.png")))
+                .unwrap();
+            draw_frame(Route::Projects, appearance)
+                .save(output.join(format!("projects-frame-{appearance:?}-2x.png")))
+                .unwrap();
+        }
         images.push(image);
     }
     // The sheet of shared pieces has every kind and every state on it, each in
@@ -170,9 +218,9 @@ fn main() {
             canvas_databases: false,
         })
         .unwrap();
-        *image.get_pixel(999, 400)
+        *image.get_pixel(500, 64)
     };
-    let focused = edge(vec![Step::Press("tab".into())]);
+    let focused = edge(vec![Step::Focus("Canvas".into())]);
     assert_ne!(edge(Vec::new()), focused, "the canvas hides the focus");
     let service = |logs| {
         render(&Snapshot {

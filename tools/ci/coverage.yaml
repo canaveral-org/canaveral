@@ -8776,6 +8776,14 @@ coverage:
       - job: core/console
         tests:
           - window::a_click_goes_to_every_screen
+          - window::the_frame_shares_its_grid_in_a_window_at_both_text_sizes
+          - window::the_project_name_opens_another_project_or_all_projects
+          - window::the_cluster_menu_switches_and_opens_the_existing_connection_form
+          - window::find_uses_the_signed_in_projects_and_says_when_a_list_is_refused
+          - window::find_for_a_member_offers_their_apps_without_technical_reads
+          - window::find_says_when_the_connection_is_lost_and_can_still_open_appearance
+          - window::the_person_menu_signs_out_through_the_existing_session
+          - canaveral_console::model::find::tests::search_matches_parts_of_names_and_projects_without_accents
           - window::back_and_forward_retrace_the_screens
           - window::a_signed_out_screen_leads_to_the_sign_in
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
@@ -8821,6 +8829,7 @@ coverage:
       - job: core/console
         tests:
           - window::the_side_bar_works_from_the_keyboard
+          - window::find_works_from_the_keyboard_and_restores_focus
           - window::the_tabs_work_from_the_keyboard
           - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - canaveral_console::kit::arrows::tests::the_keys_go_to_the_card_that_is_next_to_it
@@ -8889,6 +8898,7 @@ coverage:
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
           - canaveral_console::model::palette::tests::defaults_are_neutral
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+          - canaveral_console::model::palette::tests::the_surround_matches_the_panel_and_sits_above_the_canvas
           - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
           - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
           - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance

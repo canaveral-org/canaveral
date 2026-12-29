@@ -5,11 +5,12 @@
 pub mod app_menu;
 mod app_tile;
 mod arrows;
-mod bars;
+pub(crate) mod bars;
 pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub(crate) mod find;
 pub mod gauge;
 pub mod hue;
 mod look;
@@ -64,7 +65,7 @@ use crate::model::{
 
 pub use app_tile::{open_button, star, AppTile};
 pub use arrows::between_cards;
-pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
+pub use bars::{tabs, MainAction, Place};
 pub use cards::{
     card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
     most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
@@ -208,7 +209,11 @@ pub fn focus_frame(
     } else {
         gpui_kit::transparent_black()
     };
-    div().size_full().border_1().border_color(edge).child(view)
+    div()
+        .relative()
+        .size_full()
+        .child(view)
+        .child(div().absolute().inset_0().border_1().border_color(edge))
 }
 
 /// The title of a screen.
@@ -1078,13 +1083,11 @@ fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
 }
 
 /// The work, with its details at the right of it when there are any.
-pub fn beside(work: impl IntoElement, details: Option<AnyElement>, cx: &App) -> impl IntoElement {
+pub fn beside(work: impl IntoElement, details: Option<AnyElement>, _: &App) -> impl IntoElement {
     div()
         .flex_1()
         .min_h_0()
         .flex()
-        .border_t_1()
-        .border_color(cx.theme().border)
         .child(div().flex_1().min_w_0().h_full().child(work))
         .children(details)
 }

@@ -314,6 +314,17 @@ impl ConnectionScreen {
         }
     }
 
+    pub(crate) fn connect_another(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.read(cx).attempt().is_sending() {
+            return;
+        }
+        self.adding = true;
+        self.setting_up = false;
+        self.removing = None;
+        self.profile_name.focus(window, cx);
+        cx.notify();
+    }
+
     /// Saving a cluster by its address, for someone without a link.
     fn by_hand(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         if !self.adding {
@@ -322,14 +333,7 @@ impl ConnectionScreen {
                 text::ADD_PROFILE,
                 None,
                 true,
-                cx.listener(|this, _, window, cx| {
-                    this.adding = true;
-                    this.removing = None;
-                    this.setting_up = false;
-                    this.removing = None;
-                    this.profile_name.focus(window, cx);
-                    cx.notify();
-                }),
+                cx.listener(|this, _, window, cx| this.connect_another(window, cx)),
             )
             .into_any_element();
         }
