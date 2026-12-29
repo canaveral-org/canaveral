@@ -290,6 +290,7 @@ pub(crate) fn is_launcher(mount: &VolumeMount) -> bool {
 }
 
 /// A mount that the host adds by itself. No volume can take its place.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn is_own(mount: &VolumeMount) -> bool {
     is_secrets(mount) || is_launcher(mount)
 }
