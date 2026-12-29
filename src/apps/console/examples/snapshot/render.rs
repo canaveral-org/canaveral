@@ -628,7 +628,7 @@ fn open<V: Render>(
     cx.allow_parking();
     let opened = Rc::new(RefCell::new(None));
     cx.update(|cx| {
-        init(connection, cx);
+        init(connection, cx)?;
         // A dialog is drawn as it is after its entrance.
         cx.set_reduce_motion(true);
         let (width, height) = snapshot.size;
@@ -641,7 +641,8 @@ fn open<V: Render>(
         let opened = opened.clone();
         cx.spawn(async move |_| *opened.borrow_mut() = Some(window.await))
             .detach();
-    });
+        Ok::<(), canaveral_console::canvas::RegistrationError>(())
+    })?;
     cx.run_until_parked();
     let (window, view) = opened.take().expect("the window has opened")?;
     settle(&mut cx);

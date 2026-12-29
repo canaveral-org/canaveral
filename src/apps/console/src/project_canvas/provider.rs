@@ -257,11 +257,11 @@ fn validate_at_startup(
 }
 
 thread_local! {
-    static KINDS: Result<Registry, RegistrationError> = validate_at_startup(kinds());
+    static KINDS: RefCell<Result<Registry, RegistrationError>> = RefCell::new(validate_at_startup(kinds()));
 }
 
 pub(crate) fn validate_kinds() -> Result<(), RegistrationError> {
-    KINDS.with(|result| result.as_ref().map(|_| ()).map_err(|error| *error))
+    KINDS.with(|result| result.borrow().as_ref().map(|_| ()).map_err(|error| *error))
 }
 
 /// Keeps a canvas the same as the project.
@@ -278,6 +278,7 @@ impl ProjectBlocks {
         let known = Rc::new(Known::default());
         let registry = KINDS.with(|result| {
             result
+                .borrow()
                 .as_ref()
                 .expect("validated project canvas block kinds")
                 .with_provider(Things(known.clone()))
@@ -553,12 +554,20 @@ mod tests {
     use super::*;
     use crate::kit;
 
-    #[test]
-    fn startup_refuses_duplicate_block_kinds() {
+    #[gpui_kit::test]
+    fn startup_refuses_duplicate_block_kinds(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(validate_kinds(), Ok(()));
-        let error = validate_at_startup(kinds().into_iter().chain([service_kind()]))
-            .err()
-            .unwrap();
+        let duplicate = validate_at_startup(kinds().into_iter().chain([service_kind()]));
+        let previous = KINDS.with(|kinds| kinds.replace(duplicate));
+        let directory = tempfile::tempdir().unwrap();
+        let connection = crate::api::Connection::from_settings(crate::api::Settings {
+            api: Some("invalid address".into()),
+            profiles_root: Some(directory.path().to_owned()),
+            ..Default::default()
+        });
+        let result = cx.update(|cx| crate::init(connection, cx));
+        let _ = KINDS.with(|kinds| kinds.replace(previous));
+        let error = result.unwrap_err();
         assert_eq!(error, RegistrationError::DuplicateKind(SERVICE));
         assert_eq!(
             error.to_string(),

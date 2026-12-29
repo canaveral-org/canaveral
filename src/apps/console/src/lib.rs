@@ -34,11 +34,15 @@ pub fn run() {
             process::exit(1);
         }
         cx.set_app_identity(desktop::APP_ID, APP_NAME);
-        if let Err(error) = project_canvas::provider::validate_kinds() {
-            let heading = format!("{APP_NAME} could not start.");
-            let detail = error.to_string();
+        if let Err(error) = init(api::Connection::from_environment(), cx) {
+            let heading = format!("This version of {APP_NAME} has a fault.");
+            let detail = format!("{error} Install another version or report this message.");
             eprintln!("{heading} {detail}");
-            let window = cx.open_window(window_options(), |_, cx| cx.new(|_| Empty));
+            let options = WindowOptions {
+                window_bounds: desktop::window_bounds(cx),
+                ..window_options()
+            };
+            let window = cx.open_window(options, |_, cx| cx.new(|_| Empty));
             cx.spawn(async move |cx| {
                 let prompt = window.await.and_then(|handle| {
                     handle.update(cx, |_, window, cx| {
@@ -63,7 +67,6 @@ pub fn run() {
             cx.activate(true);
             return;
         }
-        init(api::Connection::from_environment(), cx);
         // The application is its one window.
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -102,13 +105,15 @@ pub fn notify(body: String) {
 
 /// Prepares the application and starts its session. Call it once, before
 /// opening a window.
-pub fn init(connection: api::Connection, cx: &mut App) {
+pub fn init(connection: api::Connection, cx: &mut App) -> Result<(), canvas::RegistrationError> {
+    project_canvas::provider::validate_kinds()?;
     kit::init(cx);
     let text_size = connection.text_size_file();
     api::init(connection, cx);
     kit::text_size::kept_in(text_size, cx);
     update::init(cx);
     shell::init(cx);
+    Ok(())
 }
 
 /// How the application's window opens.

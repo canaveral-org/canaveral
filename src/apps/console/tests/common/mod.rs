@@ -33,7 +33,7 @@ pub async fn open(
     // is how GPUI lets a test do that.
     cx.executor().allow_parking();
     cx.update(|cx| {
-        init(connection, cx);
+        init(connection, cx).unwrap();
         gpui_kit::open_window(window_options(), cx, Shell::build_on_connection)
     })
     .await

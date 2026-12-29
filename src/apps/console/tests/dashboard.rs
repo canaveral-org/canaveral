@@ -62,7 +62,7 @@ async fn launch(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle,
     let connection = fixture.connection();
     let opened = cx
         .update(|cx| {
-            canaveral_console::init(connection, cx);
+            canaveral_console::init(connection, cx).unwrap();
             gpui_kit::open_window(canaveral_console::window_options(), cx, Shell::build)
         })
         .await

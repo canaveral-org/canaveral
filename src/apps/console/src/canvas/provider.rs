@@ -258,6 +258,8 @@ pub enum RegistrationError {
     DuplicatePort(&'static str),
 }
 
+impl std::error::Error for RegistrationError {}
+
 impl fmt::Display for RegistrationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
