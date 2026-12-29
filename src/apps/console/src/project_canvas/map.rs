@@ -111,7 +111,7 @@ pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockV
         detail: Some(image.unwrap_or_else(|| text::SERVICE.into())),
         state: Some(text::not_made(copies)),
         // None of them runs.
-        copies: vec![Tone::Idle; copies],
+        indicators: vec![Tone::Idle; copies],
         draft: true,
         ..Default::default()
     }
@@ -203,7 +203,7 @@ impl Map {
                 label: service.spec.name.clone(),
                 detail: Some(detail),
                 state: Some(state),
-                copies,
+                indicators: copies,
                 ..Default::default()
             },
         );

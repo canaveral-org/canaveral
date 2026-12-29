@@ -440,14 +440,11 @@ impl Canvas {
     pub(super) fn starts_at(&self, id: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
         let block = self.block(id).ok()?;
         let provider = self.provider(block).ok()?;
-        // An explicitly refused action may still have a visible point
-        // that explains why. Without an answer, the point cannot start.
         block
             .call(|| {
                 if !provider.offers(id, Action::ConnectFrom) {
                     return None;
                 }
-                let _ = provider.action(id, Action::ConnectFrom)?;
                 provider.connection(id, port, port.kind)
             })
             .unwrap_or_else(|refusal| Some(Err(refusal)))

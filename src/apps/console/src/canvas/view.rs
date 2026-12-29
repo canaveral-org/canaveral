@@ -698,7 +698,7 @@ impl CanvasView {
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
         let dot = self.scene.dot(port);
-        // Without an answer it is only the end of a line.
+        // A port with no start action may still be the end of a line.
         if !dot.starts {
             return None;
         }

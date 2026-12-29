@@ -620,12 +620,10 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
     ));
 }
 
-#[test]
-fn engine_sources_do_not_name_application_features() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/canvas");
+fn application_feature(source: &str) -> Option<&str> {
     // A route is the path of a line, a node is a scene or accessibility
     // item, and project is the camera's coordinate transform.
-    let banned = [
+    const BANNED: &[&str] = &[
         "api",
         "canaveral",
         "canaveral_sdk",
@@ -651,7 +649,88 @@ fn engine_sources_do_not_name_application_features() {
         "workload",
         "counter",
         "readout",
+        "copies",
+        "address",
+        "domain",
+        "disk",
     ];
+    source
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .filter(|&token| token != "canaveral_console")
+        .find(|token| {
+            let mut normalized = String::new();
+            for component in token.split('_') {
+                if !normalized.is_empty() {
+                    normalized.push('_');
+                }
+                let mut previous = None::<char>;
+                let mut letters = component.chars().peekable();
+                while let Some(letter) = letters.next() {
+                    let mut rest = letters.clone();
+                    let next = rest.next();
+                    // The s in VMs or VMsReady belongs to the acronym.
+                    let plural = next == Some('s')
+                        && rest.next().is_none_or(|after| after.is_ascii_uppercase());
+                    if letter.is_ascii_uppercase()
+                        && previous.is_some_and(|before| {
+                            before.is_ascii_lowercase()
+                                || (before.is_ascii_uppercase()
+                                    && next.is_some_and(|next| next.is_ascii_lowercase())
+                                    && !plural)
+                        })
+                    {
+                        normalized.push('_');
+                    }
+                    normalized.push(letter.to_ascii_lowercase());
+                    previous = Some(letter);
+                }
+            }
+            std::iter::once(normalized.as_str())
+                .chain(normalized.split('_'))
+                .any(|word| {
+                    BANNED.contains(&word)
+                        || word
+                            .strip_suffix('s')
+                            .is_some_and(|singular| BANNED.contains(&singular))
+                        || word
+                            .strip_suffix("es")
+                            .is_some_and(|singular| BANNED.contains(&singular))
+                })
+        })
+}
+
+#[test]
+fn the_feature_scan_checks_words_and_plural_acronyms() {
+    for name in [
+        "VMs",
+        "VMStatus",
+        "VMSafe",
+        "activeVMs",
+        "VMsReady",
+        "ComputeVMs",
+        "ProjectCanvas",
+        "volume_ids",
+        "Disk",
+        "domains",
+        "addresses",
+        "Copies",
+    ] {
+        assert_eq!(application_feature(name), Some(name));
+    }
+    for name in [
+        "Copy",
+        "route_between_nodes",
+        "project_to_view",
+        "canaveral_console::canvas",
+        "domainless",
+    ] {
+        assert_eq!(application_feature(name), None, "{name}");
+    }
+}
+
+#[test]
+fn engine_sources_do_not_name_application_features() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/canvas");
     let mut directories = vec![root];
     while let Some(dir) = directories.pop() {
         for entry in fs::read_dir(dir).unwrap() {
@@ -669,39 +748,8 @@ fn engine_sources_do_not_name_application_features() {
                 continue;
             }
             let source = fs::read_to_string(&path).unwrap();
-            let tokens = source
-                .split(|character: char| !character.is_ascii_alphanumeric() && character != '_');
-            for token in tokens {
-                // The public example imports the engine through its own crate.
-                if token == "canaveral_console" {
-                    continue;
-                }
-                // Check type names such as PascalCase as well as snake_case.
-                let mut normalized = String::new();
-                let mut previous = None::<char>;
-                let mut letters = token.chars().peekable();
-                while let Some(letter) = letters.next() {
-                    if letter.is_ascii_uppercase()
-                        && previous.is_some_and(|before| {
-                            before.is_ascii_lowercase()
-                                || (before.is_ascii_uppercase()
-                                    && letters.peek().is_some_and(char::is_ascii_lowercase))
-                        })
-                    {
-                        normalized.push('_');
-                    }
-                    normalized.push(letter.to_ascii_lowercase());
-                    previous = Some(letter);
-                }
-                let words = std::iter::once(normalized.as_str()).chain(normalized.split('_'));
-                for word in words {
-                    let singular = word.strip_suffix('s').unwrap_or(word);
-                    assert!(
-                        !banned.contains(&word) && !banned.contains(&singular),
-                        "{} names {token}",
-                        path.display()
-                    );
-                }
+            if let Some(token) = application_feature(&source) {
+                panic!("{} names {token}", path.display());
             }
         }
     }

@@ -989,6 +989,29 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn an_unanswered_start_shows_a_disabled_port_with_a_reason(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        window.render_frame(cx);
+        let at_rest = window.painted_quads().len();
+        stage
+            .counter
+            .action_override
+            .replace(Some((Action::ConnectFrom, None)));
+        stage.refresh(cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        window.render_frame(cx);
+        assert!(window.painted_quads().len() > at_rest);
+
+        let from = stage.on(COUNTER, 240., 28., cx);
+        press(from, Modifiers::none(), window, cx);
+        assert!(stage.fits(cx).is_empty());
+        assert_eq!(stage.hint(cx).as_deref(), Some("Not known yet."));
+        release(from, window, cx);
+        assert!(stage.drafts(cx).is_empty());
+    });
+}
+
+#[gpui_kit::test]
 fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let drawn = |window: &mut Window, cx: &mut App| {
@@ -1146,11 +1169,11 @@ fn no_line_starts_at_a_full_port(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
+fn indicators_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         stage.readout.warning.set(true);
-        let mut drawn = |copies| {
-            stage.readout.copies.set(copies);
+        let mut drawn = |indicators| {
+            stage.readout.indicators.set(indicators);
             stage.refresh(cx);
             window.render_frame(cx);
             window.painted_quads().len()

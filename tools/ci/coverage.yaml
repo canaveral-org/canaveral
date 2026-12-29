@@ -20278,6 +20278,7 @@ coverage:
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
           - canaveral_console::canvas::tests::changed_answers_take_effect_during_a_gesture_and_before_submission
           - canaveral_console::canvas::tests::missing_and_failing_providers_do_not_break_other_blocks
+          - canaveral_console::canvas::tests::the_feature_scan_checks_words_and_plural_acronyms
           - canaveral_console::canvas::tests::engine_sources_do_not_name_application_features
           - canaveral_console::canvas::tests::collapsing_groups_projects_lines_and_preserves_original_endpoints
           - canaveral_console::canvas::tests::group_projection_respects_live_member_visibility
@@ -20353,10 +20354,11 @@ coverage:
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::view::an_unanswered_start_shows_a_disabled_port_with_a_reason
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_full_port
-          - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
+          - canaveral_console::canvas::tests::view::indicators_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
   - capabilities:

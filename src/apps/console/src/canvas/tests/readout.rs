@@ -46,7 +46,7 @@ pub(super) struct ReadoutState {
     pub(super) panic_in_overview: Cell<bool>,
     pub(super) warning: Cell<bool>,
     pub(super) state: RefCell<Option<BlockState>>,
-    pub(super) copies: Cell<usize>,
+    pub(super) indicators: Cell<usize>,
 }
 
 struct Readout(Rc<ReadoutState>);
@@ -96,7 +96,7 @@ impl Provider for Readout {
                     text: "Almost full".into(),
                 })
             }),
-            copies: vec![Tone::Active; self.0.copies.get()],
+            indicators: vec![Tone::Active; self.0.indicators.get()],
             draft: false,
         }
     }

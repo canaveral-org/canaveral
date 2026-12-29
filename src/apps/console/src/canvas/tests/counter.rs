@@ -83,8 +83,8 @@ impl Provider for Counter {
                 tone: Tone::Active,
                 text: "Counting now".into(),
             }),
-            copies: (0..block.0 % 4)
-                .map(|copy| match copy {
+            indicators: (0..block.0 % 4)
+                .map(|indicator| match indicator {
                     2 => Tone::Busy,
                     _ => Tone::Active,
                 })

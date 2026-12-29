@@ -48,7 +48,7 @@ pub struct BlockKind {
     pub ports: &'static [Port],
 }
 
-/// What sets a kind apart: its icon, meters, charts and copies have this
+/// What sets a kind apart: its icon, meters, charts and indicators have this
 /// colour. It never means a state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockColor {
@@ -106,16 +106,15 @@ pub struct BlockVisual {
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
     pub state: Option<BlockState>,
-    /// How each copy does, as squares beside the state. One that is active
-    /// is filled, so they count what the state says; the others are open. More than
-    /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
-    pub copies: Vec<Tone>,
+    /// Status indicators beside the state. Active indicators are filled.
+    /// If there are more than [`Self::MOST_INDICATORS`], show the count in the state.
+    pub indicators: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
 }
 
 impl BlockVisual {
-    pub const MOST_COPIES: usize = 8;
+    pub const MOST_INDICATORS: usize = 8;
 }
 
 #[derive(Clone, Debug)]

@@ -312,7 +312,7 @@ pub fn removing() -> BlockState {
 /// A service that someone is about to make. A block draws only so many
 /// copies, so the words count them when there are more.
 pub fn not_made(copies: usize) -> BlockState {
-    let text = match copies > BlockVisual::MOST_COPIES {
+    let text = match copies > BlockVisual::MOST_INDICATORS {
         true => format!("Not created yet, {copies} copies"),
         false => "Not created yet".into(),
     };
