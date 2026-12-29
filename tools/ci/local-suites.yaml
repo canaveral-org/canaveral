@@ -8,6 +8,18 @@ validate:
   steps:
     - run: node --test --test-concurrency=4 tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs tools/ci/round.test.mjs
 
+core/mobile-sdk-trial:
+  platforms: [macos-15]
+  requires: >-
+    Apple silicon, Xcode, XcodeGen, and Rust device and simulator targets.
+    Set CANAVERAL_SIMULATOR to the UDID of a disposable simulator.
+    Set CANAVERAL_FIXTURE_TLS_IP and CANAVERAL_TEST_PUBLIC_TLS for the TLS tests.
+  steps:
+    - run: src/sdk/swift/build.sh
+    - run: src/sdk/swift/test-with-daemon.sh swift test --package-path src/sdk/swift --jobs 5
+    - run: xcodegen generate --spec src/apps/apple/project.yml
+    - run: src/sdk/swift/test-with-daemon.sh xcodebuild test -project src/apps/apple/CanaveralMobile.xcodeproj -scheme CanaveralMobile -destination "id=$CANAVERAL_SIMULATOR" -jobs 5 -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+
 core/foundation:
   platforms: [ubuntu-24.04, macos-15]
   requires: Use a disposable x86-64 Linux guest for the cgroup and QEMU cases. The installed systemd and protected KVM scripts require GitHub-hosted runners and remain unverified off Actions.

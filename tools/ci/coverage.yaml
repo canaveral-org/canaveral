@@ -8093,6 +8093,15 @@ coverage:
   # run these commands unconditionally.
   # The Rust SDK, the one client of the API.
   - capabilities:
+      - feature:mobile-sdk-trial
+    checks:
+      - job: core/mobile-sdk-trial
+        localCommands:
+          - src/sdk/swift/build.sh
+          - src/sdk/swift/test-with-daemon.sh swift test --package-path src/sdk/swift --jobs 5
+          - xcodegen generate --spec src/apps/apple/project.yml
+          - src/sdk/swift/test-with-daemon.sh xcodebuild test -project src/apps/apple/CanaveralMobile.xcodeproj -scheme CanaveralMobile -destination "id=$CANAVERAL_SIMULATOR" -jobs 5 -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO
+  - capabilities:
       - feature:stack-file-format
     checks:
       - job: core/sdk

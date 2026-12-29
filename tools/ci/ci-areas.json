@@ -146,7 +146,11 @@
     ],
     "sdk": [
       "tools/build/sdk-codegen/",
+      "src/apps/apple/",
+      "src/sdk/kotlin/",
+      "src/sdk/mobile/",
       "src/sdk/rust/",
+      "src/sdk/swift/",
       "src/core/api/root.yaml",
       "src/core/api/openapi.yaml",
       "src/core/api/openapi.json",
@@ -272,6 +276,7 @@
     },
     "sdk": {
       "packages": [
+        "canaveral-mobile-bridge",
         "canaveral-sdk",
         "canaveral-sdk-codegen",
         "canaveral-stack"
@@ -521,6 +526,13 @@
     "tools/build/macos-image/build-guest-app.sh"
   ],
   "opaqueScripts": {
+    "src/sdk/swift/test-with-daemon.sh": {
+      "areas": [
+        "foundation",
+        "sdk"
+      ],
+      "reason": "Starts the Cargo-built throwaway daemon and SDK fixture by resolved path, then runs the Swift or Xcode test command specified by the local suite."
+    },
     "tools/build/linux-guest-builder/signature-gates.test.mjs": {
       "areas": [
         "tooling"
@@ -644,6 +656,10 @@
     }
   },
   "localJobs": {
+    "core/mobile-sdk-trial": [
+      "foundation",
+      "sdk"
+    ],
     "core/vm-linux": [
       "vm"
     ],
