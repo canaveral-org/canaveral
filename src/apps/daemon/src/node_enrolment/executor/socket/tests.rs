@@ -398,7 +398,7 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
 }
 
 fn features_named() -> std::collections::BTreeSet<String> {
-    features().into_iter().map(String::from).collect()
+    features(false).into_iter().map(String::from).collect()
 }
 
 /// A daemon that cannot open the queue still learns what its executor does,

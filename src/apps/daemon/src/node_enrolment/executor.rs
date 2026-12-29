@@ -58,27 +58,19 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which features it carries out.
+/// Every feature this executor carries out, and whether the machine has
+/// a checked way to the internet now.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
-    save(
-        &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features(),
-        true,
-    )
-}
-
-/// The spec features, and what this executor can do with a volume.
-#[cfg(any(target_os = "linux", test))]
-fn features() -> Vec<&'static str> {
-    let mut features = [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat();
+fn features(internet: bool) -> Vec<&'static str> {
     let follows = traces_disks(std::path::Path::new("/sys/block"));
     #[cfg(target_os = "linux")]
     let follows = follows && !canaveral_volume::linux::locked_down();
-    if follows {
-        features.push(VOLUME_SNAPSHOT_FOLLOW_FEATURE);
-    }
-    features
+    SERVICE_FEATURES
+        .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
+        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .collect()
 }
 
 /// The kernel can say what is written to a disk. Not every kernel is built
@@ -90,6 +82,16 @@ fn traces_disks(disks: &std::path::Path) -> bool {
             .flatten()
             .any(|disk| disk.path().join("trace").is_dir())
     })
+}
+
+/// Tells the daemon beside this executor which features it has.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path, internet: bool) -> Result<(), Failure> {
+    save(
+        &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
+        &features(internet),
+        true,
+    )
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -2109,7 +2111,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root).unwrap();
+        publish_features(&queue.root, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )
