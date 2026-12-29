@@ -313,6 +313,8 @@ components:
                   - volume_snapshot_in_use
                   - volume_snapshot_not_ready
                   - volume_snapshot_unsupported
+                  - app_limit
+                  - app_target_invalid
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -704,6 +706,34 @@ components:
       - offset
       - limit
       type: object
+    AppFavourite:
+      additionalProperties: false
+      properties:
+        favourite:
+          type: boolean
+      required:
+      - favourite
+      type: object
+    AppIcon:
+      description: A drawing from Canaveral's own set.
+      enum:
+      - app
+      - book
+      - calendar
+      - camera
+      - chart
+      - chat
+      - checklist
+      - code
+      - document
+      - folder
+      - game
+      - home
+      - mail
+      - music
+      - shop
+      - video
+      type: string
     AppId:
       additionalProperties: false
       properties:
@@ -823,6 +853,64 @@ components:
       - entries
       - cursor
       - skipped
+      type: object
+    AppState:
+      description: starting is an app that has not worked yet, updating is one whose new version has not worked yet, and broken is one that stopped or did not come up in ten minutes.
+      enum:
+      - works
+      - starting
+      - updating
+      - broken
+      type: string
+    AppTarget:
+      description: What opens. A port opens through Canaveral; an address is a public route of the project.
+      oneOf:
+      - additionalProperties: false
+        properties:
+          kind:
+            const: port
+          port:
+            maxLength: 63
+            minLength: 1
+            pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+            type: string
+        required:
+        - kind
+        - port
+        type: object
+      - additionalProperties: false
+        properties:
+          kind:
+            const: address
+          routeId:
+            $ref: '#/components/schemas/Id'
+        required:
+        - kind
+        - routeId
+        type: object
+    AppTile:
+      additionalProperties: false
+      properties:
+        description:
+          description: One sentence that says what the app is for.
+          maxLength: 160
+          minLength: 1
+          pattern: '[^\s]'
+          type: string
+        icon:
+          $ref: '#/components/schemas/AppIcon'
+        name:
+          maxLength: 64
+          minLength: 1
+          pattern: '[^\s]'
+          type: string
+        opens:
+          $ref: '#/components/schemas/AppTarget'
+      required:
+      - name
+      - icon
+      - description
+      - opens
       type: object
     BearerSession:
       additionalProperties: false
@@ -2943,6 +3031,8 @@ components:
       - membership_fanout_exceeded
       - last_owner
       - last_admin
+      - app_limit
+      - app_target_invalid
       - last_operator
       - cursor_expired
       - version_conflict
@@ -7931,6 +8021,79 @@ components:
       required:
       - addresses
       - ports
+      type: object
+    ShownApp:
+      additionalProperties: false
+      properties:
+        description:
+          type: string
+        favourite:
+          description: Whether the caller chose it.
+          type: boolean
+        icon:
+          $ref: '#/components/schemas/AppIcon'
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          type: string
+        opens:
+          $ref: '#/components/schemas/AppTarget'
+        reportedAt:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: When the admins were told that the app does not work.
+        reportedBy:
+          description: Who told the admins. Only for an admin.
+          type: string
+        since:
+          anyOf:
+          - $ref: '#/components/schemas/Timestamp'
+          - type: 'null'
+          description: Since when a broken app does not work, when that is known.
+        state:
+          $ref: '#/components/schemas/AppState'
+        url:
+          anyOf:
+          - format: uri
+            type: string
+          - type: 'null'
+          description: The public address that opens the app. An app that opens a port has none.
+      required:
+      - id
+      - name
+      - icon
+      - description
+      - state
+      - since
+      - url
+      - favourite
+      - reportedAt
+      type: object
+    ShownApps:
+      additionalProperties: false
+      description: The apps of a project. clock is the installation clock at the time of the answer. Compare since and reportedAt of an app with it.
+      properties:
+        admins:
+          description: The names of the project's admins.
+          items:
+            type: string
+          type: array
+        clock:
+          $ref: '#/components/schemas/Timestamp'
+        items:
+          items:
+            $ref: '#/components/schemas/ShownApp'
+          maxItems: 50
+          type: array
+        manages:
+          description: Whether the caller chooses what the project shows. Only its admins do.
+          type: boolean
+      required:
+      - items
+      - manages
+      - admins
+      - clock
       type: object
     SystemImage:
       additionalProperties: false
@@ -13121,6 +13284,317 @@ paths:
         - organisation_owner
         scope: organisation
       x-domain-binding: Mutation::CreateProject
+  /organisations/{organisationId}/projects/{projectId}/apps:
+    get:
+      description: Returns every shown app with its current state and the names of the project's admins. It says nothing about the project's other services. Only an admin receives what an app opens and who reported it.
+      operationId: listShownApps
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShownApps'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the apps a project shows to its members
+      x-authorization:
+      - action: read_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: QueryKind::ShownApps
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}:
+    delete:
+      description: Forgets the tile, its favourites and its report. The service keeps running, and a public address stays open to anyone who knows it.
+      operationId: hideApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: Members no longer see the app
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Stop showing a service to the project's members
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::HideApp
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Creates or replaces the tile of the service with this ID. Favourites and a standing report are kept. A public address must be a public route of the same project to this service. A project can show 50 apps.
+      operationId: showApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppTile'
+        required: true
+      responses:
+        '204':
+          description: Members see the app
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Show a service to the project's members
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ShowApp
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite:
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Changes the caller's own choice only.
+      operationId: setAppFavourite
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppFavourite'
+        required: true
+      responses:
+        '204':
+          description: Accepted
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose whether an app is one of your favourites
+      x-authorization:
+      - action: use_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: Mutation::SetAppFavourite
+  /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report:
+    delete:
+      operationId: clearAppReport
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The report is gone
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Clear the report about an app
+      x-authorization:
+      - action: manage_apps
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ClearAppReport
+    parameters:
+    - in: path
+      name: organisationId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: One report stands for an hour, whoever made it. Another report within that hour changes nothing.
+      operationId: reportApp
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '204':
+          description: The admins see the report
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Tell the project's admins that an app does not work
+      x-authorization:
+      - action: use_apps
+        actors:
+        - project_admin
+        - member
+        scope: project
+      x-domain-binding: Mutation::ReportApp
   /organisations/{organisationId}/projects/{projectId}/canvas:
     get:
       operationId: getProjectCanvas
@@ -13158,7 +13632,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::ProjectCanvas
@@ -13262,7 +13735,6 @@ paths:
       - action: read_database
         actors:
         - project_admin
-        - member
         scope: project
       x-domain-binding: QueryKind::List(Databases)
     parameters:
@@ -13321,7 +13793,6 @@ paths:
       - action: read_database
         actors:
         - project_admin
-        - member
         scope: project
       x-domain-binding: QueryKind::Get(Databases)
     parameters:
@@ -15537,7 +16008,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -15659,7 +16129,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Permanent)
@@ -15896,7 +16365,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Hostname(Status)
@@ -16215,7 +16683,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Ingress(Publication)
@@ -16651,7 +17118,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -16782,7 +17248,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       - action: read_service_output
@@ -17168,6 +17633,8 @@ paths:
         checks access, picks a copy and connects to it before it accepts the upgrade, so
         every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
         client_host_unreachable, client_connection_refused or client_connection_limit.
+        A project member reaches only a service that the project shows to its members. Any
+        other service is not_found to them.
 
         There is no first request. An open event confirms readiness. Binary frames contain
         between 1 and 32768 bytes and must fit within available send credit. A half_close
@@ -17383,7 +17850,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -17442,7 +17908,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Permanent)
@@ -17564,7 +18029,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Permanent)
@@ -17835,7 +18299,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(VolumeSnapshots)
@@ -17956,7 +18419,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(VolumeSnapshots)
@@ -18083,7 +18545,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::List(Volumes)
@@ -18207,7 +18668,6 @@ paths:
       - action: read_volume
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::Get(Volumes)
@@ -18719,7 +19179,6 @@ paths:
       - action: read_permanent
         actors:
         - project_admin
-        - member
         - project_key
         scope: project
       x-domain-binding: QueryKind::ProjectWorkQueue
