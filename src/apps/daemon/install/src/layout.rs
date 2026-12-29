@@ -338,7 +338,7 @@ impl Layout {
                  RuntimeDirectory=canaveral-core\nRuntimeDirectoryMode=0700\n\
                  NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\n\
                  PrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\n\
-                 ProtectControlGroups=yes\nRestrictSUIDSGID=yes\nRestrictNamespaces=yes\nLimitCORE=0\n\
+                 ProtectControlGroups=yes\nRestrictSUIDSGID=yes\nRestrictNamespaces=yes\nLimitCORE=0\nMemorySwapMax=0\n\
                  RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\n\
                  CapabilityBoundingSet=\nAmbientCapabilities=\n\n\
                  [Install]\nWantedBy=multi-user.target\n",

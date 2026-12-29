@@ -25,6 +25,7 @@ pub use image::{
     RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
     INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_SECRETS_FEATURE,
 };
 pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};

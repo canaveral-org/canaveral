@@ -81,7 +81,7 @@ fn choose_node(
             }
             let request = server_spec(spec, id, server, launch, architecture);
             // Earlier software would not know that this is a database.
-            if !supported(&node, &request) {
+            if !supported(&node, &request, true) {
                 continue;
             }
             let request = request

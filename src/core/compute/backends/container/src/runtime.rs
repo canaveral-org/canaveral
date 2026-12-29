@@ -610,6 +610,25 @@ impl Runtime {
         )
     }
 
+    /// Pin the directory a container finds its secrets in. The files may still
+    /// follow, until the container is created.
+    #[cfg(target_os = "linux")]
+    pub fn bind_secrets_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        source: &Path,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            crate::SECRETS_DIRECTORY,
+            (source, true, None),
+        )
+    }
+
     #[cfg(target_os = "linux")]
     fn pin_directory(
         &mut self,

@@ -291,7 +291,7 @@ components:
       properties:
         id: { $ref: "#/components/schemas/Id" }
     SecretRef:
-      description: A secret by ID. Services cannot use secrets yet, so a service that names one does not start.
+      description: A secret by ID. The container reads its value from `/run/secrets/<name>`.
       type: object
       required: [ id ]
       properties:
