@@ -89,6 +89,7 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
     FieldSpec {
         id,
         label,
+        multiline: false,
         secret: false,
         value,
     }

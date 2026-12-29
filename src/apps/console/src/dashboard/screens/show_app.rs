@@ -200,6 +200,7 @@ fn open(
     let field = |id, label, value| FieldSpec {
         id,
         label,
+        multiline: false,
         secret: false,
         value,
     };

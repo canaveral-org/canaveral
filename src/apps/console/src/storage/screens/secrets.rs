@@ -22,6 +22,7 @@ fn value_field() -> FieldSpec {
     FieldSpec {
         id: "secret-value",
         label: words::VALUE_FIELD,
+        multiline: false,
         secret: true,
         value: String::new(),
     }

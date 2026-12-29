@@ -35,6 +35,7 @@ use crate::{
 pub struct FieldSpec {
     pub id: &'static str,
     pub label: &'static str,
+    pub multiline: bool,
     /// Hides what is typed, as for a credential.
     pub secret: bool,
     /// What the field holds when the dialog opens, such as the current name.
@@ -292,7 +293,11 @@ impl ChangeDialog {
             .fields
             .iter()
             .map(|spec| {
-                let field = Field::new(spec.id, spec.label, spec.secret, window, cx);
+                let field = if spec.multiline {
+                    Field::multiline(spec.id, spec.label, window, cx)
+                } else {
+                    Field::new(spec.id, spec.label, spec.secret, window, cx)
+                };
                 if !spec.value.is_empty() {
                     field.set(&spec.value, window, cx);
                 }

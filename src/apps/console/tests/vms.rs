@@ -378,7 +378,7 @@ async fn a_virtual_machine_is_created_from_json(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAppContext) {
+async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "edit");
@@ -422,11 +422,23 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
     click(cx, window, "edit-json");
     let dialog = detail_dialog(cx, &shell);
     let json_field = field(cx, &dialog, 0);
-    let shown: serde_json::Value = serde_json::from_str(&common::value(cx, &json_field)).unwrap();
+    let initial = common::value(cx, &json_field);
+    assert!(initial.starts_with("{\n  "), "{initial}");
+    let shown: serde_json::Value = serde_json::from_str(&initial).unwrap();
     assert_eq!(shown, common::builder()["spec"]);
     let mut changed = shown;
     changed["later"] = json!({ "kept": true });
-    retype(cx, window, &json_field, &changed.to_string());
+    let pasted = serde_json::to_string_pretty(&changed).unwrap();
+    retype(cx, window, &json_field, "");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.clone()));
+    press(cx, window, &["secondary-v"]);
+    assert_eq!(common::value(cx, &json_field), pasted);
+    press(cx, window, &["enter"]);
+    assert_eq!(common::value(cx, &json_field), format!("{pasted}\n"));
+    assert_eq!(count(&fixture, "editVm"), 1);
+    press(cx, window, &["tab"]);
+    assert_eq!(common::focused(cx, window), "Save");
+    press(cx, window, &["shift-tab"]);
     fixture
         .api
         .reply("editVm", FakeResponse::new(200, common::builder()));
@@ -436,7 +448,7 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
     fixture
         .api
         .reply("listVms", FakeResponse::new(200, common::vms()));
-    click(cx, window, "submit");
+    press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));
 }

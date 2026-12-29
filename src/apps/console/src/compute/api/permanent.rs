@@ -748,9 +748,9 @@ pub fn edit_from_json(
     edit(kind, place, version, spec, reload, cx)
 }
 
-/// The spec of a resource as compact JSON, for the field that edits it.
+/// The spec of a resource as indented JSON, for the field that edits it.
 pub fn spec_text(spec: &Value) -> String {
-    spec.to_string()
+    serde_json::to_string_pretty(spec).expect("a JSON value can be written as JSON")
 }
 
 /// Changes who manages a resource: `manageVm`, `manageService` or

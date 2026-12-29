@@ -73,6 +73,7 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
     FieldSpec {
         id,
         label,
+        multiline: false,
         secret: false,
         value,
     }
@@ -427,11 +428,10 @@ impl NodesScreen {
             title,
             intro,
             fields: if prepare {
-                vec![field(
-                    "membership-change",
-                    cluster::CHANGE_JSON,
-                    String::new(),
-                )]
+                vec![FieldSpec {
+                    multiline: true,
+                    ..field("membership-change", cluster::CHANGE_JSON, String::new())
+                }]
             } else {
                 Vec::new()
             },

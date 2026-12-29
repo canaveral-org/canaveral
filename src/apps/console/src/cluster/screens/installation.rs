@@ -103,6 +103,7 @@ impl InstallationScreen {
             fields: vec![FieldSpec {
                 id: "installation-name",
                 label: text::installation::NEW_NAME,
+                multiline: false,
                 secret: false,
                 value: current.name.clone(),
             }],

@@ -161,6 +161,7 @@ impl SettingsScreen {
             .map(|(id, label, value)| FieldSpec {
                 id,
                 label,
+                multiline: false,
                 secret: false,
                 value,
             })

@@ -9301,7 +9301,7 @@ coverage:
           - vms::a_virtual_machine_is_created_from_the_form
           - vms::a_form_that_does_not_check_out_sends_nothing
           - vms::a_virtual_machine_is_created_from_json
-          - vms::an_edit_keeps_unknown_fields_and_a_conflict_reads_again
+          - vms::json_edit_keeps_lines_and_unknown_fields_after_a_conflict
           - vms::management_changes_on_the_version_read
           - vms::a_refused_deletion_is_worded_and_a_deletion_goes_back
           - vms::the_project_is_chosen_from_the_keyboard

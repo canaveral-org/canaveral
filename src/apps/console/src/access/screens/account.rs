@@ -74,6 +74,7 @@ impl AccountScreen {
             fields: vec![FieldSpec {
                 id: "display-name",
                 label: text::NAME,
+                multiline: false,
                 secret: false,
                 value: me.account.display_name.clone(),
             }],
@@ -95,6 +96,7 @@ impl AccountScreen {
             fields: vec![FieldSpec {
                 id: "credential",
                 label: text::SETUP_CREDENTIAL,
+                multiline: false,
                 secret: true,
                 value: String::new(),
             }],
