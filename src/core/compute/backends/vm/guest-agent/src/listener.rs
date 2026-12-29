@@ -143,7 +143,7 @@ async fn serve_connection<T: ServedTarget + Send + 'static>(
 }
 
 #[cfg(target_os = "linux")]
-mod vsock {
+pub(crate) mod vsock {
     use std::io;
     use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 

@@ -48,6 +48,17 @@ export const rustRuns = [
     platformJob: true,
   },
   {
+    job: 'core/host-executor-vm',
+    command: 'bash tools/ci/host-executor-vm-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',
+    targets: ['canaverald-bin'],
+    platformJob: true,
+    explicitIgnored: [
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project',
+      'node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host',
+    ],
+  },
+  {
     job: 'core/host-executor-native',
     command: 'bash tools/ci/host-executor-fixture.sh',
     inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',
@@ -57,6 +68,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit',
@@ -67,6 +79,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
+      'node_enrolment::control::tests::a_volume_moves_over_the_cluster_network',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
       'node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure',

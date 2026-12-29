@@ -123,17 +123,19 @@ impl QemuDriver {
         Ok(reservation)
     }
 
+    /// Whether this driver reserved the identity of `owner` for it. The engine
+    /// and the range of identities can have changed since then.
     pub(super) fn runtime_matches(&self, owner: &Record) -> bool {
         match (&self.firecracker, &owner.firecracker) {
             (None, None) => true,
-            (Some(pool), Some(runtime)) => {
+            (Some(_), Some(runtime)) => {
                 self.identity_reservation(owner.handle.id)
                     .is_ok_and(|value| {
                         value.is_some_and(|reservation| {
                             reservation.handle == owner.handle
                                 && Some(reservation.verifier) == owner.supervisor_verifier
-                                && pool.ids.contains(&reservation.identity)
-                                && *runtime == pool.runtime(reservation.identity)
+                                && runtime.uid == reservation.identity
+                                && runtime.gid == reservation.identity
                         })
                     })
             }

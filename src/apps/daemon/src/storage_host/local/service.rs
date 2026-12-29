@@ -3,9 +3,8 @@ mod filesystem;
 use super::{diverged, fault, nonzero, LocalVolumeDriver};
 use crate::storage_host::{service::WriterJob, VolumeFault};
 use canaveral_domain::{
-    volume_consumer_id, volume_detach_proof_id, volume_engine_id, Collection, NodeActor, Object,
-    PermanentKind, PermanentWork, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeExposure,
-    VolumeOperation,
+    volume_consumer_id, volume_detach_proof_id, Collection, NodeActor, Object, PermanentKind,
+    PermanentWork, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeExposure, VolumeOperation,
 };
 use canaveral_volume::{
     AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Floors, Identity, LocalVolumes,
@@ -24,7 +23,7 @@ pub(crate) use linux::MountedAt;
 pub use linux::{release_mount, ServiceMount, ServiceVolume};
 
 /// Match a node-scoped committed floor and dispatch before handing a service
-/// any disk capability. The operation must belong to this exact execution.
+/// or a virtual machine any disk capability. The operation must belong to this exact execution.
 fn request(
     node: NodeActor,
     work: PermanentWork,
@@ -35,7 +34,7 @@ fn request(
         || !matches!(
             work.object.collection,
             Collection::Permanent {
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
                 ..
             }
         )
@@ -160,7 +159,7 @@ fn committed_dispatch(
     };
     if !matches!(object.collection, Collection::Volumes { .. })
         || object.collection.project() != work.object.collection.project()
-        || volume_engine_id(object) != floor.volume_id
+        || copy.engine_volume(object) != floor.volume_id
         || copy.id != floor.copy_id
         || copy.node != node
         || copy.stale
@@ -271,7 +270,9 @@ impl LocalVolumeDriver {
 pub(super) mod tests {
     use super::*;
     use crate::storage_host::local::floors;
-    use canaveral_domain::{Object, PermanentProtection, ProjectScope, ReportPermit};
+    use canaveral_domain::{
+        volume_engine_id, Object, PermanentProtection, ProjectScope, ReportPermit,
+    };
     use canaveral_volume::Limits;
     use std::{num::NonZeroU64, os::unix::fs::PermissionsExt};
     use uuid::Uuid;
@@ -358,6 +359,23 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_virtual_machine_gets_its_disk_and_a_route_gets_none() {
+        let (node, mut work, mut dispatch, floor) = fixture();
+        for (kind, admitted) in [(PermanentKind::Vm, true), (PermanentKind::Route, false)] {
+            let Collection::Permanent { resource_kind, .. } = &mut work.object.collection else {
+                unreachable!()
+            };
+            *resource_kind = kind;
+            dispatch.consumer = Some(work);
+            dispatch.engine_consumer = volume_consumer_id(work);
+            assert_eq!(
+                attach_request(node, work, dispatch, floor).is_ok(),
+                admitted
+            );
+        }
+    }
+
+    #[test]
     fn stale_cleanup_cannot_unmount_a_new_writer() {
         let (node, work, mut dispatch, floor) = fixture();
         let writer = attach_request(node, work, dispatch, floor)
@@ -437,6 +455,7 @@ pub(super) mod tests {
             id: floor.copy_id,
             node: work.node(),
             reserved_bytes: 4096,
+            engine_id: None,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
             provision_started: true,

@@ -104,6 +104,7 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `settings` | Settings of the cluster, a project or a machine |
 | `os` | Install Canaveral OS on a machine (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
@@ -111,7 +112,9 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `connect` | Reach a private service, or an app that is shown to you, from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
+| `vm` | A terminal in a VM, and its files (preview) |
 | `database`, `volume` | Storage (preview) |
+| `model` | AI models, and `model serve` to give a project one (preview) |
 | `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
@@ -134,6 +137,20 @@ canaveral environment --organisation ID --project ID run --image small -- uname 
 The output and the exit code are those of the command. The microVM has no
 network and gets no input. It is removed when the command ends, on Ctrl-C and
 when `--seconds` are over.
+
+A microVM that you requested with `environment request` can pause. It then keeps
+its files for 14 days and holds no processor or memory. Its programs stop:
+
+```sh
+canaveral environment --organisation ID --project ID pause REQUEST
+canaveral environment --organisation ID --project ID resume REQUEST
+```
+
+Only its own node can start it again, when that node has room. If that fails, it
+stays paused and `show` names the problem.
+
+With `"pauseAtEnd": true` in the request, it pauses by itself when its time runs
+out, instead of being wiped. The list shows when paused files are wiped.
 
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
@@ -230,6 +247,9 @@ admin can do all this.
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
 | 10 | `--wait` ended before the change was finished, or could not see it. The change itself stays |
+
+`vm ssh` and `vm copy` exit as `ssh` and `scp` do: with the code of the command
+in the VM, or 255 when they can't reach it.
 
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the

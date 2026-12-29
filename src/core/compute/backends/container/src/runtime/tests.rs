@@ -113,8 +113,14 @@ impl Engine for Fake {
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(self.0.lock().unwrap().contained)
     }
-    fn request_exit(&mut self, _: &Target<'_>, member: &MemberName) -> Result<bool, Error> {
+    fn request_exit(
+        &mut self,
+        _: &Target<'_>,
+        member: &MemberName,
+        signal: u32,
+    ) -> Result<bool, Error> {
         let mut fixture = self.0.lock().unwrap();
+        assert_eq!(signal, 2);
         if fixture.deaf.contains(member) {
             return Ok(false);
         }
@@ -421,8 +427,10 @@ fn replica() -> ReplicaSpec {
             .try_into()
             .unwrap(),
         working_directory: None,
+        temporary_folders: Vec::new(),
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
+        secret_variables: BTreeMap::new(),
         limits: Limits {
             cpu_millis: 100,
             memory_bytes: 16 << 20,
@@ -434,6 +442,7 @@ fn replica() -> ReplicaSpec {
         }],
         volumes: Vec::new(),
         secrets: Vec::new(),
+        profile: crate::Profile::Standard,
     };
     ReplicaSpec {
         containers: vec![member("web"), member("sidecar")],
@@ -2995,16 +3004,16 @@ fn an_exit_request_reaches_only_running_members_that_act_on_it() {
     let names: Vec<_> = replica().containers.into_iter().map(|c| c.name).collect();
     assert!(names.len() > 1);
     let no_effect =
-        |driver: &mut Runtime| matches!(driver.request_exit(execution), Err(Error::NoEffect));
+        |driver: &mut Runtime| matches!(driver.request_exit(execution, 2), Err(Error::NoEffect));
     assert!(no_effect(&mut driver));
     advance(&mut driver, 1);
     assert!(no_effect(&mut driver));
     run(&mut driver, Effect::Start, req(2)).unwrap();
     let receipts = driver.state.receipts.len();
 
-    assert_eq!(driver.request_exit(execution).unwrap(), names);
+    assert_eq!(driver.request_exit(execution, 2).unwrap(), names);
     fake.0.lock().unwrap().deaf.insert(names[0].clone());
-    assert_eq!(driver.request_exit(execution).unwrap(), names[1..]);
+    assert_eq!(driver.request_exit(execution, 2).unwrap(), names[1..]);
 
     // One that has ended is not asked again, nor is someone else's.
     let object = |name| execution.object(ObjectPrefix::CURRENT, name);
@@ -3015,10 +3024,13 @@ fn an_exit_request_reaches_only_running_members_that_act_on_it() {
         fixture.objects.get_mut(&object(name)).unwrap().state = state;
     };
     set(&names[1], EngineMember::Exited(0));
-    let running = driver.request_exit(execution).unwrap();
+    let running = driver.request_exit(execution, 2).unwrap();
     assert!(!running.contains(&names[1]) && running.contains(&names[0]));
     set(&names[1], EngineMember::Foreign);
-    assert!(!driver.request_exit(execution).unwrap().contains(&names[1]));
+    assert!(!driver
+        .request_exit(execution, 2)
+        .unwrap()
+        .contains(&names[1]));
     assert!(!fake.0.lock().unwrap().asked.contains(&names[1]));
 
     // It is no stop: nothing is recorded, and the stop still has to follow.

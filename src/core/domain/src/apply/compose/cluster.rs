@@ -151,6 +151,13 @@ pub(in crate::apply) fn prepare(
             };
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
+            mutation::settings::forget(
+                &mut plan,
+                reader,
+                crate::settings::SettingsPlace::Machine {
+                    node_id: node.node_id,
+                },
+            )?;
             storage::models::forget_node(&mut plan, reader, node.node_id)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
@@ -392,4 +399,27 @@ pub(in crate::apply) fn ephemeral_unassign(
 ) -> Decision<Plan> {
     let revision = mutation::lease_revision(reader, node, workload_id)?;
     unassign(reader, node, workload_id, revision, at)
+}
+
+/// Environment pauses a lease: only `resources` of it stay reserved.
+pub(in crate::apply) fn ephemeral_shrink(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::shrink_reservation(reader, node, lease_id, resources, at)
+}
+
+/// Environment resumes a paused lease: its node takes the whole `request`
+/// again, under the rules for a new one.
+pub(in crate::apply) fn ephemeral_grow(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::grow_reservation(reader, node, lease_id, request, at)
 }

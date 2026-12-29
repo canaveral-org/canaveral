@@ -101,9 +101,13 @@ impl FakeService {
     fn answers(self) -> [serde_json::Value; 2] {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
-            Self::Healthy | Self::Filling => {
-                [fixture::healthy_service(), fixture::healthy_service()]
+            // It also reads a password.
+            Self::Healthy => {
+                let password = [fixture::DATABASE_PASSWORD];
+                let service = fixture::with_secrets(fixture::healthy_service(), &password);
+                [service.clone(), service]
             }
+            Self::Filling => [fixture::healthy_service(), fixture::healthy_service()],
             Self::Single => {
                 let volume =
                     serde_json::json!([{ "id": fixture::UPLOADS, "destination": "/data" }]);
@@ -227,6 +231,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.blocks > 0 {
+        shop = shop.with_secrets();
+    }
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
     }
@@ -263,6 +270,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            fixture.answer_settings("listNodeSettings", None);
             if snapshot.route == Route::Home {
                 // Its project cards read what is in the projects once more.
                 fixture.answer_cluster(count);
@@ -303,6 +311,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            fixture.answer_settings("listSettings", Some("listSettingChanges"));
             // The details of a key and of an invitation, once someone opens them.
             for (operation, body) in [
                 ("getProjectKey", &fixture::project_keys()["items"][0]),
@@ -342,6 +351,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .api
                     .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
+            let secrets = FakeResponse::new(200, fixture::secrets(1));
+            fixture.api.reply("listSecrets", secrets);
             if matches!(
                 snapshot.route,
                 Route::NewService(..) | Route::ProjectCanvas(..)

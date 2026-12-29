@@ -256,6 +256,35 @@ struct Worker {
 /// One step of one lease, and what to report about it.
 type Step = (Uuid, Option<Report>);
 
+/// Wait for the next poll. A finished step with something to report is worth
+/// one now, unless control just answered the same report: it may refuse one.
+async fn wait_for_news(
+    steps: &mut tokio::task::JoinSet<Step>,
+    busy: &mut BTreeSet<Uuid>,
+    reports: &mut BTreeMap<Uuid, Report>,
+    answered: &[Report],
+    next: Instant,
+) -> Result<(), Failure> {
+    while let Ok(Some(done)) = tokio::time::timeout_at(next, async {
+        match steps.join_next().await {
+            Some(done) => Some(done),
+            None => std::future::pending().await,
+        }
+    })
+    .await
+    {
+        let (lease, report) = done.map_err(engine_unavailable)?;
+        busy.remove(&lease);
+        if let Some(report) = report {
+            reports.insert(lease, report);
+            if !answered.contains(&report) {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Worker {
     async fn run(mut self) -> Result<(), Failure> {
         let mut steps = tokio::task::JoinSet::<Step>::new();
@@ -265,7 +294,8 @@ impl Worker {
         loop {
             let full = held >= self.settings.max_microvms as usize;
             let capacity = match self.runtime.probe() {
-                Ok(_) if full => None,
+                // A full node still starts what it paused.
+                Ok(_) if full => Some(self.settings.capacity(&BTreeSet::new())),
                 Ok(_) => Some(self.settings.capacity(&self.images)),
                 Err(_) => {
                     self.condition.failing(&local("microvm_host_kvm_missing"));
@@ -285,6 +315,7 @@ impl Worker {
             // The lease deadlines in the answer count from this sample.
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
+            let mut answered = Vec::new();
             let request = Request::MicroVmV1 { poll };
             match tokio::time::timeout(DEADLINE, exchange(member, request))
                 .await
@@ -295,15 +326,14 @@ impl Worker {
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
-                    for report in sent {
+                    for report in &sent {
                         reports.remove(&report.lease_id);
                     }
+                    answered = sent;
                     held = answer.leases.len();
-                    if answer
-                        .leases
-                        .iter()
-                        .any(|request| request.state != EphemeralState::Ready)
-                    {
+                    if answer.leases.iter().any(|request| {
+                        request.state != EphemeralState::Ready && !request.state.paused()
+                    }) {
                         pause = BUSY;
                     }
                     self.start_steps(answer, sampled, &mut steps, &mut busy);
@@ -311,22 +341,7 @@ impl Worker {
                 Err(error) => self.condition.failing(&error),
             }
             let next = Instant::now() + pause;
-            // A finished step with something to report is worth a poll now.
-            while let Ok(Some(done)) = tokio::time::timeout_at(next, async {
-                match steps.join_next().await {
-                    Some(done) => Some(done),
-                    None => std::future::pending().await,
-                }
-            })
-            .await
-            {
-                let (lease, report) = done.map_err(engine_unavailable)?;
-                busy.remove(&lease);
-                if let Some(report) = report {
-                    reports.insert(lease, report);
-                    break;
-                }
-            }
+            wait_for_news(&mut steps, &mut busy, &mut reports, &answered, next).await?;
         }
     }
 
@@ -438,6 +453,14 @@ fn step(
         Ok(LeaseProgress::Ready { .. }) => admitted.then_some(LeaseOutcome::Ready),
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
+        Ok(LeaseProgress::Kept) => (!request.state.paused()).then_some(LeaseOutcome::Paused),
+        Ok(LeaseProgress::Lost) => {
+            if request.state.paused() {
+                return None;
+            }
+            tracing::warn!(condition = "microvm_host_files_missing", request = %request.id, "this node does not find the disk of a paused microVM");
+            Some(LeaseOutcome::PausedWithoutFiles)
+        }
         Ok(LeaseProgress::Pending) => None,
         // Nothing of the lease is on this host after these.
         Err(
@@ -480,4 +503,41 @@ fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
     let state = MemberState::read_from(state_dir, account)?.ok_or_else(missing)?;
     let (subject, _) = state.local_identity()?;
     Ok((state, subject))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_report_that_control_refused_waits_for_the_next_poll() {
+        let report = |outcome| Report {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(1),
+                project_id: Uuid::from_u128(2),
+            },
+            request_id: Uuid::from_u128(3),
+            generation: 1,
+            lease_id: Uuid::from_u128(4),
+            outcome,
+        };
+        let paused = report(LeaseOutcome::Paused);
+        for (answered, wait) in [
+            (vec![], Duration::ZERO),
+            (vec![report(LeaseOutcome::Ready)], Duration::ZERO),
+            (vec![paused], IDLE),
+        ] {
+            let mut steps = tokio::task::JoinSet::<Step>::new();
+            steps.spawn(async move { (paused.lease_id, Some(paused)) });
+            let mut busy = BTreeSet::from([paused.lease_id]);
+            let mut reports = BTreeMap::new();
+            let from = Instant::now();
+            let news = wait_for_news(&mut steps, &mut busy, &mut reports, &answered, from + IDLE);
+            news.await.unwrap();
+            assert_eq!(from.elapsed(), wait);
+            // It goes along with the next poll in any case.
+            assert_eq!(reports.get(&paused.lease_id), Some(&paused));
+            assert!(busy.is_empty());
+        }
+    }
 }

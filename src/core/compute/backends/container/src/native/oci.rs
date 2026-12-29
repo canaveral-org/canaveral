@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{AttachedNetwork, ContainerSpec, Error};
+use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error, Profile};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -41,6 +41,11 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("fork", 0x11),    // SIGCHLD
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
+
+// What PostgreSQL calls on top of the common list, from a trace of the pinned
+// image: it writes out its own data files early. Without it, it logs a warning
+// and leaves that to the kernel.
+const POSTGRESQL_CALL: &str = "sync_file_range";
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
@@ -351,6 +356,16 @@ fn render(
             "options":["bind","ro","nosuid","nodev","noexec"]
         }));
     }
+    for folder in &member.temporary_folders {
+        // The image's own files there are copied in, like those of /run.
+        mounts.push(json!({
+            "destination":folder,
+            "type":"tmpfs",
+            "source":"tmpfs",
+            "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777",
+                format!("size={}k", canaveral_domain::TEMPORARY_FOLDER_BYTES >> 10)]
+        }));
+    }
     for directory in directories {
         let access = if directory.mount.read_only {
             "ro"
@@ -361,14 +376,18 @@ fn render(
             "destination":directory.mount.destination,
             "type":"bind",
             "source":directory.source,
-            "options":["bind",access,"nosuid","nodev","noexec"]
+            "options": if is_launcher(directory.mount) {
+                json!(["bind",access,"nosuid","nodev"])
+            } else {
+                json!(["bind",access,"nosuid","nodev","noexec"])
+            }
         }));
     }
     let mut value = json!({
         "ociVersion": "1.1.0",
         "process": {
             "terminal": false, "user": {"uid": 65534, "gid": 65534},
-            "args": member.command, "env": environment,
+            "args": member.process(), "env": environment,
             "cwd": member.working_directory.as_deref().unwrap_or("/"),
             "noNewPrivileges": true, "oomScoreAdj": 1000,
             "rlimits": [
@@ -445,6 +464,9 @@ fn render(
         rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
             "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
     }
+    if member.profile == Profile::Postgresql {
+        rules.push(json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"}));
+    }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -493,8 +515,10 @@ mod tests {
                 .try_into()
                 .unwrap(),
             working_directory: None,
+            temporary_folders: Vec::new(),
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,
@@ -503,6 +527,7 @@ mod tests {
             volumes: Vec::new(),
             ports: Vec::new(),
             secrets: Vec::new(),
+            profile: crate::Profile::Standard,
         }
     }
 
@@ -757,6 +782,22 @@ mod tests {
     }
 
     #[test]
+    fn a_temporary_folder_is_bounded_memory_without_privileges() {
+        let mut member = member();
+        let without = actual(&member);
+        member.temporary_folders = vec!["/var/cache/app".into()];
+        let mut with = actual(&member);
+        let mounts = with["mounts"].as_array_mut().unwrap();
+        let folder = mounts.pop().unwrap();
+        assert_eq!(
+            folder,
+            json!({"destination":"/var/cache/app","type":"tmpfs","source":"tmpfs",
+                "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777","size=65536k"]})
+        );
+        assert_eq!(with, without);
+    }
+
+    #[test]
     fn oci_golden() {
         // The first is what 0.10.0-rc.1 wrote.
         assert_golden(
@@ -945,6 +986,46 @@ mod tests {
                 !unfiltered(&x86, name),
                 "unexpected x86-64 admission of {name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_postgresql_container_gets_its_extra_calls() {
+        let ordinary = member();
+        let mut engine = member();
+        engine.profile = Profile::Postgresql;
+        for arch in ["x86_64", "aarch64"] {
+            let of = |member: &ContainerSpec| -> Value {
+                let bytes = render(
+                    member,
+                    "/group",
+                    "owner",
+                    None,
+                    &[],
+                    arch,
+                    Rendering::CURRENT,
+                )
+                .unwrap();
+                serde_json::from_slice(&bytes).unwrap()
+            };
+            let plain = of(&ordinary);
+            let mut extended = of(&engine);
+            let rules = extended["linux"]["seccomp"]["syscalls"]
+                .as_array_mut()
+                .unwrap();
+            let added = rules.pop().unwrap();
+            assert_eq!(
+                added,
+                json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"})
+            );
+            // Nothing else about the sandbox differs.
+            assert_eq!(extended, plain);
+            for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {
+                assert!(!rule["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(POSTGRESQL_CALL)));
+            }
         }
     }
 

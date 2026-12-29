@@ -28,6 +28,7 @@ mod operators;
 pub(crate) mod project_roles;
 pub(crate) mod recovery_key;
 mod replay;
+mod volume_moves;
 
 const AT: u64 = 10;
 const PASSWORD: &str = "Canaveral fixture password / never used outside this test";
@@ -1733,7 +1734,9 @@ pub(super) async fn seed_ephemeral_queue(
         duration_seconds: 10,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: AT + 50,
     };
     let setup = [
@@ -2050,7 +2053,7 @@ async fn ephemeral_cleanup_sweep_resumes_after_sqlite_restart() {
 }
 
 /// The admission the scheduler would make next, read as `node`.
-async fn next_admission(
+pub(super) async fn next_admission(
     store: &SqliteStore,
     node: canaveral_domain::NodeActor,
 ) -> Option<canaveral_domain::EphemeralAdmission> {

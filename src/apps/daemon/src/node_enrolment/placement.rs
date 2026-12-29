@@ -335,6 +335,7 @@ pub(super) enum Reply {
         /// another answer for the next container starts over, so a start
         /// never mixes values from before and after a replacement.
         revisions: BTreeMap<Uuid, Version>,
+        /// One for each secret of the container, in the order of their IDs.
         files: Vec<SecretFile>,
     },
 }
@@ -1540,11 +1541,13 @@ mod tests {
                     architecture: "aarch64".into(),
                     replicas: 1,
                     containers: vec![],
+                    engine: None,
                     stopped: false,
                     internet_access: false,
                 }),
             },
             images: Default::default(),
+            own_image: None,
             progress: None,
         }
     }

@@ -1,9 +1,9 @@
 use super::{HostResult, StorageHost, VolumeAuthority, VolumeDriver, VolumeFault, VolumeHold};
 use canaveral_domain::{
-    volume_engine_id, volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object,
-    PermanentKind, PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View,
-    VolumeAccess, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure,
-    VolumeOperation, VolumeReport, VolumeState,
+    volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object, PermanentKind,
+    PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View, VolumeAccess,
+    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation,
+    VolumeReport, VolumeState,
 };
 use uuid::Uuid;
 
@@ -73,6 +73,9 @@ pub struct ServiceVolumeSlot<H> {
 }
 
 struct Writer<H> {
+    /// The engine's name for the volume, which a move changes.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    volume: Uuid,
     copy: (Uuid, Version, Version),
     holder: H,
     state: WriterState,
@@ -89,7 +92,7 @@ impl<H> ServiceVolumeSlot<H> {
     pub fn new(work: PermanentWork, volume_id: Uuid) -> Option<Self> {
         let Collection::Permanent {
             project,
-            resource_kind: PermanentKind::Service,
+            resource_kind: PermanentKind::Service | PermanentKind::Vm,
         } = work.object.collection
         else {
             return None;
@@ -100,6 +103,19 @@ impl<H> ServiceVolumeSlot<H> {
             expected: None,
             writer: None,
         })
+    }
+
+    /// The disk of a virtual machine takes all the room of its volume from the
+    /// first start. Only the guest knows how full it is.
+    #[cfg(target_os = "linux")]
+    fn holds_a_machine(&self) -> bool {
+        matches!(
+            self.work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Vm,
+                ..
+            }
+        )
     }
 }
 
@@ -438,7 +454,7 @@ impl VolumeAuthority {
             Ok(_) => return Err(StoreError::Corrupt.into()),
             Err(code) => return Ok(Rejected(code)),
         };
-        let volume_id = volume_engine_id(object);
+        let volume_id = copy.engine_volume(object);
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })
             .await?
@@ -528,7 +544,7 @@ impl<H> ServiceVolumeSlot<H> {
             || copy.stale
             || dispatch.consumer != Some(self.work)
             || copy.attachment.is_none_or(|a| a.work != self.work)
-            || floor.volume_id != volume_engine_id(object)
+            || floor.volume_id != copy.engine_volume(object)
             || floor.deleted
             || (floor.copy_id, floor.generation, floor.epoch) != identity
             || self
@@ -555,6 +571,7 @@ impl<H> ServiceVolumeSlot<H> {
                         .acquire_writer(node, self.work, object, &copy, floor)
                         .map_err(VolumeHold::Fault)?;
                     self.writer = Some(Writer {
+                        volume: floor.volume_id,
                         copy: identity,
                         holder,
                         state: WriterState::Acquired,

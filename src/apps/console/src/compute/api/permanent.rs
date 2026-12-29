@@ -191,6 +191,7 @@ pub fn create_route(
 fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let check = |check: &CheckEntry| PermanentHealthCheck {
         port: check.port.clone(),
+        path: None,
         interval_seconds: check.interval_seconds,
         timeout_seconds: check.timeout_seconds,
         failure_threshold: check.failure_threshold,
@@ -218,7 +219,9 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
         health_check: entry.check.as_ref().map(|one| Some(check(one))),
         restart_policy: PermanentRestartPolicy::Always,
         volumes: Vec::new(),
+        temporary_folders: None,
         secrets: Vec::new(),
+        model: None,
     };
     ServiceSpec {
         name: entry.name.clone(),
@@ -232,6 +235,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 stopped: None,
                 // Left out it is off.
                 internet_access: entry.internet.then_some(true),
+                // Only Canaveral itself runs an engine as a service.
+                engine: None,
             },
         },
     }
@@ -658,6 +663,29 @@ pub fn edit_container(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let spec = edited_container(read, index, entry);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Gives container `index` of a service the secret `secret`, or takes it away.
+pub fn edit_secrets(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, secret, give): (usize, Id, bool),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let path = format!("/workload/config/containers/{index}/secrets");
+    if let Some(secrets) = spec.pointer_mut(&path).and_then(Value::as_array_mut) {
+        let one = json!({ "id": secret });
+        let same = |known: &Value| known["id"] == one["id"];
+        match give {
+            true if secrets.iter().any(same) => {}
+            true => secrets.push(one),
+            false => secrets.retain(|known| !same(known)),
+        }
+    }
     edit_service(place, version, read, spec, reload, cx)
 }
 

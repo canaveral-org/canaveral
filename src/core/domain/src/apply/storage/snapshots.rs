@@ -53,7 +53,10 @@ pub(super) fn row(reader: &impl Reader, object: Object) -> Decision<VolumeSnapsh
     }
 }
 
-fn data(reader: &impl Reader, object: Object) -> StorageResult<Option<VolumeSnapshotData>> {
+pub(super) fn data(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Option<VolumeSnapshotData>> {
     Ok(view(reader).get(&SnapshotDataKey::new(object))?.flatten())
 }
 
@@ -72,10 +75,14 @@ fn active(reader: &impl Reader, volume: Object) -> StorageResult<Option<Object>>
 /// Refuse to delete or grow a volume while its node copies it. A growth would
 /// wait for the whole copy, and a service cannot start in the meantime.
 pub(in crate::apply) fn ensure_idle(reader: &impl Reader, volume: Object) -> Decision<()> {
-    if active(reader, volume)?.is_some() {
+    if in_progress(reader, volume)? {
         return Err(ErrorCode::VolumeSnapshotInProgress.into());
     }
     Ok(())
+}
+
+pub(super) fn in_progress(reader: &impl Reader, volume: Object) -> StorageResult<bool> {
+    Ok(active(reader, volume)?.is_some())
 }
 
 pub(in crate::apply) fn project_has_snapshots(
@@ -118,7 +125,7 @@ fn publish(plan: &mut Plan, object: Object, mut value: VolumeSnapshot) -> Decisi
 }
 
 /// What keeps a volume from getting a snapshot now.
-fn obstacle(
+pub(super) fn obstacle(
     reader: &impl Reader,
     object: Object,
     value: &Volume,
@@ -134,12 +141,22 @@ fn obstacle(
     }) else {
         return Ok(Err(VolumeNotReady));
     };
-    // The first epoch is that of a volume without a writer until now.
-    if current.epoch == 1 && value.restored_from.is_none() {
+    // Its data leaves once the server is gone, which no copy may hold up.
+    if super::database::deleting(reader, value.project, value.id)? {
+        return Ok(Err(VolumeNotReady));
+    }
+    // The first epoch is that of a volume without a writer until now. A moved
+    // one starts over with the data it had. Only its copy has an engine ID.
+    let moved = current.engine_id.is_some();
+    if current.epoch == 1 && value.restored_from.is_none() && !moved {
         return Ok(Err(VolumeUnused));
     }
-    if active(reader, object)?.is_some() {
+    if in_progress(reader, object)? {
         return Ok(Err(SnapshotInProgress));
+    }
+    // The move would leave the snapshot behind, or stop the writer under it.
+    if moving::is_open(reader, object)? {
+        return Ok(Err(MoveInProgress));
     }
     let node = match mutation::cluster_view::node_at(reader, current.node) {
         Ok(node) if node.cluster.state == NodeState::Active && !node.cluster.placement.fenced => {
@@ -160,6 +177,7 @@ fn refusal(block: VolumeSnapshotBlock) -> Failure {
         | VolumeSnapshotBlock::VolumeUnused
         | VolumeSnapshotBlock::NodeUnavailable => ErrorCode::VolumeNotReady,
         VolumeSnapshotBlock::SnapshotInProgress => ErrorCode::VolumeSnapshotInProgress,
+        VolumeSnapshotBlock::MoveInProgress => ErrorCode::VolumeMoving,
         VolumeSnapshotBlock::NodeOutdated => ErrorCode::VolumeSnapshotUnsupported,
         VolumeSnapshotBlock::NodeFull => ErrorCode::BudgetDiskExceeded,
         VolumeSnapshotBlock::OverQuota => ErrorCode::VolumeQuota,
@@ -176,6 +194,8 @@ pub(in crate::apply) fn preview(
     let project = super::scope(object)?;
     let action = route(OperationId::CreateVolumeSnapshot).action();
     check(reader, identity, action, Target::Project(project))?;
+    let database = super::database::of_data(reader, project, object.id)?.is_some();
+    may_copy(reader, identity, project, database)?;
     let value = super::row(reader, object)?;
     let current = copy(reader, object)?;
     let size = value.spec.size_bytes;
@@ -265,7 +285,7 @@ pub(in crate::apply) fn prepare(
 ) -> Decision<Plan> {
     match command.mutation {
         Mutation::CreateVolumeSnapshot { object, volume_id } => {
-            let mut plan = create(reader, object, volume_id, command.at)?;
+            let mut plan = create(reader, Some(identity), object, volume_id, command.at)?;
             // A key that only writes cannot read the volume's name or node.
             if let (true, Applied::Resource(made)) = (identity.write_only(), &plan.outcome) {
                 plan.outcome = Applied::PermanentReceipt {
@@ -285,7 +305,29 @@ pub(in crate::apply) fn prepare(
     }
 }
 
-fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) -> Decision<Plan> {
+/// The data of a database is not for everyone who may write volumes, such as
+/// a deploy key. Neither is a copy of it.
+pub(super) fn may_copy(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    database: bool,
+) -> Decision<()> {
+    if database {
+        let action = route(OperationId::CreateDatabase).action();
+        check(reader, identity, action, Target::Project(project))?;
+    }
+    Ok(())
+}
+
+/// `asker` is None when the schedule of the volume makes it.
+pub(super) fn create(
+    reader: &impl Reader,
+    asker: Option<Identity>,
+    object: Object,
+    volume_id: Uuid,
+    at: Timestamp,
+) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
     if object.id.is_nil() {
@@ -299,6 +341,10 @@ fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) 
     }
     let volume = volume_object(project, volume_id);
     let value = super::row(reader, volume)?;
+    let database = super::database::of_data(reader, project, volume_id)?.is_some();
+    if let Some(identity) = asker {
+        may_copy(reader, identity, project, database)?;
+    }
     let (copy, node) = obstacle(reader, volume, &value, copy(reader, volume)?)?.map_err(refusal)?;
     let mut plan = Plan::new(Applied::Empty);
     let engine_id = volume_snapshot_engine_id(object);
@@ -325,6 +371,7 @@ fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) 
         volume: VolumeSnapshotSource {
             id: volume_id,
             name: value.spec.name,
+            database,
         },
         node_id: node.id,
         size_bytes: bytes,
@@ -332,6 +379,7 @@ fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) 
         created_at: maintenance::clock(reader)?.at,
         result: None,
         failure: None,
+        scheduled: asker.is_none(),
     };
     publish(&mut plan, object, snapshot)?;
     Ok(plan)
@@ -389,7 +437,7 @@ fn delete(
     expected: Option<Version>,
     at: Timestamp,
 ) -> Decision<Plan> {
-    let mut value = row(reader, object)?;
+    let value = row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != value.version {
         return Ok(Plan::new(Applied::PermanentVersionConflict {
             version: value.version,
@@ -415,14 +463,23 @@ fn delete(
         ))),
         (_, Some(kept)) => {
             let mut plan = Plan::new(Applied::Empty);
-            value.state = VolumeSnapshotState::Deleting;
-            let key = work_key(kept.node.node_id, object);
-            stage(&mut plan, key, Some(object));
-            publish(&mut plan, object, value)?;
+            remove(&mut plan, object, value, &kept)?;
             Ok(plan)
         }
         (_, None) => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Have the node remove the data. The row stays until it has.
+pub(super) fn remove(
+    plan: &mut Plan,
+    object: Object,
+    mut value: VolumeSnapshot,
+    kept: &VolumeSnapshotData,
+) -> Decision<()> {
+    value.state = VolumeSnapshotState::Deleting;
+    stage(plan, work_key(kept.node.node_id, object), Some(object));
+    publish(plan, object, value)
 }
 
 fn report(
@@ -465,10 +522,20 @@ fn report(
             deactivate(&mut plan, reader, object, &value)?;
             value.state = VolumeSnapshotState::Ready;
             value.result = Some(result);
+            if value.scheduled {
+                schedule::finished(&mut plan, reader, &value, None, at)?;
+            }
             publish(&mut plan, object, value)?;
         }
         (VolumeSnapshotState::Creating, VolumeSnapshotReport::Failed { failure }) => {
             plan = release(reader, object, &value, &kept, at)?;
+            if value.scheduled {
+                // The volume says why, and a row for each hour helps nobody.
+                schedule::finished(&mut plan, reader, &value, Some(failure), at)?;
+                forget(&mut plan, object, &value)?;
+                plan.outcome = Applied::Empty;
+                return Ok(plan);
+            }
             value.state = VolumeSnapshotState::Failed;
             value.failure = Some(failure);
             publish(&mut plan, object, value)?;
@@ -490,8 +557,13 @@ pub(in crate::apply) fn work(
     reader: &impl Reader,
     identity: Identity,
     after: Option<Uuid>,
+    at: Timestamp,
 ) -> Decision<View> {
     let node = host(reader, identity)?;
+    let due = match after {
+        None => schedule::next_due(reader, node, at)?,
+        Some(_) => None,
+    };
     let collection = Collection::VolumeSnapshotWork {
         node_id: node.node_id,
     };
@@ -499,6 +571,7 @@ pub(in crate::apply) fn work(
         return Ok(View::VolumeSnapshotWork {
             job: None,
             next_after: None,
+            due,
         });
     };
     let Record::Grant(object) = record else {
@@ -519,6 +592,7 @@ pub(in crate::apply) fn work(
     Ok(View::VolumeSnapshotWork {
         job,
         next_after: Some(index.id),
+        due,
     })
 }
 
@@ -553,11 +627,13 @@ pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
 pub(super) fn claim(
     plan: &mut Plan,
     reader: &impl Reader,
+    identity: Identity,
     snapshot: Object,
     volume: Uuid,
     spec: &mut VolumeSpec,
 ) -> Decision<()> {
     let value = row(reader, snapshot)?;
+    may_copy(reader, identity, value.project, value.volume.database)?;
     let kept = data(reader, snapshot)?;
     let (VolumeSnapshotState::Ready, Some(mut kept)) = (value.state, kept) else {
         return Err(ErrorCode::VolumeSnapshotNotReady.into());

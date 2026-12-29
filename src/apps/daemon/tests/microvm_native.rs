@@ -234,7 +234,9 @@ fn request(lease: Uuid, seconds: u64) -> EphemeralRequest {
             duration_seconds: seconds as _,
             access: Default::default(),
             priority: 1,
+            level: None,
             preemptible: true,
+            pause_at_end: false,
             queue_deadline: NOW + 100,
         },
         created_at: NOW,
@@ -254,6 +256,9 @@ fn request(lease: Uuid, seconds: u64) -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            kept_until: None,
+            resumed_until: None,
+            pause_problem: None,
         }),
     }
 }

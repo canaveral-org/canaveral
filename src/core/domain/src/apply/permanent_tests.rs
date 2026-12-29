@@ -31,8 +31,11 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
+                    temporary_folders: None,
                 })
                 .collect(),
+            engine: None,
             stopped: false,
             internet_access: false,
         }),
@@ -100,6 +103,126 @@ fn create(object: Object, spec: PermanentSpec, manager: PermanentManager) -> Mut
         object,
         spec: Box::new(spec),
         manager,
+    }
+}
+
+/// A create logged before schema 83 was refused for these values. It keeps
+/// that answer when it is replayed, and a new one is accepted.
+#[test]
+fn a_create_replays_the_folder_rule_of_its_entry() {
+    type Change = fn(&mut ServiceContainer);
+    let changes: [Change; 2] = [
+        |container| container.temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |container| container.command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Service, 995);
+        let mut service = spec(PermanentKind::Service, 10);
+        let PermanentConfig::Service(config) = &mut service.workload else {
+            unreachable!()
+        };
+        change(&mut config.containers[0]);
+        for container in &mut config.containers {
+            container.secrets.clear();
+        }
+        let mut logged = |sequence, rules| {
+            let mutation = create(object, service.clone(), PermanentManager::Direct);
+            let entry = Command::V2(command(owner, sequence, None, mutation));
+            let Outcome::V1(outcome) = apply_under(&mut tx, entry, rules).unwrap();
+            outcome
+        };
+        assert_eq!(
+            logged(9001, CommandRules::ServiceInputs),
+            Applied::Rejected(ErrorCode::InvalidRequest)
+        );
+        resource_reply(logged(9002, CommandRules::CURRENT));
+    }
+}
+
+/// An edit logged before schema 83 keeps the exact refusal it got then, also
+/// when it has another fault that the earlier version found first.
+#[test]
+fn an_edit_replays_the_exact_refusal_of_its_entry() {
+    use ErrorCode::{InvalidRequest, VolumeWriterBusy};
+    let earlier = [
+        CommandRules::AdminsBuild,
+        CommandRules::ServiceInputs,
+        CommandRules::ServiceStop,
+        CommandRules::RouteRedirects,
+        CommandRules::ServiceClients,
+        CommandRules::ServiceSecrets,
+        CommandRules::VmSettings,
+        CommandRules::HostDrain,
+        CommandRules::ServiceInternet,
+        CommandRules::SecretVariables,
+        CommandRules::LevelOrder,
+        CommandRules::Settings,
+    ];
+    // The changed field, and the refusal with two replicas and with one.
+    let changes = [
+        (
+            "temporaryFolders",
+            serde_json::json!(["/var/cache/web"]),
+            InvalidRequest,
+            InvalidRequest,
+        ),
+        (
+            "temporaryFolders",
+            serde_json::json!(null),
+            InvalidRequest,
+            InvalidRequest,
+        ),
+        (
+            "command",
+            serde_json::json!(["server"]),
+            VolumeWriterBusy,
+            InvalidRequest,
+        ),
+        (
+            "volumes",
+            serde_json::json!([{"id": id(996), "destination": "/var/lib/web"}]),
+            VolumeWriterBusy,
+            InvalidRequest,
+        ),
+    ];
+    let (mut tx, _, owner, project) = fixture_with_project();
+    let object = object(project, PermanentKind::Service, 995);
+    let mut service = spec(PermanentKind::Service, 10);
+    let PermanentConfig::Service(config) = &mut service.workload else {
+        unreachable!()
+    };
+    for container in &mut config.containers {
+        container.secrets.clear();
+    }
+    let created = create(object, service.clone(), PermanentManager::Direct);
+    let created = Command::V2(command(owner, 9001, None, created));
+    let Outcome::V1(created) = apply(&mut tx, created).unwrap();
+    let created = resource_reply(created);
+    let mut sequence = 9001;
+    for (field, value, two, one) in changes {
+        for (replicas, expected) in [(2, two), (1, one)] {
+            let mut merged = serde_json::to_value(&service).unwrap();
+            let config = &mut merged["workload"]["config"];
+            config["replicas"] = serde_json::json!(replicas);
+            config["containers"][0]["volumes"] = serde_json::json!([{"id": id(996)}]);
+            config["containers"][0][field] = value.clone();
+            let mutation = Mutation::EditPermanent {
+                object,
+                manager: PermanentManager::Direct,
+                patch: serde_json::json!({"workload": {"config": config}}),
+            };
+            for rules in earlier {
+                sequence += 1;
+                let edit = command(owner, sequence, Some(created.version), mutation.clone());
+                let Outcome::V1(outcome) = apply_under(&mut tx, Command::V2(edit), rules).unwrap();
+                assert_eq!(
+                    outcome,
+                    Applied::Rejected(expected),
+                    "{field} {replicas} {rules:?}"
+                );
+            }
+        }
     }
 }
 
@@ -1548,7 +1671,9 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     duration_seconds: 50,
                     access: BTreeSet::new(),
                     priority: 1,
+                    level: None,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },
@@ -3245,6 +3370,7 @@ fn service_limits_and_duplicate_ports_are_pinned() {
             interval_seconds: 10,
             timeout_seconds: 2,
             success_threshold: threshold,
+            path: None,
             failure_threshold: threshold,
         });
         assert_eq!(value.validate().is_ok(), (1..=20).contains(&threshold));
@@ -4920,6 +5046,9 @@ fn service_volume_destinations_are_scoped_to_each_member_on_create_and_edit() {
     service.containers[1].volumes = vec![reference(991, "/data")];
     let longest = format!("/{}", "v".repeat(63));
     service.containers[1].volumes.push(reference(992, &longest));
+    service.containers[1]
+        .volumes
+        .push(reference(994, "/var/lib/mysql"));
     for path in [
         "",
         "/",
@@ -4928,10 +5057,15 @@ fn service_volume_destinations_are_scoped_to_each_member_on_create_and_edit() {
         "/etc",
         "/var",
         "/run",
-        "/Data",
-        "/0",
+        "/data/inside",
+        "/proc/self",
+        "/run/secrets",
+        "/etc/resolv.conf",
+        "/var/",
+        "/var//lib",
+        "/var/../proc",
+        "/with space",
         "data",
-        "/a/b",
         "/..",
         "/a\0",
         &format!("{longest}a"),
@@ -5348,6 +5482,7 @@ fn service_probe_pacing_survives_frozen_clock_and_exhausted_receipts() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     }));
     let host = Actor::Node(HOST);
@@ -5636,6 +5771,7 @@ fn service_freshness_keeps_the_issuer_margin_and_expires_at_the_boundary() {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 2,
+        path: None,
         failure_threshold: 1,
     }));
     let at = maintenance::clock(&tx).unwrap().at;
@@ -5739,6 +5875,7 @@ fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 2,
     }));
     let probe = |container, sequence, passed| Mutation::ReportServiceProbe {
@@ -6012,6 +6149,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
             interval_seconds: channel.interval,
             timeout_seconds: channel.timeout,
             success_threshold: 2,
+            path: None,
             failure_threshold: 2,
         }),
         channel.checked == 2,
@@ -6444,7 +6582,7 @@ fn a_vm_turns_off_and_on_and_keeps_its_settings() {
         value.conditions.iter().map(|entry| entry.kind).collect()
     };
 
-    // An entry logged before schema 64 keeps its refusal.
+    // An entry logged before schema 70 keeps its refusal.
     for config in [
         serde_json::json!({"stopped": true}),
         serde_json::json!({"sshKeys": []}),

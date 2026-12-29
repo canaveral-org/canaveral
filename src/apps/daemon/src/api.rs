@@ -204,13 +204,18 @@ enum Endpoint {
     Model,
     Databases,
     Database,
+    DatabaseRunning,
     Volumes,
     Volume,
     VolumeManagement,
     VolumeRecovery,
+    VolumeMovePreview,
+    VolumeMove,
+    VolumeMoveCopy,
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
+    VolumeSnapshotSchedule,
     VolumeSnapshots,
     VolumeSnapshot,
     Secrets,
@@ -222,10 +227,14 @@ enum Endpoint {
     PermanentManagement(PermanentKind),
     ServiceLogs,
     ServiceConnection,
+    VmConnection(VmDoor),
     ServiceMetrics,
     ServiceRestart,
     ImageLookup,
     SystemImages,
+    ServiceVersions,
+    ServiceRollback,
+    SystemImage,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -233,11 +242,17 @@ enum Endpoint {
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue,
+    PriorityLevels,
+    ProjectPriority,
+    PriorityMaximum,
+    WorkPriority,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
     RenewEphemeral,
     ReleaseEphemeral,
+    PauseEphemeral,
+    ResumeEphemeral,
     ExplainEphemeral,
     EphemeralChoices,
     LeaseKey,
@@ -269,6 +284,11 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Settings,
+    NodeSettings,
+    ProjectSettings,
+    SettingChanges,
+    ProjectSettingChanges,
     RecoveryKey,
     JoinTokens,
     JoinToken,
@@ -637,6 +657,7 @@ struct Ids {
     request_id: Option<Uuid>,
     resource_id: Option<Uuid>,
     model_id: Option<Uuid>,
+    move_id: Option<Uuid>,
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
@@ -688,20 +709,31 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
+            Self::ServiceLogs
+            | Self::ServiceConnection
+            | Self::ServiceVersions
+            | Self::ServiceRollback => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
-            Self::Database | Self::Databases => Collection::Databases {
+            Self::VmConnection(_) => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Vm,
+            },
+            Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
             Self::Volume
             | Self::Volumes
             | Self::VolumeManagement
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
-            | Self::VolumeSnapshotPreview => Collection::Volumes {
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule => Collection::Volumes {
                 project: ids.project()?,
             },
             Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
@@ -710,8 +742,15 @@ impl Endpoint {
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
+            Self::SystemImage => Collection::OwnImages {
+                project: ids.project()?,
+            },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::SettingChanges => Collection::SettingChanges { project: None },
+            Self::ProjectSettingChanges => Collection::SettingChanges {
+                project: Some(ids.project()?),
+            },
             Self::Models | Self::Model => Collection::Models,
             Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
@@ -745,19 +784,28 @@ impl Endpoint {
     fn object(self, ids: &Ids) -> ApiResult<Object> {
         let id = match self {
             Self::Database
+            | Self::DatabaseRunning
             | Self::Volume
             | Self::VolumeManagement
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshotSchedule
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
+            | Self::SystemImage
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
-            | Self::ServiceConnection => ids.resource_id,
+            | Self::ServiceConnection
+            | Self::VmConnection(_)
+            | Self::ServiceVersions
+            | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -790,8 +838,11 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
-    if matches!(endpoint, Endpoint::ServiceConnection) {
-        return container::connect(state, parts).await;
+    if matches!(
+        endpoint,
+        Endpoint::ServiceConnection | Endpoint::VmConnection(_)
+    ) {
+        return container::connect(state, endpoint, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -892,11 +943,21 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::ServiceRollback
+            | Endpoint::VolumeSnapshotSchedule
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
+            | Endpoint::DatabaseRunning
+            | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
-        || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
-    {
+        || (expected == Method::PUT && matches!(endpoint, Endpoint::VolumeMove))
+        // The ID of a move already says which one is meant, and the volume's
+        // version changes with every step of it.
+        || (expected == Method::DELETE
+            && !matches!(
+                endpoint,
+                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+            )) {
         version(&parts.headers)?
     } else {
         None
@@ -976,7 +1037,12 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
+            // These change what is there.
+            let changes = matches!(
+                endpoint,
+                Endpoint::VolumeMove | Endpoint::DatabaseRunning | Endpoint::ServiceRollback
+            );
+            let status = if expected == Method::PUT && !changes {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -991,7 +1057,12 @@ async fn dispatch<S: Store + 'static>(
                     || cluster::replies_ok(endpoint)
                     || matches!(
                         endpoint,
-                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                        Endpoint::PermanentManagement(_)
+                            | Endpoint::VolumeManagement
+                            | Endpoint::ServiceRollback
+                            | Endpoint::DatabaseRunning
+                            | Endpoint::VolumeMove
+                            | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
             } else {
@@ -1022,11 +1093,11 @@ async fn timed_resource_response<S: Store>(
     fallback: Option<Timestamp>,
 ) -> ApiResult<Response> {
     let expires_at = match &resource {
-        Resource::Ephemeral(value) => Some(
-            value
-                .lease
-                .map_or(value.spec.queue_deadline, |lease| lease.deadline),
-        ),
+        Resource::Ephemeral(value) => {
+            Some(value.lease.map_or(value.spec.queue_deadline, |lease| {
+                lease.kept_until.unwrap_or(lease.deadline)
+            }))
+        }
         Resource::JoinToken(value) => Some(value.expires_at),
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
@@ -1225,7 +1296,14 @@ async fn get<S: Store>(
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
+        View::Settings(list) => {
+            let version = list.version;
+            let mut response = Json(list).into_response();
+            set_etag(&mut response, version);
+            Ok(response)
+        }
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeMovePreview(preview) => Ok(Json(preview).into_response()),
         View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
@@ -1248,6 +1326,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::ProjectPriority(priority) => Ok(Json(priority).into_response()),
         View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
@@ -1605,6 +1684,7 @@ mod tests {
             port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
+            move_id: id(13),
             capability_operation: Some("files.read".into()),
         }
     }
@@ -1735,11 +1815,13 @@ mod tests {
                 &[
                     "addModel",
                     "bindDatabase",
+                    "cancelVolumeMove",
                     "clearVolumeHold",
                     "createDatabase",
                     "createSecret",
                     "createVolume",
                     "createVolumeSnapshot",
+                    "deleteDatabase",
                     "deleteSecret",
                     "deleteVolume",
                     "deleteVolumeSnapshot",
@@ -1758,15 +1840,22 @@ mod tests {
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeMove",
                     "previewVolumeSnapshot",
                     "removeModel",
+                    "removeVolumeMoveCopy",
+                    "removeVolumeSnapshotSchedule",
                     "replaceSecret",
+                    "setDatabaseRunning",
                     "setModelNodes",
+                    "setVolumeSnapshotSchedule",
+                    "startVolumeMove",
                 ],
             ),
             (
                 compute::BINDINGS,
                 &[
+                    "addSystemImage",
                     "createVm",
                     "deleteVm",
                     "editVm",
@@ -1774,6 +1863,9 @@ mod tests {
                     "listSystemImages",
                     "listVms",
                     "manageVm",
+                    "openVmScreen",
+                    "openVmSsh",
+                    "removeSystemImage",
                 ],
             ),
             (
@@ -1786,10 +1878,12 @@ mod tests {
                     "getService",
                     "getServiceLogs",
                     "getServiceMetrics",
+                    "listServiceVersions",
                     "listServices",
                     "lookupImage",
                     "manageService",
                     "restartService",
+                    "rollBackService",
                 ],
             ),
             (
@@ -1804,8 +1898,10 @@ mod tests {
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
                     "listEphemeralChoices",
+                    "pauseEphemeral",
                     "releaseEphemeral",
                     "renewEphemeral",
+                    "resumeEphemeral",
                     "setOrganisationEphemeralCeiling",
                     "setOrganisationEphemeralPolicy",
                     "setProjectEphemeralPolicy",

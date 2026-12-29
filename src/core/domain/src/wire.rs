@@ -23,6 +23,15 @@ impl Resource {
                 Ok(body)
             }
             Self::NodeDefaults(value) => serde_json::to_value(value),
+            Self::PriorityLevels(value) => {
+                let mut body = serde_json::to_value(value)?;
+                // Kept for work that chose a removed level.
+                body.as_object_mut()
+                    .expect("priority levels object")
+                    .remove("replaced");
+                Ok(body)
+            }
+            Self::SettingChange(value) => Ok(value.api_body()),
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
@@ -30,6 +39,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => serde_json::to_value(value),
             Self::Model(value) => serde_json::to_value(value),
             Self::Secret(value) => serde_json::to_value(value),
+            Self::OwnImage(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
                 let object = body.as_object_mut().expect("ephemeral request object");
@@ -194,7 +204,10 @@ impl WatchMessage {
                 _ => return Ok(None),
             },
             Subject::Object(Object {
-                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
+                collection:
+                    Collection::SettingChanges { .. }
+                    | Collection::ProjectRoleChanges { .. }
+                    | Collection::Operators,
                 ..
             }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
@@ -231,6 +244,7 @@ impl From<Object> for WireSubject {
             Collection::Databases { .. } => "database",
             Collection::VolumeSnapshots { .. } => "volume_snapshot",
             Collection::Secrets { .. } => "secret",
+            Collection::OwnImages { .. } => "system_image",
             Collection::Permanent {
                 resource_kind: kind,
                 ..
@@ -240,13 +254,15 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::ProjectRoleChanges { .. }
+            Collection::SettingChanges { .. }
+            | Collection::ProjectRoleChanges { .. }
             | Collection::ShownApps { .. }
             | Collection::Models
             | Collection::Operators
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
+            | Collection::VolumeMoves
             | Collection::LiveVolumeSnapshots { .. }
             | Collection::VolumeSnapshotWork { .. }
             | Collection::PermanentLive { .. }

@@ -104,6 +104,7 @@ fn published() -> Published {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     });
     for index in [
@@ -613,7 +614,7 @@ fn stopping_a_service_withdraws_its_names_and_route_backends_at_once() {
         assert_eq!(
             endpoint_projection::project_candidates(
                 &published.tx,
-                published.service.collection,
+                published.service.collection.project().unwrap(),
                 &rows,
                 published.now(),
             )

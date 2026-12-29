@@ -113,11 +113,21 @@ impl ServiceWriters {
             return None;
         }
         let slots = self.slots.lock().ok()?;
-        measured.told.retain(|volume, _| slots.contains_key(volume));
-        measured.sent.retain(|volume, _| slots.contains_key(volume));
-        let turns = measured.in_turn(slots.keys().copied());
+        let writers: BTreeMap<_, _> = slots
+            .values()
+            .filter(|slot| !slot.holds_a_machine())
+            .filter_map(|slot| slot.writer.as_ref())
+            .map(|writer| (writer.volume, writer))
+            .collect();
+        measured
+            .told
+            .retain(|volume, _| writers.contains_key(volume));
+        measured
+            .sent
+            .retain(|volume, _| writers.contains_key(volume));
+        let turns = measured.in_turn(writers.keys().copied());
         let news = turns.into_iter().find_map(|volume| {
-            let writer = slots.get(&volume)?.writer.as_ref()?;
+            let writer = writers.get(&volume)?;
             let (copy, _, epoch) = writer.copy;
             let usage = (writer.state == WriterState::Mounted)
                 .then(|| writer.holder.usage().ok())
@@ -158,9 +168,14 @@ impl ServiceWriters {
         stop: &Arc<AtomicBool>,
     ) -> Option<Arc<dyn canaveral_volume::snapshot::Freeze + Send + Sync>> {
         let slots = self.slots.lock().ok()?;
-        let slot = slots.get(&floor.volume_id)?;
-        let writer = slot.writer.as_ref().filter(|writer| {
-            writer.state == WriterState::Mounted && writer.copy.0 == floor.copy_id
+        // The slots go by the volume's own name. The engine has another one for
+        // a volume that moved.
+        let (slot, writer) = slots.values().find_map(|slot| {
+            let writer = slot.writer.as_ref().filter(|writer| {
+                writer.state == WriterState::Mounted
+                    && (writer.volume, writer.copy.0) == (floor.volume_id, floor.copy_id)
+            })?;
+            Some((slot, writer))
         })?;
         let mounted = writer.holder.mounted_at()?;
         let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
@@ -317,6 +332,37 @@ impl ServiceWriters {
             slots.remove(&key);
         }
         Ok(())
+    }
+
+    /// Where the machine of `work` keeps its disk in its volume. The host
+    /// makes the folder and lets nobody else in.
+    pub fn machine_folder(&self, work: PermanentWork, volume: Uuid) -> Result<PathBuf, ErrorCode> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let project = work.object.collection.project().ok_or(HELD)?;
+        let object = volume_object(project, volume);
+        let slots = self.slots.lock().map_err(|_| HELD)?;
+        let folder = slots
+            .get(&volume_engine_id(object))
+            .filter(|slot| self.host == work.node() && slot.work == work && slot.object == object)
+            .and_then(|slot| slot.writer.as_ref())
+            .filter(|writer| writer.state == WriterState::Mounted)
+            .and_then(|writer| writer.holder.mounted_path().ok())
+            .ok_or(HELD)?
+            .join("machine");
+        match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => return Err(HELD),
+            _ => {}
+        }
+        // A service may have used the volume before and left this name.
+        std::fs::symlink_metadata(&folder)
+            .ok()
+            .filter(|found| {
+                found.is_dir()
+                    && found.uid() == rustix::process::geteuid().as_raw()
+                    && found.mode() & 0o077 == 0
+            })
+            .map(|_| folder)
+            .ok_or(HELD)
     }
 
     /// Run only for an authorized launch intent. Validate the entire set

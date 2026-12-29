@@ -27,7 +27,9 @@ fn project_policy_intersects_parent_grants_and_cannot_raise_limits() {
         duration_seconds: 60,
         access: [NetworkAccess::Internet].into(),
         priority: 7,
+        level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: 100,
     };
     let scope = ProjectScope {

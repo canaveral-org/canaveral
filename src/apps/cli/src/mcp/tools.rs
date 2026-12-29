@@ -5,6 +5,7 @@ use super::{
     files::{Arrival, Source},
     video::Video,
 };
+use crate::cli::render;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{Body, ListOptions};
 use serde_json::{json, Map, Value};
@@ -161,8 +162,10 @@ fn build_list() -> Vec<Value> {
                     json!({"type":"array","items":choices(&["internet","project_services","tunnel"]),"maxItems":3,"uniqueItems":true}),
                     true,
                 ),
-                ("priority", integer(0, 7), true),
+                ("priority", integer(0, 7), false),
+                ("level", integer(1, 10_000), false),
                 ("preemptible", boolean(), true),
+                ("pauseAtEnd", boolean(), false),
                 ("queueTtlSeconds", integer(1, 86_400), false),
             ],
         ),
@@ -173,7 +176,7 @@ fn build_list() -> Vec<Value> {
         ),
         tool(
             "environment_wait",
-            "Wait for ready or a terminal state, up to 30 seconds.",
+            "Wait for ready, paused or a terminal state, up to 30 seconds.",
             &[request_id(), ("timeoutMs", integer(1, MAX_WAIT_MS), true)],
         ),
         tool(
@@ -189,6 +192,16 @@ fn build_list() -> Vec<Value> {
         tool(
             "environment_release",
             "Release an environment lease.",
+            &[request_id(), operation(), generation()],
+        ),
+        tool(
+            "environment_pause",
+            "Stop an environment and keep its files until lease.keptUntil. Its lease key ends.",
+            &[request_id(), operation(), generation()],
+        ),
+        tool(
+            "environment_resume",
+            "Start a paused environment again with its files, once there is room.",
             &[request_id(), operation(), generation()],
         ),
         tool(
@@ -811,6 +824,14 @@ fn take_id(args: &mut Map<String, Value>, key: &str) -> Option<Uuid> {
         .and_then(|value| Uuid::parse_str(value.as_str()?).ok())
 }
 
+/// Says in the answer that the files of a paused environment are wiped soon.
+fn warned(mut request: Value) -> Value {
+    if let Some((wiped, true)) = render::wipe(&request) {
+        request["warning"] = format!("Its files are {wiped}. Resume it to keep them.").into();
+    }
+    request
+}
+
 async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) -> ToolValue {
     let (api, organisation, project) = (&client.api, client.organisation, client.project);
     if name == "environment_list" {
@@ -828,15 +849,15 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
     let request = take_id(&mut args, "requestId").expect("validated request ID");
     let operation = take_id(&mut args, "operationId");
     match name {
-        "environment_status" => client.status(request).await,
+        "environment_status" => client.status(request).await.map(warned),
         "environment_wait" => {
             let time = Duration::from_millis(args["timeoutMs"].as_u64().unwrap());
             timeout(time, async {
                 loop {
                     let state = client.status(request).await?;
                     match state["state"].as_str() {
-                        Some("waiting" | "admitted") => sleep(POLL).await,
-                        Some(_) => return Ok(state),
+                        Some("waiting" | "admitted" | "pausing" | "resuming") => sleep(POLL).await,
+                        Some(_) => return Ok(warned(state)),
                         None => return Err(Problem::local("invalid_api_response")),
                     }
                 }
@@ -852,6 +873,20 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
             let call = api.renew_ephemeral(organisation, project, request, Body::raw(args.into()));
             client.environment(call, operation).await
         }
+        "environment_pause" => {
+            let call = api.pause_ephemeral(organisation, project, request, Body::raw(args.into()));
+            let paused = client.environment(call, operation).await?;
+            // Its key ended with the pause. After a resume it gets another.
+            client.forget_ended(request, &paused).await;
+            Ok(paused)
+        }
+        "environment_resume" => {
+            let call = api.resume_ephemeral(organisation, project, request, Body::raw(args.into()));
+            let resumed = client.environment(call, operation).await?;
+            // It can have paused by itself, which ended its key as well.
+            client.forget_ended(request, &resumed).await;
+            Ok(resumed)
+        }
         "environment_release" | "environment_cancel" => {
             let call = if name == "environment_release" {
                 api.release_ephemeral(organisation, project, request, Body::raw(args.into()))
@@ -859,7 +894,7 @@ async fn environment(client: &Client, name: &str, mut args: Map<String, Value>) 
                 api.cancel_ephemeral(organisation, project, request, Body::raw(args.into()))
             };
             let ended = client.environment(call, operation).await?;
-            client.forget(request, &ended).await;
+            client.forget_ended(request, &ended).await;
             Ok(ended)
         }
         _ => unreachable!("tool dispatch and schema are paired"),
@@ -1366,6 +1401,20 @@ mod tests {
         assert!(valid(buttons, &json!(0x7f)));
         assert!(!valid(buttons, &json!(0x80)));
         assert!(!valid(buttons, &json!(255)));
+    }
+
+    #[test]
+    fn mcp_warns_before_the_files_of_a_paused_environment_are_wiped() {
+        let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+        let warning = |state: &str, days: u64| {
+            let until = now + days * 86_400 + 60;
+            let shown = warned(json!({"state": state, "lease": {"keptUntil": until}}));
+            shown.get("warning").cloned()
+        };
+        let text = "Its files are wiped in 2 d. Resume it to keep them.";
+        assert_eq!(warning("paused", 2), Some(text.into()));
+        assert_eq!(warning("paused", 10), None);
+        assert_eq!(warning("destroyed", 2), None);
     }
 
     #[test]

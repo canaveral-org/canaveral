@@ -287,6 +287,18 @@ async fn every_request_matches_the_api_description() {
         .connect_service(organisation, project, id("resourceId"), "http")
         .await
         .unwrap();
+    let screen = fake.accept_vm_screen();
+    screen.open();
+    let _screen = client
+        .open_vm_screen(organisation, project, id("resourceId"))
+        .await
+        .unwrap();
+    let ssh = fake.accept_vm_ssh();
+    ssh.open();
+    let _ssh = client
+        .open_vm_ssh(organisation, project, id("resourceId"))
+        .await
+        .unwrap();
     for scope in [
         WatchScope::Installation,
         WatchScope::Organisation {

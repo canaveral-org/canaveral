@@ -128,6 +128,8 @@ pub struct EphemeralExpiryTarget {
 pub struct EphemeralExpiryPage {
     pub examined: usize,
     pub due: Vec<EphemeralExpiryTarget>,
+    /// Paused environments that can start again now, at most one for each node.
+    pub resuming: Vec<(EphemeralExpiryTarget, crate::NodeActor)>,
     pub next: EphemeralExpiryCursor,
 }
 
@@ -183,6 +185,18 @@ pub enum QueryKind {
     VolumeScan {
         after: Option<Uuid>,
     },
+    VolumeMovePreview {
+        object: Object,
+        node_id: Uuid,
+    },
+    /// The next part of a move that the calling node can do now.
+    VolumeMoveWork {
+        after: Option<Uuid>,
+    },
+    /// Every move that is not over, for control.
+    VolumeMoves {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloor {
         volume_id: Uuid,
     },
@@ -210,6 +224,8 @@ pub enum QueryKind {
     ServiceArchitectures {
         project: ProjectScope,
     },
+    /// The earlier settings that a service can go back to.
+    ServiceVersions(Object),
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -252,6 +268,11 @@ pub enum QueryKind {
     ClientTarget {
         object: Object,
         port: String,
+    },
+    /// The same for the screen or the SSH server of a virtual machine.
+    VmTarget {
+        object: Object,
+        door: crate::VmDoor,
     },
     PermanentRunScan {
         after: Option<Uuid>,
@@ -310,12 +331,29 @@ pub enum QueryKind {
     },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
+    /// The settings that can be changed at this place, with the values in use.
+    Settings(crate::settings::SettingsPlace),
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
     NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
+    PriorityLevels,
+    ProjectPriority(crate::ProjectScope),
+    /// The first app or virtual machine that goes before this copy and that a
+    /// machine has room for now, apart from the ones already tried.
+    PlacementTurn {
+        object: crate::Object,
+        replica: u16,
+        time: crate::PlacementTime,
+        observed_at: crate::Timestamp,
+        tried: Vec<(crate::Object, u16)>,
+    },
+    /// The copies that wait for room, when they differ from what is noted.
+    WaitingToNote {
+        observed_at: crate::Timestamp,
+    },
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -451,6 +489,7 @@ pub enum View {
     },
     SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
+    Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
         hostname: String,
         material: Box<crate::HostnameCertificateMaterial>,
@@ -463,6 +502,7 @@ pub enum View {
     },
     SharedWebListeners(crate::SharedWebListeners),
     ServiceArchitectures(std::collections::BTreeSet<String>),
+    ServiceVersions(Box<crate::ServiceVersions>),
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,
@@ -487,11 +527,23 @@ pub enum View {
         next_after: Option<Uuid>,
     },
     VolumeRecovery(crate::VolumeRecovery),
+    VolumeMovePreview(crate::VolumeMovePreview),
+    VolumeMoveWork {
+        work: Option<Box<(Object, crate::VolumeMoveJob)>>,
+        next_after: Option<Uuid>,
+    },
+    VolumeMoves {
+        items: Vec<crate::VolumeMoveStep>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
     VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
     VolumeSnapshotWork {
         job: Option<crate::VolumeSnapshotJob>,
         next_after: Option<Uuid>,
+        /// A volume of the node whose next snapshot is due. Only the first
+        /// page looks for it.
+        due: Option<Object>,
     },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
@@ -546,6 +598,9 @@ pub enum View {
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
+    PlacementTurn(Option<(crate::Object, u16)>),
+    WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),

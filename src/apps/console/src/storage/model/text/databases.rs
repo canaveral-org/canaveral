@@ -1,10 +1,12 @@
-//! What the Databases screen says: the managed databases of a project, which
-//! service each is connected to, and the dialogs that create one and connect
-//! or disconnect it.
+//! What the Databases screen says: the managed databases of a project, what
+//! each does, which service it is connected to, and the dialogs that create,
+//! start, stop, delete, connect and disconnect one.
 
-use canaveral_sdk::types::{DatabaseEngine, DatabaseResource, Id};
+use canaveral_sdk::types::{
+    DatabaseEngine, DatabaseResource, DatabaseStatusPhase, Id, PlacementBlockReason,
+};
 
-use crate::model::databases::ServiceName;
+use crate::model::{databases::ServiceName, look::Tone, text::permanent::block_reason};
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
@@ -17,9 +19,8 @@ pub const SERVICES_LOADING: &str = "Loading the project's services…";
 pub const NO_SERVICE: &str = "This project has no service to connect a database to.";
 
 pub const NEW: &str = "New database";
-/// Said before a database is created, with what cannot be undone yet: no
-/// operation deletes a database, and a project that holds one is not empty.
-pub const NEW_INTRO: &str = "A managed database of this project. It starts without a connection; connect it to a service once it is created. A database cannot be deleted yet, and a project that holds one cannot be deleted either.";
+/// Said before a database is created.
+pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
 pub const DATABASE_NAME: &str = "Name: lowercase letters, digits and hyphens";
 pub const ENGINE: &str = "Engine";
 pub const CREATE: &str = "Create";
@@ -27,13 +28,38 @@ pub const CREATE: &str = "Create";
 pub const CONNECT: &str = "Connect";
 pub const CHANGE_SERVICE: &str = "Change service";
 pub const CONNECT_TITLE: &str = "Connect to a service";
-pub const CONNECT_INTRO: &str = "This saves which service the database is meant for, on the version shown. It does not start the database or hand anything to the service by itself.";
+pub const CONNECT_INTRO: &str = "This saves which service the database is meant for, on the version shown. It does not hand anything to the service by itself.";
 pub const SERVICE: &str = "Service";
 
 pub const DISCONNECT: &str = "Disconnect";
 pub const DISCONNECT_TITLE: &str = "Disconnect the service";
 pub const DISCONNECT_INTRO: &str =
     "This saves that the database is meant for no service. The database and its data stay.";
+
+pub const START: &str = "Start";
+pub const START_TITLE: &str = "Start the database";
+pub const START_INTRO: &str = "The database starts on its machine with the data it had.";
+/// For one that was saved before Canaveral ran servers.
+pub const START_FIRST: &str = "This database has never run, so it holds no data yet. It gets a server with 10 GB of disk space on one machine and starts right away.";
+
+pub const STOP: &str = "Stop";
+pub const STOP_TITLE: &str = "Stop the database";
+pub const STOP_INTRO: &str = "Services cannot use the database until it is started again. Its data stays on its machine, and so does the disk space it takes. Its memory and CPU are given back.";
+
+pub const DELETE: &str = "Delete";
+pub const DELETE_TITLE: &str = "Delete the database";
+pub const DELETE_INTRO: &str =
+    "This deletes the database and all its data. It cannot be undone. Snapshots made of it stay.";
+pub const DELETE_NAME: &str = "Type the name of the database to delete it";
+pub const DELETE_SUBMIT: &str = "Delete database and data";
+
+/// What starting this database does.
+pub fn start_intro(database: &DatabaseResource) -> &'static str {
+    match database.runtime {
+        Some(_) => START_INTRO,
+        None => START_FIRST,
+    }
+}
 
 /// The words of an engine, as the form and the list show it.
 pub fn engine(engine: &DatabaseEngine) -> String {
@@ -79,6 +105,33 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
     }
 }
 
+/// What the server of a database does now, or nothing for one without a
+/// server.
+pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
+    let status = database.status.as_ref()?;
+    let (tone, phase) = match &status.phase {
+        DatabaseStatusPhase::Declared => return None,
+        DatabaseStatusPhase::Starting => (Tone::Busy, "Starting"),
+        DatabaseStatusPhase::Running => (Tone::Active, "Running"),
+        DatabaseStatusPhase::NotReady => (Tone::Warning, "Not ready"),
+        DatabaseStatusPhase::Stopping => (Tone::Busy, "Stopping"),
+        DatabaseStatusPhase::Stopped => (Tone::Idle, "Stopped"),
+        DatabaseStatusPhase::Deleting => (Tone::Busy, "Being deleted"),
+        DatabaseStatusPhase::Unknown(other) => {
+            return Some((Tone::Idle, format!("Other state ({other})")))
+        }
+    };
+    let phase = match &status.address {
+        Some(address) => format!("{phase} at {address}"),
+        None => phase.into(),
+    };
+    let words = match status.reason.as_deref().and_then(reason) {
+        Some(reason) => format!("{phase} ({reason})"),
+        None => phase,
+    };
+    Some((tone, words))
+}
+
 pub const NOT_CONNECTED: &str = "Not connected";
 pub const NOT_LISTED: &str = "Its service is not listed";
 
@@ -97,13 +150,45 @@ pub fn service(
     }
 }
 
+/// Why a database does not run, in words where the Console has them. Nothing
+/// for a reason that only repeats that it starts, stops or is deleted.
+fn reason(reason: &str) -> Option<String> {
+    let words = match reason {
+        "observation_pending" | "replicas_stopping" | "removal_unconfirmed" => return None,
+        "registry_resolution_unconfirmed" => "its image is not found yet",
+        "volume_not_ready" => "its volume is not ready",
+        "volume_writer_busy" => "its volume is still in use",
+        "replica_unready" => "it does not answer",
+        "execution_unconfirmed" => "its machine has not said what it does",
+        "execution_unreported" => "its machine has not reported about it lately",
+        "host_unreachable" => "its machine is out of reach",
+        _ => {
+            return Some(match PlacementBlockReason::from(reason) {
+                PlacementBlockReason::Unknown(other) => other.replace('_', " "),
+                known => block_reason(&known),
+            })
+        }
+    };
+    Some(words.into())
+}
+
+/// The engine of a database, with the version of its server.
+pub fn version(database: &DatabaseResource) -> String {
+    let engine = engine(&database.spec.engine);
+    match &database.runtime {
+        Some(runtime) => format!("{engine} {}", runtime.engine_version),
+        None => engine,
+    }
+}
+
 /// What the row of a database shows below its name.
 pub fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
-    format!(
-        "{}, {}",
-        engine(&database.spec.engine),
-        connection(database, services)
-    )
+    let connection = connection(database, services);
+    let engine = version(database);
+    match server(database) {
+        Some((_, server)) => format!("{engine}, {server}, {connection}"),
+        None => format!("{engine}, {connection}"),
+    }
 }
 
 /// What a screen reader reads for the row of a database.
@@ -120,7 +205,9 @@ pub fn action_name(action: &str, database: &DatabaseResource) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use canaveral_sdk::types::{DatabaseSpec, ProjectScope};
+    use canaveral_sdk::types::{
+        DatabaseRuntime, DatabaseRuntimeState, DatabaseSpec, DatabaseStatus, ProjectScope,
+    };
 
     const SERVICE_ID: &str = "2c000000-0000-4000-8000-000000000001";
 
@@ -136,8 +223,88 @@ mod tests {
             spec: DatabaseSpec {
                 engine: DatabaseEngine::Postgresql,
                 name: "orders".into(),
+                server: None,
             },
             version: 4,
+            runtime: None,
+            status: None,
+        }
+    }
+
+    #[test]
+    fn a_database_with_a_server_says_what_it_does_and_where() {
+        let mut database = database(None);
+        let mut shown = |phase, address: Option<&str>| {
+            database.status = Some(DatabaseStatus {
+                phase,
+                address: address.map(str::to_owned),
+                reason: None,
+            });
+            row_detail(&database, None)
+        };
+        use DatabaseStatusPhase as Phase;
+        assert_eq!(
+            shown(Phase::Running, Some("orders-db.cvl")),
+            "PostgreSQL, Running at orders-db.cvl, Not connected"
+        );
+        assert_eq!(
+            shown(Phase::Stopped, None),
+            "PostgreSQL, Stopped, Not connected"
+        );
+        // A database that was only declared has nothing that runs.
+        assert_eq!(shown(Phase::Declared, None), "PostgreSQL, Not connected");
+    }
+
+    #[test]
+    fn a_database_that_does_not_run_says_why_and_which_version_it_is() {
+        let mut database = database(None);
+        database.runtime = Some(DatabaseRuntime {
+            engine_version: "18.7".into(),
+            node_id: database.id,
+            service_id: database.id,
+            state: DatabaseRuntimeState::Running,
+        });
+        let mut shown = |phase, reason: &str| {
+            database.status = Some(DatabaseStatus {
+                phase,
+                address: None,
+                reason: Some(reason.into()),
+            });
+            row_detail(&database, None)
+        };
+        use DatabaseStatusPhase as Phase;
+        assert_eq!(
+            shown(Phase::Starting, "insufficient_budget"),
+            "PostgreSQL 18.7, Starting (no machine has enough room left), Not connected"
+        );
+        assert_eq!(
+            shown(Phase::NotReady, "host_unreachable"),
+            "PostgreSQL 18.7, Not ready (its machine is out of reach), Not connected"
+        );
+        // A reason without words of its own is still shown.
+        assert_eq!(
+            shown(Phase::NotReady, "something_new"),
+            "PostgreSQL 18.7, Not ready (something new), Not connected"
+        );
+        // An ordinary start, stop or deletion needs no reason.
+        for (phase, reason, words) in [
+            (Phase::Starting, "observation_pending", "Starting"),
+            (Phase::Stopping, "replicas_stopping", "Stopping"),
+            (Phase::Deleting, "removal_unconfirmed", "Being deleted"),
+        ] {
+            assert_eq!(
+                shown(phase, reason),
+                format!("PostgreSQL 18.7, {words}, Not connected")
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_name_with_room_for_its_server_can_be_started() {
+        let mut database = database(None);
+        for (length, offered) in [(60, Some(true)), (61, None)] {
+            database.spec.name = "a".repeat(length);
+            assert_eq!(crate::model::databases::can_run(&database), offered);
         }
     }
 

@@ -45,6 +45,7 @@ mod linux {
             root,
             qemu_system: binary.clone(),
             qemu_img: binary.clone(),
+            qemu_bundle: None,
             helper: binary,
             cgroup_subtree: None,
             firmware: None,

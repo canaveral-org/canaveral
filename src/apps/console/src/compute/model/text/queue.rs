@@ -4,9 +4,9 @@
 
 use canaveral_sdk::types::{
     EphemeralCapacity, EphemeralImageSource, EphemeralKind, EphemeralLease, EphemeralLeaseEndedAs,
-    EphemeralNetworkAccessItem, EphemeralPlacement, EphemeralPlacementReason, EphemeralPolicy,
-    EphemeralRequest, EphemeralRequestRefusal, EphemeralSpecWorkloadKind, EphemeralState,
-    ResourceAmounts,
+    EphemeralLeasePauseProblem, EphemeralNetworkAccessItem, EphemeralPlacement,
+    EphemeralPlacementReason, EphemeralPolicy, EphemeralRequest, EphemeralRequestRefusal,
+    EphemeralSpecWorkloadKind, EphemeralState, ResourceAmounts,
 };
 
 use super::{nodes, permanent};
@@ -90,6 +90,8 @@ pub const ADMITTED: &str = "Admitted";
 pub const DEADLINE: &str = "Deadline";
 pub const MAX_DEADLINE: &str = "Longest deadline";
 pub const NOTICE: &str = "Preemption notice until";
+pub const KEPT: &str = "Files kept until";
+pub const PAUSE_PROBLEM: &str = "Problem";
 pub const FENCED: &str = "Fenced";
 pub const ENDED: &str = "Ended";
 
@@ -119,6 +121,9 @@ pub fn state(state: &EphemeralState) -> String {
         Expired => "Expired",
         PreemptionNotice => "Under preemption notice",
         Preempted => "Preempted",
+        Pausing => "Pausing",
+        Paused => "Paused",
+        Resuming => "Waiting to resume",
         Destroyed => "Destroyed",
         Cancelled => "Cancelled",
         DeadlinePassed => "Waited too long",
@@ -242,7 +247,7 @@ pub fn standing(request: &EphemeralRequest) -> (Tone, String) {
     }
     let tone = match &request.state {
         Ready => Tone::Active,
-        Waiting | Admitted | Released | Expired => Tone::Busy,
+        Waiting | Admitted | Released | Expired | Pausing | Resuming => Tone::Busy,
         PreemptionNotice | Preempted | DeadlinePassed | Refused => Tone::Warning,
         _ => Tone::Idle,
     };
@@ -265,6 +270,9 @@ pub fn until(request: &EphemeralRequest) -> Option<String> {
         return Some(format!("{QUEUE_DEADLINE} {deadline}"));
     }
     let lease = request.lease.as_ref()?;
+    if let Some(kept) = lease.kept_until {
+        return Some(format!("{KEPT} {}", format::moment(kept)));
+    }
     let runs = lease.ended_as.is_none();
     runs.then(|| format!("Until {}", format::moment(lease.deadline)))
 }
@@ -363,12 +371,39 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     if let Some(notice) = lease.notice_deadline {
         details.push((NOTICE, format::moment(notice)));
     }
+    if let Some(until) = lease.kept_until {
+        details.push((KEPT, format::moment(until)));
+    }
+    if let Some(problem) = &lease.pause_problem {
+        let text = match problem {
+            EphemeralLeasePauseProblem::FilesMissing => {
+                "Its machine does not find its files now. Check the disks of that machine.".into()
+            }
+            EphemeralLeasePauseProblem::StartFailed => {
+                "It did not start in time, and is paused again. Its files are kept.".into()
+            }
+            EphemeralLeasePauseProblem::Unknown(other) => format!("Other ({other})"),
+        };
+        details.push((PAUSE_PROBLEM, text));
+    }
     details.push((FENCED, yes_no(lease.fenced)));
     if let Some(how) = &lease.ended_as {
         details.push((ENDED, ended(how)));
     }
     details.push((ID, lease.id.to_string()));
     details
+}
+
+/// What happens to the files of a paused request.
+pub fn wipe(state: &EphemeralState, lease: &EphemeralLease) -> Option<String> {
+    // The date stays on the lease when a paused request has ended.
+    if !matches!(state, EphemeralState::Paused | EphemeralState::Resuming) {
+        return None;
+    }
+    let until = format::moment(lease.kept_until?);
+    Some(format!(
+        "Its programs are stopped. Its files are wiped on {until}, unless it is resumed before."
+    ))
 }
 
 /// What holds a request back, as `explainEphemeral` says.
@@ -505,13 +540,14 @@ mod tests {
         let id = "2e000000-0000-4000-8000-000000000001";
         let refusal = (state == "refused").then_some("ephemeral_quota");
         let ended = match state {
-            "ready" => Some(None),
+            "ready" | "pausing" | "paused" => Some(None),
             "released" => Some(Some("released")),
             "destroyed" => Some(Some("failed")),
             _ => None,
         };
+        let kept = (state == "paused").then_some(900);
         let lease = ended.map(|ended| {
-            serde_json::json!({ "id": id, "admittedAt": 100, "deadline": 3_600,
+            serde_json::json!({ "id": id, "keptUntil": kept, "admittedAt": 100, "deadline": 3_600,
                                 "maxDeadline": 7_200, "noticeDeadline": null, "fenced": false,
                                 "endedAs": ended })
         });
@@ -545,6 +581,19 @@ mod tests {
                 Tone::Active,
                 false,
                 format!("{is}, Ready, {size}, Until 1 January 1970, 01:00 UTC"),
+            ),
+            (
+                "pausing",
+                Tone::Busy,
+                false,
+                format!("{is}, Pausing, {size}, Until 1 January 1970, 01:00 UTC"),
+            ),
+            // It does not run, so its deadline says nothing.
+            (
+                "paused",
+                Tone::Idle,
+                false,
+                format!("{is}, Paused, {size}, Files kept until 1 January 1970, 00:15 UTC"),
             ),
             (
                 "refused",
@@ -624,5 +673,41 @@ mod tests {
             reason: Some(EphemeralPlacementReason::EphemeralQuota),
         };
         assert!(placement(&held)[0].contains("quota"));
+    }
+
+    #[test]
+    fn a_paused_lease_that_did_not_start_says_why() {
+        let mut paused = serde_json::json!({
+            "id": "2f000000-0000-4000-8000-000000000001", "admittedAt": 100,
+            "deadline": 200, "maxDeadline": 300, "noticeDeadline": null,
+            "fenced": false, "endedAs": null, "keptUntil": 900,
+        });
+        let problem = |value: &serde_json::Value| {
+            let read: EphemeralLease = serde_json::from_value(value.clone()).unwrap();
+            let details = lease(&read);
+            let found = details.iter().find(|(name, _)| *name == PAUSE_PROBLEM);
+            found.map(|(_, text)| text.clone())
+        };
+        assert_eq!(problem(&paused), None);
+        paused["pauseProblem"] = "files_missing".into();
+        assert!(problem(&paused)
+            .unwrap()
+            .contains("does not find its files"));
+        paused["pauseProblem"] = "start_failed".into();
+        assert!(problem(&paused).unwrap().contains("did not start in time"));
+    }
+
+    #[test]
+    fn a_paused_request_says_when_its_files_are_wiped() {
+        let lease: EphemeralLease = serde_json::from_value(serde_json::json!({
+            "id": "2f000000-0000-4000-8000-000000000001", "admittedAt": 100,
+            "deadline": 200, "maxDeadline": 300, "noticeDeadline": null,
+            "fenced": false, "endedAs": null, "keptUntil": 900,
+        }))
+        .unwrap();
+        let text = wipe(&EphemeralState::Paused, &lease).unwrap();
+        assert!(text.contains(&format::moment(900)), "{text}");
+        assert!(wipe(&EphemeralState::Resuming, &lease).is_some());
+        assert_eq!(wipe(&EphemeralState::Released, &lease), None);
     }
 }

@@ -217,6 +217,7 @@ pub enum PlacementBlockReason {
     HostProjectNetworkLimit,
     ProjectNetworkCleanupPending,
     VolumeHostMismatch,
+    ModelNotReady,
     CapacityHeld,
     ArchitectureMismatch,
     InsufficientBudget,
@@ -226,7 +227,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -245,6 +246,7 @@ impl PlacementBlockReason {
         Self::HostProjectNetworkLimit,
         Self::ProjectNetworkCleanupPending,
         Self::VolumeHostMismatch,
+        Self::ModelNotReady,
         Self::CapacityHeld,
         Self::ArchitectureMismatch,
         Self::InsufficientBudget,
@@ -268,6 +270,7 @@ impl PlacementBlockReason {
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::VolumeHostMismatch => "volume_host_mismatch",
+            Self::ModelNotReady => "model_not_ready",
             Self::CapacityHeld => "capacity_held",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -323,6 +326,9 @@ pub struct PermanentExecution {
     pub runnable: bool,
     pub reservation: Option<PermanentReservation>,
     pub reservation_revision: Option<Version>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit. Always false for a VM or a route.
+    pub stranded: bool,
     pub protection: PermanentProtection,
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
@@ -333,6 +339,9 @@ pub struct PermanentExecution {
     pub standin: bool,
     /// Control told this slot's copy to stop and give up its reservation.
     pub withdrawn: bool,
+    /// The permit is one of a VM that its node had to end for a drain. The
+    /// slot keeps its reservation.
+    pub drained: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.
@@ -341,6 +350,22 @@ pub struct PermanentExecution {
     /// whose back-off has passed at the committed clock. An in-process view
     /// only: it is never serialized. Always false for services and routes.
     pub restart_due: bool,
+}
+
+/// How a person gets into a virtual machine from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VmDoor {
+    Screen,
+    Ssh,
+}
+
+impl From<VmDoor> for crate::ClientDoor {
+    fn from(door: VmDoor) -> Self {
+        match door {
+            VmDoor::Screen => Self::Screen {},
+            VmDoor::Ssh => Self::Port(22),
+        }
+    }
 }
 
 impl PermanentSpec {
@@ -365,6 +390,14 @@ impl PermanentSpec {
                 .map(|volume| volume.id)
                 .collect(),
             PermanentConfig::Route(_) => BTreeSet::new(),
+        }
+    }
+
+    /// The AI models whose files this workload reads.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        match &self.workload {
+            PermanentConfig::Service(service) => service.model_ids(),
+            PermanentConfig::Vm(_) | PermanentConfig::Route(_) => BTreeSet::new(),
         }
     }
 
@@ -404,6 +437,18 @@ impl PermanentSpec {
             vm.stopped = replicas == 0;
         }
         spec
+    }
+
+    /// Takes from `other` what is not part of a version: the number of copies,
+    /// the stop, and which ports are open to clients.
+    pub(crate) fn keep_run_state(&mut self, other: &Self) {
+        if let (PermanentConfig::Service(service), PermanentConfig::Service(other)) =
+            (&mut self.workload, &other.workload)
+        {
+            service.replicas = other.replicas;
+            service.stopped = other.stopped;
+            service.keep_client_ports(other);
+        }
     }
 
     pub(crate) fn without_client_ports(&self) -> Self {

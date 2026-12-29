@@ -7,7 +7,9 @@
 //! carries the bytes. Nothing listens on the host and no network rule
 //! changes.
 
-use canaveral_domain::{ClientPrincipal, NodeActor, Object, PermanentWork, ProjectScope};
+use canaveral_domain::{
+    ClientDoor, ClientPrincipal, NodeActor, Object, PermanentWork, ProjectScope,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -49,12 +51,13 @@ pub const PROJECT_RATE: u64 = 32 * 1024 * 1024;
 /// Bytes a second, both directions together, through one API node.
 pub const NODE_RATE: u64 = 64 * 1024 * 1024;
 
-/// What control asks of a host: a connection to `port` of the copy `work`.
+/// What control asks of a host: a connection to `door` of the copy `work`. A
+/// host that does not know the door cannot read the offer and stays silent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Offer {
     pub work: PermanentWork,
-    pub port: u16,
+    #[serde(flatten)]
+    pub door: ClientDoor,
 }
 
 /// The host's answer. After `Ready` the connection carries only the bytes of
@@ -399,8 +402,28 @@ mod tests {
                     reservation_revision: Some(1),
                 },
             },
-            port: 8080,
+            door: ClientDoor::Port(8080),
         }
+    }
+
+    /// Hosts and control of two versions meet during an upgrade.
+    #[test]
+    fn an_offer_names_a_port_or_the_screen() {
+        let port = offer(2);
+        let screen = Offer {
+            door: ClientDoor::Screen {},
+            ..port
+        };
+        let work = serde_json::to_value(port.work).unwrap();
+        for (offer, wire) in [
+            (port, serde_json::json!({"work": work, "port": 8080})),
+            (screen, serde_json::json!({"work": work, "screen": {}})),
+        ] {
+            assert_eq!(serde_json::to_value(offer).unwrap(), wire);
+            assert_eq!(serde_json::from_value::<Offer>(wire).unwrap(), offer);
+        }
+        let later = serde_json::json!({"work": work, "window": {}});
+        assert!(serde_json::from_value::<Offer>(later).is_err());
     }
 
     #[tokio::test(start_paused = true)]

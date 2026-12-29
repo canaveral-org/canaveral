@@ -833,8 +833,9 @@ impl SqliteStore {
 }
 
 impl Store for SqliteStore {
-    /// Replicated time advances only with same-term evidence on a stable
-    /// single voter. Ordinary proposals may tick only on a standalone store.
+    /// Replicated time advances only with same-term evidence of a leader in
+    /// one committed configuration. This read confirms both the leader and the
+    /// configuration. Ordinary proposals may tick only on a standalone store.
     async fn ephemeral_clock_available(&self) -> StorageResult<bool> {
         if let Some(lane) = &self.replication {
             if self.database.gate().is_none() {
@@ -848,9 +849,9 @@ impl Store for SqliteStore {
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
             let revision = (*effective.log_id()).map(replication::Revision::from_log_id);
-            return Ok(revision == Some(applied.membership)
-                && effective.log_id() == committed.log_id()
-                && matches!(effective.get_joint_config().as_slice(), [voters] if voters.len() == 1));
+            return Ok(
+                revision == Some(applied.membership) && effective.log_id() == committed.log_id()
+            );
         }
         raft::is_only_voter(&self.raft, self.marker.node_id)
             .await
@@ -906,7 +907,9 @@ impl Store for SqliteStore {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
         if matches!(
             query.kind,
-            QueryKind::ServiceEndpoints { .. } | QueryKind::ClientTarget { .. }
+            QueryKind::ServiceEndpoints { .. }
+                | QueryKind::ClientTarget { .. }
+                | QueryKind::VmTarget { .. }
         ) && !self.ephemeral_clock_available().await?
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));

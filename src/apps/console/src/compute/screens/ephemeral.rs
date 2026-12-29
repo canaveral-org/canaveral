@@ -318,16 +318,22 @@ impl EphemeralScreen {
             .as_ref()
             .is_some_and(|lease| lease.ended_as.is_none())
         {
-            actions.push(
-                kit::action(
-                    "renew",
-                    words::RENEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.renew(window, cx)),
-                )
-                .into_any_element(),
+            let paused = matches!(
+                request.state,
+                EphemeralState::Pausing | EphemeralState::Paused | EphemeralState::Resuming
             );
+            if !paused {
+                actions.push(
+                    kit::action(
+                        "renew",
+                        words::RENEW,
+                        None,
+                        true,
+                        cx.listener(|this, _, window, cx| this.renew(window, cx)),
+                    )
+                    .into_any_element(),
+                );
+            }
             actions.push(
                 kit::action(
                     "release",
@@ -392,6 +398,13 @@ impl Render for EphemeralScreen {
         let mut details_part = div().flex().flex_col().gap_3();
         if !actions.is_empty() {
             details_part = details_part.child(kit::row("request-actions", actions));
+        }
+        let wipe = read.as_ref().and_then(|request| {
+            let lease = request.lease.as_ref()?;
+            words::wipe(&request.state, lease)
+        });
+        if let Some(wipe) = wipe {
+            details_part = details_part.child(kit::paragraphs("wipe", vec![wipe], cx));
         }
         if let Some(screen) = screen {
             content = content.child(kit::wide_section(

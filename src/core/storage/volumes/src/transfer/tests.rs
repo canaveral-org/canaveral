@@ -194,6 +194,13 @@ fn a_second_pass_sends_only_what_changed_since_the_first() {
     assert_eq!(second.sent, BLOCK as u64);
     assert_ne!(second.digest, first.digest);
     assert_eq!(bytes(target.disk()), bytes(source.disk()));
+    // The zeros keep the space that is reserved for the volume.
+    #[cfg(target_os = "linux")]
+    {
+        drop(target);
+        let usage = new.engine.recover(NO).unwrap()[0].usage.unwrap();
+        assert!(usage.allocated >= usage.logical, "{usage:?}");
+    }
 }
 
 #[test]

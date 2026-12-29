@@ -298,8 +298,25 @@ static int has_secret(void) {
         read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
     for (size_t index = 0; index < sizeof shifted - 1; ++index)
         if (actual[index] + 1 != shifted[index]) return 0;
+    /* The launcher sets the same value, and is not there to be changed. */
+    const char *variable = getenv("FIXTURE_SECRET");
+    if (!variable || strlen(variable) != sizeof shifted - 1 ||
+        memcmp(variable, actual, sizeof shifted - 1)) return 0;
+    if (open("/run/canaveral/launch", O_WRONLY) >= 0) return 0;
     return open(path, O_WRONLY) < 0
         && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
+/* The files of the service's model can be read, and nothing there changes. */
+static int has_model(void) {
+    const char expected[] = "fixture-model-marker\n";
+    const char path[] = "/run/model/tiny.gguf";
+    char actual[sizeof expected];
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || read(fd, actual, sizeof actual) != (ssize_t)(sizeof expected - 1) ||
+        memcmp(actual, expected, sizeof expected - 1) || close(fd)) return 0;
+    return open(path, O_WRONLY) < 0 && unlink(path) &&
+        open("/run/model/another", O_CREAT | O_WRONLY, 0600) < 0;
 }
 
 /* Start once, then require a fresh execution to reopen the same copy. */
@@ -309,8 +326,9 @@ static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
     if (!has_secret()) return 88;
+    if (!has_model()) return 87;
     const char value[] = "fixture-volume-marker\n";
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
@@ -370,7 +388,7 @@ static int filled(int directory, unsigned last) {
 static int grow(void) {
     const char value[] = "fixture-volume-marker\n";
     const struct timespec retry = { .tv_nsec = 100000000 };
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd < 0) {
@@ -409,7 +427,7 @@ static int full(void) {
     static char block[1 << 20];
     const char value[] = "fixture-volume-marker\n";
     const struct timespec retry = { .tv_nsec = 100000000 };
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int marker = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     int fd = openat(directory, "bulk", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);

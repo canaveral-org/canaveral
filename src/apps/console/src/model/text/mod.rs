@@ -34,8 +34,12 @@ pub mod projects;
 pub mod queue;
 #[path = "../../networking/model/text/routes.rs"]
 pub mod routes;
+#[path = "../../storage/model/text/secrets.rs"]
+pub mod secrets;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
+#[path = "../../cluster/model/text/settings.rs"]
+pub mod settings;
 #[path = "../../access/model/text/start.rs"]
 pub mod start;
 #[path = "../../update/model/text.rs"]
@@ -67,6 +71,19 @@ pub const SMALLER_TEXT: &str = "Smaller text";
 pub const USUAL_TEXT: &str = "Usual text size";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// What a hidden field says of a pasted text that it keeps as it was.
+pub fn pasted(text: &str) -> String {
+    let lines = text.lines().count();
+    let kept = match text.contains('\t') {
+        _ if lines < 2 => return "Pasted with its tabs.".into(),
+        true => "line breaks and tabs",
+        false => "line breaks",
+    };
+    format!("{lines} lines pasted. The {kept} are kept.")
+}
+/// What it says once that text was edited in the field.
+pub const PASTE_LOST: &str =
+    "The line breaks or tabs are gone because the text was changed here. Paste it again to keep them.";
 /// On a screen that needs someone signed in.
 pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";

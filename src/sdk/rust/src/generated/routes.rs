@@ -198,6 +198,36 @@ pub(crate) const ROTATE_RECOVERY_KEY: Route = Route {
     body: true,
 };
 
+/// `listSettingChanges`: `GET /installation/setting-changes`
+pub(crate) const LIST_SETTING_CHANGES: Route = Route {
+    operation_id: "listSettingChanges",
+    method: "GET",
+    path: "/installation/setting-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listSettings`: `GET /installation/settings`
+pub(crate) const LIST_SETTINGS: Route = Route {
+    operation_id: "listSettings",
+    method: "GET",
+    path: "/installation/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeSetting`: `PATCH /installation/settings`
+pub(crate) const CHANGE_SETTING: Route = Route {
+    operation_id: "changeSetting",
+    method: "PATCH",
+    path: "/installation/settings",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listJoinTokens`: `GET /join-tokens`
 pub(crate) const LIST_JOIN_TOKENS: Route = Route {
     operation_id: "listJoinTokens",
@@ -423,6 +453,26 @@ pub(crate) const SET_NODE_PLACEMENT: Route = Route {
     operation_id: "setNodePlacement",
     method: "PUT",
     path: "/nodes/{nodeId}/placement",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listNodeSettings`: `GET /nodes/{nodeId}/settings`
+pub(crate) const LIST_NODE_SETTINGS: Route = Route {
+    operation_id: "listNodeSettings",
+    method: "GET",
+    path: "/nodes/{nodeId}/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeNodeSetting`: `PATCH /nodes/{nodeId}/settings`
+pub(crate) const CHANGE_NODE_SETTING: Route = Route {
+    operation_id: "changeNodeSetting",
+    method: "PATCH",
+    path: "/nodes/{nodeId}/settings",
     query: &[],
     versioned: true,
     body: true,
@@ -948,6 +998,26 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+pub(crate) const DELETE_DATABASE: Route = Route {
+    operation_id: "deleteDatabase",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+pub(crate) const SET_DATABASE_RUNNING: Route = Route {
+    operation_id: "setDatabaseRunning",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
 pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
     operation_id: "listEphemeralChoices",
@@ -1058,6 +1128,16 @@ pub(crate) const ISSUE_LEASE_KEY: Route = Route {
     body: true,
 };
 
+/// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+pub(crate) const PAUSE_EPHEMERAL: Route = Route {
+    operation_id: "pauseEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
 pub(crate) const EXPLAIN_EPHEMERAL: Route = Route {
     operation_id: "explainEphemeral",
@@ -1083,6 +1163,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     operation_id: "renewEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+pub(crate) const RESUME_EPHEMERAL: Route = Route {
+    operation_id: "resumeEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume",
     query: &[],
     versioned: false,
     body: true,
@@ -1223,6 +1313,36 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
     operation_id: "setIngressPermission",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}/ingress-permission",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `getProjectPriority`: `GET /organisations/{organisationId}/projects/{projectId}/priority`
+pub(crate) const GET_PROJECT_PRIORITY: Route = Route {
+    operation_id: "getProjectPriority",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setProjectPriorityMaximum`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+pub(crate) const SET_PROJECT_PRIORITY_MAXIMUM: Route = Route {
+    operation_id: "setProjectPriorityMaximum",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/maximum",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setWorkPriority`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+pub(crate) const SET_WORK_PRIORITY: Route = Route {
+    operation_id: "setWorkPriority",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/priority/work",
     query: &[],
     versioned: false,
     body: true,
@@ -1518,6 +1638,56 @@ pub(crate) const RESTART_SERVICE: Route = Route {
     body: false,
 };
 
+/// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+pub(crate) const ROLL_BACK_SERVICE: Route = Route {
+    operation_id: "rollBackService",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+pub(crate) const LIST_SERVICE_VERSIONS: Route = Route {
+    operation_id: "listServiceVersions",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
+pub(crate) const LIST_PROJECT_SETTING_CHANGES: Route = Route {
+    operation_id: "listProjectSettingChanges",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/setting-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `listProjectSettings`: `GET /organisations/{organisationId}/projects/{projectId}/settings`
+pub(crate) const LIST_PROJECT_SETTINGS: Route = Route {
+    operation_id: "listProjectSettings",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/settings",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `changeProjectSetting`: `PATCH /organisations/{organisationId}/projects/{projectId}/settings`
+pub(crate) const CHANGE_PROJECT_SETTING: Route = Route {
+    operation_id: "changeProjectSetting",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/settings",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
 pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     operation_id: "listSystemImages",
@@ -1525,6 +1695,26 @@ pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     path: "/organisations/{organisationId}/projects/{projectId}/system-images",
     query: &[],
     versioned: false,
+    body: false,
+};
+
+/// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const ADD_SYSTEM_IMAGE: Route = Route {
+    operation_id: "addSystemImage",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+pub(crate) const REMOVE_SYSTEM_IMAGE: Route = Route {
+    operation_id: "removeSystemImage",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}",
+    query: &[],
+    versioned: true,
     body: false,
 };
 
@@ -1586,6 +1776,26 @@ pub(crate) const MANAGE_VM: Route = Route {
     query: &[],
     versioned: true,
     body: true,
+};
+
+/// `openVmScreen`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen`
+pub(crate) const OPEN_VM_SCREEN: Route = Route {
+    operation_id: "openVmScreen",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `openVmSsh`: `GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh`
+pub(crate) const OPEN_VM_SSH: Route = Route {
+    operation_id: "openVmSsh",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh",
+    query: &[],
+    versioned: false,
+    body: false,
 };
 
 /// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
@@ -1708,6 +1918,46 @@ pub(crate) const MANAGE_VOLUME: Route = Route {
     body: true,
 };
 
+/// `previewVolumeMove`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview`
+pub(crate) const PREVIEW_VOLUME_MOVE: Route = Route {
+    operation_id: "previewVolumeMove",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview",
+    query: &["nodeId"],
+    versioned: false,
+    body: false,
+};
+
+/// `startVolumeMove`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const START_VOLUME_MOVE: Route = Route {
+    operation_id: "startVolumeMove",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `cancelVolumeMove`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const CANCEL_VOLUME_MOVE: Route = Route {
+    operation_id: "cancelVolumeMove",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `removeVolumeMoveCopy`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy`
+pub(crate) const REMOVE_VOLUME_MOVE_COPY: Route = Route {
+    operation_id: "removeVolumeMoveCopy",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy",
+    query: &["evenIfLast"],
+    versioned: false,
+    body: false,
+};
+
 /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`
 pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
@@ -1725,6 +1975,26 @@ pub(crate) const PREVIEW_VOLUME_SNAPSHOT: Route = Route {
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview",
     query: &[],
     versioned: false,
+    body: false,
+};
+
+/// `setVolumeSnapshotSchedule`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const SET_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "setVolumeSnapshotSchedule",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `removeVolumeSnapshotSchedule`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+pub(crate) const REMOVE_VOLUME_SNAPSHOT_SCHEDULE: Route = Route {
+    operation_id: "removeVolumeSnapshotSchedule",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule",
+    query: &[],
+    versioned: true,
     body: false,
 };
 
@@ -1778,6 +2048,26 @@ pub(crate) const EXPLAIN_PLACEMENT: Route = Route {
     body: false,
 };
 
+/// `getPriorityLevels`: `GET /priority-levels`
+pub(crate) const GET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "getPriorityLevels",
+    method: "GET",
+    path: "/priority-levels",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setPriorityLevels`: `PUT /priority-levels`
+pub(crate) const SET_PRIORITY_LEVELS: Route = Route {
+    operation_id: "setPriorityLevels",
+    method: "PUT",
+    path: "/priority-levels",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listGrantCandidates`: `GET /projects/{projectId}/grant-candidates`
 pub(crate) const LIST_GRANT_CANDIDATES: Route = Route {
     operation_id: "listGrantCandidates",
@@ -1829,6 +2119,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_RECOVERY_KEY,
     REGISTER_RECOVERY_KEY,
     ROTATE_RECOVERY_KEY,
+    LIST_SETTING_CHANGES,
+    LIST_SETTINGS,
+    CHANGE_SETTING,
     LIST_JOIN_TOKENS,
     CREATE_JOIN_TOKEN,
     REVOKE_JOIN_TOKEN,
@@ -1852,6 +2145,8 @@ pub(crate) const ROUTES: &[Route] = &[
     SET_INGRESS_ADDRESSES,
     GET_NODE_METRICS,
     SET_NODE_PLACEMENT,
+    LIST_NODE_SETTINGS,
+    CHANGE_NODE_SETTING,
     GET_SHARED_WEB_LISTENERS,
     SET_SHARED_WEB_LISTENERS,
     GET_NODE_SYSTEM,
@@ -1904,6 +2199,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    DELETE_DATABASE,
+    SET_DATABASE_RUNNING,
     LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
@@ -1915,9 +2212,11 @@ pub(crate) const ROUTES: &[Route] = &[
     INVOKE_CAPABILITY,
     STREAM_CAPABILITIES,
     ISSUE_LEASE_KEY,
+    PAUSE_EPHEMERAL,
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    RESUME_EPHEMERAL,
     LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
@@ -1932,6 +2231,9 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_PROJECT_MEMBER,
     GET_INGRESS_PERMISSION,
     SET_INGRESS_PERMISSION,
+    GET_PROJECT_PRIORITY,
+    SET_PROJECT_PRIORITY_MAXIMUM,
+    SET_WORK_PRIORITY,
     LIST_PROJECT_ROLE_CHANGES,
     LIST_ROUTES,
     GET_ROUTE,
@@ -1961,13 +2263,22 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
     RESTART_SERVICE,
+    ROLL_BACK_SERVICE,
+    LIST_SERVICE_VERSIONS,
+    LIST_PROJECT_SETTING_CHANGES,
+    LIST_PROJECT_SETTINGS,
+    CHANGE_PROJECT_SETTING,
     LIST_SYSTEM_IMAGES,
+    ADD_SYSTEM_IMAGE,
+    REMOVE_SYSTEM_IMAGE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,
     EDIT_VM,
     DELETE_VM,
     MANAGE_VM,
+    OPEN_VM_SCREEN,
+    OPEN_VM_SSH,
     LIST_VOLUME_SNAPSHOTS,
     GET_VOLUME_SNAPSHOT,
     CREATE_VOLUME_SNAPSHOT,
@@ -1980,13 +2291,21 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
     MANAGE_VOLUME,
+    PREVIEW_VOLUME_MOVE,
+    START_VOLUME_MOVE,
+    CANCEL_VOLUME_MOVE,
+    REMOVE_VOLUME_MOVE_COPY,
     GET_VOLUME_RECOVERY,
     PREVIEW_VOLUME_SNAPSHOT,
+    SET_VOLUME_SNAPSHOT_SCHEDULE,
+    REMOVE_VOLUME_SNAPSHOT_SCHEDULE,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,
     ISSUE_SETUP_CREDENTIAL,
     EXPLAIN_PLACEMENT,
+    GET_PRIORITY_LEVELS,
+    SET_PRIORITY_LEVELS,
     LIST_GRANT_CANDIDATES,
     WATCH_RESOURCES,
     GET_WORK_QUEUE,

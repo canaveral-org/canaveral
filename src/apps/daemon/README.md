@@ -156,6 +156,11 @@ and asks for whole processors and whole mebibytes. Without internet access, set
 Restart the process after you change the file or an image, and after the node
 joins again. Running microVMs stay when the node is still the same.
 
+A paused microVM keeps its disk on its node, and only that node can start it
+again. Together, paused microVMs use at most a fifth of the node's disk. Build
+your images again after an upgrade: with an older image, a pause stops the
+programs as a power cut does.
+
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
 Control hands out requests only while it has one voter.
 
@@ -208,11 +213,13 @@ credentials. To copy it yourself, stop the daemon, copy the whole directory and
 encrypt the copy.
 
 The key that seals project secrets, `service-secrets-wrapping-key`, is in it
-too, so a copy opens every secret. To keep the two apart, leave that file out
-of the copy and back it up separately. When you restore, put it back with the
-daemon's account as its owner and mode 0600. Only the control node that created
-the key has it. **Without the key no secret can be read again, and no new one
-can be stored, even after you delete them all.**
+too, so a copy opens every secret. A control node that does not vote yet keeps
+it in `service-secrets-wrapping-key.offered`. To keep the two apart, leave both
+files out of the copy and back the first one up separately. When you restore, put it back with the
+daemon's account as its owner and mode 0600. Every control node gets the key
+from the others and keeps its own file. **When the last file is gone no secret
+can be read again, and no new one can be stored, even after you delete them
+all.**
 
 A daemon that you start yourself can keep the key outside the state directory.
 Create the first secret, stop the daemon, move the file, set
@@ -279,6 +286,33 @@ Other machines reconnect by themselves. Upgrade one that runs an older release:
 until then, a service with a volume can stay down there. **Everything changed
 after the backup is lost.** A machine that joined after it must join again, and one removed
 after it is back in the list. Volumes on the lost machine itself are gone.
+
+#### If a volume moved after the backup
+
+A backup knows where each volume was when it was made. If the move of a volume
+to another machine **finished** after that, also one that had already started,
+the volume is back on its old machine. Its old copy is kept there for seven days
+after the move, or as long as the move was told to keep it. Until then its
+service starts with that copy, **without what was written since the move**, and
+nothing reports it. Once the old copy is gone, the service does not start. The
+restore cannot tell which volumes these are: check every volume whose move
+finished after the time that it prints.
+
+- **Use a backup made after the move finished if there is one.** Then nothing of
+  this happens.
+- Otherwise stop the volume's service as soon as the restored node answers. If a
+  service has used the volume since the move, the newer data is still on the
+  machine it had moved to, also after the seven days: Canaveral no longer uses
+  that copy and does not remove it.
+- If nothing has used the volume since the move, and the backup was made while it
+  was moving, then the new copy can be removed after the restore. That matters
+  only when the old copy is gone already. In that case copy the file below
+  before you start the restored node.
+- The copy is a file `volume-…` in `/var/lib/canaveral-containers/data/volumes`
+  on that machine, a disk image with an ext4 file system. Its name does not have
+  the ID of the volume, so compare the size and the time of the last change. Run
+  `sync`, leave the file where it is, copy it to another folder and take your
+  files out of that copy. Canaveral cannot turn it into a volume again.
 
 ## Upgrade
 

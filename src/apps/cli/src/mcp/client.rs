@@ -142,6 +142,8 @@ type Result<T> = std::result::Result<T, Problem>;
 struct Claim {
     operation_id: Uuid,
     generation: u64,
+    /// The version of the request that it was claimed for.
+    version: u64,
     session: Option<CapabilitySession>,
     ports: Ports,
 }
@@ -237,12 +239,17 @@ impl Client {
         self.environment(call, None).await
     }
 
-    pub async fn forget(&self, request: Uuid, state: &Value) {
-        if let Some(generation) = state["generation"].as_u64() {
-            self.leases
-                .lock()
-                .await
-                .retain(|(id, _), claim| *id != request || claim.generation > generation);
+    /// Drop the lease key of a request when `state` says that it ended. The API
+    /// issues a key once, so an answer from before a claim must not drop it.
+    pub async fn forget_ended(&self, request: Uuid, state: &Value) {
+        if !key_ended(state) {
+            return;
+        }
+        let seen = (state["generation"].as_u64(), state["version"].as_u64());
+        if let (Some(generation), Some(version)) = seen {
+            self.leases.lock().await.retain(|(id, _), claim| {
+                *id != request || (claim.generation, claim.version) > (generation, version)
+            });
         }
     }
 
@@ -264,9 +271,7 @@ impl Client {
 
     pub async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
-        if request_ended(&state) {
-            self.forget(request, &state).await;
-        }
+        self.forget_ended(request, &state).await;
         Ok(state)
     }
 
@@ -317,9 +322,13 @@ impl Client {
                 let generation = resource["generation"]
                     .as_u64()
                     .ok_or_else(Problem::transport)?;
+                let version = resource["version"]
+                    .as_u64()
+                    .ok_or_else(Problem::transport)?;
                 entry.insert(Claim {
                     operation_id: Uuid::new_v4(),
                     generation,
+                    version,
                     session: None,
                     ports: Ports::default(),
                 })
@@ -391,14 +400,16 @@ fn lease_ended(state: &Value, lease: Uuid, generation: u64) -> bool {
     if current_generation != generation {
         return current_generation > generation;
     }
-    request_ended(state)
+    key_ended(state)
         || state["lease"]["id"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .is_some_and(|id| id != lease)
 }
 
-fn request_ended(state: &Value) -> bool {
+/// Whether the lease key of a request no longer works. A pause ends it too, and
+/// the owner gets another one after the resume.
+fn key_ended(state: &Value) -> bool {
     matches!(
         state["state"].as_str(),
         Some(
@@ -410,6 +421,9 @@ fn request_ended(state: &Value) -> bool {
                 | "cancelled"
                 | "deadline_passed"
                 | "refused"
+                | "pausing"
+                | "paused"
+                | "resuming"
         )
     ) || state["lease"]["endedAs"].is_string()
         || (state["lease"].is_object() && state["remainingSeconds"].as_u64() == Some(0))
@@ -935,10 +949,8 @@ mod tests {
     use canaveral_sdk::ErrorCode;
     use canaveral_sdk::{ApiError, ApiOrigin, InvalidResponseError};
 
-    #[tokio::test]
-    async fn mcp_capability_lease_ended_evicts_except_during_lifecycle_notice() {
-        let scope = (Uuid::new_v4(), Uuid::new_v4());
-        let claim_id = Uuid::new_v4();
+    /// A client that holds the key of one lease, claimed at version 5.
+    fn holding(scope: (Uuid, Uuid), claim_id: Uuid) -> (Client, CapabilitySession) {
         let origin = ApiOrigin::new("http://127.0.0.1:1".parse().unwrap()).unwrap();
         let options = ClientOptions::new(origin, Credentials::anonymous());
         let api = CanaveralClient::new(options).unwrap();
@@ -953,11 +965,38 @@ mod tests {
                 Claim {
                     operation_id: claim_id,
                     generation: 1,
+                    version: 5,
                     session: Some(session.clone()),
                     ports: Ports::default(),
                 },
             )])),
         };
+        (client, session)
+    }
+
+    #[tokio::test]
+    async fn mcp_drops_the_key_of_a_paused_lease_but_never_a_newer_one() {
+        let scope = (Uuid::new_v4(), Uuid::new_v4());
+        let (client, _) = holding(scope, Uuid::new_v4());
+        let holds = |state: &'static str, version: u64| {
+            let state = json!({"state": state, "generation": 1, "version": version});
+            let client = &client;
+            async move {
+                client.forget_ended(scope.0, &state).await;
+                client.leases.lock().await.contains_key(&scope)
+            }
+        };
+        assert!(holds("ready", 7).await);
+        // An answer from before the claim, such as that of a late retry.
+        assert!(holds("resuming", 4).await);
+        assert!(!holds("paused", 6).await);
+    }
+
+    #[tokio::test]
+    async fn mcp_capability_lease_ended_evicts_except_during_lifecycle_notice() {
+        let scope = (Uuid::new_v4(), Uuid::new_v4());
+        let claim_id = Uuid::new_v4();
+        let (client, session) = holding(scope, claim_id);
         let target = Target {
             client: &client,
             scope,

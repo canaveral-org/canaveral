@@ -220,6 +220,7 @@ pub(in crate::apply) fn authorize<'r>(
                                     member.role == OrganisationRole::Owner
                                 }
                                 Collection::ProjectMembers { .. }
+                                | Collection::SettingChanges { .. }
                                 | Collection::ProjectRoleChanges { .. }
                                 | Collection::ProjectKeys { .. }
                                 | Collection::Secrets { .. } => {
@@ -231,12 +232,14 @@ pub(in crate::apply) fn authorize<'r>(
                                 Collection::Permanent { .. }
                                 | Collection::Volumes { .. }
                                 | Collection::Databases { .. }
+                                | Collection::OwnImages { .. }
                                 | Collection::VolumeSnapshots { .. } => project_role
                                     .is_some_and(|role| identity.rules().may_build(role)),
                                 Collection::Ephemeral { .. } => project_role.is_some(),
                                 Collection::LiveVolumes { .. }
                                 | Collection::VolumeReferences { .. }
                                 | Collection::VolumeEngineFloors { .. }
+                                | Collection::VolumeMoves
                                 | Collection::LiveVolumeSnapshots { .. }
                                 | Collection::VolumeSnapshotWork { .. }
                                 | Collection::PermanentLive { .. }

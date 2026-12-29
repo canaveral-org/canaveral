@@ -82,6 +82,12 @@ crate::operations::operations! {
     cancel_ephemeral: CANCEL_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
+    /// Pause an ephemeral environment.
+    ///
+    /// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+    pause_ephemeral: PAUSE_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
+        -> crate::types::EphemeralRequest;
     /// Explain placement for an ephemeral request.
     ///
     /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
@@ -99,6 +105,12 @@ crate::operations::operations! {
     /// `renewEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew`
     renew_ephemeral: RENEW_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralRenew]
+        -> crate::types::EphemeralRequest;
+    /// Resume a paused ephemeral environment.
+    ///
+    /// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+    resume_ephemeral: RESUME_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
     /// Look up a public image by name.
     ///
@@ -160,12 +172,36 @@ crate::operations::operations! {
     restart_service: RESTART_SERVICE
         (organisation_id, project_id, resource_id)
         -> crate::types::PermanentWriteReceipt;
+    /// Give a service earlier settings again.
+    ///
+    /// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+    roll_back_service: ROLL_BACK_SERVICE
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::ServiceRollback]
+        -> crate::types::RollBackServiceResponse;
+    /// List the earlier settings of a service.
+    ///
+    /// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+    list_service_versions: LIST_SERVICE_VERSIONS
+        (organisation_id, project_id, resource_id)
+        -> crate::types::ServiceVersions;
     /// List the systems a VM can start from.
     ///
     /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
     list_system_images: LIST_SYSTEM_IMAGES
         (organisation_id, project_id)
         -> crate::types::SystemImageList;
+    /// Add a system image of your own.
+    ///
+    /// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    add_system_image: ADD_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) json [body: crate::types::OwnSystemImageSpec]
+        -> crate::types::OwnSystemImageResource;
+    /// Remove a system image of your own.
+    ///
+    /// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    remove_system_image: REMOVE_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
