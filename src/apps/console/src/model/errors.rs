@@ -436,6 +436,26 @@ pub fn describe_service_removal(error: &Error) -> Wording {
     }
 }
 
+pub const SIMULATOR_NOT_YOURS: Wording = w(
+    "Only the person who borrowed this simulator can use it.",
+    "Borrow one of your own: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_KEY_GONE: Wording = w(
+    "The key to this simulator was already given out, and it is given once.",
+    "Use it where it was opened first. If that is closed, return this simulator and borrow another one.",
+);
+
+pub const SIMULATOR_ENDED: Wording = w(
+    "The simulator was returned, or its time is up.",
+    "Borrow another one: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_AWAY: Wording = w(
+    "The Mac with this simulator does not answer.",
+    "Open the screen again in a moment.",
+);
+
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
     "A mesh public key is needed.",
@@ -730,6 +750,24 @@ pub fn describe_restart(error: &Error) -> Wording {
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a borrowed simulator that ended or did not open.
+pub fn describe_simulator_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound | ErrorCode::Forbidden) => SIMULATOR_NOT_YOURS,
+        Some(ErrorCode::LeaseKeyAlreadyIssued | ErrorCode::LeaseKeyClaimRaced) => {
+            SIMULATOR_KEY_GONE
+        }
+        Some(ErrorCode::CapabilityLeaseEnded) => SIMULATOR_ENDED,
+        Some(
+            ErrorCode::CapabilityUnavailable
+            | ErrorCode::CapabilityUnsupported
+            | ErrorCode::CapabilityRemote
+            | ErrorCode::CapabilityChannelLost,
+        ) => SIMULATOR_AWAY,
         _ => describe(error),
     }
 }

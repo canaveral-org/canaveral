@@ -423,6 +423,7 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
         moves,
         unwell,
         stops,
+        restarts,
     } = machine.leaving();
     let group = |id: &'static str, name: &'static str, tiles: Vec<&Tile>| {
         let items = super::map::placed(id, tiles)
@@ -460,12 +461,16 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
         .children(group("moves", words::MOVES, moves))
         .children(group("moves-unwell", words::MOVES_UNWELL, unwell))
         .children(group("stops", words::STOPS, stops))
+        .children(group("restarts", words::RESTARTS, restarts))
         .when(machine.vms, |this| {
             let text = match machine.vm_disks {
                 true => words::VMS_WITH_DISKS_STOP,
                 false => words::VMS_STOP,
             };
             this.child(quiet(text, cx))
+        })
+        .when(machine.public, |this| {
+            this.child(quiet(words::ADDRESSES_STAY, cx))
         })
         .when(machine.unseen, |this| {
             this.child(quiet(map::NOT_KNOWN_HERE, cx))

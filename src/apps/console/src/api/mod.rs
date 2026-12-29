@@ -35,6 +35,8 @@ mod profiles;
 mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
+#[path = "../compute/api/simulator_screen.rs"]
+mod simulator_screen;
 #[path = "../storage/api/volumes.rs"]
 mod volumes;
 
@@ -72,9 +74,10 @@ pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
     edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage, restart,
-    set_stopped, spec_text, Kind, Place,
+    set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
+pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
 pub use volumes::create_volume;
 
 use crate::{
