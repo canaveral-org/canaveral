@@ -89,7 +89,7 @@ fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);
-    CanvasPlace { id, kind, x, y }
+    Some(CanvasPlace { id, kind, x, y })
 }
 
 impl Places {
