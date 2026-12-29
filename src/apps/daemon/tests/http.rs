@@ -92,6 +92,8 @@ mod refused_changes;
 mod restart;
 #[path = "http/secrets.rs"]
 mod secret_cases;
+#[path = "http/settings.rs"]
+mod settings_routes;
 #[path = "http/stack.rs"]
 mod stack_cases;
 #[path = "http/unknown_callers.rs"]
@@ -1920,7 +1922,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "budgets": NodeBudgets::default(),
         })),
         "setNodeDefaults" => Some(json!({
-            "roles": NodeDefaults::default().roles, "budgets": NodeBudgets::default(),
+            "roles": NodeRoles::default(), "budgets": NodeBudgets::default(),
         })),
         "setPriorityLevels" => {
             let levels = serde_json::to_value(PriorityLevels::default()).unwrap();
@@ -1931,6 +1933,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "setProjectPriorityMaximum" => Some(json!({"level": 3})),
         "setWorkPriority" => Some(json!({"kind": "app", "id": id(995), "level": 4})),
+        "changeSetting" | "changeProjectSetting" => {
+            Some(json!({"key": "paused_microvm.retention", "value": 30}))
+        }
+        "changeNodeSetting" => Some(json!({"key": "paused_microvm.disk_budget", "value": 30})),
         "rotateNodeIdentity" => Some(json!({"meshPublicKey": "fixture-key", "endpoints": []})),
         "setNodePlacement" => {
             ids.insert("nodeId", vm_host_id(actor));
@@ -2875,11 +2881,14 @@ async fn tenant_matrix() {
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
-                        | "setNodeDefaults" | "setPriorityLevels" | "setModelNodes"
-                        | "removeModel" => f.auth("operator"),
-                        "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_admin")
+                        | "setNodeDefaults" | "setPriorityLevels" | "changeSetting"
+                        | "changeNodeSetting" | "setModelNodes" | "removeModel" => {
+                            f.auth("operator")
                         }
+                        "editProjectMember"
+                        | "deleteProjectMember"
+                        | "deleteProjectKey"
+                        | "changeProjectSetting" => f.auth("project_admin"),
                         "editMe" => f.auth(actor),
                         _ if kind.is_some() || volumes || snapshots || databases || secrets => {
                             f.auth("project_admin")
@@ -2993,6 +3002,11 @@ async fn tenant_matrix() {
                         | "setNodePlacement"
                         | "getNodeDefaults"
                         | "setNodeDefaults"
+                        | "listSettings"
+                        | "changeSetting"
+                        | "listNodeSettings"
+                        | "changeNodeSetting"
+                        | "listSettingChanges"
                         | "listJoinTokens"
                         | "createJoinToken"
                         | "revokeJoinToken"
@@ -3004,6 +3018,8 @@ async fn tenant_matrix() {
                     && matches!(
                         name,
                         "getNodeDefaults"
+                            | "listSettings"
+                            | "listSettingChanges"
                             | "listJoinTokens"
                             | "getJoinMaterial"
                             | "getControlSet"
@@ -3049,6 +3065,9 @@ async fn tenant_matrix() {
                             | "rotateNodeIdentity"
                             | "setNodePlacement"
                             | "setNodeDefaults"
+                            | "changeSetting"
+                            | "listNodeSettings"
+                            | "changeNodeSetting"
                             | "createJoinToken"
                             | "revokeJoinToken"
                     )
@@ -3057,6 +3076,9 @@ async fn tenant_matrix() {
                         "getNodeUsage" => format!("/nodes/{}/usage", id(9999)),
                         "listNodeMetrics" | "getNodeMetrics" => {
                             format!("/nodes/{}/metrics", id(9999))
+                        }
+                        "listNodeSettings" | "changeNodeSetting" => {
+                            format!("/nodes/{}/settings", id(9999))
                         }
                         "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
                         "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
@@ -3076,7 +3098,7 @@ async fn tenant_matrix() {
                             format!("/nodes/{}/system/network", id(9999))
                         }
                         "keepNodeNetwork" => format!("/nodes/{}/system/network/keep", id(9999)),
-                        "rotateNodeIdentity" | "setNodeDefaults" => {
+                        "rotateNodeIdentity" | "setNodeDefaults" | "changeSetting" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
                         "setNodePlacement" => format!("/nodes/{}/placement", id(9999)),
@@ -3095,7 +3117,7 @@ async fn tenant_matrix() {
                     if let Some(version) = case.version {
                         request = request.header("If-Match", format!("\"{version}\""));
                     }
-                    if name == "setNodeDefaults" {
+                    if matches!(name, "setNodeDefaults" | "changeSetting") {
                         // The singleton has no missing ID. Exercise the
                         // operator-only identity PATCH against a missing node.
                         request =

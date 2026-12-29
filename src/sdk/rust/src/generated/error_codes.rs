@@ -322,6 +322,16 @@ pub enum ErrorCode {
     SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `setting_level`
+    SettingLevel,
+    /// `setting_out_of_range`
+    SettingOutOfRange,
+    /// `setting_outside_limits`
+    SettingOutsideLimits,
+    /// `setting_type`
+    SettingType,
+    /// `setting_unknown`
+    SettingUnknown,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -539,6 +549,11 @@ impl ErrorCode {
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
+        Self::SettingLevel,
+        Self::SettingOutOfRange,
+        Self::SettingOutsideLimits,
+        Self::SettingType,
+        Self::SettingUnknown,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
@@ -727,6 +742,11 @@ impl ErrorCode {
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::SettingLevel => "setting_level",
+            Self::SettingOutOfRange => "setting_out_of_range",
+            Self::SettingOutsideLimits => "setting_outside_limits",
+            Self::SettingType => "setting_type",
+            Self::SettingUnknown => "setting_unknown",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
@@ -918,6 +938,11 @@ impl From<&str> for ErrorCode {
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "setting_level" => Self::SettingLevel,
+            "setting_out_of_range" => Self::SettingOutOfRange,
+            "setting_outside_limits" => Self::SettingOutsideLimits,
+            "setting_type" => Self::SettingType,
+            "setting_unknown" => Self::SettingUnknown,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,

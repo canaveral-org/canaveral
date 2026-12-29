@@ -74,6 +74,8 @@ mod run;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "cluster/settings.rs"]
+mod settings;
 #[path = "compute/simulator.rs"]
 mod simulator;
 #[path = "compute/stack.rs"]
@@ -166,6 +168,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    #[command(about = "Show and change the settings of the cluster, a project or a machine")]
+    Settings {
+        #[command(subcommand)]
+        command: settings::Settings,
     },
     /// Install Canaveral OS on a machine.
     Os {
@@ -565,6 +572,11 @@ pub(crate) const NO_START: &str = "none";
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A setting was refused; `allowed` says what can be chosen.
+    Setting {
+        refusal: Refusal,
+        allowed: Box<str>,
+    },
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
@@ -694,6 +706,7 @@ impl Failure {
             Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::Setting { refusal, .. }
             | Self::AdminRoleRefused(refusal)
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
@@ -712,6 +725,11 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Setting { refusal, allowed } => {
+                let mut problem = refusal.json();
+                problem["allowed"] = json!(allowed);
+                problem
+            }
             Self::Machine(receipt) => json!({
                 "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
             }),
@@ -823,6 +841,7 @@ impl fmt::Display for Failure {
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
             ),
+            Self::Setting { refusal, allowed } => write!(out, "{refusal}. Allowed: {allowed}"),
             Self::AdminRoleRefused(refusal) => write!(
                 out,
                 "{refusal}. A daemon that is not upgraded yet does not know the admin role. Until you upgrade it, make this change with the CLI of its own release."
@@ -1337,6 +1356,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
+        Operation::Settings { command } => command.run(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,

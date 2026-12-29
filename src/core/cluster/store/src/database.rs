@@ -1509,8 +1509,9 @@ fn migrate(
             // Format 79 gates one secrets key for several control nodes.
             // Format 80 gates the snapshot schedule of a volume.
             // Format 81 gates priority levels.
+            // Format 82 gates stored settings and the record of their changes.
             // None of them changes the SQLite tables.
-            56..=81 => {
+            56..=82 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }
