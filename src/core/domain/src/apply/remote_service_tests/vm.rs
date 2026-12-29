@@ -3,6 +3,7 @@
 
 use super::stop::{drive, execution, held, only, report, runnable, start, stop, tick, work};
 use super::*;
+use crate::container::{plan_visit, VisitAction};
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
 pub(super) fn vm_with_disk() -> ServiceWithVolume {
@@ -433,6 +434,23 @@ fn set_draining(f: &mut ServiceWithVolume, at: u64, draining: bool) {
     assert!(matches!(drained, Applied::Resource(Resource::Node(_))));
 }
 
+/// What an upgrade waits for before it takes the machine down.
+fn still_leaving(f: &ServiceWithVolume) -> usize {
+    let View::NodeMaintenance(report) = read_as(
+        &f.tx,
+        Actor::Session(verifier(1)),
+        QueryKind::NodeMaintenance,
+    )
+    .unwrap() else {
+        panic!("not a maintenance report")
+    };
+    let host = report
+        .items
+        .iter()
+        .find(|entry| entry.node_id == SECOND.node_id);
+    host.unwrap().leaving.len()
+}
+
 /// The host says that the VM ended while it drains or only afterwards. Either
 /// way the VM stays off during the drain and comes back beside its disk.
 #[test]
@@ -442,11 +460,12 @@ fn a_linux_vm_comes_back_after_its_host_was_drained() {
         let vm = f.service;
         let disk = f.copy();
         set_draining(&mut f, 60, true);
+        assert_eq!(still_leaving(&f), 1);
         if ended_during_the_drain {
             report(&mut f.tx, first, 3, RemoteResult::Absent);
             assert!(retired_lease(&f.tx, first));
             f.detach(first);
-            let mut offer = || {
+            let offer = |f: &mut ServiceWithVolume| {
                 let offer = RemotePlacement::Offer {
                     object: vm,
                     replica: 0,
@@ -455,11 +474,15 @@ fn a_linux_vm_comes_back_after_its_host_was_drained() {
                 };
                 remote(&mut f.tx, CONTROL, offer)
             };
-            // The first one only clears the old permit. The disk keeps the VM
-            // here, and this host takes nothing new.
-            assert!(matches!(offer(), Applied::Resource(_)));
+            // The first one only clears the old permit, and control asks for
+            // it by itself. The disk keeps the VM here, and this host takes
+            // nothing new.
+            let next = plan_visit(&execution(&f.tx, vm, 0), None, 0);
+            assert!(matches!(next, VisitAction::CleanupOffer { .. }));
+            assert!(matches!(offer(&mut f), Applied::Resource(_)));
+            assert_eq!(still_leaving(&f), 0, "the machine can go down now");
             assert_eq!(
-                offer(),
+                offer(&mut f),
                 Applied::Rejected(ErrorCode::PermanentReportAuthority)
             );
             assert_eq!(dispatch(&f.tx, SECOND, None).0, None);
