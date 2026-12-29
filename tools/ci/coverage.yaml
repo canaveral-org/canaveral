@@ -13859,6 +13859,29 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - api:previewVolumeMove
+      - api:startVolumeMove
+      - api:cancelVolumeMove
+      - api:removeVolumeMoveCopy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::a_volume_moves_and_its_previous_copy_is_removed_over_http
+          - http::volume_move::a_volume_move_is_for_those_who_may_change_the_volume
+          - http::volume_move::every_volume_move_state_is_in_the_contract
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume move-preview
+      - cli:volume move
+      - cli:volume cancel-move
+      - cli:volume remove-previous-copy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::volume_move_cli_previews_moves_and_removes_the_previous_copy
+  - capabilities:
       - cli:volume
       - cli:volume list
       - cli:volume show
@@ -20302,6 +20325,9 @@ coverage:
           - canaverald::storage_host::member::moving::tests::a_caller_without_the_secret_learns_nothing
           - canaverald::storage_host::member::moving::tests::only_the_address_of_the_target_is_heard
           - canaverald::storage_host::member::moving::tests::a_slow_caller_holds_the_port_only_for_a_moment
+          - canaverald::storage_host::member::moving::tests::a_source_does_not_wait_on_a_port_that_closed
+          - canaverald::storage_host::member::moving::tests::a_half_that_cannot_stop_yet_holds_up_only_its_own_volume
+          - canaverald::storage_host::member::moving::tests::a_moved_volume_gets_its_writer_only_after_the_last_half_ended
           - canaverald::storage_host::member::moving::tests::the_engine_gets_a_copy_back_from_a_half_that_waits
           - canaverald::storage_host::member::moving::tests::an_unfinished_filesystem_is_not_copied
           - canaverald::storage_host::member::moving::tests::only_a_nodes_own_disk_counts_against_the_move

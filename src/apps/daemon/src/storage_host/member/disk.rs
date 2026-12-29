@@ -8,6 +8,8 @@ use super::{
     copies::{Copies, Filling},
     Moves, Reply, Request, Work,
 };
+#[cfg(target_os = "linux")]
+use super::{WriterJob, WriterReceipt};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeRefusal};
 use canaveral_volume::snapshot::{SnapshotError, Target};
 use std::path::PathBuf;
@@ -191,22 +193,22 @@ impl Haste {
 type RestoreTarget<D> = fn(&D, &VolumeCall, &VolumeEngineFloor) -> Result<Target, SnapshotError>;
 
 pub struct MemberDisk<D = LocalVolumeDriver> {
-    driver: D,
+    pub(super) driver: D,
     restore_target: RestoreTarget<D>,
     copies: Copies,
-    recovery: Option<Recovery>,
+    pub(super) recovery: Option<Recovery>,
     after: Option<Uuid>,
     moves: Option<Moves>,
     /// The last fault, so that the log names it once and not on every sweep.
     fault: Option<(Uuid, VolumeFault)>,
     #[cfg(target_os = "linux")]
-    writer_after: Option<Uuid>,
+    pub(super) writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
     haste: Haste,
 }
 
 #[derive(Default)]
-struct Recovery {
+pub(super) struct Recovery {
     revision: Option<Version>,
     floors: Vec<VolumeEngineFloor>,
 }
@@ -328,11 +330,37 @@ impl MemberDisk {
         runtime: &std::sync::Mutex<canaveral_container::Runtime>,
         exchange: &mut impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<bool, ErrorCode> {
-        let after = self.writer_after;
-        let Some(job) = self.next_writer(exchange).await? else {
+        let apply = |driver: &_, job: &_| writers.apply(driver, runtime, job);
+        let Some(job) = self.writer_turn(apply, exchange).await? else {
             return Ok(self.writer_after.is_some());
         };
-        let receipt = writers.apply(&self.driver, runtime, &job)?;
+        writers.reported(&job)?;
+        self.haste.arm(Instant::now());
+        Ok(true)
+    }
+
+    /// The next attach or detach. Returns the one that control has recorded.
+    #[cfg(target_os = "linux")]
+    pub(super) async fn writer_turn(
+        &mut self,
+        apply: impl FnOnce(&LocalVolumeDriver, &WriterJob) -> Result<WriterReceipt, ErrorCode>,
+        mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
+    ) -> Result<Option<WriterJob>, ErrorCode> {
+        let after = self.writer_after;
+        let Some(job) = self.next_writer(&mut exchange).await? else {
+            return Ok(None);
+        };
+        // A copy that is still being filled is locked. The engine would keep
+        // that refusal for good, so the job waits for a later turn.
+        let volume = job.floor.volume_id;
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.unlocked(volume))
+        {
+            return Ok(None);
+        }
+        let receipt = apply(&self.driver, &job)?;
         let waits = receipt.no_room();
         // The report counts too, but it is never left out.
         self.haste.spend(Instant::now());
@@ -349,9 +377,7 @@ impl MemberDisk {
         if waits {
             return Err(ErrorCode::VolumeNotReady);
         }
-        writers.reported(&job)?;
-        self.haste.arm(Instant::now());
-        Ok(true)
+        Ok(Some(*job))
     }
 
     #[cfg(target_os = "linux")]
@@ -446,8 +472,14 @@ impl<D: VolumeDriver> MemberDisk<D> {
             self.after = next_after;
             return Ok(());
         }
-        if let Some(moves) = &mut self.moves {
-            moves.release(call.volume);
+        // What still runs on this volume must not hold up the others.
+        if self
+            .moves
+            .as_mut()
+            .is_some_and(|moves| !moves.release(call.volume))
+        {
+            self.after = next_after;
+            return Ok(());
         }
         let mut event = match self.driver.call(call, floor) {
             Ok(event) => event,

@@ -514,6 +514,13 @@ impl Fits for BucketUsage {
 
 pub type CaFingerprint = String;
 
+union! {
+    CancelVolumeMoveResponse {
+        VolumeResource(VolumeResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 string_enum! {
     CanvasKind {
         Service => "service",
@@ -8789,6 +8796,13 @@ impl Fits for RemotePlacementStepPlaced {
     }
 }
 
+union! {
+    RemoveVolumeMoveCopyResponse {
+        VolumeResource(VolumeResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResourceAmounts {
     #[serde(rename = "cpuMillicores")]
@@ -10092,6 +10106,13 @@ impl Fits for ShownApps {
     }
 }
 
+union! {
+    StartVolumeMoveResponse {
+        VolumeResource(VolumeResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SystemImage {
     #[serde(rename = "architecture")]
@@ -10731,6 +10752,47 @@ string_enum! {
         Keeping => "keeping",
         Removing => "removing",
         Ended => "ended",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMovePreview {
+    #[serde(rename = "block")]
+    pub block: Option<VolumeMoveBlock>,
+    #[serde(rename = "copySeconds")]
+    pub copy_seconds: u64,
+    #[serde(rename = "downtimeSeconds")]
+    pub downtime_seconds: u64,
+    #[serde(rename = "services", default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<Id>>,
+    #[serde(rename = "sizeBytes", default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
+}
+
+impl Fits for VolumeMovePreview {
+    fn fits(&self) -> bool {
+        true
+            && self.block.fits()
+            && self.copy_seconds.fits()
+            && self.downtime_seconds.fits()
+            && self.services.fits()
+            && self.size_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMoveRequest {
+    #[serde(rename = "keepSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub keep_seconds: Option<u64>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+}
+
+impl Fits for VolumeMoveRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.keep_seconds.fits()
+            && self.node_id.fits()
     }
 }
 
@@ -11768,6 +11830,7 @@ pub fn round_trip(
         "BrowserSession" => again::<BrowserSession>(value),
         "BucketUsage" => again::<BucketUsage>(value),
         "CaFingerprint" => again::<CaFingerprint>(value),
+        "CancelVolumeMoveResponse" => again::<CancelVolumeMoveResponse>(value),
         "CanvasKind" => again::<CanvasKind>(value),
         "CanvasPlace" => again::<CanvasPlace>(value),
         "CapabilityByteRange" => again::<CapabilityByteRange>(value),
@@ -12255,6 +12318,7 @@ pub fn round_trip(
         "RemotePlacementStepBlocked" => again::<RemotePlacementStepBlocked>(value),
         "RemotePlacementStepPending" => again::<RemotePlacementStepPending>(value),
         "RemotePlacementStepPlaced" => again::<RemotePlacementStepPlaced>(value),
+        "RemoveVolumeMoveCopyResponse" => again::<RemoveVolumeMoveCopyResponse>(value),
         "ResourceAmounts" => again::<ResourceAmounts>(value),
         "RoutePage" => again::<RoutePage>(value),
         "RouteResource" => again::<RouteResource>(value),
@@ -12329,6 +12393,7 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "ShownApp" => again::<ShownApp>(value),
         "ShownApps" => again::<ShownApps>(value),
+        "StartVolumeMoveResponse" => again::<StartVolumeMoveResponse>(value),
         "SystemImage" => again::<SystemImage>(value),
         "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
         "SystemImageList" => again::<SystemImageList>(value),
@@ -12363,6 +12428,8 @@ pub fn round_trip(
         "VolumeMoveFailure" => again::<VolumeMoveFailure>(value),
         "VolumeMoveFirstCopy" => again::<VolumeMoveFirstCopy>(value),
         "VolumeMovePhase" => again::<VolumeMovePhase>(value),
+        "VolumeMovePreview" => again::<VolumeMovePreview>(value),
+        "VolumeMoveRequest" => again::<VolumeMoveRequest>(value),
         "VolumeName" => again::<VolumeName>(value),
         "VolumeObservation" => again::<VolumeObservation>(value),
         "VolumePage" => again::<VolumePage>(value),
