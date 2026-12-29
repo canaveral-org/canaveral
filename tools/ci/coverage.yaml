@@ -4802,7 +4802,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
-          - canaveral_domain_cluster::settings::tests::invalid_definitions_are_refused
+          - canaveral_domain_cluster::settings::tests::incomplete_definitions_are_refused
   - capabilities:
       - feature:machine-join-registry-defaults
     checks:
@@ -10600,7 +10600,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_fairness_holds_after_service_counters_saturate
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_admission_treats_the_reservation_limit_as_no_room
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_lifecycle_quota_policy_and_deduplication
-          - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_fairness_bounds_and_priority_age
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_fairness_bounds_and_priority_order
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_admission_skips_blocked_head_and_scales
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::ephemeral_admission_skips_whole_nonfitting_shapes
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::clock_backfills_pre_index_waiting_rows_without_changing_admission
