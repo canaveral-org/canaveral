@@ -24,7 +24,8 @@ jobs:
       binaries: ${{ steps.selection.outputs.binaries }}
     env:
       CARGO_BUILD_JOBS: '3'
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_OPT_LEVEL: '1'
       CARGO_INCREMENTAL: '0'
     steps:
       - id: selection

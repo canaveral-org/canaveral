@@ -47,6 +47,7 @@ serial() {
 }
 renewal() {
   local first current attempt
+  wait_for 150 replicas_ready web 2 || return
   wait_for 150 page_secure || return
   first=$(serial) || return
   for ((attempt=1; attempt<=330; attempt++)); do
@@ -64,7 +65,7 @@ refuse_duplicate() {
     grant_ingress && apply "$app" >/dev/null && id=$(cli service show web | jq -er .id) || exit 1
     route_spec "$id" second >"$second" || exit 1
     id=$(cat /proc/sys/kernel/random/uuid) || exit 1
-    cli route create "$id" --spec "$second" >/dev/null || exit 1
+    cli permanent route create "$id" --spec "$second" >/dev/null || exit 1
     hostname_cli claim "$id" --generation 1 --node "$host_node" >"$scratch/duplicate-claim" 2>"$scratch/duplicate-error" || result=$?
     local problem
     problem=$(error_code <"$scratch/duplicate-error") || exit 1
@@ -111,7 +112,7 @@ scenario() {
   service=$(cli service show web | jq -er .id)
   route_spec "$service" site >"$scratch/route"
   route=$(cat /proc/sys/kernel/random/uuid)
-  cli route create "$route" --spec "$scratch/route" >/dev/null
+  cli permanent route create "$route" --spec "$scratch/route" >/dev/null
   generation=$(hostname_cli claim "$route" --generation 1 --node "$host_node" | jq -er .generation)
   txt=$(hostname_cli txt "$route" | jq -ce --arg address "$host_address" '{(.name):{TXT:[.value]},"acceptance.example.com":{A:[$address]}}')
   outside_dns "$txt"

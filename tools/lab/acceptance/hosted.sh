@@ -30,6 +30,27 @@ pids=()
 vms=()
 waiters=()
 failed_guest=
+sample_guest() {
+  local address=$1
+  # One SSH session per guest. Reconnect after the reboot and loss checks.
+  while :; do
+    "$CVL_SSH" "$address" sudo -n bash -c '
+      while :; do
+        printf "sample %s " "$(date -u +%T)"
+        cut -d" " -f1-3 /proc/loadavg | sed "s/^/load=/"
+        awk "/^Mem(Total|Available):/ {print}" /proc/meminfo
+        for resource in cpu io memory; do
+          sed "s/^/pressure-$resource /" "/proc/pressure/$resource"
+        done
+        jq -r '\''.raftLeader |
+          if .status == "known" then "leader \(.term) \(.nodeId)" else "leader unknown" end'\'' \
+          /run/canaveral-core/status.json 2>/dev/null || echo "leader unknown"
+        sleep 10
+      done
+    ' </dev/null
+    sleep 5
+  done
+}
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   local status=$? pid tap
@@ -46,6 +67,14 @@ cleanup() {
       step=not-started
       if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
       printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
+      if [[ -s $guest/pressure.log ]]; then
+        awk '/^leader / {
+          if ($2 == "unknown") { unknown++; next }
+          key = $2 " " $3; if (seen && key != previous) changes++; seen++; previous = key
+        } END {printf "leader_changes_sampled=%d leader_samples_known=%d leader_samples_unknown=%d\n", changes, seen, unknown}' \
+          "$guest/pressure.log" >&2
+        node "$here/diagnostics.mjs" "$guest/pressure.log" >&2
+      fi
       if [[ $phase == guests ]] || ! $alive; then
         node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
       fi
@@ -159,14 +188,20 @@ done
 fi
 
 phase=guests
+export CVL_HOST_CPUS=1
+case "$choice" in A|G|H) CVL_HOST_CPUS=2 ;; esac
+cache=unsafe
+# Keep the production guest flush semantics in data, node-loss and upgrade
+# rehearsals. In G, power.sh kills QEMU while the runner stays up.
+case "$choice" in B|G|H) cache=writeback ;; esac
 slot=0
 for address in $CVL_NODES; do
   slot=$((slot + 1))
   guest=$scratch/n$slot
   mkdir "$guest"
   memory=3072
-  cpus=2
-  if ((slot <= 3)); then memory=1100; cpus=1; fi
+  cpus=$CVL_HOST_CPUS
+  if ((slot <= 3)); then memory=1400; cpus=1; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -205,7 +240,7 @@ CLOUD
   cloud-localds --network-config="$guest/network-config" "$guest/seed.img" "$guest/user-data" "$guest/meta-data" >"$guest/seed.log" 2>&1
   qemu-img create -q -f qcow2 -F qcow2 -b "$scratch/$image" "$guest/root.qcow2" 16G
   qemu-system-x86_64 -enable-kvm -cpu host -smp "$cpus" -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
-    -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap" \
+    -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap,cache=$cache" \
     -drive "file=$guest/seed.img,if=virtio,format=raw,readonly=on" \
     -netdev "tap,id=nic,ifname=$tap,script=no,downscript=no" -device "virtio-net-pci,netdev=nic,mac=$mac" >"$guest/qemu.log" 2>&1 &
   pids+=("$!")
@@ -245,6 +280,10 @@ done
 failed_guest=
 
 phase=cluster
+for slot in 1 2 3 4 5 6; do
+  sample_guest "$subnet.$((slot+10))" >"$scratch/n$slot/pressure.log" 2>&1 &
+  pids+=("$!")
+done
 export CVL_PORT=19440 CVL_SESSION=$scratch/session.json
 ssh -i "$CVL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
   -o "UserKnownHostsFile=$CVL_SSH_HOSTS" -o ExitOnForwardFailure=yes -N \

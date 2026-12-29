@@ -39,7 +39,7 @@ postgres_ready() {
 postgres_connections() {
   local count=0 job slot concurrent=0 attempt
   local clients=()
-  connect sql pg && wait_for 100 postgres_ready || return 1
+  wait_for 150 replicas_ready sql 1 && connect sql pg && wait_for 100 postgres_ready || return 1
   for slot in 1 2 3 4; do
     PGAPPNAME=cvl-acceptance-parallel PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p 19808 -U nobody -d postgres \
       -Atqc 'select pg_sleep(10), pg_backend_pid()' >"$scratch/psql-$slot" 2>"$scratch/psql-$slot.log" &

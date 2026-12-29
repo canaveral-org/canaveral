@@ -18,7 +18,7 @@ export function safeTail(input, limit = 18) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (const path of process.argv.slice(2)) {
-    if (!existsSync(path) || !/(?:^|\/)(?:qemu|serial|ssh|apt|cloud-init|cluster|registry|daemon|check|connect|upgrade|rollback|install-[0-5]|psql-[1-4]|group-(?:[A-H]|promotion))\.log$/.test(path)) continue;
+    if (!existsSync(path) || !/(?:^|\/)(?:qemu|serial|ssh|apt|cloud-init|cluster|registry|daemon|check|connect|pressure|readiness|upgrade|rollback|install-[0-5]|psql-[1-4]|group-(?:[A-H]|promotion))\.log$/.test(path)) continue;
     const fd = openSync(path, 'r');
     try {
       const size = fstatSync(fd).size;

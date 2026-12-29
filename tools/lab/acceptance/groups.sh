@@ -71,7 +71,34 @@ wait_for() {
     sleep 2
   done
   printf 'group %s: %s timed out waiting for %s after %d attempts\n' "$group" "$step" "$1" "$retries" >&2
+  case "$1" in
+    replicas_ready) diagnose_replicas "$2" "$3" ;;
+    worker_replaced) diagnose_replicas worker 1 ;;
+  esac
   return 1
+}
+diagnose_replicas() {
+  local service=$1 wanted=$2 document id address
+  local report="$scratch/readiness.log"
+  if ! document=$(timeout 15 "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" \
+      --session-file "$CVL_SESSION" --output json service --organisation "$org" --project "$project" show "$service" 2>"$report"); then
+    node "$here/diagnostics.mjs" "$report" >&2
+    return
+  fi
+  id=$(jq -er .id <<<"$document") || return
+  jq -r --arg service "$service" --argjson wanted "$wanted" '
+      "service=\($service) wantedReady=\($wanted) state=\(.state) generation=\(.generation)",
+      (.conditions[]? | "condition=\(.)"), (.observed[]? | "observed=\(.)"),
+      (.replicaSteps[]? | "placement=\(.)")' <<<"$document" >"$report"
+  node "$here/diagnostics.mjs" "$report" >&2
+  while read -r address _; do
+    [[ $address =~ \.1[456]$ ]] || continue
+    timeout 10 "$CVL_SSH" "$address" sudo -n journalctl --no-pager -u canaveral-executor.service \
+      --grep "$id" -n 12 </dev/null >"$report" 2>&1 || true
+    printf 'executor %s, service=%s\n' "$address" "$service" >&2
+    if [[ ! -s $report ]]; then printf 'no executor entries naming this service\n' >&2; fi
+    node "$here/diagnostics.mjs" "$report" >&2
+  done <"$CVL_TEST_TMP/nodes.tsv"
 }
 make_secret() {
   openssl rand -hex 32 | tr -d '\n' >"$1" || return
@@ -368,8 +395,16 @@ case "$group" in
   C)
     step='create the file-delivered secret'
     create_secret
-    step='apply and connect to the secret reader'
+    step='apply and wait for the secret reader'
     apply "$app" >/dev/null
+    if ! wait_for 150 replicas_ready worker 1; then
+      check 'replacement read after restart' false || true
+      for location in ps 'proc cmdline' logs 'API responses' 'node state on disk'; do
+        skip_check "absence from $location" 'the secret reader never reached ready'
+      done
+      exit "$status"
+    fi
+    step='connect to the secret reader'
     connect worker
     check 'replacement read after restart' replace_secret || true
     step='prepare the private scan patterns'

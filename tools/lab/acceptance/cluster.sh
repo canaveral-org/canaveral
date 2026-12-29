@@ -114,14 +114,45 @@ promotable() {
 step='wait for and promote both control learners'
 retry 120 promotable
 membership "$(jq -cn --argjson voters "$voters" '{Transition:{voters:$voters,departing:{}}}')"
-control_set | jq -e --argjson expected "$voters" '(.current.voterSets | length) == 1 and (.current.voterSets[0] | sort) == ($expected | sort) and .pending == null' >/dev/null
+settled_revision() {
+  control_set | jq -ce --argjson expected "$voters" '
+    select((.current.voterSets | length) == 1 and
+      (.current.voterSets[0] | sort) == ($expected | sort) and .pending == null) |
+    .current | {term,index,leader}'
+}
+roster=$(retry 60 settled_revision </dev/null)
 note 'three control voters'
+renewal_ready() {
+  "$CVL_SSH" "$1" sudo -n cat /run/canaveral-core/status.json </dev/null |
+    jq -e --argjson expected "$roster" '
+      .raftLeader.status == "known" and
+      .renewalRosterPin.revision == $expected and
+      .renewalRosterPin.membershipChanged == false' >/dev/null
+}
+# The initial single-voter roster must never be pinned. At this point no
+# workloads exist, and two voters can keep quorum during each restart.
+for slot in 2 3 1; do
+  address=${nodes[slot-1]}
+  step="enable and verify the settled renewal roster on $address"
+  "$CVL_SSH" "$address" sudo -n bash -euc '
+    dir=/etc/systemd/system/service.d
+    install -d "$dir"
+    printf "[Service]\nEnvironment=CANAVERAL_CORE_ORDINARY_RENEWAL=true\n" >"$dir/80-acceptance-renewal.conf"
+    systemctl daemon-reload
+    systemctl restart canaveral-core.service
+  ' </dev/null
+  retry 90 renewal_ready "$address" </dev/null
+done
+note 'ordinary renewal pinned on all three voters'
 
 step='create the acceptance organisation'
 org=$(cli org create acceptance --self-owner | jq -er .organisation.id)
 printf '%s\n' "$org" >"$CVL_TEST_TMP/org"
 tenancy=$(jq -cn --arg org "$org" '{kind:"dedicated",organisationId:$org}')
-budgets=$(jq -cn '{cpuMillicores:0,memoryBytes:0,diskBytes:0,gpuMemoryBytes:0} as $zero | {permanent:($zero + {cpuMillicores:2000,memoryBytes:2147483648,diskBytes:1073741824}),ephemeral:$zero,headroom:$zero,failoverReserve:null,volumeBytes:1073741824}')
+budgets=$(jq -cn --argjson cpu "$((CVL_HOST_CPUS * 1000))" '
+  {cpuMillicores:0,memoryBytes:0,diskBytes:0,gpuMemoryBytes:0} as $zero |
+  {permanent:($zero + {cpuMillicores:$cpu,memoryBytes:2147483648,diskBytes:1073741824}),
+   ephemeral:$zero,headroom:$zero,failoverReserve:null,volumeBytes:1073741824}')
 for slot in 4 5 6; do
   address=${nodes[slot-1]}
   step="stage the container installer on $address"
