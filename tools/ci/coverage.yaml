@@ -19146,6 +19146,7 @@ coverage:
           - command_roundtrip::command_roundtrip
           - canaveral_domain_identity::policy::tests::only_the_secret_actions_reach_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_secret_says_which_lost_machine_has_its_current_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
           - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
           - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets
@@ -19164,6 +19165,7 @@ coverage:
         tests:
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
           - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
+          - canaveral-bin::cli::secret::tests::a_list_marks_what_a_removed_machine_received
           - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
           - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
       - job: core/sdk
