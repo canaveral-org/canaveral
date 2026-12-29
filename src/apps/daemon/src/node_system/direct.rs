@@ -464,6 +464,9 @@ mod tests {
         assert!(answer.contains(r#""outcome":"accepted""#), "{answer}");
         let answer = ask(address, 2, &restart(8)).await.unwrap();
         assert!(answer.contains(r#""outcome":"unsupported""#), "{answer}");
+        let answer = ask(address, 2, &get(&format!("{own}/network"))).await;
+        let answer = answer.unwrap();
+        assert!(answer.contains(r#""outcome":"unsupported""#), "{answer}");
 
         let other = Uuid::from_u128(1);
         for path in [

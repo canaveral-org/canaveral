@@ -12,6 +12,9 @@ use uuid::Uuid;
 
 /// A node with this inventory feature can make, restore and remove snapshots.
 pub const VOLUME_SNAPSHOT_FEATURE: &str = "volume_snapshot";
+/// It also sees what a service writes during the copy, so writes only wait
+/// while it reads the last of that.
+pub const VOLUME_SNAPSHOT_FOLLOW_FEATURE: &str = "volume_snapshot_follow";
 /// Volumes that can be filled from one snapshot at a time.
 pub const MAX_SNAPSHOT_RESTORES: usize = 8;
 

@@ -27,6 +27,8 @@ pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 /// for a service that asks. It comes and goes, so a host without it is not
 /// outdated.
 pub const INTERNET_READY_FEATURE: &str = "internet_ready";
+/// A host with this feature gives a container the secrets it names, as files.
+pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
 /// A host executor with this feature keeps its containers through a change of
 /// the control nodes and starts them under several. No spec asks for it.
 pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
@@ -35,10 +37,12 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 3] = [
+pub const SERVICE_FEATURES: [&str; 5] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE,
+    SERVICE_SECRETS_FEATURE,
 ];
 
 /// The image of one service container.
@@ -310,6 +314,14 @@ pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
 }
 
 impl ServiceSpec {
+    /// Whether this service uses what schema 61 added. Log entries from before
+    /// it are replayed against exactly this, so it never grows.
+    pub fn names_image_or_environment(&self) -> bool {
+        self.containers.iter().any(|container| {
+            matches!(container.image, ServiceImage::Registry(_)) || container.environment.is_some()
+        })
+    }
+
     /// The features a host must have to carry this service out as written.
     /// An earlier host refuses or silently drops what they stand for.
     pub fn required_features(&self) -> BTreeSet<&'static str> {
@@ -323,6 +335,7 @@ impl ServiceSpec {
                         .environment
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                    (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
                 ]
             })
             .flatten()

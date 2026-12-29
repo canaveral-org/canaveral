@@ -304,13 +304,21 @@ impl Drop for FixtureProcess {
     }
 }
 
-fn all_features() -> std::collections::BTreeSet<String> {
-    let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
-    SERVICE_FEATURES
-        .iter()
-        .chain(&daemon)
-        .map(|name| (*name).to_owned())
-        .collect()
+/// Whether the executor has told this daemon what it can run. It then says
+/// all of it, and what it runs itself.
+fn reports_executor(inventory: &NodeInventory) -> bool {
+    let software = NodeSoftware::from_features(&inventory.features);
+    assert!(software.daemon.is_some());
+    let reported = software.executor.is_some();
+    let others = [
+        canaverald::CONTROL_CHANGE_FEATURE,
+        VOLUME_SNAPSHOT_FEATURE,
+        VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    ];
+    for feature in SERVICE_FEATURES.into_iter().chain(others) {
+        assert_eq!(inventory.features.contains(feature), reported, "{feature}");
+    }
+    reported
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -645,12 +653,14 @@ enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    /// Stops while its volume is paused, then starts again.
     VolumeAfterStop,
     /// The executor is killed and none is started until the lease is over.
     VolumeAfterLoss,
     /// The keeper is killed and its stop step ends the service.
     VolumeAfterKeeperLoss,
-    /// A service without a volume, whose executor is killed and started.
+    /// A service without a volume or a secret, whose executor is killed and
+    /// started.
     Restart,
     /// Grows once under the running service, and once while its executor is
     /// dead.
@@ -906,6 +916,42 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     Some(mount)
 }
 
+/// What the managed service reads at `/run/secrets/fixture-token`.
+const SECRET: &[u8] = b"synthetic fixture secret";
+
+/// Fail when a file on the disk holds the secret. Returns how many
+/// directories in memory it left out.
+fn search_for_the_secret(directory: &Path) -> usize {
+    use rustix::fs::{fstatfs, open, Mode, OFlags};
+    let Ok(handle) = open(
+        directory,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+        Mode::empty(),
+    ) else {
+        return 0;
+    };
+    if fstatfs(&handle).unwrap().f_type == canaveral_container::RAMFS_MAGIC {
+        return 1;
+    }
+    let mut in_memory = 0;
+    for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            in_memory += search_for_the_secret(&entry.path());
+        } else if kind.is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap_or_default();
+            assert!(
+                !bytes.windows(SECRET.len()).any(|part| part == SECRET),
+                "the secret is on the disk in {}",
+                entry.path().display()
+            );
+        }
+    }
+    in_memory
+}
+
 /// The space that the data files of all volumes take on the node's disk.
 fn disk_blocks(local: &Path) -> u64 {
     use std::os::unix::fs::MetadataExt;
@@ -954,8 +1000,13 @@ async fn run(case: Case) {
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let custody = Arc::new(crate::service_secrets::Custody::new(
+        fixture.store.clone(),
+        fixture.directory.path().join("service-secrets-key"),
+    ));
     let changes = ChangeSignal::default();
     let serve = |socket| {
+        let custody = Arc::clone(&custody);
         let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
@@ -972,6 +1023,7 @@ async fn run(case: Case) {
                 ..Listener::new(None)
             };
             listener.set_replicated();
+            listener.set_secrets(custody);
             listener
                 .enable_ordinary_renewal(&control_store, OrdinaryRenewal::FixedEpoch)
                 .await
@@ -1108,6 +1160,7 @@ async fn run(case: Case) {
         _ => VOLUME_BYTES,
     };
     let volume = (managed && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let secret = (managed && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1131,7 +1184,12 @@ async fn run(case: Case) {
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: if managed { final_bytes } else { 0 },
+                    volume_bytes: match case {
+                        Case::Renewal => 0,
+                        // The volume, its snapshot and the one made from it.
+                        Case::VolumeAfterRestart => VOLUME_BYTES * 3,
+                        _ => final_bytes,
+                    },
                     permanent: Resources {
                         cpu_millicores: resources.cpu_millicores * 4,
                         memory_bytes: resources.memory_bytes * 4,
@@ -1206,7 +1264,10 @@ async fn run(case: Case) {
                                     destination: Some("/data".into()),
                                 })
                                 .collect(),
-                            secrets: vec![],
+                            secrets: secret
+                                .into_iter()
+                                .map(|secret| SecretRef { id: secret.id })
+                                .collect(),
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
                                 vec![match case {
@@ -1236,6 +1297,38 @@ async fn run(case: Case) {
             None,
         ),
     ] {
+        if let (Some(object), Mutation::CreatePermanent { .. }) = (secret, &mutation) {
+            use canaverald::SecretCustody as _;
+            let operation_id = Uuid::new_v4();
+            let name = "fixture-token";
+            let (sealed, fingerprint) = custody
+                .seal(canaverald::SecretIntent {
+                    project,
+                    secret_id: object.id,
+                    operation_id,
+                    revision: 1,
+                    name: Some(name),
+                    value: SECRET,
+                })
+                .await
+                .unwrap();
+            propose(
+                fixture.store.as_ref(),
+                None,
+                fixture.operator,
+                Mutation::CreateSecret {
+                    object,
+                    name: name.into(),
+                    sealed,
+                },
+                Some(Operation {
+                    id: operation_id,
+                    fingerprint,
+                }),
+            )
+            .await
+            .unwrap();
+        }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
             propose(
                 fixture.store.as_ref(),
@@ -1361,7 +1454,7 @@ async fn run(case: Case) {
         let mut unreported = true;
         let mut pass = async |host: &mut RestartedHost<'_>| {
             let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-            if unreported && !inventory.features.is_empty() {
+            if unreported && reports_executor(&inventory) {
                 unreported = false;
                 let report = Mutation::ReportInventory {
                     node_id: subject.node_id,
@@ -1453,6 +1546,8 @@ async fn run(case: Case) {
         if case != Case::VolumeAfterStop {
             asks.clear();
         }
+        let let_go = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (mut paused, mut was_paused) = (None, false);
         let mut told_full = false;
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
@@ -1496,6 +1591,44 @@ async fn run(case: Case) {
             };
             change(pin, edit).await
         };
+        let project_object = |collection| Object {
+            collection,
+            id: Uuid::new_v4(),
+        };
+        let snapshot = project_object(Collection::VolumeSnapshots { project });
+        let restored = project_object(pin.collection);
+        let ask = async |mutation: Mutation| {
+            let operation = Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+            });
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation,
+                if_match: None,
+                mutation,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
+        };
+        let look = async |object| {
+            let query = Query {
+                actor: fixture.operator,
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(object)),
+            };
+            match fixture.store.read(query).await.unwrap() {
+                Ok(versioned) => match versioned.value {
+                    View::Resource(resource) => Some(resource),
+                    other => panic!("unexpected {other:?}"),
+                },
+                Err(ErrorCode::NotFound) => None,
+                Err(code) => panic!("could not read: {code:?}"),
+            }
+        };
+        // Only the restart case takes one, while the service writes.
+        let mut filled = case != Case::VolumeAfterRestart;
         let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
         let volume_state = async || {
             let kind = QueryKind::Get(Subject::Object(pin));
@@ -1535,7 +1668,7 @@ async fn run(case: Case) {
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-                if unreported && !inventory.features.is_empty() {
+                if unreported && reports_executor(&inventory) {
                     unreported = false;
                     let service = fixture
                         .store
@@ -1550,7 +1683,6 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert!(inventory.features.is_superset(&all_features()));
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -1585,6 +1717,55 @@ async fn run(case: Case) {
                     asked_bytes = VOLUME_BYTES * 2;
                     println!("asked for more space under the running service");
                 }
+                if !filled && holds("busy") && confirmed_bytes == Some(asked_bytes) {
+                    match look(snapshot).await {
+                        None => {
+                            let taken = ask(Mutation::CreateVolumeSnapshot {
+                                object: snapshot,
+                                volume_id: pin.id,
+                            })
+                            .await;
+                            assert!(
+                                matches!(
+                                    taken,
+                                    Applied::Resource(_)
+                                        | Applied::Rejected(ErrorCode::VolumeNotReady)
+                                ),
+                                "{taken:?}"
+                            );
+                        }
+                        Some(Resource::VolumeSnapshot(value))
+                            if value.state == VolumeSnapshotState::Creating => {}
+                        Some(Resource::VolumeSnapshot(value)) => {
+                            let result = value.result.expect("a finished snapshot");
+                            assert!(result.paused_milliseconds.is_some(), "it was in use");
+                            match look(restored).await {
+                                None => {
+                                    println!("snapshot of a volume in use: {result:?}");
+                                    let made = ask(Mutation::CreateVolume {
+                                        object: restored,
+                                        spec: VolumeSpec {
+                                            name: "restored".into(),
+                                            size_bytes: VOLUME_BYTES,
+                                            placement: VolumePlacement::Scheduled,
+                                        },
+                                        manager: PermanentManager::Direct,
+                                        snapshot_id: Some(snapshot.id),
+                                    })
+                                    .await;
+                                    assert!(matches!(made, Applied::Resource(_)), "{made:?}");
+                                }
+                                Some(Resource::Volume(value)) => {
+                                    filled = value.observed.is_some_and(|observed| {
+                                        observed.size_bytes == Some(VOLUME_BYTES)
+                                    });
+                                }
+                                other => panic!("unexpected {other:?}"),
+                            }
+                        }
+                        other => panic!("unexpected {other:?}"),
+                    }
+                }
                 if case == Case::VolumeAfterKeeperLoss && !keeper_lost && holds("marker") {
                     drop(keeper.take());
                     crate::host_keeper::native::end(parent);
@@ -1599,19 +1780,21 @@ async fn run(case: Case) {
                             .is_some_and(|due| silence.over(keeper.as_ref().unwrap(), due))
                 };
                 if crashing.is_some()
+                    && filled
                     && confirmed_bytes == Some(asked_bytes)
                     && kill_after.is_some_and(holds)
                     && ready()
                 {
-                    if case == Case::VolumeAfterRestart {
-                        // As an executor that ends in the middle of a snapshot.
+                    // As an executor that ends in the middle of a snapshot.
+                    let paused = case == Case::VolumeAfterRestart;
+                    if paused {
                         let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
                         canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
                     }
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
-                    if case == Case::VolumeAfterRestart {
+                    if paused {
                         wait_until_stuck(server_pid(&root, project)).await;
                     }
                     assert!(
@@ -1619,6 +1802,9 @@ async fn run(case: Case) {
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    // While it runs, the value is in one directory in memory
+                    // and in no file of the executor or of containerd.
+                    assert_eq!(search_for_the_secret(&root), 1);
                     if case == Case::VolumeAfterRestart {
                         println!(
                             "killed the executor of a service that waits to write to its paused volume"
@@ -1648,7 +1834,30 @@ async fn run(case: Case) {
                 if due {
                     let stopped = asks.pop().unwrap();
                     println!("asking for a service with stopped = {stopped}");
+                    if stopped {
+                        // As if a snapshot of the volume began just now.
+                        let volume_id = volume_engine_id(pin);
+                        let query = Query {
+                            actor: Actor::Node(subject.actor()),
+                            at: 0,
+                            kind: QueryKind::VolumeEngineFloor { volume_id },
+                        };
+                        let found = fixture.store.read(query).await.unwrap().unwrap().value;
+                        let View::VolumeEngineFloor(Some(floor)) = found else {
+                            panic!("no floor of a mounted volume")
+                        };
+                        let (_, finish) = worker.as_ref().unwrap();
+                        let writers = finish.0.writers.get().expect("the executor's writers");
+                        paused = Some(writers.pause_for_fixture(&floor, &let_go).unwrap());
+                    }
                     set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
+                }
+                if paused.is_some() && let_go.load(Ordering::Acquire) {
+                    // Not only once its time to end by itself is over.
+                    assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    println!("the service may write while it ends");
+                    paused = None;
+                    was_paused = true;
                 }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
@@ -1708,8 +1917,8 @@ async fn run(case: Case) {
                                     work.permit.id
                                 );
                             }
-                            RemoteResult::Refused { .. } => {
-                                panic!("worker refused the mounted service")
+                            RemoteResult::Refused { reason } => {
+                                panic!("worker refused the mounted service: {reason:?}")
                             }
                             _ => {}
                         }
@@ -1764,7 +1973,30 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
+        assert_eq!(search_for_the_secret(&root), 0, "a directory stayed behind");
+        assert_eq!(search_for_the_secret(fixture.directory.path()), 0);
+        if case == Case::VolumeAfterRestart {
+            let name = format!("volume-{}-", volume_engine_id(restored));
+            let disk = std::fs::read_dir(local.path().join("disks"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(&name)
+                })
+                .expect("the restored disk");
+            let marker = std::process::Command::new("/usr/sbin/debugfs")
+                .args(["-R", "cat /marker"])
+                .arg(&disk)
+                .output()
+                .unwrap();
+            assert_eq!(marker.stdout, b"fixture-volume-marker\n", "{marker:?}");
+            println!("the snapshot filled a new volume with the service's data");
+        }
         assert!(refused_in_use);
+        assert_eq!(was_paused, case == Case::VolumeAfterStop);
         let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
             drop(finish);
             let result: Result<(), _> = tokio::time::timeout(Duration::from_secs(15), worker)
@@ -2154,7 +2386,7 @@ async fn run(case: Case) {
     }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert!(shared.features.is_superset(&all_features()));
+    assert!(reports_executor(&shared));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()

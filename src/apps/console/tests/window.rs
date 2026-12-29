@@ -165,7 +165,7 @@ async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
         // Back and Forward are disabled.
         press(window, cx, &["shift-tab", "shift-tab"]);
         assert_eq!(focus(window), "Account", "it starts at the current place");
-        press(window, cx, &["up", "up"]);
+        press(window, cx, &["up", "up", "up"]);
         assert_eq!(focus(window), "Cluster");
         assert_eq!(
             shell.read(cx).route(),
@@ -314,7 +314,7 @@ async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext
         press(window, cx, &["secondary-3"]);
         assert_eq!(shell.read(cx).route(), Route::Nodes);
         assert_eq!(focus(window), "content");
-        press(window, cx, &["secondary-5"]);
+        press(window, cx, &["secondary-6"]);
         assert_eq!(shell.read(cx).route(), Route::Account);
     })
     .await;
@@ -341,7 +341,7 @@ async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);
+        press(window, cx, &["shift-tab", "shift-tab", "up", "up", "enter"]);
         for appearance in [Appearance::Dark, Appearance::Light] {
             kit::theme::apply(appearance, cx);
             window.render_frame(cx);
@@ -355,7 +355,7 @@ async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn asking_for_more_contrast_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);
+        press(window, cx, &["shift-tab", "shift-tab", "up", "up", "enter"]);
         let usual = kit::colors(cx).quiet;
         for contrast in [Contrast::More, Contrast::Usual] {
             kit::system::set_contrast(contrast, cx);
