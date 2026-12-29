@@ -94,7 +94,15 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 [[ -c /dev/kvm ]]
 if ! $quick; then [[ -x target/debug/canaverald && -x target/debug/canaveral ]]; fi
-if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo -n setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+# udev sets the device back to its own rule on the next event, so a plain ACL
+# is gone after the first guest. This machine is thrown away afterwards.
+if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+  echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+    sudo -n tee /etc/udev/rules.d/99-cvl-acceptance-kvm.rules >/dev/null
+  sudo -n udevadm control --reload-rules
+  sudo -n udevadm trigger --name-match=kvm
+  sudo -n udevadm settle
+fi
 [[ -r /dev/kvm && -w /dev/kvm ]]
 
 phase=image
