@@ -1784,7 +1784,7 @@ impl Host {
             };
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
-            let engine = match self.machine(&intent, project, assignment)? {
+            let engine = match self.machine(&intent, assignment)? {
                 Some(machine) => {
                     launch.reached("disk_ready");
                     Engine::Machine(machine)
