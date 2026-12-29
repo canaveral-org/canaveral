@@ -8845,12 +8845,21 @@ coverage:
           - window::asking_for_more_contrast_keeps_the_place
           - canaveral_console::kit::system::tests::what_steps_back_stays_easy_to_read_with_more_contrast
           - canaveral_console::model::palette::tests::edges_are_clear_with_more_contrast
-          - canaveral_console::model::palette::tests::another_colour_gets_firmer_only_with_more_contrast
           - canaveral_console::kit::theme::tests::each_appearance_shows_its_own_palette
           - canaveral_console::kit::theme::tests::every_system_appearance_has_a_palette
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
-          - canaveral_console::model::palette::tests::neutrals_are_warm_and_never_pure_black_or_white
+          - canaveral_console::model::palette::tests::defaults_are_neutral
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+          - canaveral_console::model::palette::tests::accent_cannot_take_over_status_or_waiting_changes
+          - canaveral_console::model::palette::tests::the_waiting_change_orange_is_reserved
+          - canaveral_console::model::palette::tests::hard_to_read_choices_move_and_keep_their_appearance
+          - canaveral_console::model::themes::tests::theme_text_round_trips_and_ignores_unknown_fields
+          - canaveral_console::model::themes::tests::malformed_fields_and_long_text_are_refused
+          - canaveral_console::model::themes::tests::removing_or_editing_a_theme_keeps_both_choices_valid
+          - appearance::the_keyboard_chooses_a_theme_for_each_system_appearance
+          - appearance::themes_can_be_made_changed_copied_and_deleted_with_keys
+          - appearance::copying_and_pasting_theme_text_validates_before_saving
+          - appearance::appearance_survives_a_restart_and_recovers_from_a_damaged_file
   - capabilities:
       - feature:console-shared-pieces
     checks:
