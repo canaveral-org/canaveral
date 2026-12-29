@@ -540,6 +540,12 @@ components:
         url:
           anyOf: [{type: string, format: uri}, {type: "null"}]
           description: The public address that opens the app. An app that opens a port has none.
+        port:
+          type: string
+          description: The name of the service port the app opens, while that port exists.
+          minLength: 1
+          maxLength: 63
+          pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"
         favourite: {type: boolean, description: Whether the caller chose it.}
         reportedAt:
           anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]

@@ -16,10 +16,20 @@ fn tile(name: &str) -> Value {
 }
 
 fn service(name: &str) -> PermanentSpec {
-    PermanentSpec {
+    let mut service = PermanentSpec {
         name: name.into(),
         ..permanent_spec(PermanentKind::Service)
-    }
+    };
+    let PermanentConfig::Service(config) = &mut service.workload else {
+        unreachable!()
+    };
+    config.containers[0].ports[0].clients = Some(true);
+    config.containers[0].ports.push(ServicePort {
+        name: "maintenance".into(),
+        port: 9090,
+        clients: None,
+    });
+    service
 }
 
 /// A project with a service that members see and one that they do not.
@@ -79,7 +89,7 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
             "items": [{
                 "id": id(SHOWN), "name": "Team chat", "icon": "chat",
                 "description": "Talk to each other.", "state": "starting",
-                "since": null, "url": null, "favourite": false, "reportedAt": null,
+                "since": null, "url": null, "port": "http", "favourite": false, "reportedAt": null,
             }],
             "manages": false,
             "admins": ["Test account"],
@@ -88,6 +98,7 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
     );
     let managed = apps(&server, &base, admin).await;
     assert_eq!(managed["manages"], true);
+    assert_eq!(managed["items"][0]["port"], "http");
     assert_eq!(
         managed["items"][0]["opens"],
         json!({"kind": "port", "port": "http"})
@@ -203,7 +214,7 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
 /// A tile opens only what its service has, and a project shows at most 50.
 #[tokio::test]
 async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
-    let f = Fixture::build().await;
+    let f = Fixture::build_with_ingress(true).await;
     let server = f.serve().await;
     let base = seed(&f, &server).await;
     let admin = f.auth("project_admin");
@@ -267,9 +278,60 @@ async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
     .await
     .assert_status(204);
     // The address is not published yet, so there is nothing to open.
-    let shown = apps(&server, &base, f.auth("member")).await;
-    assert_eq!(shown["items"][0]["url"], Value::Null);
-    assert_eq!(shown["items"][0]["state"], "starting");
+    for auth in [f.auth("member"), admin] {
+        let shown = apps(&server, &base, auth).await;
+        assert_eq!(shown["items"][0]["url"], Value::Null);
+        assert_eq!(shown["items"][0]["state"], "starting");
+        assert!(shown["items"][0].get("port").is_none());
+    }
+
+    put(SHOWN, tile("Chat")).await.assert_status(204);
+    let PermanentConfig::Service(mut spec) = service("team-chat").workload else {
+        unreachable!()
+    };
+    spec.containers[0].ports[0].name = "replacement".into();
+    server
+        .send(
+            Method::PATCH,
+            &format!("{base}/services/{}", id(SHOWN)),
+            admin,
+            Some(json!({"spec": {"workload": {"config": {"containers": spec.containers}}}})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    for auth in [f.auth("member"), admin] {
+        let shown = apps(&server, &base, auth).await;
+        assert_eq!(shown["items"][0]["id"], json!(id(SHOWN)));
+        assert!(shown["items"][0].get("port").is_none());
+        assert!(!shown.to_string().contains("replacement"));
+    }
+
+    ingress_cases::seed_hostnames(&f, true).await;
+    put(991, opening(json!({"kind": "address", "routeId": id(995)})))
+        .await
+        .assert_status(204);
+    for auth in [f.auth("member"), admin] {
+        let shown = apps(&server, &base, auth).await;
+        let addressed = shown["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|app| app["id"] == json!(id(991)))
+            .unwrap();
+        assert_eq!(addressed["url"], "https://app-995.example.com");
+        assert!(addressed.get("port").is_none());
+    }
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/apps/{}", id(991)),
+            admin,
+            None,
+            None,
+        )
+        .await
+        .assert_status(204);
 
     put(1398, tile("Nothing")).await.code(ErrorCode::NotFound);
     for (field, value) in [
@@ -282,6 +344,169 @@ async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
         let mut body = tile("Chat");
         body[field] = value;
         put(SHOWN, body).await.code(ErrorCode::InvalidRequest);
+    }
+    server.stop().await;
+}
+
+/// The real store decides who may connect. A test host supplies a copy for
+/// the authorised target so the daemon can carry bytes without a container.
+struct AppHost {
+    store: Arc<MemoryStore>,
+    copy: PermanentWork,
+}
+
+impl Store for AppHost {
+    async fn ephemeral_clock_available(&self) -> StorageResult<bool> {
+        self.store.ephemeral_clock_available().await
+    }
+
+    async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
+        let for_app = matches!(&query.kind, QueryKind::ClientTarget { object, .. } if *object == self.copy.object);
+        let mut answer = self.store.read(query).await?;
+        if for_app {
+            if let Ok(Versioned {
+                value: View::ClientTarget(target),
+                ..
+            }) = &mut answer
+            {
+                assert!(target.copies.is_empty());
+                target.copies.push(self.copy);
+            }
+        }
+        Ok(answer)
+    }
+
+    async fn propose(&self, command: Command) -> StorageResult<Outcome> {
+        self.store.propose(command).await
+    }
+
+    async fn changes(&self, scope: Scope, cursor: Cursor) -> ReadResult<Batch> {
+        self.store.changes(scope, cursor).await
+    }
+}
+
+#[tokio::test]
+async fn hiding_an_app_or_removing_a_member_closes_a_live_connection() {
+    use canaverald::client_stream::Relay;
+    use tokio::io::AsyncReadExt as _;
+    use tokio::time::timeout;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let f = Fixture::build().await;
+    let node = NodeActor {
+        node_id: id(1325),
+        incarnation: 1,
+    };
+    let copy = PermanentWork {
+        object: Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Service,
+            },
+            id: id(SHOWN),
+        },
+        replica: 0,
+        permit: ReportPermit {
+            id: 1,
+            reservation_revision: Some(1),
+            protection: PermanentProtection::Local,
+            node,
+            generation: 1,
+        },
+    };
+    let store = Arc::new(AppHost {
+        store: Arc::clone(&f.s),
+        copy,
+    });
+    let relay = Arc::<Relay>::default();
+    let mut diagnostics = Server::fixture_diagnostics::<AppHost, false>(
+        &store,
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    diagnostics.clients = Some(relay.clone());
+    let listener = BoundListener::bind(ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let server = Server::launch(listener, store, Some(diagnostics));
+    let base = seed(&f, &server).await;
+    let (admin, member) = (f.auth("project_admin"), f.auth("member"));
+
+    let service = format!("{base}/services/{}/ports/http/connect", id(SHOWN));
+    let app = format!("{base}/apps/{}", id(SHOWN));
+    for (path, version) in [
+        (&app, None),
+        (&format!("{base}/members/{}", id(53)), Some(1)),
+    ] {
+        let mut request = format!("ws{}/api/v1{service}", &server.base[4..])
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "sec-websocket-protocol",
+            "canaveral.connect.v1".parse().unwrap(),
+        );
+        request
+            .headers_mut()
+            .insert("authorization", member.0.as_ref().unwrap().parse().unwrap());
+        let (client, mut host) = tokio::join!(connect_async(request), async {
+            let job = timeout(Duration::from_secs(3), relay.take(node))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(job.offer.work, copy);
+            let (daemon, host) = tokio::io::duplex(128);
+            assert!(job.ready(daemon));
+            host
+        });
+        let (mut client, _) = client.unwrap();
+        let event =
+            |message: Message| serde_json::from_str::<Value>(message.to_text().unwrap()).unwrap();
+        let first = timeout(Duration::from_secs(3), client.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(event(first)["type"], "open");
+        server
+            .send(Method::DELETE, path, admin, None, version)
+            .await
+            .assert_status(204);
+        timeout(Duration::from_millis(900), async {
+            while let Some(message) = client.next().await {
+                let message = message.unwrap();
+                if message.is_text() {
+                    let frame = event(message);
+                    if frame["type"] == "problem" {
+                        assert_eq!(frame["problem"]["code"], "not_found");
+                        break;
+                    }
+                    assert_eq!(frame["type"], "credit");
+                } else {
+                    panic!("unexpected frame: {message:?}");
+                }
+            }
+            let Message::Close(Some(closed)) = client.next().await.unwrap().unwrap() else {
+                panic!("no close frame");
+            };
+            assert_eq!(u16::from(closed.code), 4404);
+            assert_eq!(host.read(&mut [0]).await.unwrap(), 0);
+        })
+        .await
+        .expect("the committed change closes the stream before the next periodic check");
+        drop(client);
+        server
+            .connect_request(&service, member)
+            .await
+            .code(ErrorCode::NotFound);
+        if version.is_none() {
+            server
+                .send(Method::PUT, &app, admin, Some(tile("Chat")), None)
+                .await
+                .assert_status(204);
+        }
     }
     server.stop().await;
 }
@@ -567,8 +792,24 @@ async fn the_cli_shows_lists_and_hides_an_app() {
     let tile = &seen["items"][0];
     assert_eq!(tile["name"], "Payslips");
     assert_eq!(tile["icon"], "document");
+    assert_eq!(tile["port"], "http");
     assert_eq!(tile["favourite"], true);
     assert!(tile["reportedAt"].is_u64(), "{seen}");
+    let table_args = ["app", "--organisation", &org, "--project", &project, "list"];
+    let table = cli_output_as(&server, &member, &table_args, "table").await;
+    assert!(
+        table.status.success(),
+        "{}",
+        String::from_utf8_lossy(&table.stderr)
+    );
+    let table = String::from_utf8(table.stdout).unwrap();
+    assert!(table.lines().next().unwrap().contains("PORT"), "{table}");
+    assert!(
+        table
+            .lines()
+            .any(|row| row.contains("Payslips") && row.contains("http") && row.contains(&service)),
+        "{table}"
+    );
 
     run(member.clone(), args(&["favourite", &service, "--remove"])).await;
     run(admin.clone(), args(&["clear-report", &service])).await;

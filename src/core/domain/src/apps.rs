@@ -240,6 +240,9 @@ pub struct AppView {
     pub state: AppState,
     pub since: Option<Timestamp>,
     pub url: Option<String>,
+    /// The one declared service port the tile opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
     pub favourite: bool,
     pub reported_at: Option<Timestamp>,
     /// Only for an admin.

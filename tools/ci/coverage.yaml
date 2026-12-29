@@ -20312,6 +20312,7 @@ coverage:
           - http::tenant_matrix
           - http::apps::members_use_shown_apps_and_only_admins_choose_them
           - http::apps::an_app_opens_a_port_or_public_address_of_its_own_service
+          - http::apps::hiding_an_app_or_removing_a_member_closes_a_live_connection
           - http::apps::a_member_tells_the_admins_that_an_app_does_not_work
           - http::apps::tiles_follow_a_persons_role_in_each_project
           - http::apps::a_member_cannot_tell_a_hidden_resource_from_a_missing_one

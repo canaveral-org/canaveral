@@ -450,6 +450,7 @@ impl Args {
                 project, command, ..
             } => command.listing(project.is_some()),
             Operation::Project { command, .. } => command.listing(),
+            Operation::App { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
             Operation::Secret { command, .. } => command.listing(),

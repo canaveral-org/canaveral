@@ -256,6 +256,12 @@ pub(in crate::apply) fn read(
             now,
         );
         let mut url = None;
+        let port = match &app.tile.opens {
+            AppTarget::Port { port } if opens(reader, project, id, &app.tile.opens)? => {
+                Some(port.clone())
+            }
+            _ => None,
+        };
         if let AppTarget::Address { route_id } = &app.tile.opens {
             let address = match public_route(reader, project, id, *route_id)? {
                 Some((route, value)) => {
@@ -277,6 +283,7 @@ pub(in crate::apply) fn read(
             state,
             since,
             url,
+            port,
             favourite: account.is_some_and(|account| app.favourites.contains(&account)),
             reported_at: app.report.map(|report| report.at),
             opens: admin.then_some(app.tile.opens),
