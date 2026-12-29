@@ -8,8 +8,9 @@ use canaveral_sdk::{
     Error, ErrorCode,
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use super::{
@@ -555,7 +556,7 @@ impl ProjectCanvas {
     }
 
     /// Said below the canvas while changes wait.
-    pub(super) fn changes_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn changes_bar(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = &self.waiting;
         let count = waiting.changes.len() + self.adding.added().count();
         if count == 0 && waiting.dropped.is_empty() {
@@ -587,14 +588,18 @@ impl ProjectCanvas {
             0 => words::OK,
             _ => words::TAKE_BACK,
         };
+        let note = if compact {
+            kit::paragraphs("changes", texts.clone(), cx).into_any_element()
+        } else {
+            kit::note("changes", texts.clone(), cx).into_any_element()
+        };
         let bar = div()
             .flex()
             .flex_none()
             .flex_wrap()
             .items_center()
-            .gap_4()
-            .px_6()
-            .py_4()
+            .when(compact, |bar| bar.gap_2().px_4().py_2())
+            .when(!compact, |bar| bar.gap_4().px_6().py_4())
             // Said by itself, so it goes when it is not true any more.
             .child(kit::announcement("changes-said", texts.join(" ")))
             .children((count > 0 && !sending).then(|| {
@@ -604,7 +609,7 @@ impl ProjectCanvas {
                     .rounded_full()
                     .bg(gpui_kit::rgb(kit::palette(cx).change.0))
             }))
-            .child(kit::note("changes", texts, cx))
+            .child(note)
             .children((count > 0).then(|| {
                 let review = move |_: &_, window: &mut Window, cx: &mut App| review(window, cx);
                 kit::main_action("review", words::REVIEW, ready, review)

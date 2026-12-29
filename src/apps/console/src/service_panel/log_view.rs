@@ -3,9 +3,9 @@
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
     div, list, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment,
-    ListOffset, ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
-    Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
+    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
+    ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -472,6 +472,14 @@ impl LogView {
                     StyledText::new(SharedString::from(line.text.as_ref())).with_highlights(marks);
                 row_element
                     .aria_label(label)
+                    .border_l_2()
+                    .border_color(if line.error {
+                        super::view::hsla(kit::palette(cx).danger)
+                    } else {
+                        gpui_kit::transparent_black()
+                    })
+                    .pl(px(6.))
+                    .text_color(kit::colors(cx).ink)
                     .pr(px(14.))
                     .py(px(if self.compact { 2. } else { 4. }))
                     .child(
@@ -813,172 +821,23 @@ impl Render for LogView {
 }
 
 impl ServicePanel {
-    pub(super) fn logs_frame(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let (logs, _) = self.logs.as_ref().expect("showing logs");
-        let known = self.service.read(cx).known(cx);
-        let compact = kit::is_low(window, cx);
-        let status = known.as_ref().map(|(service, copies)| {
-            let (tone, text, _) =
-                crate::model::text::services::standing_with(service, copies.clone());
-            kit::status("log-health", tone, text, cx)
-                .wraps()
-                .text_size(kit::points(13.))
-        });
-        let name = known.as_ref().map_or_else(
-            || SharedString::from(crate::model::text::services::PANEL),
-            |(service, _)| service.spec.name.clone().into(),
-        );
-        let body = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .px(px(16.))
-            .pb(px(8.))
-            .child(logs.clone());
-        let switch = |status| {
-            div()
-                .px(px(16.))
-                .pb(px(if compact { 4. } else { 8. }))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(self.log_switch(cx))
-                .children(status)
-        };
-        if self.beside.is_some() {
-            let head = if compact {
-                self.compact_log_head(name.clone(), status.map(IntoElement::into_any_element), cx)
-            } else {
-                self.head(
-                    known
-                        .as_ref()
-                        .map(|(service, copies)| (service, copies.as_slice())),
-                    false,
-                    cx,
-                )
-            };
-            return self
-                .beside_frame(name, cx)
-                .child(head)
-                .child(switch(None))
-                .child(body)
-                .into_any_element();
+    pub(super) fn start_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.logs.is_some() {
+            return;
         }
-        div()
-            .id("service-panel")
-            .test_support()
-            .size_full()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .pt(px(4.))
-            .child(switch(status.map(IntoElement::into_any_element)))
-            .child(body)
-            .into_any_element()
-    }
-
-    fn compact_log_head(
-        &self,
-        name: SharedString,
-        status: Option<AnyElement>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        use super::model::text as panel_words;
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .px(px(16.))
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("name")
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(name.clone())
-                            .truncate()
-                            .text_size(kit::points(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .children(status),
-            )
-            .child(kit::icon_button_sized(
-                "own-screen",
-                kit::Icon::Maximize,
-                panel_words::OWN_SCREEN,
-                true,
-                &self.buttons[0],
-                true,
-                cx.listener(|this, _, window, cx| {
-                    let (org, project, id) = this.place;
-                    (this.navigate.clone())(
-                        crate::model::route::Route::Service(org, project, id),
-                        window,
-                        cx,
-                    );
-                }),
-            ))
-            .child(kit::icon_button_sized(
-                "close",
-                kit::Icon::Close,
-                panel_words::CLOSE,
-                true,
-                &self.buttons[1],
-                true,
-                cx.listener(|this, _, window, cx| this.close(window, cx)),
-            ))
-            .into_any_element()
-    }
-
-    pub(super) fn log_switch(&self, cx: &Context<Self>) -> impl IntoElement {
-        let panel = cx.weak_entity();
-        kit::views_sized(
-            "service-views",
-            words::VIEWS,
-            [words::OVERVIEW, words::LOGS],
-            usize::from(self.logs.is_some()),
-            kit::text_size::percent(cx) > 100,
-            move |index, window, cx| {
-                let _ = panel.update(cx, |this, cx| {
-                    match (*index, this.logs.is_some()) {
-                        (0, true) => this.logs = None,
-                        (1, false) => {
-                            let service = this.service.read(cx);
-                            let Some(read) = service.shown(cx) else {
-                                return;
-                            };
-                            let sources = Sources::new(&read.resource, service.nodes(cx));
-                            let logs = cx.new(|cx| {
-                                LogView::new(this.place, sources, this.beside.clone(), window, cx)
-                            });
-                            logs.update(cx, |logs, cx| {
-                                logs.set_paused(this.change_unavailable.is_some(), cx)
-                            });
-                            let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
-                                // The service read supplies the panel's usual missing-service state.
-                                let service = this.service.read(cx).service().clone();
-                                service.update(cx, |service, cx| service.reload(cx));
-                            });
-                            this.logs = Some((logs, observe));
-                        }
-                        _ => return,
-                    }
-                    cx.notify();
-                    window.refresh();
-                });
-            },
-        )
+        let service = self.service.read(cx);
+        let Some(read) = service.shown(cx) else {
+            return;
+        };
+        let sources = Sources::new(&read.resource, service.nodes(cx));
+        let logs = cx.new(|cx| LogView::new(self.place, sources, self.beside.clone(), window, cx));
+        logs.update(cx, |logs, cx| {
+            logs.set_paused(self.change_unavailable.is_some(), cx)
+        });
+        let observe = cx.subscribe(&logs, |this, _, _: &ServiceMissing, cx| {
+            let service = this.service.read(cx).service().clone();
+            service.update(cx, |service, cx| service.reload(cx));
+        });
+        self.logs = Some((logs, observe));
     }
 }

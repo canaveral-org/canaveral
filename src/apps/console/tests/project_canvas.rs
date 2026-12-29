@@ -298,8 +298,14 @@ async fn managed_blocks_leave_changes_off_and_can_be_taken_over(cx: &mut TestApp
         }
         let selected = choose(cx, window, &screen, thing);
         assert!(selected.contains("manages this"), "{selected}");
+        if matches!(thing, Thing::Service(_)) {
+            click(cx, window, "Settings");
+        }
         for action in buttons {
             assert_eq!(disabled(cx, *action), Some(true), "{operation} {action}");
+        }
+        if matches!(thing, Thing::Service(_)) {
+            click(cx, window, "Deployments");
         }
         click(cx, window, "take-over");
         let dialog = spoken(cx, window);
@@ -355,6 +361,7 @@ fn choose(
 #[gpui_kit::test]
 async fn a_selected_service_has_its_panel_beside_the_canvas(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.api.reply("listProjectMembers", admin());
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     shop.answer_panel(&fixture, 0);
@@ -416,6 +423,7 @@ async fn a_selected_address_is_there_to_copy_and_opens(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 async fn the_menu_of_a_block_has_only_what_works(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
+    fixture.api.reply("listProjectMembers", admin());
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     let address = Thing::Route(parsed(&id(0x6d, 1)));
@@ -1270,7 +1278,7 @@ async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
     let logs = || FakeResponse::new(200, common::log_page("sample", false, vec![]));
     fixture.api.reply("getServiceLogs", logs());
     click(cx, window, "Logs");
-    assert!(spoken(cx, window).contains("Logs, shown now"));
+    assert!(spoken(cx, window).contains("Log lines"));
     fixture.answer_home();
     for _ in 0..8 {
         fixture.answer_no_choice();
@@ -1282,13 +1290,13 @@ async fn returning_to_a_project_keeps_logs_open_without_reading_before_access(
     })
     .unwrap();
     let pending = spoken(cx, window);
-    assert!(pending.contains("Logs, shown now"), "{pending}");
+    assert!(pending.contains("Log lines"), "{pending}");
     assert!(pending.contains("Checking project access"), "{pending}");
     assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 1);
     fixture.api.reply("getServiceLogs", logs());
     access.send(admin());
     settle(cx);
-    assert!(spoken(cx, window).contains("Logs, shown now"));
+    assert!(spoken(cx, window).contains("Log lines"));
     settle(cx);
     assert_eq!(volume_changes(&fixture, "getServiceLogs").len(), 2);
 }
@@ -1301,6 +1309,8 @@ async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     shop.answer_panel(&fixture, 0);
     choose(cx, window, &screen, web());
+    click(cx, window, "Settings");
+    click(cx, window, ElementId::named_usize("setting-link", 2));
     click(cx, window, "change");
     let tile = ["show-app", "hide-app", "clear-report"];
     let choices = ["change-size", "change-container-0", "change-internet"];
@@ -1329,10 +1339,12 @@ async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext
     access.send(FakeResponse::problem(503, "service_unavailable"));
     settle(cx);
     controls(cx, Some(true), "Could not check project access");
+    click(cx, window, ElementId::named_usize("setting-link", 5));
     for id in tile {
         click(cx, window, id);
         assert!(!common::dialog_open(cx, window), "{id}");
     }
+    click(cx, window, ElementId::named_usize("setting-link", 2));
     let focused = common::focused(cx, window);
     for id in choices {
         click(cx, window, id);
@@ -1386,3 +1398,102 @@ async fn an_unknown_project_role_closes_the_canvas(cx: &mut TestAppContext) {
 #[cfg(feature = "daemon-integration")]
 #[path = "project_canvas/installed.rs"]
 mod installed;
+
+#[gpui_kit::test]
+async fn choosing_another_service_keeps_the_tab_and_shows_that_service(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let next = shop.service("worker", 1);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    choose(cx, window, &screen, web());
+    click(cx, window, "Metrics");
+    shop.answer_panel(&fixture, shop.services.len() - 1);
+    choose(cx, window, &screen, Thing::Service(parsed(&next)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("Metrics").selected(), Some(true));
+        assert_eq!(window.find("name").label(), Some("worker"));
+    })
+    .unwrap();
+    click(cx, window, "List");
+    shop.answer_panel(&fixture, shop.services.len() - 1);
+    click(cx, window, "Canvas");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("Metrics").selected(), Some(true));
+    })
+    .unwrap();
+    assert!(volume_changes(&fixture, "getService")
+        .last()
+        .unwrap()
+        .path
+        .ends_with(&format!("/{next}")));
+}
+
+#[gpui_kit::test]
+async fn a_stack_service_cannot_roll_back_and_disabled_actions_say_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    shop.services[0]["managedBy"] = json!({ "kind": "stack", "id": id(0x7c, 1) });
+    shop.services[0]["generation"] = json!(2);
+    let mut earlier = shop.services[0]["spec"].clone();
+    earlier["workload"]["config"]["containers"][0]["volumes"] = json!([]);
+    fixture.api.reply(
+        "listServiceVersions",
+        FakeResponse::new(
+            200,
+            json!({
+                "generation": 2, "wasReady": true,
+                "versions": [{
+                    "generation": 1, "wasReady": true, "missingVolumes": [],
+                    "spec": earlier,
+                }]
+            }),
+        ),
+    );
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
+    fixture.api.reply(
+        "getService",
+        FakeResponse::new(200, shop.services[0].clone()),
+    );
+    fixture.answer_databases();
+    choose(cx, window, &screen, web());
+    let rollback = ElementId::named_usize("roll-back", 1);
+    let disabled = |cx: &mut TestAppContext, id: ElementId, reason: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let button = window.find(id);
+            assert_eq!(button.disabled(), Some(true));
+            assert!(
+                button.label().unwrap().to_lowercase().contains(reason),
+                "{:?}",
+                button.label()
+            );
+        })
+        .unwrap();
+    };
+    disabled(cx, rollback.clone(), "stack");
+    common::click_far(cx, window, rollback);
+    assert!(!common::dialog_open(cx, window));
+
+    for (tab, controls) in [
+        ("Variables", vec![ElementId::Name("edit-variables".into())]),
+        (
+            "Settings",
+            vec![
+                ElementId::Name("edit-image".into()),
+                ElementId::named_usize("edit-health", 0),
+                ElementId::Name("remove".into()),
+                ElementId::Name("stop-or-start".into()),
+                ElementId::Name("restart".into()),
+            ],
+        ),
+    ] {
+        click(cx, window, tab);
+        for id in controls {
+            disabled(cx, id, "stack");
+        }
+    }
+}

@@ -13,7 +13,6 @@ use canaveral_console::{
         Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
     },
     kit,
-    kit::app_menu::AppMenus,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -220,7 +219,8 @@ fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
         // The button that showed each of the ones that were not there at first.
         let mut shown_by: HashMap<String, Node> = HashMap::new();
         while let Some(button) = waiting.pop_front() {
-            if NOT_PRESSED.contains(&button.name.as_str())
+            if button.name == canaveral_console::service_panel::model::text::VIEW_LOGS
+                || NOT_PRESSED.contains(&button.name.as_str())
                 || button.element.contains(NOT_PRESSED_ID)
             {
                 continue;
@@ -452,16 +452,12 @@ async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestApp
     };
     let canvas = find(cx, "Canvas").expect("the canvas is on screen");
     assert!(walk::go_to(cx, window, &canvas));
-    for key in ["right", "down", "left", "up"] {
-        press(cx, window, &[key]);
-        if find(cx, "Logs").is_some() {
-            break;
-        }
-    }
-    let logs = find(cx, "Logs").expect("the service offers logs");
-    assert!(walk::go_to(cx, window, &logs));
+    select_web(cx, window);
     press(cx, window, &["enter"]);
-    assert!(find(cx, "Logs, shown now").is_some());
+    let deployments = find(cx, "Deployments").expect("the service offers deployments");
+    assert!(walk::go_to(cx, window, &deployments));
+    press(cx, window, &["right", "right", "right", "enter"]);
+    assert!(find(cx, "Log lines").is_some());
     report(walk::problems(cx, window));
 
     let lines = find(cx, "Log lines").expect("the lines have a name");
@@ -469,39 +465,35 @@ async fn service_logs_work_with_a_keyboard_and_the_largest_text(cx: &mut TestApp
     assert!(walk::go_to(cx, window, &lines), "Tab reaches the lines");
     assert!(walk::hidden_focus(cx, window).is_none());
     press(cx, window, &["home", "down", "pagedown", "end"]);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let elements = window.elements();
-        let viewport = elements
-            .iter()
-            .find(|it| it.label() == Some("Log lines"))
-            .unwrap()
-            .bounds();
-        let rows: Vec<_> = elements
-            .iter()
-            .filter(|it| it.role() == Some(Role::ListItem))
-            .map(|it| (it.label(), it.bounds()))
-            .collect();
-        let last = [
-            "Health check passed",
-            "Request complete",
-            "Connection released",
-        ];
-        // Menus in the window take the height of one line and more.
-        let menus = usize::from(AppMenus::is_shown(window));
-        for text in &last[menus..] {
+    let fully_visible = |cx: &mut TestAppContext, text: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let elements = window.elements();
+            let viewport = elements
+                .iter()
+                .find(|it| it.label() == Some("Log lines"))
+                .unwrap()
+                .bounds();
+            let row = elements.iter().find(|it| {
+                it.role() == Some(Role::ListItem)
+                    && it.label().is_some_and(|label| label.contains(text))
+            });
             assert!(
-                elements.iter().any(|it| {
-                    it.role() == Some(Role::ListItem)
-                        && it.label().is_some_and(|label| label.contains(text))
-                        && it.bounds().top() >= viewport.top()
-                        && it.bounds().bottom() <= viewport.bottom()
-                }),
-                "{text} is not fully visible in {viewport:?}. Rows {rows:?}"
+                row.is_some_and(|row| row.bounds().top() >= viewport.top()
+                    && row.bounds().bottom() <= viewport.bottom()),
+                "{text} is not fully visible in {viewport:?}. Row {:?}",
+                row.map(|row| row.bounds())
             );
-        }
-    })
-    .unwrap();
+        })
+        .unwrap();
+    };
+    fully_visible(cx, "Connection released");
+    press(cx, window, &["up"]);
+    fully_visible(cx, "Request complete");
+    press(cx, window, &["up", "up"]);
+    fully_visible(cx, "Health check passed");
+    press(cx, window, &["end"]);
+    fully_visible(cx, "Connection released");
     press(cx, window, &["escape"]);
     assert!(on_canvas(cx, window, &canvas));
     assert!(find(cx, "Log lines").is_none());
@@ -544,7 +536,8 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     problems.extend(found.iter().map(|it| format!("the canvas's menu: {it}")));
 
     let (mut blocks, mut lines) = (HashSet::new(), HashSet::new());
-    for way in ["right", "down", "left", "up"].repeat(3) {
+    // Continue in each direction past the first neighbour.
+    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
         press(cx, window, &[way]);
         let block = said(cx, window);
         if !blocks.insert(block.clone()) {
@@ -557,7 +550,10 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
             .iter()
             .find(|node| node.role == "Complementary");
         let name = details.map_or("", |node| &node.name);
-        if name.is_empty() || !block.starts_with(name) {
+        let narrow_service = text > 100 && block.starts_with("web,");
+        if narrow_service && !name.is_empty() {
+            problems.push(format!("{block}: its panel opened on selection"));
+        } else if !narrow_service && (name.is_empty() || !block.starts_with(name)) {
             problems.push(format!("{block}: its details are called {name:?}"));
         }
         if !on_canvas(cx, window, &canvas) {
@@ -589,6 +585,20 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     assert_eq!(blocks.len(), 3, "{blocks:?}");
     assert_eq!(lines.len(), 2, "{lines:?}");
 
+    // On a narrow canvas, Enter opens the selected service's panel.
+    if text > 100 {
+        select_web(cx, window);
+        press(cx, window, &["enter"]);
+        let tree = Tree::read(cx, window);
+        assert!(tree
+            .nodes
+            .iter()
+            .any(|node| node.role == "Complementary" && node.name == "web"));
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).route()),
+            Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+        );
+    }
     // Escape leaves the details, and goes back to the canvas.
     let tree = Tree::read(cx, window);
     let buttons = walk::buttons(&tree);
@@ -600,16 +610,23 @@ async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
     let tree = Tree::read(cx, window);
     assert!(!tree.nodes.iter().any(|node| node.role == "Complementary"));
 
-    // Enter opens the screen of a block.
-    for way in ["right", "down", "left", "up"].repeat(3) {
+    if text == 100 {
+        // With room for the panel, Enter opens the service's own screen.
+        select_web(cx, window);
+        press(cx, window, &["enter"]);
+        let route = cx.update(|cx| shell.read(cx).route());
+        assert!(matches!(route, Route::Service(..)), "{route:?}");
+    }
+}
+
+fn select_web(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
         press(cx, window, &[way]);
-        if said(cx, window).starts_with("web") {
-            break;
+        if said(cx, window).starts_with("web,") {
+            return;
         }
     }
-    press(cx, window, &["enter"]);
-    let route = cx.update(|cx| shell.read(cx).route());
-    assert!(matches!(route, Route::Service(..)), "{route:?}");
+    panic!("the arrow keys did not reach web");
 }
 
 /// What the canvas announced last or, when it said nothing about the last key,
@@ -1025,4 +1042,38 @@ async fn the_apps_stay_while_two_screens_read_them(cx: &mut TestAppContext) {
         click(cx, window, star.clone());
         assert_eq!(stars(cx), at_first, "after {turn}");
     }
+}
+
+#[gpui_kit::test]
+async fn a_waiting_change_keeps_the_narrow_service_panel_usable(cx: &mut TestAppContext) {
+    let (_fixture, window, _) = canvas_of_shop(200, cx).await;
+    let find = |cx: &mut TestAppContext, name: &str| {
+        Tree::read(cx, window)
+            .nodes
+            .into_iter()
+            .find(|node| node.name == name)
+    };
+    let canvas = find(cx, "Canvas").expect("the canvas is on screen");
+    assert!(walk::go_to(cx, window, &canvas));
+    for way in ["right", "right", "down", "down", "left", "left", "up", "up"].repeat(3) {
+        press(cx, window, &[way]);
+        if said(cx, window).starts_with("web-data,") {
+            break;
+        }
+    }
+    assert!(said(cx, window).starts_with("web-data,"));
+    press(cx, window, &["l", "delete"]);
+    assert!(find(cx, "Review changes").is_some());
+
+    select_web(cx, window);
+    press(cx, window, &["enter"]);
+    let deployments = find(cx, "Deployments").expect("the selected service has deployments");
+    assert!(walk::go_to(cx, window, &deployments));
+    press(cx, window, &["tab"]);
+    let body_control = Tree::read(cx, window)
+        .focused()
+        .map(|node| node.name.clone());
+    assert!(body_control.is_some_and(|name| name.starts_with("Copy ")));
+    assert_eq!(walk::hidden_focus(cx, window), None);
+    assert!(find(cx, "Review changes").is_some());
 }

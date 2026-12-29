@@ -94,6 +94,12 @@ pub enum Step {
     #[cfg(test)]
     SelectManagedService,
     #[cfg(test)]
+    SelectVolumeBlock,
+    #[cfg(test)]
+    MenuItem(&'static str),
+    #[cfg(test)]
+    ClickTab(&'static str),
+    #[cfg(test)]
     RecheckAccess,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
@@ -287,6 +293,25 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
         shop.vm(name, state, None);
     }
+    let canvas_service = matches!(snapshot.route, Route::ProjectCanvas(..)) && !snapshot.panel;
+    if canvas_service && !shop.services.is_empty() {
+        shop.services[0]["generation"] = serde_json::json!(3);
+        for copy in shop.services[0]["observed"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            copy["generation"] = serde_json::json!(3);
+        }
+    }
+    let answers = || {
+        if canvas_service && !shop.services.is_empty() {
+            let service = shop.services[0].clone();
+            [service.clone(), service]
+        } else {
+            snapshot.service.answers()
+        }
+    };
     let creates = snapshot
         .steps
         .iter()
@@ -296,6 +321,38 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
     };
+    if snapshot.panel
+        || matches!(
+            snapshot.route,
+            Route::Service(..) | Route::ProjectCanvas(..)
+        )
+    {
+        let [service, _] = answers();
+        let mut earlier = service["spec"].clone();
+        earlier["workload"]["config"]["containers"][0]["image"] = serde_json::json!({
+            "registry": "docker.io", "repository": "example/web", "tag": "1.0",
+            "digest": format!("sha256:{}", "a".repeat(64)),
+        });
+        if canvas_service {
+            earlier["workload"]["config"]["containers"][0]["volumes"] = serde_json::json!([]);
+        }
+        fixture.api.reply("listServiceVersions", FakeResponse::new(200, serde_json::json!({
+            "generation": service["generation"], "wasReady": true, "changedAt": 1_798_403_412,
+            "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
+            "versions": [{
+                "generation": 2, "spec": earlier, "wasReady": true, "missingVolumes": [],
+                "changedAt": 1_798_403_012,
+                "changedBy": { "kind": "person", "accountId": fixture::ADA, "displayName": "Ada Example" },
+            }]
+        })));
+    }
+    if snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Click(name) if name == "Variables"))
+    {
+        fixture.answer_databases();
+    }
     if snapshot.logs {
         let pages = if snapshot.offline_logs {
             vec![fixture::offline_logs()]
@@ -350,9 +407,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 // Only the shop answers for a service that is made, first
                 // without it.
                 if !creates && !shop.services.is_empty() {
-                    // The logs snapshot finds the web service by name.
-                    let index = usize::from(!snapshot.logs).min(shop.services.len() - 1);
-                    shop.answer_panel(&fixture, index);
+                    shop.answer_panel(&fixture, 0);
                 }
                 // A move is not saved, which is the only outcome that shows. The
                 // places are read again before.
@@ -387,7 +442,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             if !creates {
                 fixture.answer_services();
-                for answer in snapshot.service.answers() {
+                for answer in answers() {
                     fixture
                         .api
                         .reply("getService", FakeResponse::new(200, answer));
@@ -529,6 +584,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::Unreachable => fixture.api.disconnect("getMe"),
         FakeSession::Saved => {}
     }
+    if !snapshot.panel && matches!(snapshot.route, Route::Service(..)) {
+        fixture.api.reply(
+            "listProjectMembers",
+            FakeResponse::new(200, fixture::project_members()),
+        );
+    }
     let connection = match snapshot.session {
         FakeSession::Saved => Connection::from_environment(),
         _ => fixture.connection(),
@@ -590,20 +651,24 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 Step::Press("/".into()),
                 Step::Type("web".into()),
                 Step::Press("enter".into()),
+                Step::Press("enter".into()),
             ] {
                 step(&mut cx, window, &action)?;
             }
         }
-        // The small Overview panel may have to scroll to the switch.
         cx.update_window(window, |_, window, cx| {
             for _ in 0..100 {
                 window.render_frame(cx);
                 let ready = window
                     .elements()
                     .into_iter()
-                    .filter(|it| it.label() == Some("Logs"))
+                    .filter(|it| it.label() == Some("Deployments"))
                     .any(|it| it.focused() == Some(true));
                 if ready {
+                    for _ in 0..3 {
+                        window.press("right", cx);
+                        window.render_frame(cx);
+                    }
                     window.press("enter", cx);
                     window.render_frame(cx);
                     return;
@@ -621,7 +686,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         #[cfg(test)]
         if matches!(
             step,
-            Step::RecheckAccess | Step::SelectDatabase | Step::SelectManagedService
+            Step::RecheckAccess
+                | Step::SelectDatabase
+                | Step::SelectManagedService
+                | Step::SelectVolumeBlock
         ) {
             let Route::ProjectCanvas(organisation, project) = snapshot.route else {
                 panic!("this step needs a project canvas");
@@ -639,6 +707,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     .expect("canvas is open")
                     .clone();
                 canvas.update(cx, |canvas, cx| match step {
+                    Step::SelectVolumeBlock => {
+                        let volume = shop.volumes[0]["id"].as_str().unwrap();
+                        canvas.select(Thing::Volume(volume.parse().unwrap()), cx)
+                    }
                     Step::SelectDatabase => {
                         canvas.select(Thing::Database(fixture::ORDERS.parse().unwrap()), cx)
                     }
@@ -650,6 +722,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 });
             });
             cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+            if matches!(step, Step::SelectManagedService)
+                && snapshot.size.0 as f32 * 100. < 640. * f32::from(snapshot.text_size)
+            {
+                act(&mut cx, window, &Step::Focus("Canvas".into()))?;
+                act(&mut cx, window, &Step::Press("enter".into()))?;
+            }
             if access.is_some() {
                 cx.run_until_parked();
             } else {
@@ -866,7 +944,6 @@ fn open<V: Render>(
 fn take(step: &Step, window: &mut Window, cx: &mut App) {
     match step {
         #[cfg(test)]
-        Step::SelectDatabase | Step::SelectManagedService | Step::RecheckAccess => unreachable!(),
         #[cfg(test)]
         Step::DamagedAppearance => {}
         #[cfg(test)]
@@ -876,6 +953,39 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
                 themes.select(canaveral_console::model::themes::Choice::BuiltIn(theme));
                 kit::theme::Said::Heard(String::new())
             });
+        }
+        #[cfg(test)]
+        Step::SelectDatabase
+        | Step::SelectManagedService
+        | Step::SelectVolumeBlock
+        | Step::RecheckAccess => unreachable!(),
+        #[cfg(test)]
+        Step::ClickTab(name) => {
+            let tab = window
+                .elements()
+                .into_iter()
+                .find(|element| {
+                    element.role() == Some(gpui_kit::Role::Tab)
+                        && element.label() == Some(name)
+                        && element.visible()
+                })
+                .unwrap_or_else(|| panic!("no visible tab is named {name}"));
+            click(MouseButton::Left, tab.bounds().center(), window, cx);
+        }
+        #[cfg(test)]
+        Step::MenuItem(name) => {
+            for _ in 0..30 {
+                window.render_frame(cx);
+                let focused = window.elements().into_iter().any(|element| {
+                    element.label() == Some(name) && element.selected() == Some(true)
+                });
+                if focused {
+                    window.press("enter", cx);
+                    return;
+                }
+                window.press("down", cx);
+            }
+            panic!("The menu did not offer {name}");
         }
         Step::Press(key) => window.press(key, cx),
         Step::Type(text) => match text.strip_prefix('@') {

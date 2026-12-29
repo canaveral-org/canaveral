@@ -1141,6 +1141,25 @@ pub fn service(
     })
 }
 
+/// The active deployment and the earlier settings still kept by the API.
+pub fn service_versions(
+    place: super::Place,
+    cx: &mut App,
+) -> Entity<Live<canaveral_sdk::types::ServiceVersions>> {
+    cx.new(|cx| {
+        let (organisation, project, id) = place;
+        Live::call(
+            move |client| client.list_service_versions(organisation, project, id),
+            |value| serde_json::from_value(value).ok(),
+            |_| false,
+            cx,
+        )
+        .described(errors::describe_service_history)
+        .every(Duration::from_secs(60))
+        .while_seen()
+    })
+}
+
 /// What each copy of a service used during the last hour: `getServiceMetrics`.
 /// After the first read, only what is new is asked for. The API gives it to an
 /// admin of the project.

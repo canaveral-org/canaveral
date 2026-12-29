@@ -53,7 +53,7 @@ use crate::{
         new_service::{NewServiceScreen, Plan},
         Navigate,
     },
-    service_panel::{self, ServicePanel},
+    service_panel::{self, ServicePanel, Tab},
 };
 
 /// The entry in the menu of an empty spot that adds a service there.
@@ -108,6 +108,8 @@ pub struct ProjectCanvas {
     asked: bool,
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
+    panel_tab: Tab,
+    narrow_service: Option<Id>,
     pub(super) adding: Adding,
     pub(super) waiting: Waiting,
     /// Where the keyboard is when the form of an empty project closes.
@@ -186,6 +188,8 @@ impl ProjectCanvas {
             list: false,
             drawn: None,
             panel: None,
+            panel_tab: Tab::default(),
+            narrow_service: None,
             adding: Adding::default(),
             waiting: Waiting::default(),
             empty: cx.focus_handle(),
@@ -345,6 +349,7 @@ impl ProjectCanvas {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
+        self.narrow_service = None;
         if let Some(drawn) = &self.drawn {
             drawn.view.update(cx, |view, cx| view.select(None, cx));
         }
@@ -508,6 +513,7 @@ impl ProjectCanvas {
     fn close_canvas(&mut self) {
         self.drawn = None;
         self.panel = None;
+        self.narrow_service = None;
         self.database_details = None;
     }
 
@@ -912,7 +918,11 @@ impl ProjectCanvas {
     fn canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CanvasView> {
         if self.drawn.is_none() {
             let (blocks, canvas) = ProjectBlocks::canvas();
-            let view = cx.new(|cx| CanvasView::new(canvas, window, cx));
+            let view = cx.new(|cx| {
+                let mut view = CanvasView::new(canvas, window, cx);
+                view.report_clicks = true;
+                view
+            });
             let events = cx.subscribe_in(&view, window, Self::on_canvas);
             // The first service was made, and the keyboard was beside its form.
             if self.empty.is_focused(window) {
@@ -952,8 +962,20 @@ impl ProjectCanvas {
             return;
         };
         match event {
-            CanvasEvent::Open(block) => {
+            CanvasEvent::Open(block) | CanvasEvent::Clicked(block) => {
+                let clicked = matches!(event, CanvasEvent::Clicked(_));
                 let to = drawn.blocks.thing(*block);
+                if kit::is_narrow(window, cx) {
+                    if let Some(Thing::Service(id)) = to.filter(|thing| !self.is_planned(*thing)) {
+                        self.select(Thing::Service(id), cx);
+                        self.narrow_service = Some(id);
+                        cx.notify();
+                        return;
+                    }
+                }
+                if clicked {
+                    return;
+                }
                 if let Some(Thing::Service(id)) = to.filter(|thing| self.is_planned(*thing)) {
                     self.adding.open(id, Some(window), cx);
                     cx.notify();
@@ -996,6 +1018,9 @@ impl ProjectCanvas {
             }
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => cx.notify(),
             CanvasEvent::Selected => {
+                if self.selected(cx) != self.narrow_service.map(Thing::Service) {
+                    self.narrow_service = None;
+                }
                 self.follow_selection(cx);
                 cx.notify();
             }
@@ -1384,21 +1409,39 @@ impl ProjectCanvas {
 
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
-    fn service(&mut self, id: Id, low: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn service(
+        &mut self,
+        id: Id,
+        full: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if self.panel.as_ref().is_none_or(|(shown, _)| *shown != id) {
+            self.remember_panel_tab(cx);
             let (organisation, project) = self.place;
             let canvas = cx.weak_entity();
             let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
             let place = (organisation, project, id);
             let panel = service_panel::open(place, self.navigate.clone(), Rc::new(close), cx);
             let canvas = cx.weak_entity();
+            let access = canvas.clone();
             panel.update(cx, |panel, _| {
+                panel.restore_tab(self.panel_tab);
+                panel.check_access(Rc::new(move |cx| {
+                    access
+                        .upgrade()
+                        .is_some_and(|canvas| canvas.read(cx).can_change(cx))
+                }));
                 panel.offer_takeover(Rc::new(move |window, cx| {
                     let _ = canvas.update(cx, |canvas, cx| {
                         canvas.take_over(Thing::Service(id), window, cx)
                     });
                 }))
             });
+            if full {
+                let focus = panel.read(cx).focus_handle(cx);
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            }
             self.panel = Some((id, panel));
         }
         let (_, panel) = self.panel.as_ref().expect("just opened");
@@ -1415,15 +1458,10 @@ impl ProjectCanvas {
             panel.set_change_unavailable(change_unavailable, cx);
             panel.set_database_volumes(data_volumes, cx);
         });
-        let wide_logs = low && panel.read(cx).showing_logs(cx);
         div()
             .flex_none()
-            .w(kit::points(service_panel::WIDTH))
-            .max_w(if wide_logs {
-                gpui_kit::relative(0.8)
-            } else {
-                kit::most_beside()
-            })
+            .when(full, |view| view.w_full())
+            .when(!full, |view| view.w(kit::points(service_panel::WIDTH)))
             .h_full()
             .child(panel.clone())
             .into_any_element()
@@ -1437,17 +1475,33 @@ impl ProjectCanvas {
 
     /// What is beside the canvas: the form that is open, or what is known of
     /// the one block selected.
-    fn details(&mut self, low: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn remember_panel_tab(&mut self, cx: &App) {
+        if let Some((_, panel)) = self.panel.take() {
+            self.panel_tab = panel.read(cx).tab();
+        }
+    }
+
+    fn details(
+        &mut self,
+        low: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if let Some(form) = self.form_panel(low, cx) {
-            self.panel = None;
+            self.remember_panel_tab(cx);
             return Some(form);
         }
         let selected = self.selected(cx);
         if let Some(Thing::Service(id)) = selected {
             self.database_details = None;
-            return Some(self.service(id, low, cx));
+            let narrow = kit::is_narrow(window, cx);
+            if !narrow || self.narrow_service == Some(id) {
+                return Some(self.service(id, narrow, window, cx));
+            }
+            self.remember_panel_tab(cx);
+            return None;
         }
-        self.panel = None;
+        self.remember_panel_tab(cx);
         if matches!(selected, Some(Thing::Database(_))) {
             if self.database_details.is_none() {
                 let canvas = cx.weak_entity();
@@ -1839,7 +1893,7 @@ impl Render for ProjectCanvas {
         };
         // A panel that nobody sees must not go on reading.
         if !self.shows_canvas(cx) {
-            self.panel = None;
+            self.remember_panel_tab(cx);
             self.database_details = None;
         }
         if std::mem::take(&mut self.close_dialogs) {
@@ -1961,10 +2015,12 @@ impl Render for ProjectCanvas {
         // The keys of the canvas are of no use while the form is filled in, and
         // it needs all the room there is.
         if self.adding.opened().is_some() && kit::is_narrow(window, cx) {
-            self.panel = None;
+            self.remember_panel_tab(cx);
             let form = self.form_panel(low, cx);
             let form = div().size_full().flex().justify_center().children(form);
-            return frame.child(kit::beside(form, None, cx));
+            return frame
+                .child(kit::beside(form, None, cx))
+                .children(self.changes_bar(low, cx));
         }
         let view = self.canvas(window, cx);
         let focus = view.focus_handle(cx);
@@ -1975,9 +2031,31 @@ impl Render for ProjectCanvas {
                 canvas.opacity(kit::system::faded(0.5, cx))
             })
             .child(view);
-        let details = self.details(low, cx);
+        let panel_replaces_canvas = kit::is_narrow(window, cx)
+            && self.narrow_service.is_some()
+            && self.selected(cx) == self.narrow_service.map(Thing::Service);
+        let details = self.details(low, window, cx);
+        if panel_replaces_canvas {
+            let waiting = self.changes_bar(low, cx);
+            let area = if low && waiting.is_some() {
+                let height = window.viewport_size().height * 0.75;
+                kit::scrolling(
+                    "narrow-service-details",
+                    div().child(div().h(height).children(details)),
+                )
+                .into_any_element()
+            } else {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .children(details)
+                    .into_any_element()
+            };
+            return frame.child(area).children(waiting);
+        }
         frame
             .child(kit::beside(view, details, cx))
-            .children(self.changes_bar(cx))
+            .children(self.changes_bar(false, cx))
     }
 }

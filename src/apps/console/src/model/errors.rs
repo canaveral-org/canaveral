@@ -507,6 +507,17 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Refusals of a rollback, including a newer service and an expired version.
+pub fn describe_service_rollback(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::PermanentManagementConflict) => w(
+            "Who manages this service is not settled.",
+            "Settle its management before going back.",
+        ),
+        _ => describe_service_change(error),
+    }
+}
+
 /// Someone who may not change the secrets of a project.
 pub const SECRETS_FOR_ADMINS: Wording = w(
     "Only admins of this project change its secrets.",
@@ -958,6 +969,16 @@ pub fn describe_restart(error: &Error) -> Wording {
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+pub fn describe_service_history(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project can read earlier deployments.",
+            "Ask a project admin to read them.",
+        ),
         _ => describe(error),
     }
 }

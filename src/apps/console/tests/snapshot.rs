@@ -303,7 +303,290 @@ fn main() {
     println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
     project_pictures();
+    joined_panel_pictures();
     waiting_pictures();
+    service_pictures();
+    reviewed_service_pictures();
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn service_pictures() {
+    use canaveral_console::model::palette::{Appearance, Contrast};
+    use render::{render, FakeService, FakeSession, Snapshot, Step};
+    let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(std::path::PathBuf::from);
+    for (name, appearance, contrast, text_size, size, tab) in [
+        (
+            "deployments-light",
+            Appearance::Light,
+            Contrast::Usual,
+            100,
+            (524, 760),
+            "Deployments",
+        ),
+        (
+            "deployments-dark",
+            Appearance::Dark,
+            Contrast::Usual,
+            100,
+            (524, 760),
+            "Deployments",
+        ),
+        (
+            "variables",
+            Appearance::Dark,
+            Contrast::Usual,
+            100,
+            (720, 660),
+            "Variables",
+        ),
+        (
+            "metrics",
+            Appearance::Light,
+            Contrast::Usual,
+            100,
+            (720, 660),
+            "Metrics",
+        ),
+        (
+            "logs-200",
+            Appearance::Dark,
+            Contrast::More,
+            200,
+            (720, 480),
+            "Logs",
+        ),
+        (
+            "settings-200",
+            Appearance::Light,
+            Contrast::More,
+            200,
+            (720, 480),
+            "Settings",
+        ),
+    ] {
+        let image = render(&Snapshot {
+            route: render::detail("service").unwrap(),
+            appearance,
+            contrast,
+            text_size,
+            size,
+            session: FakeSession::SignedIn,
+            service: if tab == "Deployments" {
+                FakeService::Broken
+            } else {
+                FakeService::Healthy
+            },
+            panel: true,
+            logs: tab == "Logs",
+            offline_logs: false,
+            scale: 1.,
+            machines: None,
+            projects: None,
+            steps: if tab == "Logs" {
+                Vec::new()
+            } else {
+                vec![Step::Click(tab.into())]
+            },
+            blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
+            canvas_databases: false,
+        })
+        .unwrap();
+        assert_eq!(image.dimensions(), (u32::from(size.0), u32::from(size.1)));
+        if let Some(output) = &output {
+            std::fs::create_dir_all(output).unwrap();
+            image
+                .save(output.join(format!("service-{name}.png")))
+                .unwrap();
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn reviewed_service_pictures() {
+    use canaveral_console::model::palette::{Appearance, Contrast, Palette, Rgb};
+    use canaveral_console::service_panel::model::text as words;
+    use render::{render, FakeService, FakeSession, Snapshot, Step};
+
+    let press = |key: &str| Step::Press(key.into());
+    let focus = |name: &str| Step::Focus(name.into());
+    let cases = [
+        (
+            "canvas",
+            true,
+            false,
+            100,
+            (1200, 780),
+            FakeService::Healthy,
+            false,
+            vec![Step::SelectManagedService],
+        ),
+        (
+            "canvas-waiting-200",
+            true,
+            false,
+            200,
+            (720, 480),
+            FakeService::Healthy,
+            false,
+            vec![
+                focus("Canvas"),
+                Step::SelectVolumeBlock,
+                press("l"),
+                press("delete"),
+                Step::SelectManagedService,
+                focus("Review changes"),
+            ],
+        ),
+        (
+            "volume-warning",
+            false,
+            false,
+            100,
+            (560, 740),
+            FakeService::Filling,
+            false,
+            vec![],
+        ),
+        (
+            "rollback-one-copy",
+            false,
+            false,
+            100,
+            (700, 740),
+            FakeService::Single,
+            false,
+            vec![focus(&words::rollback_label(2, None)), press("enter")],
+        ),
+        (
+            "managed-settings",
+            true,
+            true,
+            100,
+            (1240, 800),
+            FakeService::Healthy,
+            false,
+            vec![Step::SelectManagedService, Step::ClickTab("Settings")],
+        ),
+        (
+            "remove-200",
+            false,
+            false,
+            200,
+            (720, 480),
+            FakeService::Healthy,
+            false,
+            vec![
+                focus("Deployments"),
+                press("end"),
+                press("enter"),
+                focus("Go to a setting, Image"),
+                press("enter"),
+                Step::MenuItem(words::SETTING_NAMES[8]),
+                press("tab"),
+                press("enter"),
+            ],
+        ),
+        (
+            "logs-error",
+            false,
+            false,
+            100,
+            (720, 660),
+            FakeService::Healthy,
+            true,
+            vec![],
+        ),
+    ];
+    let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(|path| {
+        let path = std::path::PathBuf::from(path).join("fixed");
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    });
+    for (name, canvas, managed, text_size, size, service, logs, steps) in cases {
+        let panel = !canvas && name != "remove-200";
+        let image = render(&Snapshot {
+            route: render::detail(if canvas { "canvas" } else { "service" }).unwrap(),
+            appearance: Appearance::Dark,
+            contrast: Contrast::Usual,
+            size,
+            text_size,
+            service,
+            steps,
+            panel,
+            logs,
+            session: FakeSession::SignedIn,
+            offline_logs: false,
+            scale: 1.,
+            machines: None,
+            projects: None,
+            blocks: 3,
+            reported: false,
+            vms: 0,
+            lone: false,
+            canvas_databases: managed,
+        })
+        .unwrap();
+        if let Some(output) = &output {
+            image.save(output.join(format!("{name}.png"))).unwrap();
+        }
+        if name == "logs-error" {
+            let Rgb(danger) = Palette::of(Appearance::Dark, Contrast::Usual).danger;
+            let [_, r, g, b] = danger.to_be_bytes();
+            assert!(
+                (22..40).any(|x| (200..615)
+                    .any(|y| (y..y + 8).all(|row| image.get_pixel(x, row).0 == [r, g, b, 255]))),
+                "the error line has no danger edge"
+            );
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn joined_panel_pictures() {
+    use canaveral_console::model::palette::{Appearance, Contrast};
+    use render::{render, FakeService, FakeSession, Snapshot, Step};
+
+    let output = std::env::var_os("CANAVERAL_CANVAS_SNAPSHOTS").map(|path| {
+        let path = std::path::PathBuf::from(path).join("joined");
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    });
+    let mut images = Vec::new();
+    for (appearance, name) in [(Appearance::Light, "light"), (Appearance::Dark, "dark")] {
+        let image = render(&Snapshot {
+            route: render::detail("canvas").unwrap(),
+            appearance,
+            contrast: Contrast::Usual,
+            size: (1240, 800),
+            scale: 2.,
+            text_size: 100,
+            service: FakeService::Healthy,
+            steps: vec![Step::SelectManagedService],
+            panel: false,
+            logs: false,
+            session: FakeSession::SignedIn,
+            offline_logs: false,
+            machines: None,
+            projects: None,
+            blocks: 3,
+            reported: false,
+            vms: 0,
+            lone: false,
+            canvas_databases: false,
+        })
+        .unwrap();
+        assert_eq!(image.dimensions(), (2480, 1600));
+        if let Some(output) = &output {
+            image
+                .save(output.join(format!("canvas-panel-{name}@2x.png")))
+                .unwrap();
+        }
+        images.push(image);
+    }
+    assert_ne!(images[0], images[1]);
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]

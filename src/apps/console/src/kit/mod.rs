@@ -20,6 +20,7 @@ pub mod menu;
 pub mod meter;
 mod miniature;
 mod paint;
+pub mod panel_navigation;
 pub mod ring;
 mod said;
 pub mod screen;
@@ -34,7 +35,7 @@ pub mod timeline;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    base::{actions::Cancel, A11yDisabledExt as _},
+    base::{actions::Cancel, A11yDisabledExt as _, InteractiveElementExt as _},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -174,16 +175,66 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
-    div()
-        .id("scroll-area")
-        // The tests compare the place of the focus with this.
-        .test_support()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .child(area)
+    Scrolling {
+        id: id.into(),
+        area,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, gpui_kit::Action)]
+#[action(namespace = console, no_json)]
+pub(crate) struct RevealBounds(pub(crate) Bounds<Pixels>);
+
+#[derive(IntoElement)]
+struct Scrolling {
+    id: ElementId,
+    area: Div,
+}
+
+impl RenderOnce for Scrolling {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let scroll = handle.clone();
+        let area = div()
+            .id(self.id.clone())
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_y_scroll()
+            .lock_scroll_axis()
+            .track_scroll(&handle)
+            .child(self.area.flex_none().min_h_full());
+        div()
+            .id("scroll-area")
+            // The tests compare the place of the focus with this.
+            .test_support()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_action(move |reveal: &RevealBounds, window, cx| {
+                let viewport = scroll.bounds();
+                let mut offset = scroll.offset();
+                let shift = if reveal.0.top() < viewport.top() {
+                    viewport.top() - reveal.0.top()
+                } else {
+                    (viewport.bottom() - reveal.0.bottom()).min(px(0.))
+                };
+                offset.y = (offset.y + shift).clamp(-scroll.max_offset().y, px(0.));
+                scroll.set_offset(offset);
+                window.refresh();
+                cx.stop_propagation();
+            })
+            .child(gpui_kit::base::ScrollBounce::new(
+                (self.id, "bounce"),
+                &handle,
+                area,
+            ))
+            .vertical_scrollbar(&handle)
+    }
 }
 
 /// Gives a scrollable surface with its own offset a visible vertical thumb.
@@ -1396,6 +1447,53 @@ pub fn copy_button(
     name: impl Into<SharedString>,
 ) -> impl IntoElement {
     Clipboard::new(id).value(value).accessibility_label(name)
+}
+
+/// A short piece of program output that can be selected with the mouse
+/// or keyboard, with the original line breaks.
+#[derive(IntoElement)]
+pub struct SelectableCode {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub text: String,
+}
+
+impl RenderOnce for SelectableCode {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(self.id, cx, |window, cx| {
+            TextareaState::new(window, cx)
+                .rows(self.text.lines().count().clamp(1, 6))
+                .default_value(self.text.clone())
+        });
+        if state.read(cx).value().as_ref() != self.text {
+            state.update(cx, |state, cx| {
+                state.set_rows(self.text.lines().count().clamp(1, 6), cx);
+                state.set_value(self.text, window, cx);
+            });
+        }
+        div()
+            .id(self.id)
+            .capture_action(|_: &IndentInline, window, cx| {
+                window.focus_next(cx);
+                cx.stop_propagation();
+            })
+            .capture_action(|_: &OutdentInline, window, cx| {
+                window.focus_prev(cx);
+                cx.stop_propagation();
+            })
+            .child(
+                Textarea::new(&state)
+                    .readonly(true)
+                    .appearance(false)
+                    .bordered(false)
+                    .font_family(theme::mono(cx))
+                    .aria_label(self.name),
+            )
+    }
+}
+
+pub fn indexed_scroll(area: Stateful<Div>, handle: &ScrollHandle) -> impl IntoElement {
+    area.vertical_scrollbar(handle)
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.

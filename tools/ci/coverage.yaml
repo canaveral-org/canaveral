@@ -8892,6 +8892,7 @@ coverage:
           - canaveral_console::canvas::tests::find::what_was_found_grows_with_the_text_and_stays_in_sight
           - canaveral_console::canvas::tests::view::a_reason_grows_with_the_text_and_stays_on_the_canvas
           - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
+          - accessibility::a_waiting_change_keeps_the_narrow_service_panel_usable
           - accessibility::the_blocks_and_lines_of_a_canvas_can_be_read
           - accessibility::the_search_of_a_canvas_works_with_only_a_keyboard
           - accessibility::the_items_of_a_canvas_are_where_the_blocks_are
@@ -9379,6 +9380,7 @@ coverage:
     checks:
       - job: core/console
         tests:
+          - services::standalone_logs_show_the_service_name_once
           - service_panel::logs::logs_drain_pages_and_read_only_in_the_logs_view
           - service_panel::logs::logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up
           - service_panel::logs::logs_filter_and_copy_the_shown_lines
@@ -16481,6 +16483,28 @@ coverage:
       - feature:service-rollback-keeps-copies-and-stop
       - feature:service-rollback-names-what-does-not-come-back
     checks:
+      - job: core/console
+        tests:
+          - service_panel::deployments::a_rollback_uses_the_kept_generation_and_preserves_run_state
+          - service_panel::deployments::stale_history_offers_to_read_the_deployments_again
+          - service_panel::deployments::variables_explains_the_database_read_and_releases_it
+          - service_panel::deployments::a_new_generation_stops_an_open_rollback
+          - service_panel::deployments::a_volume_from_an_older_version_requires_one_copy
+          - service_panel::deployments::restored_ports_and_restart_are_explained_for_one_copy
+          - service_panel::deployments::an_access_refusal_hides_previously_read_history
+          - service_panel::deployments::variable_text_quotes_values_and_discloses_only_secret_names
+          - service_panel::deployments::losing_the_role_while_the_dialog_is_open_prevents_rollback
+          - service_panel::deployments::the_panel_chrome_and_first_address_share_the_content_edges
+          - project_canvas::choosing_another_service_keeps_the_tab_and_shows_that_service
+          - project_canvas::a_stack_service_cannot_roll_back_and_disabled_actions_say_why
+          - services::the_settings_index_reveals_its_heading_on_the_own_screen
+          - service_panel::deployments::a_lost_rollback_answer_reuses_the_same_operation
+          - service_panel::deployments::the_keyboard_can_reach_all_tabs_at_twice_the_text_size
+          - canaveral_console::service_panel::model::deployments::tests::a_missing_volume_excludes_an_earlier_deployment
+          - service_panel::deployments::rollback_refusals_are_explained_in_the_confirmation
+          - service_panel::deployments::trouble_precedes_the_address_and_has_only_reported_steps
+          - canaveral_console::service_panel::model::deployments::tests::only_observations_of_the_current_deployment_supply_steps
+          - canaveral_console::service_panel::model::deployments::tests::only_older_generations_are_listed_newest_first
       - job: core/foundation
         tests:
           - http::permanent_cli_and_project_watch_use_the_same_resource_versions
