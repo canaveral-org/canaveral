@@ -10,6 +10,7 @@ use canaveral_image_cache::{
     },
     Limits, MediaKind,
 };
+use canaverald::compute::engine;
 use std::process::Command as Tool;
 
 pub(super) const DISK_BYTES: u64 = 5 << 30;
@@ -49,10 +50,21 @@ impl Sources for Only {
     }
 }
 
-/// Run this first, in a network namespace that reaches the publisher.
+/// Kept between runs as well. Only the first run downloads it.
+fn engine_root() -> PathBuf {
+    std::env::var_os("CNV_VM_ENGINE")
+        .expect("the VM case requires CNV_VM_ENGINE")
+        .into()
+}
+
+/// Run this first, in a network namespace that reaches the publishers.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "downloads the listed Ubuntu image to CNV_VM_IMAGES"]
-async fn the_system_image_is_on_this_host() {
+#[ignore = "downloads QEMU to CNV_VM_ENGINE and the listed Ubuntu image to CNV_VM_IMAGES"]
+async fn the_engine_and_the_system_image_are_on_this_host() {
+    let engine = tokio::task::spawn_blocking(|| engine::install(&engine_root()).unwrap())
+        .await
+        .unwrap();
+    println!("the engine is {}", engine.directory.display());
     let images = NodeImages::open(
         &image_root(),
         Limits {
@@ -95,19 +107,19 @@ impl Drop for Machines {
             .arg(&self.0)
             .status();
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// The part of the executor's settings that makes it a host for VMs.
+/// The part of the executor's settings that makes it a host for VMs. It
+/// cannot be one before the case takes a file away.
 pub(super) fn settings(private: &Path) -> serde_json::Value {
-    let path = |name| PathBuf::from(std::env::var_os(name).expect(name));
+    std::fs::write(machines(private), "in the way").unwrap();
     serde_json::json!({
         "root": machines(private),
         "imageRoot": image_root(),
         "imageCacheBytes": CACHE_BYTES,
-        "qemu": tool(path("CNV_QEMU_SYSTEM")),
-        "firmwareCode": path("CNV_QEMU_FIRMWARE_CODE"),
-        "firmwareVariables": path("CNV_QEMU_FIRMWARE_VARS"),
+        "engineRoot": engine_root(),
     })
 }
 
@@ -323,9 +335,18 @@ impl Case<'_> {
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
-                if reports_executor(&inventory) {
-                    let machines = canaveral_domain::LINUX_VM_FEATURE;
-                    assert!(inventory.features.contains(machines));
+                let told = reports_executor(&inventory);
+                let runs_machines = inventory
+                    .features
+                    .contains(canaveral_domain::LINUX_VM_FEATURE);
+                let in_the_way = machines(self.local);
+                if in_the_way.is_file() {
+                    // The executor is there, and says it runs no machines.
+                    if told {
+                        assert!(!runs_machines);
+                        std::fs::remove_file(in_the_way).unwrap();
+                    }
+                } else if told && runs_machines {
                     propose(
                         self.store.as_ref(),
                         None,

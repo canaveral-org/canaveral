@@ -65,6 +65,7 @@ mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
     use canaveral_container::{install_pinned_runtime, PinnedRuntime};
+    use canaverald::compute::engine;
     use canaverald::member_volumes::{not_held, release_mount, ServiceWriters};
     use serde_json::{json, Value};
     use std::io;
@@ -74,6 +75,8 @@ mod linux {
     use std::process::Command;
 
     const CGROUP: &str = "/sys/fs/cgroup/canaveral-executor";
+    /// The folder with QEMU and its firmware.
+    const ENGINE: &str = "vm-engine";
     const GIB: u64 = 1 << 30;
     const GB: u64 = 1_000_000_000;
     /// Every supported distribution keeps its administration tools here.
@@ -104,6 +107,7 @@ mod linux {
                 }
                 Action::Fetch => {
                     let runtime = fetch(&self.root)?;
+                    fetch_engine(&self.root);
                     Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
                 }
                 Action::Run => {
@@ -219,8 +223,10 @@ mod linux {
         }
 
         fn configure(&self) -> io::Result<()> {
-            let runtime = fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
-            let settings = self.settings(&runtime, Machine::read()?)?;
+            let other = |error: Failure| io::Error::other(error.to_string());
+            let runtime = fetch(&self.root).map_err(other)?;
+            let mut settings = self.settings(&runtime, Machine::read()?)?;
+            settings["virtualMachines"] = self.virtual_machines()?;
             replace(
                 &self.root.join("executor.json"),
                 &serde_json::to_vec(&settings)?,
@@ -275,6 +281,21 @@ mod linux {
             });
             keep(&mut settings, &self.root.join(KEPT_SETTINGS))?;
             Ok(settings)
+        }
+
+        /// The executor itself looks for KVM and gets QEMU, as neither has to
+        /// be here when it starts. A machine's folder holds the socket of its
+        /// screen, so its path has to stay short.
+        fn virtual_machines(&self) -> io::Result<Value> {
+            for name in ["machines", "machine-images"] {
+                private_state_dir(&self.data(name))?;
+            }
+            Ok(json!({
+                "root": self.data("machines"),
+                "imageRoot": self.data("machine-images"),
+                "imageCacheBytes": machine_image_bytes(disk_size(&self.root)?),
+                "engineRoot": self.root.join(ENGINE),
+            }))
         }
 
         /// A container records the path of its runc, and the executor takes a
@@ -397,19 +418,40 @@ mod linux {
     #[cfg(feature = "installer")]
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
-        fetch(Path::new(STATE)).map(|_| ())
+        fetch(Path::new(STATE))?;
+        fetch_engine(Path::new(STATE));
+        Ok(())
     }
 
     /// This release's runtime, downloaded if it is not there yet.
     fn fetch(root: &Path) -> Result<PinnedRuntime, Failure> {
-        let programs = root.join("runtime");
+        fetched(root, "runtime", install_pinned_runtime)
+    }
+
+    /// Get what this release runs virtual machines with, on a machine that
+    /// can. Containers do without, and the executor tries again.
+    fn fetch_engine(root: &Path) {
+        if !engine::has_kvm() {
+            return;
+        }
+        if let Err(error) = fetched(root, ENGINE, engine::install) {
+            tracing::warn!(%error, "QEMU for virtual machines is not here yet");
+        }
+    }
+
+    fn fetched<T: Send>(
+        root: &Path,
+        name: &str,
+        install: impl FnOnce(&Path) -> io::Result<T> + Send,
+    ) -> Result<T, Failure> {
+        let programs = root.join(name);
         private_state_dir(root)
             .and_then(|()| private_state_dir(&programs))
             .and_then(|()| {
                 // The download blocks, and this may be an async thread.
                 std::thread::scope(|scope| {
                     scope
-                        .spawn(|| install_pinned_runtime(&programs))
+                        .spawn(|| install(&programs))
                         .join()
                         .map_err(|_| io::Error::other("the download stopped"))?
                 })
@@ -432,6 +474,17 @@ mod linux {
     /// machine would keep less than it gives.
     fn cache_bytes(free: u64) -> Option<u64> {
         (free >= 8 * GB).then(|| (free / 4).clamp(4 * GB, 200 * GB) & !0xf_ffff)
+    }
+
+    /// The most that downloaded system images take. They are only a copy, so
+    /// a machine that needs another one gets it again.
+    fn machine_image_bytes(disk: u64) -> u64 {
+        (disk / 8).clamp(4 * GB, 40 * GB)
+    }
+
+    fn disk_size(path: &Path) -> io::Result<u64> {
+        let disk = rustix::fs::statvfs(path)?;
+        Ok(disk.f_blocks.saturating_mul(disk.f_frsize))
     }
 
     /// Claim the space now. Otherwise a disk that others filled would show up
@@ -686,6 +739,25 @@ mod linux {
         use super::*;
 
         #[test]
+        fn the_executor_is_told_where_qemu_goes_before_it_is_there() {
+            let root = tempfile::tempdir().unwrap();
+            let host = HostRuntime {
+                action: Action::Configure,
+                root: root.path().to_owned(),
+                runtime_dir: PathBuf::new(),
+                daemon_runtime_dir: PathBuf::new(),
+                executor_dir: PathBuf::new(),
+                namespace: PathBuf::new(),
+            };
+            private_state_dir(&host.root.join("data")).unwrap();
+            let settings = host.virtual_machines().unwrap();
+            let engine = host.root.join(ENGINE);
+            assert_eq!(settings["engineRoot"], json!(engine));
+            assert!(!engine.exists(), "nothing was downloaded");
+            assert!(crate::node_enrolment::executor::reads_machines(settings));
+        }
+
+        #[test]
         fn a_missing_tool_is_named_with_its_package() {
             let without = |system: &str, missing: &[&str]| {
                 missing_tools(system, |name| !missing.contains(&name))
@@ -741,6 +813,9 @@ mod linux {
             assert_eq!(mb(cache_bytes(8 * GB)), gb(4));
             assert_eq!(mb(cache_bytes(100 * GB)), gb(25));
             assert_eq!(mb(cache_bytes(4000 * GB)), gb(200));
+            assert_eq!(machine_image_bytes(10 * GB), 4 * GB);
+            assert_eq!(machine_image_bytes(160 * GB), 20 * GB);
+            assert_eq!(machine_image_bytes(4000 * GB), 40 * GB);
             let memory = |memory_bytes| {
                 Machine {
                     cpu_millis: 1000,

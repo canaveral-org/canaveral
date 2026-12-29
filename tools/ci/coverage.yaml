@@ -4275,6 +4275,20 @@ coverage:
           - canaverald::compute::linux_vm::tests::a_first_start_that_was_interrupted_can_be_done_again
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_guest_gets_a_host_name_that_is_valid
   - capabilities:
+      - feature:linux-vm-engine-is-pinned
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::compute::engine::tests::a_set_is_downloaded_once_and_repaired_when_it_changed
+          - canaverald::compute::engine::tests::a_failed_download_is_made_good_by_the_next_one
+          - canaverald::compute::engine::tests::two_that_install_at_once_wait_for_each_other
+          - canaverald-bin::host_runtime::linux::tests::the_executor_is_told_where_qemu_goes_before_it_is_there
+          - canaverald::compute::engine::tests::only_the_pinned_files_are_installed
+          - canaverald::compute::engine::tests::the_pins_describe_a_whole_set_for_every_processor
+      - job: core/host-executor-vm
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
+  - capabilities:
       - feature:linux-vm-runs-on-an-enrolled-host
       - feature:linux-vm-keeps-its-disk
       - feature:linux-vm-reaches-its-project
@@ -4282,7 +4296,7 @@ coverage:
       - job: core/host-executor-vm
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project
-          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
   - capabilities:
       - feature:linux-vm-placed-beside-its-disk
       - feature:linux-vm-restarts-after-it-ended
