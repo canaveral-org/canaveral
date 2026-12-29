@@ -1,7 +1,7 @@
 //! What is known of the thing selected, beside the canvas.
 
 use gpui_kit::{
-    div, px, AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    div, AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
 };
 
@@ -10,7 +10,7 @@ use super::{
     text as words,
 };
 use crate::{
-    canvas::{BlockState, Tone},
+    canvas::BlockState,
     kit::{self, colors, Symbol},
     model::look,
 };
@@ -26,21 +26,14 @@ pub struct Joined {
 }
 
 fn symbol(thing: Thing) -> Symbol {
-    Symbol::Kind(match thing {
+    let kind = match thing {
         Thing::Route(_) => look::Kind::Address,
         Thing::Service(_) => look::Kind::Service,
+        Thing::Vm(_) => look::Kind::Vm,
         Thing::Volume(_) => look::Kind::Volume,
-    })
-}
-
-fn tone(tone: Tone) -> look::Tone {
-    match tone {
-        Tone::Idle => look::Tone::Idle,
-        Tone::Active => look::Tone::Active,
-        Tone::Busy => look::Tone::Busy,
-        Tone::Warning => look::Tone::Warning,
-        Tone::Danger => look::Tone::Danger,
-    }
+        Thing::Secret(_) => return Symbol::Secret,
+    };
+    Symbol::Kind(kind)
 }
 
 /// Text that is also read out. Plain text is not.
@@ -53,7 +46,7 @@ fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
         .child(text)
 }
 
-fn quiet(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+pub fn quiet(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     said(id, text).text_xs().text_color(colors(cx).quiet)
 }
 
@@ -63,7 +56,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
         .flex()
         .flex_col()
         .gap_2()
-        .children(state.map(|state| kit::status("state", tone(state.tone), state.text.clone(), cx)))
+        .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
         .child(quiet("about", about, cx))
         .into_any_element()
 }
@@ -109,7 +102,7 @@ pub fn facts(facts: Vec<(String, String)>, cx: &App) -> Option<AnyElement> {
             .role(Role::ListItem)
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(CARD))
+            .flex_basis(kit::points(CARD))
             .child(card)
     });
     let cards = div()

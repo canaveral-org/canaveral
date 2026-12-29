@@ -144,6 +144,97 @@ impl Fits for AccountPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppCrash {
+    #[serde(rename = "app")]
+    pub app: String,
+    #[serde(rename = "at")]
+    pub at: String,
+    #[serde(rename = "crash")]
+    pub crash: String,
+}
+
+impl Fits for AppCrash {
+    fn fits(&self) -> bool {
+        true
+            && self.app.fits()
+            && self.at.fits()
+            && self.crash.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppCrashPage {
+    #[serde(rename = "cursor")]
+    pub cursor: Option<String>,
+    #[serde(rename = "entries")]
+    pub entries: Vec<AppCrash>,
+    #[serde(rename = "skipped")]
+    pub skipped: u64,
+}
+
+impl Fits for AppCrashPage {
+    fn fits(&self) -> bool {
+        true
+            && self.cursor.fits()
+            && self.entries.fits()
+            && self.skipped.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppCrashRead {
+    #[serde(rename = "crash")]
+    pub crash: String,
+    #[serde(rename = "limit")]
+    pub limit: u64,
+    #[serde(rename = "offset")]
+    pub offset: CapabilityOffset,
+}
+
+impl Fits for AppCrashRead {
+    fn fits(&self) -> bool {
+        true
+            && self.crash.fits()
+            && self.limit.fits()
+            && self.offset.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppFavourite {
+    #[serde(rename = "favourite")]
+    pub favourite: bool,
+}
+
+impl Fits for AppFavourite {
+    fn fits(&self) -> bool {
+        true
+            && self.favourite.fits()
+    }
+}
+
+string_enum! {
+    AppIcon {
+        App => "app",
+        Book => "book",
+        Calendar => "calendar",
+        Camera => "camera",
+        Chart => "chart",
+        Chat => "chat",
+        Checklist => "checklist",
+        Code => "code",
+        Document => "document",
+        Folder => "folder",
+        Game => "game",
+        Home => "home",
+        Mail => "mail",
+        Music => "music",
+        Shop => "shop",
+        Video => "video",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppId {
     #[serde(rename = "app")]
     pub app: String,
@@ -170,6 +261,19 @@ impl Fits for AppInstall {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppLink {
+    #[serde(rename = "link")]
+    pub link: String,
+}
+
+impl Fits for AppLink {
+    fn fits(&self) -> bool {
+        true
+            && self.link.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppList {
     #[serde(rename = "cursor", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
     pub cursor: Option<CapabilityPageCursor>,
@@ -182,6 +286,79 @@ impl Fits for AppList {
         true
             && self.cursor.fits()
             && self.limit.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppLog {
+    #[serde(rename = "app")]
+    pub app: String,
+    #[serde(rename = "cursor", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub cursor: Option<CapabilityPageCursor>,
+    #[serde(rename = "limit")]
+    pub limit: CapabilityPageLimit,
+}
+
+impl Fits for AppLog {
+    fn fits(&self) -> bool {
+        true
+            && self.app.fits()
+            && self.cursor.fits()
+            && self.limit.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppLogLine {
+    #[serde(rename = "at")]
+    pub at: String,
+    #[serde(rename = "level")]
+    pub level: String,
+    #[serde(rename = "text")]
+    pub text: String,
+}
+
+impl Fits for AppLogLine {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.level.fits()
+            && self.text.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppLogPage {
+    #[serde(rename = "cursor")]
+    pub cursor: Option<String>,
+    #[serde(rename = "entries")]
+    pub entries: Vec<AppLogLine>,
+    #[serde(rename = "skipped")]
+    pub skipped: u64,
+}
+
+impl Fits for AppLogPage {
+    fn fits(&self) -> bool {
+        true
+            && self.cursor.fits()
+            && self.entries.fits()
+            && self.skipped.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppMessage {
+    #[serde(rename = "app")]
+    pub app: String,
+    #[serde(rename = "payload")]
+    pub payload: String,
+}
+
+impl Fits for AppMessage {
+    fn fits(&self) -> bool {
+        true
+            && self.app.fits()
+            && self.payload.fits()
     }
 }
 
@@ -201,6 +378,76 @@ impl Fits for AppPage {
             && self.cursor.fits()
             && self.entries.fits()
             && self.skipped.fits()
+    }
+}
+
+string_enum! {
+    AppState {
+        Works => "works",
+        Starting => "starting",
+        Updating => "updating",
+        Broken => "broken",
+    }
+}
+
+union! {
+    AppTarget {
+        Port(AppTargetPort),
+        Address(AppTargetAddress),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTargetAddress {
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "routeId")]
+    pub route_id: Id,
+}
+
+impl Fits for AppTargetAddress {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.kind, "\"address\"")
+            && self.route_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTargetPort {
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "port")]
+    pub port: String,
+}
+
+impl Fits for AppTargetPort {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.kind, "\"port\"")
+            && self.port.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppTile {
+    #[serde(rename = "description")]
+    pub description: String,
+    #[serde(rename = "icon")]
+    pub icon: AppIcon,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "opens")]
+    pub opens: AppTarget,
+}
+
+impl Fits for AppTile {
+    fn fits(&self) -> bool {
+        true
+            && self.description.fits()
+            && self.icon.fits()
+            && self.name.fits()
+            && self.opens.fits()
     }
 }
 
@@ -274,6 +521,7 @@ string_enum! {
         Route => "route",
         Volume => "volume",
         Database => "database",
+        Secret => "secret",
     }
 }
 
@@ -422,6 +670,7 @@ union! {
         CommandsCancel(CapabilityNumberedRequestCommandsCancel),
         DisplayOpen(CapabilityNumberedRequestDisplayOpen),
         DisplayClose(CapabilityNumberedRequestDisplayClose),
+        DisplayRecord(CapabilityNumberedRequestDisplayRecord),
         InputPointer(CapabilityNumberedRequestInputPointer),
         InputKeys(CapabilityNumberedRequestInputKeys),
         InputText(CapabilityNumberedRequestInputText),
@@ -430,6 +679,11 @@ union! {
         AppsInstall(CapabilityNumberedRequestAppsInstall),
         AppsLaunch(CapabilityNumberedRequestAppsLaunch),
         AppsTerminate(CapabilityNumberedRequestAppsTerminate),
+        AppsRemove(CapabilityNumberedRequestAppsRemove),
+        AppsOpen(CapabilityNumberedRequestAppsOpen),
+        AppsNotify(CapabilityNumberedRequestAppsNotify),
+        DevicePress(CapabilityNumberedRequestDevicePress),
+        DeviceSet(CapabilityNumberedRequestDeviceSet),
     }
 }
 
@@ -495,6 +749,72 @@ impl Fits for CapabilityNumberedRequestAppsLaunch {
             && self.arguments.fits()
             && self.mutation.fits()
             && crate::generated_support::is_const(&self.operation, "\"apps.launch\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestAppsNotify {
+    #[serde(rename = "arguments")]
+    pub arguments: AppMessage,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestAppsNotify {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.notify\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestAppsOpen {
+    #[serde(rename = "arguments")]
+    pub arguments: AppLink,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestAppsOpen {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.open\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestAppsRemove {
+    #[serde(rename = "arguments")]
+    pub arguments: AppId,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestAppsRemove {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.remove\"")
             && crate::generated_support::is_const(&self.version, "1")
     }
 }
@@ -566,6 +886,50 @@ impl Fits for CapabilityNumberedRequestCommandsRun {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestDevicePress {
+    #[serde(rename = "arguments")]
+    pub arguments: DevicePress,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestDevicePress {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"device.press\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestDeviceSet {
+    #[serde(rename = "arguments")]
+    pub arguments: DeviceSetting,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestDeviceSet {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"device.set\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityNumberedRequestDisplayClose {
     #[serde(rename = "arguments")]
     pub arguments: DisplayViewId,
@@ -605,6 +969,28 @@ impl Fits for CapabilityNumberedRequestDisplayOpen {
             && self.arguments.fits()
             && self.mutation.fits()
             && crate::generated_support::is_const(&self.operation, "\"display.open\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityNumberedRequestDisplayRecord {
+    #[serde(rename = "arguments")]
+    pub arguments: DisplayRecordingChange,
+    #[serde(rename = "mutation")]
+    pub mutation: u64,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityNumberedRequestDisplayRecord {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"display.record\"")
             && crate::generated_support::is_const(&self.version, "1")
     }
 }
@@ -941,6 +1327,7 @@ string_enum! {
         DisplayOpen => "display.open",
         DisplayFrames => "display.frames",
         DisplayClose => "display.close",
+        DisplayRecord => "display.record",
         InputPointer => "input.pointer",
         InputKeys => "input.keys",
         InputText => "input.text",
@@ -952,6 +1339,12 @@ string_enum! {
         AppsLaunch => "apps.launch",
         AppsTerminate => "apps.terminate",
         AppsList => "apps.list",
+        AppsRemove => "apps.remove",
+        AppsOpen => "apps.open",
+        AppsNotify => "apps.notify",
+        AppsLog => "apps.log",
+        AppsCrashes => "apps.crashes",
+        AppsCrash => "apps.crash",
         NetworkTunnel => "network.tunnel",
         NetworkForward => "network.forward",
         LifecycleStart => "lifecycle.start",
@@ -959,6 +1352,9 @@ string_enum! {
         LifecycleRestart => "lifecycle.restart",
         LifecycleSnapshot => "lifecycle.snapshot",
         LifecycleRestore => "lifecycle.restore",
+        DeviceControls => "device.controls",
+        DevicePress => "device.press",
+        DeviceSet => "device.set",
     }
 }
 
@@ -987,9 +1383,13 @@ union! {
         TerminalAttach(CapabilityUnnumberedRequestTerminalAttach),
         CommandsInspect(CapabilityUnnumberedRequestCommandsInspect),
         DisplayFrames(CapabilityUnnumberedRequestDisplayFrames),
+        DisplayRecord(CapabilityUnnumberedRequestDisplayRecord),
         AccessibilityTree(CapabilityUnnumberedRequestAccessibilityTree),
         AccessibilityQuery(CapabilityUnnumberedRequestAccessibilityQuery),
         AppsList(CapabilityUnnumberedRequestAppsList),
+        AppsLog(CapabilityUnnumberedRequestAppsLog),
+        AppsCrashes(CapabilityUnnumberedRequestAppsCrashes),
+        AppsCrash(CapabilityUnnumberedRequestAppsCrash),
         NetworkTunnel(CapabilityUnnumberedRequestNetworkTunnel),
         NetworkForward(CapabilityUnnumberedRequestNetworkForward),
         LifecycleStart(CapabilityUnnumberedRequestLifecycleStart),
@@ -997,6 +1397,7 @@ union! {
         LifecycleRestart(CapabilityUnnumberedRequestLifecycleRestart),
         LifecycleSnapshot(CapabilityUnnumberedRequestLifecycleSnapshot),
         LifecycleRestore(CapabilityUnnumberedRequestLifecycleRestore),
+        DeviceControls(CapabilityUnnumberedRequestDeviceControls),
     }
 }
 
@@ -1045,6 +1446,50 @@ impl Fits for CapabilityUnnumberedRequestAccessibilityTree {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityUnnumberedRequestAppsCrash {
+    #[serde(rename = "arguments")]
+    pub arguments: AppCrashRead,
+    #[serde(rename = "mutation", default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityUnnumberedRequestAppsCrash {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.crash\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityUnnumberedRequestAppsCrashes {
+    #[serde(rename = "arguments")]
+    pub arguments: AppList,
+    #[serde(rename = "mutation", default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityUnnumberedRequestAppsCrashes {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.crashes\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityUnnumberedRequestAppsList {
     #[serde(rename = "arguments")]
     pub arguments: AppList,
@@ -1062,6 +1507,28 @@ impl Fits for CapabilityUnnumberedRequestAppsList {
             && self.arguments.fits()
             && self.mutation.fits()
             && crate::generated_support::is_const(&self.operation, "\"apps.list\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityUnnumberedRequestAppsLog {
+    #[serde(rename = "arguments")]
+    pub arguments: AppLog,
+    #[serde(rename = "mutation", default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityUnnumberedRequestAppsLog {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"apps.log\"")
             && crate::generated_support::is_const(&self.version, "1")
     }
 }
@@ -1089,6 +1556,28 @@ impl Fits for CapabilityUnnumberedRequestCommandsInspect {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityUnnumberedRequestDeviceControls {
+    #[serde(rename = "arguments")]
+    pub arguments: CapabilityEmpty,
+    #[serde(rename = "mutation", default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityUnnumberedRequestDeviceControls {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"device.controls\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityUnnumberedRequestDisplayFrames {
     #[serde(rename = "arguments")]
     pub arguments: DisplayFrames,
@@ -1106,6 +1595,28 @@ impl Fits for CapabilityUnnumberedRequestDisplayFrames {
             && self.arguments.fits()
             && self.mutation.fits()
             && crate::generated_support::is_const(&self.operation, "\"display.frames\"")
+            && crate::generated_support::is_const(&self.version, "1")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CapabilityUnnumberedRequestDisplayRecord {
+    #[serde(rename = "arguments")]
+    pub arguments: DisplayRecordingRead,
+    #[serde(rename = "mutation", default, skip_serializing_if = "Option::is_none")]
+    pub mutation: Option<()>,
+    #[serde(rename = "operation")]
+    pub operation: CapabilityOperation,
+    #[serde(rename = "version")]
+    pub version: u64,
+}
+
+impl Fits for CapabilityUnnumberedRequestDisplayRecord {
+    fn fits(&self) -> bool {
+        true
+            && self.arguments.fits()
+            && self.mutation.fits()
+            && crate::generated_support::is_const(&self.operation, "\"display.record\"")
             && crate::generated_support::is_const(&self.version, "1")
     }
 }
@@ -2051,6 +2562,13 @@ union! {
     }
 }
 
+union! {
+    CreateVolumeSnapshotResponse {
+        VolumeSnapshotResource(VolumeSnapshotResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 pub type Cursor = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2158,6 +2676,190 @@ union! {
     DeleteVolumeResponse {
         VolumeResource(VolumeResource),
         PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceAppearance {
+    #[serde(rename = "setting")]
+    pub setting: String,
+    #[serde(rename = "value")]
+    pub value: DeviceAppearanceValue,
+}
+
+impl Fits for DeviceAppearance {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.setting, "\"appearance\"")
+            && self.value.fits()
+    }
+}
+
+string_enum! {
+    DeviceAppearanceValue {
+        Light => "light",
+        Dark => "dark",
+    }
+}
+
+string_enum! {
+    DeviceButton {
+        Home => "home",
+        Lock => "lock",
+        Siri => "siri",
+        VolumeUp => "volume_up",
+        VolumeDown => "volume_down",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceControls {
+    #[serde(rename = "buttons")]
+    pub buttons: Vec<DeviceButton>,
+    #[serde(rename = "permissions")]
+    pub permissions: Vec<DevicePermission>,
+    #[serde(rename = "settings")]
+    pub settings: Vec<DeviceControlsSettingsItem>,
+}
+
+impl Fits for DeviceControls {
+    fn fits(&self) -> bool {
+        true
+            && self.buttons.fits()
+            && self.permissions.fits()
+            && self.settings.fits()
+    }
+}
+
+string_enum! {
+    DeviceControlsSettingsItem {
+        Rotation => "rotation",
+        Appearance => "appearance",
+        Language => "language",
+        Location => "location",
+        Permission => "permission",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceLanguage {
+    #[serde(rename = "language")]
+    pub language: String,
+    #[serde(rename = "region", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub region: Option<Option<String>>,
+    #[serde(rename = "setting")]
+    pub setting: String,
+}
+
+impl Fits for DeviceLanguage {
+    fn fits(&self) -> bool {
+        true
+            && self.language.fits()
+            && self.region.fits()
+            && crate::generated_support::is_const(&self.setting, "\"language\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceLocation {
+    #[serde(rename = "latitude")]
+    pub latitude: f64,
+    #[serde(rename = "longitude")]
+    pub longitude: f64,
+    #[serde(rename = "setting")]
+    pub setting: String,
+}
+
+impl Fits for DeviceLocation {
+    fn fits(&self) -> bool {
+        true
+            && self.latitude.fits()
+            && self.longitude.fits()
+            && crate::generated_support::is_const(&self.setting, "\"location\"")
+    }
+}
+
+string_enum! {
+    DevicePermission {
+        Camera => "camera",
+        Contacts => "contacts",
+        Location => "location",
+        Microphone => "microphone",
+        Notifications => "notifications",
+        Photos => "photos",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DevicePermit {
+    #[serde(rename = "allowed")]
+    pub allowed: bool,
+    #[serde(rename = "app")]
+    pub app: String,
+    #[serde(rename = "permission")]
+    pub permission: DevicePermission,
+    #[serde(rename = "setting")]
+    pub setting: String,
+}
+
+impl Fits for DevicePermit {
+    fn fits(&self) -> bool {
+        true
+            && self.allowed.fits()
+            && self.app.fits()
+            && self.permission.fits()
+            && crate::generated_support::is_const(&self.setting, "\"permission\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DevicePress {
+    #[serde(rename = "button")]
+    pub button: DeviceButton,
+    #[serde(rename = "hold_ms")]
+    pub hold_ms: u64,
+}
+
+impl Fits for DevicePress {
+    fn fits(&self) -> bool {
+        true
+            && self.button.fits()
+            && self.hold_ms.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeviceRotation {
+    #[serde(rename = "setting")]
+    pub setting: String,
+    #[serde(rename = "value")]
+    pub value: DeviceRotationValue,
+}
+
+impl Fits for DeviceRotation {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.setting, "\"rotation\"")
+            && self.value.fits()
+    }
+}
+
+string_enum! {
+    DeviceRotationValue {
+        Portrait => "portrait",
+        PortraitUpsideDown => "portrait_upside_down",
+        LandscapeLeft => "landscape_left",
+        LandscapeRight => "landscape_right",
+    }
+}
+
+union! {
+    DeviceSetting {
+        DeviceRotation(DeviceRotation),
+        DeviceAppearance(DeviceAppearance),
+        DeviceLanguage(DeviceLanguage),
+        DeviceLocation(DeviceLocation),
+        DevicePermit(DevicePermit),
     }
 }
 
@@ -2346,6 +3048,93 @@ impl Fits for DisplayOpen {
     }
 }
 
+union! {
+    DisplayRecordingChange {
+        Start(DisplayRecordingChangeStart),
+        Stop(DisplayRecordingChangeStop),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplayRecordingChangeStart {
+    #[serde(rename = "step")]
+    pub step: String,
+}
+
+impl Fits for DisplayRecordingChangeStart {
+    fn fits(&self) -> bool {
+        true
+            && crate::generated_support::is_const(&self.step, "\"start\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplayRecordingChangeStop {
+    #[serde(rename = "recording")]
+    pub recording: CapabilityHandle,
+    #[serde(rename = "step")]
+    pub step: String,
+}
+
+impl Fits for DisplayRecordingChangeStop {
+    fn fits(&self) -> bool {
+        true
+            && self.recording.fits()
+            && crate::generated_support::is_const(&self.step, "\"stop\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplayRecordingId {
+    #[serde(rename = "recording")]
+    pub recording: CapabilityHandle,
+}
+
+impl Fits for DisplayRecordingId {
+    fn fits(&self) -> bool {
+        true
+            && self.recording.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplayRecordingRead {
+    #[serde(rename = "limit")]
+    pub limit: u64,
+    #[serde(rename = "offset")]
+    pub offset: CapabilityOffset,
+    #[serde(rename = "recording")]
+    pub recording: CapabilityHandle,
+    #[serde(rename = "step")]
+    pub step: String,
+}
+
+impl Fits for DisplayRecordingRead {
+    fn fits(&self) -> bool {
+        true
+            && self.limit.fits()
+            && self.offset.fits()
+            && self.recording.fits()
+            && crate::generated_support::is_const(&self.step, "\"read\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DisplayRecordingReady {
+    #[serde(rename = "manifest")]
+    pub manifest: TransferManifest,
+    #[serde(rename = "recording")]
+    pub recording: CapabilityHandle,
+}
+
+impl Fits for DisplayRecordingReady {
+    fn fits(&self) -> bool {
+        true
+            && self.manifest.fits()
+            && self.recording.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DisplaySubscribe {
     #[serde(rename = "channel")]
@@ -2415,6 +3204,13 @@ union! {
     }
 }
 
+union! {
+    EditVolumeResponse {
+        VolumeResource(VolumeResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnrolmentProblem {
     #[serde(rename = "code")]
@@ -2472,6 +3268,55 @@ impl Fits for EphemeralCapacity {
         true
             && self.count.fits()
             && self.resources.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoice {
+    #[serde(rename = "access")]
+    pub access: EphemeralNetworkAccess,
+    #[serde(rename = "architecture")]
+    pub architecture: String,
+    #[serde(rename = "image")]
+    pub image: String,
+    #[serde(rename = "kind")]
+    pub kind: EphemeralKind,
+    #[serde(rename = "minimum")]
+    pub minimum: ResourceAmounts,
+    #[serde(rename = "workloadKind")]
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Fits for EphemeralChoice {
+    fn fits(&self) -> bool {
+        true
+            && self.access.fits()
+            && self.architecture.fits()
+            && self.image.fits()
+            && self.kind.fits()
+            && self.minimum.fits()
+            && self.workload_kind.fits()
+    }
+}
+
+string_enum! {
+    EphemeralChoiceWorkloadKind {
+        General => "general",
+        MacosGuest => "macos_guest",
+        IosSimulator => "ios_simulator",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoices {
+    #[serde(rename = "items")]
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Fits for EphemeralChoices {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
     }
 }
 
@@ -3196,13 +4041,6 @@ impl Fits for GrantCandidatePage {
         true
             && self.items.fits()
             && self.next_cursor.fits()
-    }
-}
-
-union! {
-    GrowVolumeResponse {
-        VolumeResource(VolumeResource),
-        PermanentWriteReceipt(PermanentWriteReceipt),
     }
 }
 
@@ -4062,6 +4900,37 @@ string_enum! {
     }
 }
 
+string_enum! {
+    LeavingHow {
+        Moves => "moves",
+        WaitsWithData => "waits_with_data",
+        Stops => "stops",
+        Ends => "ends",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LeavingWork {
+    #[serde(rename = "how")]
+    pub how: LeavingHow,
+    #[serde(rename = "onlyCopy")]
+    pub only_copy: bool,
+    #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<Timestamp>,
+    #[serde(rename = "work")]
+    pub work: WorkRef,
+}
+
+impl Fits for LeavingWork {
+    fn fits(&self) -> bool {
+        true
+            && self.how.fits()
+            && self.only_copy.fits()
+            && self.until.fits()
+            && self.work.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LifecycleSnapshot {
     #[serde(rename = "name")]
@@ -4085,6 +4954,35 @@ impl Fits for LifecycleSnapshotId {
     fn fits(&self) -> bool {
         true
             && self.snapshot.fits()
+    }
+}
+
+string_enum! {
+    MaintenanceBlockReason {
+        OtherNodeDown => "other_node_down",
+        OtherNodeDraining => "other_node_draining",
+        ControlMajority => "control_majority",
+        AppNotReady => "app_not_ready",
+        NoRoom => "no_room",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaintenanceBlocker {
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "reason")]
+    pub reason: MaintenanceBlockReason,
+    #[serde(rename = "work", default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkRef>,
+}
+
+impl Fits for MaintenanceBlocker {
+    fn fits(&self) -> bool {
+        true
+            && self.node_id.fits()
+            && self.reason.fits()
+            && self.work.fits()
     }
 }
 
@@ -4846,6 +5744,103 @@ impl Fits for NodeDefaultsPatch {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeDisk {
+    #[serde(rename = "bytes")]
+    pub bytes: u64,
+    #[serde(rename = "model", default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "removable")]
+    pub removable: bool,
+}
+
+impl Fits for NodeDisk {
+    fn fits(&self) -> bool {
+        true
+            && self.bytes.fits()
+            && self.model.fits()
+            && self.name.fits()
+            && self.removable.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeGoBackRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for NodeGoBackRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeHardware {
+    #[serde(rename = "hardware", default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<NodeHardwareReport>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeLookOutcome,
+}
+
+impl Fits for NodeHardware {
+    fn fits(&self) -> bool {
+        true
+            && self.hardware.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.outcome.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeHardwareReport {
+    #[serde(rename = "disks")]
+    pub disks: Vec<NodeDisk>,
+    #[serde(rename = "firmware", default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<String>,
+    #[serde(rename = "freeBytes")]
+    pub free_bytes: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+    #[serde(rename = "model", default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "networks")]
+    pub networks: Vec<NodeNetworkPort>,
+    #[serde(rename = "processor", default, skip_serializing_if = "Option::is_none")]
+    pub processor: Option<String>,
+    #[serde(rename = "spaceBytes")]
+    pub space_bytes: u64,
+    #[serde(rename = "threads")]
+    pub threads: u64,
+}
+
+impl Fits for NodeHardwareReport {
+    fn fits(&self) -> bool {
+        true
+            && self.disks.fits()
+            && self.firmware.fits()
+            && self.free_bytes.fits()
+            && self.memory_bytes.fits()
+            && self.model.fits()
+            && self.networks.fits()
+            && self.processor.fits()
+            && self.space_bytes.fits()
+            && self.threads.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeIdentityPatch {
     #[serde(rename = "endpoints")]
     pub endpoints: Vec<String>,
@@ -4972,6 +5967,116 @@ impl Fits for NodeInventoryVirtualisation {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeLog {
+    #[serde(rename = "lines", default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<NodeLogLine>>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeLookOutcome,
+}
+
+impl Fits for NodeLog {
+    fn fits(&self) -> bool {
+        true
+            && self.lines.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.outcome.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeLogLine {
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "from", default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(rename = "level", default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
+    #[serde(rename = "text")]
+    pub text: String,
+}
+
+impl Fits for NodeLogLine {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.from.fits()
+            && self.level.fits()
+            && self.text.fits()
+    }
+}
+
+string_enum! {
+    NodeLookOutcome {
+        Answered => "answered",
+        Unsupported => "unsupported",
+        Refused => "refused",
+        Undelivered => "undelivered",
+        Unknown_ => "unknown",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMaintenance {
+    #[serde(rename = "blockers")]
+    pub blockers: Vec<MaintenanceBlocker>,
+    #[serde(rename = "control")]
+    pub control: bool,
+    #[serde(rename = "draining")]
+    pub draining: bool,
+    #[serde(rename = "host")]
+    pub host: bool,
+    #[serde(rename = "leaving")]
+    pub leaving: Vec<LeavingWork>,
+    #[serde(rename = "name")]
+    pub name: Name,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "notBack")]
+    pub not_back: Vec<NotBackReason>,
+    #[serde(rename = "pausesControl")]
+    pub pauses_control: bool,
+    #[serde(rename = "software")]
+    pub software: NodeSoftware,
+    #[serde(rename = "starting")]
+    pub starting: Vec<WorkRef>,
+}
+
+impl Fits for NodeMaintenance {
+    fn fits(&self) -> bool {
+        true
+            && self.blockers.fits()
+            && self.control.fits()
+            && self.draining.fits()
+            && self.host.fits()
+            && self.leaving.fits()
+            && self.name.fits()
+            && self.node_id.fits()
+            && self.not_back.fits()
+            && self.pauses_control.fits()
+            && self.software.fits()
+            && self.starting.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMaintenanceReport {
+    #[serde(rename = "items")]
+    pub items: Vec<NodeMaintenance>,
+}
+
+impl Fits for NodeMaintenanceReport {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeMetrics {
     #[serde(rename = "capacity")]
     pub capacity: NodeMetricsCapacity,
@@ -5034,6 +6139,170 @@ impl Fits for NodeMetricsList {
     fn fits(&self) -> bool {
         true
             && self.nodes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetwork {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "network", default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<NodeNetworkReport>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeLookOutcome,
+}
+
+impl Fits for NodeNetwork {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.network.fits()
+            && self.node_id.fits()
+            && self.outcome.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkChange {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "state")]
+    pub state: NodeNetworkChangeState,
+}
+
+impl Fits for NodeNetworkChange {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.message.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    NodeNetworkChangeState {
+        Trying => "trying",
+        Waiting => "waiting",
+        Kept => "kept",
+        Undone => "undone",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkKeepRequest {
+    #[serde(rename = "changeId")]
+    pub change_id: Id,
+}
+
+impl Fits for NodeNetworkKeepRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.change_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkPort {
+    #[serde(rename = "addresses")]
+    pub addresses: Vec<String>,
+    #[serde(rename = "gateways")]
+    pub gateways: Vec<String>,
+    #[serde(rename = "hardwareAddress", default, skip_serializing_if = "Option::is_none")]
+    pub hardware_address: Option<String>,
+    #[serde(rename = "kind")]
+    pub kind: String,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "nameServers")]
+    pub name_servers: Vec<String>,
+    #[serde(rename = "state")]
+    pub state: String,
+}
+
+impl Fits for NodeNetworkPort {
+    fn fits(&self) -> bool {
+        true
+            && self.addresses.fits()
+            && self.gateways.fits()
+            && self.hardware_address.fits()
+            && self.kind.fits()
+            && self.name.fits()
+            && self.name_servers.fits()
+            && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkReport {
+    #[serde(rename = "change", default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<NodeNetworkChange>,
+    #[serde(rename = "settings", default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Fits for NodeNetworkReport {
+    fn fits(&self) -> bool {
+        true
+            && self.change.fits()
+            && self.settings.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "settings", default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<NodeNetworkSettings>,
+}
+
+impl Fits for NodeNetworkRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.settings.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNetworkSettings {
+    #[serde(rename = "address", default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(rename = "nameServers", default, skip_serializing_if = "Option::is_none")]
+    pub name_servers: Option<Vec<String>>,
+    #[serde(rename = "port")]
+    pub port: String,
+    #[serde(rename = "router", default, skip_serializing_if = "Option::is_none")]
+    pub router: Option<String>,
+}
+
+impl Fits for NodeNetworkSettings {
+    fn fits(&self) -> bool {
+        true
+            && self.address.fits()
+            && self.name_servers.fits()
+            && self.port.fits()
+            && self.router.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeNightHours {
+    #[serde(rename = "from")]
+    pub from: u64,
+    #[serde(rename = "to")]
+    pub to: u64,
+}
+
+impl Fits for NodeNightHours {
+    fn fits(&self) -> bool {
+        true
+            && self.from.fits()
+            && self.to.fits()
     }
 }
 
@@ -5107,11 +6376,265 @@ impl Fits for NodeRoles {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeService {
+    #[serde(rename = "description")]
+    pub description: String,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "restartable")]
+    pub restartable: bool,
+    #[serde(rename = "startId", default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+    #[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Timestamp>,
+    #[serde(rename = "state")]
+    pub state: String,
+}
+
+impl Fits for NodeService {
+    fn fits(&self) -> bool {
+        true
+            && self.description.fits()
+            && self.name.fits()
+            && self.reason.fits()
+            && self.restartable.fits()
+            && self.start_id.fits()
+            && self.started_at.fits()
+            && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeServiceRequest {
+    #[serde(rename = "service")]
+    pub service: String,
+    #[serde(rename = "startId", default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+}
+
+impl Fits for NodeServiceRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.service.fits()
+            && self.start_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeServices {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeLookOutcome,
+    #[serde(rename = "services", default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<NodeService>>,
+}
+
+impl Fits for NodeServices {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.outcome.fits()
+            && self.services.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSoftware {
+    #[serde(rename = "daemon", default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<RunningProgram>,
+    #[serde(rename = "executor", default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<RunningProgram>,
+}
+
+impl Fits for NodeSoftware {
+    fn fits(&self) -> bool {
+        true
+            && self.daemon.fits()
+            && self.executor.fits()
+    }
+}
+
 string_enum! {
     NodeState {
         Joining => "joining",
         Active => "active",
         Removed => "removed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystem {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+    #[serde(rename = "reportedAt", default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<Timestamp>,
+    #[serde(rename = "state")]
+    pub state: NodeSystemState,
+    #[serde(rename = "system", default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<NodeSystemReport>,
+}
+
+impl Fits for NodeSystem {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.now.fits()
+            && self.reported_at.fits()
+            && self.state.fits()
+            && self.system.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReceipt {
+    #[serde(rename = "message")]
+    pub message: String,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeSystemReceiptOutcome,
+}
+
+impl Fits for NodeSystemReceipt {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.outcome.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemReceiptOutcome {
+        Accepted => "accepted",
+        Changed => "changed",
+        Unsupported => "unsupported",
+        Busy => "busy",
+        Refused => "refused",
+        Undelivered => "undelivered",
+        Unknown_ => "unknown",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReport {
+    #[serde(rename = "actions")]
+    pub actions: Vec<String>,
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "health")]
+    pub health: NodeSystemReportHealth,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "restarting")]
+    pub restarting: bool,
+    #[serde(rename = "updates", default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<NodeSystemUpdates>,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for NodeSystemReport {
+    fn fits(&self) -> bool {
+        true
+            && self.actions.fits()
+            && self.boot_id.fits()
+            && self.health.fits()
+            && self.name.fits()
+            && self.restarting.fits()
+            && self.updates.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReportHealth {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "state")]
+    pub state: NodeSystemReportHealthState,
+}
+
+impl Fits for NodeSystemReportHealth {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemReportHealthState {
+        Checking => "checking",
+        Healthy => "healthy",
+        Failed => "failed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+}
+
+impl Fits for NodeSystemRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemState {
+        Current => "current",
+        Outdated => "outdated",
+        None => "none",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemUpdates {
+    #[serde(rename = "checkedAt", default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<Timestamp>,
+    #[serde(rename = "install", default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nightHours", default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(rename = "onTrial", default, skip_serializing_if = "Option::is_none")]
+    pub on_trial: Option<bool>,
+    #[serde(rename = "pendingVersion", default, skip_serializing_if = "Option::is_none")]
+    pub pending_version: Option<String>,
+    #[serde(rename = "previousVersion", default, skip_serializing_if = "Option::is_none")]
+    pub previous_version: Option<String>,
+    #[serde(rename = "state")]
+    pub state: String,
+    #[serde(rename = "track", default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+}
+
+impl Fits for NodeSystemUpdates {
+    fn fits(&self) -> bool {
+        true
+            && self.checked_at.fits()
+            && self.install.fits()
+            && self.message.fits()
+            && self.night_hours.fits()
+            && self.on_trial.fits()
+            && self.pending_version.fits()
+            && self.previous_version.fits()
+            && self.state.fits()
+            && self.track.fits()
     }
 }
 
@@ -5152,6 +6675,48 @@ impl Fits for NodeTenancyShared {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeUpdateSettings {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "install", default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<NodeUpdateSettingsInstall>,
+    #[serde(rename = "nightHours", default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(rename = "takeOlder", default, skip_serializing_if = "Option::is_none")]
+    pub take_older: Option<bool>,
+    #[serde(rename = "track")]
+    pub track: NodeUpdateSettingsTrack,
+}
+
+impl Fits for NodeUpdateSettings {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.install.fits()
+            && self.night_hours.fits()
+            && self.take_older.fits()
+            && self.track.fits()
+    }
+}
+
+string_enum! {
+    NodeUpdateSettingsInstall {
+        AtOnce => "at-once",
+        Night => "night",
+        Approval => "approval",
+    }
+}
+
+string_enum! {
+    NodeUpdateSettingsTrack {
+        None => "none",
+        Dev => "dev",
+        Nightly => "nightly",
+        Stable => "stable",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeUsage {
     #[serde(rename = "ephemeral")]
     pub ephemeral: BucketUsage,
@@ -5170,6 +6735,15 @@ impl Fits for NodeUsage {
             && self.headroom.fits()
             && self.ledger_revision.fits()
             && self.permanent.fits()
+    }
+}
+
+string_enum! {
+    NotBackReason {
+        Fenced => "fenced",
+        NoContact => "no_contact",
+        Unhealthy => "unhealthy",
+        JustStarted => "just_started",
     }
 }
 
@@ -5601,7 +7175,7 @@ pub struct PermanentContainer {
     #[serde(rename = "restartPolicy")]
     pub restart_policy: PermanentRestartPolicy,
     #[serde(rename = "secrets")]
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<ServiceVolumeRef>,
 }
@@ -5968,6 +7542,8 @@ pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     #[serde(rename = "containers")]
     pub containers: Vec<PermanentContainer>,
+    #[serde(rename = "internetAccess", default, skip_serializing_if = "Option::is_none")]
+    pub internet_access: Option<bool>,
     #[serde(rename = "replicas")]
     pub replicas: u64,
     #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
@@ -5979,6 +7555,7 @@ impl Fits for PermanentServiceConfig {
         true
             && self.architecture.fits()
             && self.containers.fits()
+            && self.internet_access.fits()
             && self.replicas.fits()
             && self.stopped.fits()
     }
@@ -6089,6 +7666,10 @@ pub struct PermanentVmConfig {
     pub resources: PermanentResourceAmounts,
     #[serde(rename = "secrets")]
     pub secrets: Vec<SecretRef>,
+    #[serde(rename = "sshKeys", default, skip_serializing_if = "Option::is_none")]
+    pub ssh_keys: Option<Vec<String>>,
+    #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<VolumeRef>,
 }
@@ -6100,6 +7681,8 @@ impl Fits for PermanentVmConfig {
             && self.boot.fits()
             && self.resources.fits()
             && self.secrets.fits()
+            && self.ssh_keys.fits()
+            && self.stopped.fits()
             && self.volumes.fits()
     }
 }
@@ -6173,6 +7756,7 @@ string_enum! {
         HostNotEnrolled => "host_not_enrolled",
         HostOutdated => "host_outdated",
         MeshAdmissionMissing => "mesh_admission_missing",
+        InternetAccessUnavailable => "internet_access_unavailable",
         ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
         ProjectHostSlicesExhausted => "project_host_slices_exhausted",
         ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
@@ -7024,6 +8608,28 @@ impl Fits for RouteWrite {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningProgram {
+    #[serde(rename = "build", default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Timestamp,
+    #[serde(rename = "stateFormat", default, skip_serializing_if = "Option::is_none")]
+    pub state_format: Option<u64>,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for RunningProgram {
+    fn fits(&self) -> bool {
+        true
+            && self.build.fits()
+            && self.started_at.fits()
+            && self.state_format.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RunningWork {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<Id>,
@@ -7136,6 +8742,8 @@ impl Fits for SecretRef {
 pub struct SecretResource {
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "leftOn", default, skip_serializing_if = "Option::is_none")]
+    pub left_on: Option<Vec<Id>>,
     #[serde(rename = "name")]
     pub name: SecretName,
     #[serde(rename = "project")]
@@ -7148,6 +8756,7 @@ impl Fits for SecretResource {
     fn fits(&self) -> bool {
         true
             && self.id.fits()
+            && self.left_on.fits()
             && self.name.fits()
             && self.project.fits()
             && self.version.fits()
@@ -7191,6 +8800,83 @@ union! {
     ServiceImage {
         RegistryImageRef(RegistryImageRef),
         ImageRef(ImageRef),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogLine {
+    #[serde(rename = "atMillis")]
+    pub at_millis: u64,
+    #[serde(rename = "container")]
+    pub container: String,
+    #[serde(rename = "partial")]
+    pub partial: bool,
+    #[serde(rename = "stream")]
+    pub stream: ServiceLogLineStream,
+    #[serde(rename = "text")]
+    pub text: String,
+}
+
+impl Fits for ServiceLogLine {
+    fn fits(&self) -> bool {
+        true
+            && self.at_millis.fits()
+            && self.container.fits()
+            && self.partial.fits()
+            && self.stream.fits()
+            && self.text.fits()
+    }
+}
+
+string_enum! {
+    ServiceLogLineStream {
+        Stdout => "stdout",
+        Stderr => "stderr",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogRun {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "lines")]
+    pub lines: Vec<ServiceLogLine>,
+    #[serde(rename = "state")]
+    pub state: ServiceLogRunState,
+}
+
+impl Fits for ServiceLogRun {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.lines.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    ServiceLogRunState {
+        Running => "running",
+        Exited => "exited",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceLogs {
+    #[serde(rename = "cursor")]
+    pub cursor: String,
+    #[serde(rename = "more")]
+    pub more: bool,
+    #[serde(rename = "replicas")]
+    pub replicas: Vec<ServiceReplicaLogs>,
+}
+
+impl Fits for ServiceLogs {
+    fn fits(&self) -> bool {
+        true
+            && self.cursor.fits()
+            && self.more.fits()
+            && self.replicas.fits()
     }
 }
 
@@ -7258,6 +8944,41 @@ impl Fits for ServicePage {
             && self.items.fits()
             && self.next_cursor.fits()
             && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceReplicaLogs {
+    #[serde(rename = "dropped")]
+    pub dropped: bool,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+    #[serde(rename = "runs")]
+    pub runs: Vec<ServiceLogRun>,
+    #[serde(rename = "state")]
+    pub state: ServiceReplicaLogsState,
+}
+
+impl Fits for ServiceReplicaLogs {
+    fn fits(&self) -> bool {
+        true
+            && self.dropped.fits()
+            && self.node_id.fits()
+            && self.replica.fits()
+            && self.runs.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    ServiceReplicaLogsState {
+        Available => "available",
+        NoOutput => "no_output",
+        HostUnreachable => "host_unreachable",
+        OutputBusy => "output_busy",
+        HostOutdated => "host_outdated",
     }
 }
 
@@ -7380,6 +9101,22 @@ impl Fits for ServiceResource {
             && self.spec.fits()
             && self.state.fits()
             && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceSecretRef {
+    #[serde(rename = "environmentVariable", default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+    #[serde(rename = "id")]
+    pub id: Id,
+}
+
+impl Fits for ServiceSecretRef {
+    fn fits(&self) -> bool {
+        true
+            && self.environment_variable.fits()
+            && self.id.fits()
     }
 }
 
@@ -7730,6 +9467,134 @@ impl Fits for SharedWebListeners {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownApp {
+    #[serde(rename = "description")]
+    pub description: String,
+    #[serde(rename = "favourite")]
+    pub favourite: bool,
+    #[serde(rename = "icon")]
+    pub icon: AppIcon,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "opens", default, skip_serializing_if = "Option::is_none")]
+    pub opens: Option<AppTarget>,
+    #[serde(rename = "reportedAt")]
+    pub reported_at: Option<Timestamp>,
+    #[serde(rename = "reportedBy", default, skip_serializing_if = "Option::is_none")]
+    pub reported_by: Option<String>,
+    #[serde(rename = "since")]
+    pub since: Option<Timestamp>,
+    #[serde(rename = "state")]
+    pub state: AppState,
+    #[serde(rename = "url")]
+    pub url: Option<String>,
+}
+
+impl Fits for ShownApp {
+    fn fits(&self) -> bool {
+        true
+            && self.description.fits()
+            && self.favourite.fits()
+            && self.icon.fits()
+            && self.id.fits()
+            && self.name.fits()
+            && self.opens.fits()
+            && self.reported_at.fits()
+            && self.reported_by.fits()
+            && self.since.fits()
+            && self.state.fits()
+            && self.url.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ShownApps {
+    #[serde(rename = "admins")]
+    pub admins: Vec<String>,
+    #[serde(rename = "clock")]
+    pub clock: Timestamp,
+    #[serde(rename = "items")]
+    pub items: Vec<ShownApp>,
+    #[serde(rename = "manages")]
+    pub manages: bool,
+}
+
+impl Fits for ShownApps {
+    fn fits(&self) -> bool {
+        true
+            && self.admins.fits()
+            && self.clock.fits()
+            && self.items.fits()
+            && self.manages.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemImage {
+    #[serde(rename = "architecture")]
+    pub architecture: SystemImageArchitecture,
+    #[serde(rename = "build")]
+    pub build: Option<String>,
+    #[serde(rename = "checksum")]
+    pub checksum: String,
+    #[serde(rename = "downloadBytes")]
+    pub download_bytes: Option<u64>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "source")]
+    pub source: Option<String>,
+    #[serde(rename = "superseded")]
+    pub superseded: bool,
+    #[serde(rename = "system")]
+    pub system: String,
+    #[serde(rename = "usedBy")]
+    pub used_by: Vec<Id>,
+    #[serde(rename = "version")]
+    pub version: Option<String>,
+}
+
+impl Fits for SystemImage {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.build.fits()
+            && self.checksum.fits()
+            && self.download_bytes.fits()
+            && self.id.fits()
+            && self.name.fits()
+            && self.source.fits()
+            && self.superseded.fits()
+            && self.system.fits()
+            && self.used_by.fits()
+            && self.version.fits()
+    }
+}
+
+string_enum! {
+    SystemImageArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SystemImageList {
+    #[serde(rename = "images")]
+    pub images: Vec<SystemImage>,
+}
+
+impl Fits for SystemImageList {
+    fn fits(&self) -> bool {
+        true
+            && self.images.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TargetCapabilities {
     #[serde(rename = "advertisement")]
     pub advertisement: TargetCapabilitiesAdvertisement,
@@ -8046,6 +9911,8 @@ pub struct VmResource {
     pub observed: Vec<PermanentReplicaReport>,
     #[serde(rename = "project")]
     pub project: PermanentProjectScope,
+    #[serde(rename = "replicaSteps", default, skip_serializing_if = "Option::is_none")]
+    pub replica_steps: Option<Vec<ServiceReplicaSteps>>,
     #[serde(rename = "spec")]
     pub spec: VmSpec,
     #[serde(rename = "state")]
@@ -8064,6 +9931,7 @@ impl Fits for VmResource {
             && self.managed_by.fits()
             && self.observed.fits()
             && self.project.fits()
+            && self.replica_steps.fits()
             && self.spec.fits()
             && self.state.fits()
             && self.version.fits()
@@ -8134,21 +10002,58 @@ string_enum! {
         Unavailable => "unavailable",
         EngineRefused => "engine_refused",
         StaleCopy => "stale_copy",
+        ManagementDrift => "management_drift",
+        NearlyFull => "nearly_full",
+        NodeFull => "node_full",
+        RestorePending => "restore_pending",
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct VolumeGrow {
+pub struct VolumeCreate {
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    #[serde(rename = "placement")]
+    pub placement: VolumePlacement,
     #[serde(rename = "sizeBytes")]
     pub size_bytes: VolumeBytes,
+    #[serde(rename = "snapshotId", default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<Id>,
 }
 
-impl Fits for VolumeGrow {
+impl Fits for VolumeCreate {
     fn fits(&self) -> bool {
         true
+            && self.manager.fits()
+            && self.name.fits()
+            && self.placement.fits()
+            && self.size_bytes.fits()
+            && self.snapshot_id.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeEdit {
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    #[serde(rename = "sizeBytes", default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
+}
+
+impl Fits for VolumeEdit {
+    fn fits(&self) -> bool {
+        true
+            && self.manager.fits()
+            && self.name.fits()
             && self.size_bytes.fits()
     }
 }
+
+pub type VolumeName = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeObservation {
@@ -8296,18 +10201,26 @@ impl Fits for VolumeRef {
 pub struct VolumeResource {
     #[serde(rename = "conditions")]
     pub conditions: Vec<VolumeCondition>,
+    #[serde(rename = "drift")]
+    pub drift: Option<PermanentManager>,
     #[serde(rename = "generation")]
     pub generation: Version,
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "managedBy")]
+    pub managed_by: PermanentManager,
     #[serde(rename = "observed")]
     pub observed: Option<VolumeObservation>,
     #[serde(rename = "project")]
     pub project: ProjectScope,
+    #[serde(rename = "restoredFrom")]
+    pub restored_from: Option<Id>,
     #[serde(rename = "spec")]
     pub spec: VolumeSpec,
     #[serde(rename = "state")]
     pub state: VolumeState,
+    #[serde(rename = "usage")]
+    pub usage: Option<VolumeUsage>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -8316,18 +10229,200 @@ impl Fits for VolumeResource {
     fn fits(&self) -> bool {
         true
             && self.conditions.fits()
+            && self.drift.fits()
             && self.generation.fits()
             && self.id.fits()
+            && self.managed_by.fits()
             && self.observed.fits()
             && self.project.fits()
+            && self.restored_from.fits()
             && self.spec.fits()
             && self.state.fits()
+            && self.usage.fits()
             && self.version.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotBlock {
+        VolumeNotReady => "volume_not_ready",
+        VolumeUnused => "volume_unused",
+        SnapshotInProgress => "snapshot_in_progress",
+        NodeUnavailable => "node_unavailable",
+        NodeOutdated => "node_outdated",
+        NodeFull => "node_full",
+        OverQuota => "over_quota",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotCreate {
+    #[serde(rename = "volumeId")]
+    pub volume_id: Id,
+}
+
+impl Fits for VolumeSnapshotCreate {
+    fn fits(&self) -> bool {
+        true
+            && self.volume_id.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotFailure {
+        NoRoom => "no_room",
+        PauseTooLong => "pause_too_long",
+        VolumeUnused => "volume_unused",
+        VolumeChanged => "volume_changed",
+        NodeFailed => "node_failed",
+        NodeLost => "node_lost",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPage {
+    #[serde(rename = "items")]
+    pub items: Vec<VolumeSnapshotResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for VolumeSnapshotPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPreview {
+    #[serde(rename = "block")]
+    pub block: Option<VolumeSnapshotBlock>,
+    #[serde(rename = "copySeconds")]
+    pub copy_seconds: u64,
+    #[serde(rename = "maxPauseSeconds")]
+    pub max_pause_seconds: u64,
+    #[serde(rename = "measured")]
+    pub measured: bool,
+    #[serde(rename = "neededBytes")]
+    pub needed_bytes: u64,
+    #[serde(rename = "pauseSeconds")]
+    pub pause_seconds: Option<u64>,
+    #[serde(rename = "reservedBytes")]
+    pub reserved_bytes: u64,
+}
+
+impl Fits for VolumeSnapshotPreview {
+    fn fits(&self) -> bool {
+        true
+            && self.block.fits()
+            && self.copy_seconds.fits()
+            && self.max_pause_seconds.fits()
+            && self.measured.fits()
+            && self.needed_bytes.fits()
+            && self.pause_seconds.fits()
+            && self.reserved_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResource {
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeSnapshotFailure>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "result")]
+    pub result: Option<VolumeSnapshotResult>,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: VolumeBytes,
+    #[serde(rename = "state")]
+    pub state: VolumeSnapshotState,
+    #[serde(rename = "version")]
+    pub version: Version,
+    #[serde(rename = "volume")]
+    pub volume: VolumeSnapshotSource,
+}
+
+impl Fits for VolumeSnapshotResource {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.failure.fits()
+            && self.id.fits()
+            && self.node_id.fits()
+            && self.project.fits()
+            && self.result.fits()
+            && self.size_bytes.fits()
+            && self.state.fits()
+            && self.version.fits()
+            && self.volume.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResult {
+    #[serde(rename = "pausedMilliseconds")]
+    pub paused_milliseconds: Option<u64>,
+    #[serde(rename = "sharesData")]
+    pub shares_data: bool,
+    #[serde(rename = "storedBytes")]
+    pub stored_bytes: u64,
+    #[serde(rename = "takenAt")]
+    pub taken_at: Timestamp,
+    #[serde(rename = "tookSeconds")]
+    pub took_seconds: u64,
+}
+
+impl Fits for VolumeSnapshotResult {
+    fn fits(&self) -> bool {
+        true
+            && self.paused_milliseconds.fits()
+            && self.shares_data.fits()
+            && self.stored_bytes.fits()
+            && self.taken_at.fits()
+            && self.took_seconds.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotSource {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: VolumeName,
+}
+
+impl Fits for VolumeSnapshotSource {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotState {
+        Creating => "creating",
+        Ready => "ready",
+        Failed => "failed",
+        Deleting => "deleting",
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VolumeSpec {
+    #[serde(rename = "name")]
+    pub name: VolumeName,
     #[serde(rename = "placement")]
     pub placement: VolumePlacement,
     #[serde(rename = "sizeBytes")]
@@ -8337,6 +10432,7 @@ pub struct VolumeSpec {
 impl Fits for VolumeSpec {
     fn fits(&self) -> bool {
         true
+            && self.name.fits()
             && self.placement.fits()
             && self.size_bytes.fits()
     }
@@ -8346,6 +10442,25 @@ string_enum! {
     VolumeState {
         Desired => "desired",
         Deleting => "deleting",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeUsage {
+    #[serde(rename = "availableBytes")]
+    pub available_bytes: u64,
+    #[serde(rename = "totalBytes")]
+    pub total_bytes: u64,
+    #[serde(rename = "usedBytes")]
+    pub used_bytes: u64,
+}
+
+impl Fits for VolumeUsage {
+    fn fits(&self) -> bool {
+        true
+            && self.available_bytes.fits()
+            && self.total_bytes.fits()
+            && self.used_bytes.fits()
     }
 }
 
@@ -8663,6 +10778,7 @@ string_enum! {
         Service => "service",
         Route => "route",
         Volume => "volume",
+        VolumeSnapshot => "volume_snapshot",
         Database => "database",
         Secret => "secret",
     }
@@ -8711,6 +10827,7 @@ union! {
         ServiceResource(ServiceResource),
         RouteResource(RouteResource),
         VolumeResource(VolumeResource),
+        VolumeSnapshotResource(VolumeSnapshotResource),
         DatabaseResource(DatabaseResource),
         SecretResource(SecretResource),
     }
@@ -8801,10 +10918,25 @@ pub fn round_trip(
         "AccessibilityTree" => again::<AccessibilityTree>(value),
         "Account" => again::<Account>(value),
         "AccountPatch" => again::<AccountPatch>(value),
+        "AppCrash" => again::<AppCrash>(value),
+        "AppCrashPage" => again::<AppCrashPage>(value),
+        "AppCrashRead" => again::<AppCrashRead>(value),
+        "AppFavourite" => again::<AppFavourite>(value),
+        "AppIcon" => again::<AppIcon>(value),
         "AppId" => again::<AppId>(value),
         "AppInstall" => again::<AppInstall>(value),
+        "AppLink" => again::<AppLink>(value),
         "AppList" => again::<AppList>(value),
+        "AppLog" => again::<AppLog>(value),
+        "AppLogLine" => again::<AppLogLine>(value),
+        "AppLogPage" => again::<AppLogPage>(value),
+        "AppMessage" => again::<AppMessage>(value),
         "AppPage" => again::<AppPage>(value),
+        "AppState" => again::<AppState>(value),
+        "AppTarget" => again::<AppTarget>(value),
+        "AppTargetAddress" => again::<AppTargetAddress>(value),
+        "AppTargetPort" => again::<AppTargetPort>(value),
+        "AppTile" => again::<AppTile>(value),
         "BearerSession" => again::<BearerSession>(value),
         "BindDatabaseResponse" => again::<BindDatabaseResponse>(value),
         "BrowserSession" => again::<BrowserSession>(value),
@@ -8826,11 +10958,17 @@ pub fn round_trip(
         "CapabilityNumberedRequestAccessibilityAct" => again::<CapabilityNumberedRequestAccessibilityAct>(value),
         "CapabilityNumberedRequestAppsInstall" => again::<CapabilityNumberedRequestAppsInstall>(value),
         "CapabilityNumberedRequestAppsLaunch" => again::<CapabilityNumberedRequestAppsLaunch>(value),
+        "CapabilityNumberedRequestAppsNotify" => again::<CapabilityNumberedRequestAppsNotify>(value),
+        "CapabilityNumberedRequestAppsOpen" => again::<CapabilityNumberedRequestAppsOpen>(value),
+        "CapabilityNumberedRequestAppsRemove" => again::<CapabilityNumberedRequestAppsRemove>(value),
         "CapabilityNumberedRequestAppsTerminate" => again::<CapabilityNumberedRequestAppsTerminate>(value),
         "CapabilityNumberedRequestCommandsCancel" => again::<CapabilityNumberedRequestCommandsCancel>(value),
         "CapabilityNumberedRequestCommandsRun" => again::<CapabilityNumberedRequestCommandsRun>(value),
+        "CapabilityNumberedRequestDevicePress" => again::<CapabilityNumberedRequestDevicePress>(value),
+        "CapabilityNumberedRequestDeviceSet" => again::<CapabilityNumberedRequestDeviceSet>(value),
         "CapabilityNumberedRequestDisplayClose" => again::<CapabilityNumberedRequestDisplayClose>(value),
         "CapabilityNumberedRequestDisplayOpen" => again::<CapabilityNumberedRequestDisplayOpen>(value),
+        "CapabilityNumberedRequestDisplayRecord" => again::<CapabilityNumberedRequestDisplayRecord>(value),
         "CapabilityNumberedRequestFilesDelete" => again::<CapabilityNumberedRequestFilesDelete>(value),
         "CapabilityNumberedRequestFilesDownload" => again::<CapabilityNumberedRequestFilesDownload>(value),
         "CapabilityNumberedRequestFilesMkdir" => again::<CapabilityNumberedRequestFilesMkdir>(value),
@@ -8855,9 +10993,14 @@ pub fn round_trip(
         "CapabilityUnnumberedRequest" => again::<CapabilityUnnumberedRequest>(value),
         "CapabilityUnnumberedRequestAccessibilityQuery" => again::<CapabilityUnnumberedRequestAccessibilityQuery>(value),
         "CapabilityUnnumberedRequestAccessibilityTree" => again::<CapabilityUnnumberedRequestAccessibilityTree>(value),
+        "CapabilityUnnumberedRequestAppsCrash" => again::<CapabilityUnnumberedRequestAppsCrash>(value),
+        "CapabilityUnnumberedRequestAppsCrashes" => again::<CapabilityUnnumberedRequestAppsCrashes>(value),
         "CapabilityUnnumberedRequestAppsList" => again::<CapabilityUnnumberedRequestAppsList>(value),
+        "CapabilityUnnumberedRequestAppsLog" => again::<CapabilityUnnumberedRequestAppsLog>(value),
         "CapabilityUnnumberedRequestCommandsInspect" => again::<CapabilityUnnumberedRequestCommandsInspect>(value),
+        "CapabilityUnnumberedRequestDeviceControls" => again::<CapabilityUnnumberedRequestDeviceControls>(value),
         "CapabilityUnnumberedRequestDisplayFrames" => again::<CapabilityUnnumberedRequestDisplayFrames>(value),
+        "CapabilityUnnumberedRequestDisplayRecord" => again::<CapabilityUnnumberedRequestDisplayRecord>(value),
         "CapabilityUnnumberedRequestFilesDownload" => again::<CapabilityUnnumberedRequestFilesDownload>(value),
         "CapabilityUnnumberedRequestFilesList" => again::<CapabilityUnnumberedRequestFilesList>(value),
         "CapabilityUnnumberedRequestFilesRead" => again::<CapabilityUnnumberedRequestFilesRead>(value),
@@ -8914,6 +11057,7 @@ pub fn round_trip(
         "CreateServiceResponse" => again::<CreateServiceResponse>(value),
         "CreateVmResponse" => again::<CreateVmResponse>(value),
         "CreateVolumeResponse" => again::<CreateVolumeResponse>(value),
+        "CreateVolumeSnapshotResponse" => again::<CreateVolumeSnapshotResponse>(value),
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),
@@ -8924,6 +11068,19 @@ pub fn round_trip(
         "DeleteServiceResponse" => again::<DeleteServiceResponse>(value),
         "DeleteVmResponse" => again::<DeleteVmResponse>(value),
         "DeleteVolumeResponse" => again::<DeleteVolumeResponse>(value),
+        "DeviceAppearance" => again::<DeviceAppearance>(value),
+        "DeviceAppearanceValue" => again::<DeviceAppearanceValue>(value),
+        "DeviceButton" => again::<DeviceButton>(value),
+        "DeviceControls" => again::<DeviceControls>(value),
+        "DeviceControlsSettingsItem" => again::<DeviceControlsSettingsItem>(value),
+        "DeviceLanguage" => again::<DeviceLanguage>(value),
+        "DeviceLocation" => again::<DeviceLocation>(value),
+        "DevicePermission" => again::<DevicePermission>(value),
+        "DevicePermit" => again::<DevicePermit>(value),
+        "DevicePress" => again::<DevicePress>(value),
+        "DeviceRotation" => again::<DeviceRotation>(value),
+        "DeviceRotationValue" => again::<DeviceRotationValue>(value),
+        "DeviceSetting" => again::<DeviceSetting>(value),
         "DisplayControl" => again::<DisplayControl>(value),
         "DisplayControlClose" => again::<DisplayControlClose>(value),
         "DisplayControlCredit" => again::<DisplayControlCredit>(value),
@@ -8936,15 +11093,25 @@ pub fn round_trip(
         "DisplayFrameManifest" => again::<DisplayFrameManifest>(value),
         "DisplayFrames" => again::<DisplayFrames>(value),
         "DisplayOpen" => again::<DisplayOpen>(value),
+        "DisplayRecordingChange" => again::<DisplayRecordingChange>(value),
+        "DisplayRecordingChangeStart" => again::<DisplayRecordingChangeStart>(value),
+        "DisplayRecordingChangeStop" => again::<DisplayRecordingChangeStop>(value),
+        "DisplayRecordingId" => again::<DisplayRecordingId>(value),
+        "DisplayRecordingRead" => again::<DisplayRecordingRead>(value),
+        "DisplayRecordingReady" => again::<DisplayRecordingReady>(value),
         "DisplaySubscribe" => again::<DisplaySubscribe>(value),
         "DisplaySubscribeRequest" => again::<DisplaySubscribeRequest>(value),
         "DisplayViewId" => again::<DisplayViewId>(value),
         "EditRouteResponse" => again::<EditRouteResponse>(value),
         "EditServiceResponse" => again::<EditServiceResponse>(value),
         "EditVmResponse" => again::<EditVmResponse>(value),
+        "EditVolumeResponse" => again::<EditVolumeResponse>(value),
         "EnrolmentProblem" => again::<EnrolmentProblem>(value),
         "EnvironmentVariable" => again::<EnvironmentVariable>(value),
         "EphemeralCapacity" => again::<EphemeralCapacity>(value),
+        "EphemeralChoice" => again::<EphemeralChoice>(value),
+        "EphemeralChoiceWorkloadKind" => again::<EphemeralChoiceWorkloadKind>(value),
+        "EphemeralChoices" => again::<EphemeralChoices>(value),
         "EphemeralGeneration" => again::<EphemeralGeneration>(value),
         "EphemeralGenerationNumber" => again::<EphemeralGenerationNumber>(value),
         "EphemeralImageSource" => again::<EphemeralImageSource>(value),
@@ -8991,7 +11158,6 @@ pub fn round_trip(
         "GetOpenApiResponse" => again::<GetOpenApiResponse>(value),
         "GrantCandidate" => again::<GrantCandidate>(value),
         "GrantCandidatePage" => again::<GrantCandidatePage>(value),
-        "GrowVolumeResponse" => again::<GrowVolumeResponse>(value),
         "HostRoleV1" => again::<HostRoleV1>(value),
         "HostnameCertificateStatus" => again::<HostnameCertificateStatus>(value),
         "HostnameCertificateStatusFailureReason" => again::<HostnameCertificateStatusFailureReason>(value),
@@ -9042,8 +11208,12 @@ pub fn round_trip(
         "JoinTokenPut" => again::<JoinTokenPut>(value),
         "JoinTokenState" => again::<JoinTokenState>(value),
         "KeyAction" => again::<KeyAction>(value),
+        "LeavingHow" => again::<LeavingHow>(value),
+        "LeavingWork" => again::<LeavingWork>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
+        "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
+        "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
         "Me" => again::<Me>(value),
         "MetricsPoints" => again::<MetricsPoints>(value),
         "MetricsReason" => again::<MetricsReason>(value),
@@ -9089,24 +11259,59 @@ pub fn round_trip(
         "NodeClusterPlacement" => again::<NodeClusterPlacement>(value),
         "NodeDefaults" => again::<NodeDefaults>(value),
         "NodeDefaultsPatch" => again::<NodeDefaultsPatch>(value),
+        "NodeDisk" => again::<NodeDisk>(value),
+        "NodeGoBackRequest" => again::<NodeGoBackRequest>(value),
+        "NodeHardware" => again::<NodeHardware>(value),
+        "NodeHardwareReport" => again::<NodeHardwareReport>(value),
         "NodeIdentityPatch" => again::<NodeIdentityPatch>(value),
         "NodeInventory" => again::<NodeInventory>(value),
         "NodeInventoryDisk" => again::<NodeInventoryDisk>(value),
         "NodeInventoryHealth" => again::<NodeInventoryHealth>(value),
         "NodeInventoryPlatform" => again::<NodeInventoryPlatform>(value),
         "NodeInventoryVirtualisation" => again::<NodeInventoryVirtualisation>(value),
+        "NodeLog" => again::<NodeLog>(value),
+        "NodeLogLine" => again::<NodeLogLine>(value),
+        "NodeLookOutcome" => again::<NodeLookOutcome>(value),
+        "NodeMaintenance" => again::<NodeMaintenance>(value),
+        "NodeMaintenanceReport" => again::<NodeMaintenanceReport>(value),
         "NodeMetrics" => again::<NodeMetrics>(value),
         "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
         "NodeMetricsList" => again::<NodeMetricsList>(value),
+        "NodeNetwork" => again::<NodeNetwork>(value),
+        "NodeNetworkChange" => again::<NodeNetworkChange>(value),
+        "NodeNetworkChangeState" => again::<NodeNetworkChangeState>(value),
+        "NodeNetworkKeepRequest" => again::<NodeNetworkKeepRequest>(value),
+        "NodeNetworkPort" => again::<NodeNetworkPort>(value),
+        "NodeNetworkReport" => again::<NodeNetworkReport>(value),
+        "NodeNetworkRequest" => again::<NodeNetworkRequest>(value),
+        "NodeNetworkSettings" => again::<NodeNetworkSettings>(value),
+        "NodeNightHours" => again::<NodeNightHours>(value),
         "NodePage" => again::<NodePage>(value),
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
         "NodeRoles" => again::<NodeRoles>(value),
+        "NodeService" => again::<NodeService>(value),
+        "NodeServiceRequest" => again::<NodeServiceRequest>(value),
+        "NodeServices" => again::<NodeServices>(value),
+        "NodeSoftware" => again::<NodeSoftware>(value),
         "NodeState" => again::<NodeState>(value),
+        "NodeSystem" => again::<NodeSystem>(value),
+        "NodeSystemReceipt" => again::<NodeSystemReceipt>(value),
+        "NodeSystemReceiptOutcome" => again::<NodeSystemReceiptOutcome>(value),
+        "NodeSystemReport" => again::<NodeSystemReport>(value),
+        "NodeSystemReportHealth" => again::<NodeSystemReportHealth>(value),
+        "NodeSystemReportHealthState" => again::<NodeSystemReportHealthState>(value),
+        "NodeSystemRequest" => again::<NodeSystemRequest>(value),
+        "NodeSystemState" => again::<NodeSystemState>(value),
+        "NodeSystemUpdates" => again::<NodeSystemUpdates>(value),
         "NodeTenancy" => again::<NodeTenancy>(value),
         "NodeTenancyDedicated" => again::<NodeTenancyDedicated>(value),
         "NodeTenancyShared" => again::<NodeTenancyShared>(value),
+        "NodeUpdateSettings" => again::<NodeUpdateSettings>(value),
+        "NodeUpdateSettingsInstall" => again::<NodeUpdateSettingsInstall>(value),
+        "NodeUpdateSettingsTrack" => again::<NodeUpdateSettingsTrack>(value),
         "NodeUsage" => again::<NodeUsage>(value),
+        "NotBackReason" => again::<NotBackReason>(value),
         "Operator" => again::<Operator>(value),
         "OperatorPage" => again::<OperatorPage>(value),
         "OperatorPut" => again::<OperatorPut>(value),
@@ -9210,6 +11415,7 @@ pub fn round_trip(
         "RouteSpec" => again::<RouteSpec>(value),
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
+        "RunningProgram" => again::<RunningProgram>(value),
         "RunningWork" => again::<RunningWork>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),
@@ -9221,10 +11427,17 @@ pub fn round_trip(
         "SecretValue" => again::<SecretValue>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
+        "ServiceLogLine" => again::<ServiceLogLine>(value),
+        "ServiceLogLineStream" => again::<ServiceLogLineStream>(value),
+        "ServiceLogRun" => again::<ServiceLogRun>(value),
+        "ServiceLogRunState" => again::<ServiceLogRunState>(value),
+        "ServiceLogs" => again::<ServiceLogs>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
         "ServiceMetrics" => again::<ServiceMetrics>(value),
         "ServiceModelRef" => again::<ServiceModelRef>(value),
         "ServicePage" => again::<ServicePage>(value),
+        "ServiceReplicaLogs" => again::<ServiceReplicaLogs>(value),
+        "ServiceReplicaLogsState" => again::<ServiceReplicaLogsState>(value),
         "ServiceReplicaOutput" => again::<ServiceReplicaOutput>(value),
         "ServiceReplicaOutputVariant1" => again::<ServiceReplicaOutputVariant1>(value),
         "ServiceReplicaOutputVariant1State" => again::<ServiceReplicaOutputVariant1State>(value),
@@ -9232,6 +11445,7 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceSecretRef" => again::<ServiceSecretRef>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),
@@ -9251,6 +11465,11 @@ pub fn round_trip(
         "SetupRedeemNewAccount" => again::<SetupRedeemNewAccount>(value),
         "SetupToken" => again::<SetupToken>(value),
         "SharedWebListeners" => again::<SharedWebListeners>(value),
+        "ShownApp" => again::<ShownApp>(value),
+        "ShownApps" => again::<ShownApps>(value),
+        "SystemImage" => again::<SystemImage>(value),
+        "SystemImageArchitecture" => again::<SystemImageArchitecture>(value),
+        "SystemImageList" => again::<SystemImageList>(value),
         "TargetCapabilities" => again::<TargetCapabilities>(value),
         "TargetCapabilitiesAdvertisement" => again::<TargetCapabilitiesAdvertisement>(value),
         "TargetCapabilitiesAdvertisementLimits" => again::<TargetCapabilitiesAdvertisementLimits>(value),
@@ -9274,7 +11493,9 @@ pub fn round_trip(
         "VmWrite" => again::<VmWrite>(value),
         "VolumeBytes" => again::<VolumeBytes>(value),
         "VolumeCondition" => again::<VolumeCondition>(value),
-        "VolumeGrow" => again::<VolumeGrow>(value),
+        "VolumeCreate" => again::<VolumeCreate>(value),
+        "VolumeEdit" => again::<VolumeEdit>(value),
+        "VolumeName" => again::<VolumeName>(value),
         "VolumeObservation" => again::<VolumeObservation>(value),
         "VolumePage" => again::<VolumePage>(value),
         "VolumePlacement" => again::<VolumePlacement>(value),
@@ -9285,8 +11506,18 @@ pub fn round_trip(
         "VolumeRecoveryInput" => again::<VolumeRecoveryInput>(value),
         "VolumeRef" => again::<VolumeRef>(value),
         "VolumeResource" => again::<VolumeResource>(value),
+        "VolumeSnapshotBlock" => again::<VolumeSnapshotBlock>(value),
+        "VolumeSnapshotCreate" => again::<VolumeSnapshotCreate>(value),
+        "VolumeSnapshotFailure" => again::<VolumeSnapshotFailure>(value),
+        "VolumeSnapshotPage" => again::<VolumeSnapshotPage>(value),
+        "VolumeSnapshotPreview" => again::<VolumeSnapshotPreview>(value),
+        "VolumeSnapshotResource" => again::<VolumeSnapshotResource>(value),
+        "VolumeSnapshotResult" => again::<VolumeSnapshotResult>(value),
+        "VolumeSnapshotSource" => again::<VolumeSnapshotSource>(value),
+        "VolumeSnapshotState" => again::<VolumeSnapshotState>(value),
         "VolumeSpec" => again::<VolumeSpec>(value),
         "VolumeState" => again::<VolumeState>(value),
+        "VolumeUsage" => again::<VolumeUsage>(value),
         "WaitingWork" => again::<WaitingWork>(value),
         "WaitingWorkReason" => again::<WaitingWorkReason>(value),
         "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),

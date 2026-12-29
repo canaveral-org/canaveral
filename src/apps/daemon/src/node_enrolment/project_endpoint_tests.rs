@@ -2,6 +2,11 @@ use super::*;
 use crate::node_enrolment::{executor, member};
 use crate::remote_placement::submit_at;
 use canaveral_network::ProjectAnswer;
+use canaveral_store::replication::MembershipChange;
+use canaverald::{
+    control_membership::{self, ServicesAtRisk},
+    ControlMembershipRequest,
+};
 
 const RESOURCES: Resources = Resources {
     cpu_millicores: 100,
@@ -9,6 +14,10 @@ const RESOURCES: Resources = Resources {
     disk_bytes: 0,
     gpu_memory_bytes: 0,
 };
+
+/// Of the hosts here and of what they run. Control refuses a report that names
+/// another one, and the daemon's own report names the machine's.
+const ARCHITECTURE: &str = std::env::consts::ARCH;
 
 /// The service that [`offer_service`] creates and the image it resolves.
 pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, ServiceImages) {
@@ -19,7 +28,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
         schema_version: 1,
         name: name.into(),
         workload: PermanentConfig::Service(ServiceSpec {
-            architecture: "aarch64".into(),
+            architecture: ARCHITECTURE.into(),
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "fixture".into(),
@@ -36,6 +45,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
                 model: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     };
     let blob = RegistryBlob {
@@ -52,7 +62,11 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
             },
             root: blob.clone(),
             manifest: blob,
-            platform: RegistryPlatform::Arm64,
+            platform: if ARCHITECTURE == "x86_64" {
+                RegistryPlatform::Amd64
+            } else {
+                RegistryPlatform::Arm64
+            },
         },
     )]
     .into();
@@ -150,7 +164,7 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     NodeInventory {
         features: SERVICE_FEATURES.map(String::from).into(),
         platform: HostPlatform::Linux,
-        architecture: "aarch64".into(),
+        architecture: ARCHITECTURE.into(),
         logical_cpus: 2,
         memory_bytes: 1 << 30,
         gpu_memory_bytes: None,
@@ -163,6 +177,9 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     }
 }
 
+/// The network key of the host that [`container_host`] enrols.
+pub(in crate::node_enrolment) const MESH_KEY: [u8; 32] = [21; 32];
+
 /// Enrols a container host that can take services of `projects`, all in one
 /// organisation: with a budget, dedicated tenancy, and a published and
 /// attested mesh key.
@@ -174,16 +191,37 @@ pub(in crate::node_enrolment) async fn container_host(
     projects: &[(ProjectScope, &str)],
     time: PlacementTime,
 ) -> (KeyPair, Issued) {
-    let inventory = container_inventory();
-    let mesh_key = [21; 32];
+    let kind = (HostRole::Container, &container_inventory());
+    dedicated_host(
+        store,
+        operator,
+        controller,
+        (endpoint, ca),
+        projects,
+        time,
+        kind,
+    )
+    .await
+}
+
+/// The host of [`container_host`], with another role and its own report.
+async fn dedicated_host(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    (endpoint, ca): (SocketAddr, &PublicControlCa),
+    projects: &[(ProjectScope, &str)],
+    time: PlacementTime,
+    (role, inventory): (HostRole, &NodeInventory),
+) -> (KeyPair, Issued) {
     let (key, host) = tests::enrol_host(
         store,
         operator,
-        &inventory,
+        inventory,
         endpoint,
         std::slice::from_ref(ca),
-        mesh_key,
-        (HostRole::Container, None),
+        MESH_KEY,
+        (role, None),
     )
     .await;
     let node = host.subject.actor();
@@ -254,7 +292,7 @@ pub(in crate::node_enrolment) async fn container_host(
         host.subject,
         &mesh::Request {
             nonce: Uuid::new_v4(),
-            public_key: mesh_key,
+            public_key: MESH_KEY,
             endpoint: "192.0.2.21:51820".parse().unwrap(),
             publish_new_key: true,
             previous_public: None,
@@ -264,28 +302,31 @@ pub(in crate::node_enrolment) async fn container_host(
     )
     .await
     .unwrap();
-    let submit = async |action| {
-        submit_at(store, true, controller, action, None, time)
-            .await
-            .unwrap()
-    };
+    attest_host(store, controller, node, time).await;
+    (key, host)
+}
+
+/// Commits that `controller` sees the published network key of `node`.
+pub(in crate::node_enrolment) async fn attest_host(
+    store: &SqliteStore,
+    controller: NodeActor,
+    node: NodeActor,
+    time: PlacementTime,
+) {
     let identity_revision = fixture_node(store, node.node_id)
         .await
         .cluster
         .identity
         .revision;
     let expires_at = placement::committed_clock(store).await.unwrap() + 5;
-    assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
-        Applied::Empty
-    ));
-    (key, host)
+    let action = RemotePlacement::AttestMesh {
+        node,
+        identity_revision,
+        expires_at,
+        observed: time,
+    };
+    let attested = submit_at(store, true, controller, action, None, time).await;
+    assert!(matches!(attested, Ok(Applied::Empty)));
 }
 
 /// Control as it was before readable names: it decodes only the version 1
@@ -712,6 +753,181 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .unwrap();
 }
 
+/// What holds back a vote for `node`, which announced no address.
+async fn vote_without_address(
+    store: &Arc<SqliteStore>,
+    node: Uuid,
+    sequence: u128,
+) -> Option<ServicesAtRisk> {
+    let view = store.view().await.unwrap();
+    let change = MembershipChange::Transition {
+        voters: [store.identity().node_id, node].into(),
+        departing: BTreeMap::new(),
+    };
+    let request = ControlMembershipRequest::Prepare {
+        expected_revision: view.committed.revision.unwrap(),
+        change,
+    };
+    let id = Uuid::from_u128(sequence);
+    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()))
+        .await
+        .unwrap_err()
+        .services
+}
+
+/// The host of such a VM reports no `CONTROL_CHANGE_FEATURE`, and needs none:
+/// it is not named as an earlier version.
+#[tokio::test]
+async fn a_vm_that_can_move_needs_the_address_of_a_new_voter() {
+    let (_directory, store, host, _work) = placed_cluster_vm_store().await;
+    assert!(matches!(
+        vote_without_address(&store, host.node_id, 933).await,
+        Some(ServicesAtRisk::NoAddress(_))
+    ));
+}
+
+/// A host asks for this over the member connection, and control logs it as a
+/// leader's command.
+#[tokio::test]
+async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
+    let RenewalFixture {
+        directory,
+        store,
+        listener,
+        authority,
+        operator,
+        ..
+    } = RenewalFixture::start_with(CompactionOptions::default(), None, false).await;
+    let endpoint = listener.local_addr().unwrap();
+    let (stop, server) = serve_renewal_listener(
+        listener,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(91),
+        project_id: Uuid::from_u128(92),
+    };
+    let time = PlacementTime {
+        boot: Uuid::from_u128(94),
+        elapsed_nanos: 1,
+    };
+    let inventory = NodeInventory {
+        features: [LINUX_VM_FEATURE, canaverald::CONTROL_CHANGE_FEATURE]
+            .map(str::to_owned)
+            .into(),
+        ..container_inventory()
+    };
+    let (_key, host) = dedicated_host(
+        &store,
+        operator,
+        authority.node,
+        (endpoint, &authority.certificate),
+        &[(project, "Shop")],
+        time,
+        (HostRole::Vm, &inventory),
+    )
+    .await;
+    let node = host.subject.actor();
+    let object = Object {
+        collection: Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Vm,
+        },
+        id: Uuid::from_u128(99),
+    };
+    let mutation = Mutation::CreatePermanent {
+        object,
+        spec: Box::new(PermanentSpec {
+            schema_version: 1,
+            name: "build-box".into(),
+            workload: PermanentConfig::Vm(VmSpec {
+                architecture: ARCHITECTURE.into(),
+                resources: RESOURCES,
+                boot: VmBoot::Linux {
+                    image: ImageRef {
+                        id: Uuid::from_u128(95),
+                    },
+                },
+                volumes: Vec::new(),
+                secrets: Vec::new(),
+                stopped: false,
+                ssh_keys: vec![format!("ssh-ed25519 {}", "A".repeat(68))],
+            }),
+        }),
+        manager: PermanentManager::Direct,
+    };
+    let operation = Operation {
+        id: Uuid::new_v4(),
+        fingerprint: Fingerprint::of(object.id.as_bytes()),
+    };
+    propose(store.as_ref(), None, operator, mutation, Some(operation))
+        .await
+        .unwrap();
+    let submit = async |action| {
+        submit_at(&store, true, authority.node, action, None, time)
+            .await
+            .unwrap()
+    };
+    // The host of the VM could not find a control node without an address.
+    let vote = async |sequence| vote_without_address(&store, node.node_id, sequence).await;
+    assert_eq!(vote(930).await, None, "the VM has no place yet");
+    let ledger_revision = fixture_node(&store, node.node_id)
+        .await
+        .cluster
+        .ledger_revision;
+    submit(RemotePlacement::Reserve {
+        object,
+        replica: 0,
+        generation: 1,
+        node,
+        ledger_revision,
+    })
+    .await;
+    assert!(matches!(
+        vote(931).await,
+        Some(ServicesAtRisk::NoAddress(_))
+    ));
+    let slice = async || {
+        let (networks, _) = store.host_project_networks(node, None).await.unwrap();
+        let [network] = networks.as_slice() else {
+            panic!("expected one project network");
+        };
+        network.slice
+    };
+    let before = slice().await;
+    assert!(!before.routed);
+    let joined = submit(RemotePlacement::ActivateNetwork {
+        project,
+        node,
+        generation: before.generation,
+        range_base: "10.161.0.0".parse().unwrap(),
+        range_prefix: 24,
+    })
+    .await;
+    assert_eq!(joined, Applied::Empty);
+    assert!(slice().await.routed);
+    // An earlier executor on that host cannot follow, and the VM still runs.
+    let earlier = Mutation::ReportInventory {
+        node_id: node.node_id,
+        incarnation: node.incarnation,
+        inventory: NodeInventory {
+            reported_at: inventory.reported_at + 1,
+            ..container_inventory()
+        },
+    };
+    propose(store.as_ref(), None, Actor::Node(node), earlier, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        vote(932).await,
+        Some(ServicesAtRisk::EarlierVersion(_))
+    ));
+    stop.send(()).unwrap();
+    server.await.unwrap();
+}
+
 /// A host gets the values of a start it accepted, from the first request of
 /// each container until it reports the start, and nobody else gets any.
 #[tokio::test]
@@ -807,7 +1023,7 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     let PermanentConfig::Service(service) = &mut spec.workload else {
         panic!("not a service");
     };
-    service.containers[0].secrets = vec![SecretRef { id: secret.id }];
+    service.containers[0].secrets = vec![SecretRef { id: secret.id }.into()];
     let work = offer_spec(
         &store,
         operator,
@@ -882,6 +1098,55 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     for work in [permit, elsewhere] {
         assert_eq!(ask(work, 0).await, refused);
     }
+    // A control node without the key cannot open the value, so it puts nothing
+    // on record. This server never read the key.
+    let file = directory.path().join("service-secrets-key");
+    let away = directory.path().join("away");
+    std::fs::rename(&file, &away).unwrap();
+    let keyless = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let keyless_dir = directory.path().join("keyless-member");
+    crate::private_file::private_state_dir(&keyless_dir).unwrap();
+    let asks_keyless = member::MemberState::enrolled_fixture(
+        &keyless_dir,
+        &key,
+        host.clone(),
+        &control_proof::current(&store).await.unwrap(),
+        vec![keyless.local_addr().unwrap()],
+    );
+    let (keyless_stop, keyless_server) = serve_renewal_listener(
+        keyless,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let request = placement::Request::ServiceSecrets {
+        nonce: Uuid::new_v4(),
+        work,
+        container: 0,
+    };
+    let answer = member::contact_placement(&asks_keyless, &key, request, probe.clone()).await;
+    assert!(matches!(
+        answer,
+        Err(Failure::Api(ErrorCode::SecretsKeyUnavailable))
+    ));
+    let recorded = store
+        .read(Query {
+            actor: Actor::Node(node),
+            at: 0,
+            kind: QueryKind::ServiceSecrets {
+                work,
+                container: 0,
+                enrolment_key: public_key(&key),
+            },
+        })
+        .await
+        .unwrap();
+    assert_eq!(recorded.err(), Some(ErrorCode::PermanentReportStale));
+    drop(keyless_stop);
+    keyless_server.await.unwrap();
+    std::fs::rename(&away, &file).unwrap();
     assert_eq!(ask(work, 1).await, Err(ErrorCode::InvalidRequest));
     assert_eq!(
         ask(work, 0).await,

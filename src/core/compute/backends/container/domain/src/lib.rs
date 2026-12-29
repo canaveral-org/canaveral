@@ -21,11 +21,15 @@ mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_HTTP_CHECK_FEATURE,
-    SERVICE_IMAGE_FEATURE, SERVICE_MODEL_FEATURE, SERVICE_SECRETS_FEATURE,
+    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_MODEL_FEATURE,
+    SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
-pub use readiness::{healthy, probe_check, running, valid_until, Health};
+pub use readiness::{
+    healthy, last_seen, observed, observed_until, probe_check, running, valid_until, Health,
+};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{
     plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
@@ -164,6 +168,25 @@ pub struct ServiceModelRef {
     pub id: Uuid,
 }
 
+/// A secret that a container reads as a file, and as an environment variable
+/// if it names one.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSecretRef {
+    pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_variable: Option<String>,
+}
+
+impl From<SecretRef> for ServiceSecretRef {
+    fn from(secret: SecretRef) -> Self {
+        Self {
+            id: secret.id,
+            environment_variable: None,
+        }
+    }
+}
+
 /// A dedicated top-level guest directory, outside the system directories.
 pub fn service_volume_destination_valid(destination: &str) -> bool {
     let Some(name) = destination.strip_prefix('/') else {
@@ -208,7 +231,7 @@ pub struct ServiceContainer {
     pub health_check: Option<HealthCheck>,
     pub restart_policy: RestartPolicy,
     pub volumes: Vec<ServiceVolumeRef>,
-    pub secrets: Vec<SecretRef>,
+    pub secrets: Vec<ServiceSecretRef>,
     /// Replaces the image's `Entrypoint`. Absent keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
@@ -325,6 +348,10 @@ pub struct ServiceSpec {
     /// No replica runs, and every setting stays, including `replicas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Its containers may open connections to the internet. Without it they
+    /// reach only their project.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internet_access: bool,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -526,7 +553,7 @@ impl ServiceSpec {
                 })
                 && attachment_ids(
                     container.volumes.iter().map(|volume| volume.id),
-                    &container.secrets,
+                    container.secrets.iter().map(|secret| secret.id),
                 )
                 && container.volumes.iter().all(|volume| {
                     volume_ids.insert(volume.id)
@@ -540,6 +567,7 @@ impl ServiceSpec {
                     .as_deref()
                     .is_none_or(image::environment_valid)
                 && container.model.is_none_or(|model| !model.id.is_nil())
+                && image::secret_variables_valid(container)
                 && container.health_check.as_ref().is_none_or(|check| {
                     (1..=3600).contains(&check.interval_seconds)
                         && (1..=check.interval_seconds).contains(&check.timeout_seconds)
@@ -552,20 +580,31 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can host a remote service.
+/// Whether an enrolled dedicated Linux node can take a new service copy.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
-    serves(node, project) && !node.cluster.placement.draining
+    eligible_as(node, project, HostRole::Container)
 }
 
-/// Whether the node may finish what it already holds. A draining node takes
-/// nothing new, but it still has to let go of the old.
+/// The same for a workload that needs `role` on its host.
+pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
+    serves_as(node, project, role) && !node.cluster.placement.draining
+}
+
+/// Whether the node may finish what it already holds: keep running, starting
+/// again and reporting its service copies, and let go of them. A draining node
+/// takes nothing new, but each copy leaves only once control withdraws it.
 pub fn serves(node: &Node, project: ProjectScope) -> bool {
+    serves_as(node, project, HostRole::Container)
+}
+
+/// The same for a workload that needs `role` on its host.
+pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy
             == NodeTenancy::Dedicated {
                 organisation_id: project.organisation_id,
             }
-        && node.cluster.roles.host.contains(&HostRole::Container)
+        && node.cluster.roles.host.contains(&role)
         && node.cluster.state == NodeState::Active
         && node.cluster.identity.enrolment_public_key.is_some()
         && !node.cluster.placement.fenced

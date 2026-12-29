@@ -77,7 +77,9 @@ async fn an_operator_starts_in_an_organisation_of_their_own(cx: &mut TestAppCont
         ..api::Settings::default()
     });
     let (window, shell) = super::launch(cx, connection).await;
-    assert_eq!(super::route(cx, &shell), Route::Projects);
+    assert_eq!(super::route(cx, &shell), Route::Home);
+    common::visit(cx, window, &shell, Route::Projects);
+    common::settle(cx);
     let tree = common::spoken(cx, window);
     assert!(tree.contains("Organisation, Second organisation"), "{tree}");
     assert!(tree.contains("Open project Fixture project"), "{tree}");

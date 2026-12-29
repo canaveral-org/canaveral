@@ -1151,7 +1151,7 @@ impl RaftStateMachine<Types> for Backend {
                                         )
                                 }
                             };
-                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
+                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
                                 // A command that needs leader proof applies
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
@@ -1189,13 +1189,14 @@ impl RaftStateMachine<Types> for Backend {
                                 let (_, gate) = database.gate().ok_or(StoreError::Unavailable)?;
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
-                                let single_voter = crate::replication::single_voter_command(gate.as_ref(), &request.command);
-                                if !gate.requires_leader_proof(&request.command) && !single_voter && !renewal && loss.is_none() {
+                                let clock_bound = crate::replication::clock_bound(gate.as_ref(), &request.command);
+                                let single_voter = gate.requires_single_voter(&request.command);
+                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !single_voter && !renewal && loss.is_none() {
                                     return Err(StoreError::Unavailable);
                                 }
                                 if single_voter {
                                     let membership: Membership = raft_state(&tx, MEMBERSHIP)?.ok_or(StoreError::Corrupt)?;
-                                    if !matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1) {
+                                    if !crate::replication::votes_alone(&membership) {
                                         previous = Some(entry.log_id);
                                         responses.push((Some(crate::replication::rejected_leader_command()), responder));
                                         continue;
@@ -1230,6 +1231,7 @@ impl RaftStateMachine<Types> for Backend {
                                     outcome
                                 } else if let Some(subject) = loss {
                                     if !loss_operation || renewal
+                                        || clock_bound
                                         || single_voter
                                         || !crate::replication::loss_history::loss_apply_eligible(&tx, subject, request.authority)?
                                         || !gate.validate_loss_target(subject, &request.command, &rows)
@@ -1583,15 +1585,28 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 79 places a service that names a secret only on a host that
-    // delivers it. An entry from before was answered without asking for that.
-    SecretFiles {
-        secret_files: RuleCommand,
-    },
-    // Schema 69 recognizes an AI model and an HTTP health path in raw service
+    // Schema 79 recognizes an AI model and an HTTP health path in raw service
     // patches.
     ServiceModels {
         service_models: RuleCommand,
+    },
+    // Schema 78 recognizes the environment variable of a secret in raw service
+    // patches.
+    SecretVariables {
+        secret_variables: RuleCommand,
+    },
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
+    // Before schema 71 a drain of a host with services was refused. Keep
+    // that answer for the entries that were logged then.
+    HostDrain {
+        host_drain: RuleCommand,
+    },
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
     },
     // Schema 68 checks the secrets a service names. An entry from before may
     // have been answered without that check.
@@ -1684,10 +1699,15 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
             },
-            EncodedCommand::SecretFiles { secret_files } => Self::Command {
-                command: Box::new(secret_files.command),
-                forwarded_by: secret_files.forwarded_by,
-                rules: CommandRules::SecretFiles,
+            EncodedCommand::SecretVariables { secret_variables } => Self::Command {
+                command: Box::new(secret_variables.command),
+                forwarded_by: secret_variables.forwarded_by,
+                rules: CommandRules::SecretVariables,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
             },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
@@ -1703,6 +1723,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            },
+            EncodedCommand::HostDrain { host_drain } => Self::Command {
+                command: Box::new(host_drain.command),
+                forwarded_by: host_drain.forwarded_by,
+                rules: CommandRules::HostDrain,
             },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
@@ -1805,9 +1835,19 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
-                rules: CommandRules::SecretFiles,
-            } => Self::SecretFiles {
-                secret_files: RuleCommand {
+                rules: CommandRules::SecretVariables,
+            } => Self::SecretVariables {
+                secret_variables: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
@@ -1838,6 +1878,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::HostDrain,
+            } => Self::HostDrain {
+                host_drain: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

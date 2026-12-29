@@ -1,10 +1,15 @@
 //! A made-up shop in Example Website, small or large, for the canvas of a
 //! project.
 
-use canaveral_sdk::testing::FakeResponse;
+use std::{thread, time::Duration};
+
+use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
 use serde_json::{json, Value};
 
-use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
+use super::fixture::{
+    app, no_use, secret, with_secrets, Fixture, DATABASE_PASSWORD, IMAGE, LAB, MAIL_KEY, NODE_ONE,
+    NODE_TWO, PROJECT,
+};
 
 /// What a service of the shop has besides itself.
 struct Part {
@@ -94,13 +99,17 @@ pub fn id(kind: u8, number: usize) -> String {
 }
 
 /// The things of a shop, as each of them is read alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shop {
     pub services: Vec<Value>,
+    pub vms: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    pub secrets: Vec<Value>,
     /// Where the project keeps its blocks.
     pub places: Vec<Value>,
+    /// What the project shows to its members, for someone who chooses that.
+    pub apps: Option<Value>,
 }
 
 impl Shop {
@@ -118,8 +127,82 @@ impl Shop {
         shop
     }
 
+    /// With a password that the first two services read, and a key that none
+    /// does.
+    pub fn with_secrets(mut self) -> Self {
+        for service in self.services.iter_mut().take(2) {
+            *service = with_secrets(service.take(), &[DATABASE_PASSWORD]);
+        }
+        self.secrets = vec![
+            secret(DATABASE_PASSWORD, "database-password", 3),
+            secret(MAIL_KEY, "mail-key", 1),
+        ];
+        self
+    }
+
+    /// Adds a service without a volume or an address. Answers its ID.
+    pub fn service(&mut self, name: &'static str, copies: u64) -> String {
+        let number = self.services.len() + 1;
+        self.add(number, &part(name, copies, None, None), 1);
+        id(0x2c, number)
+    }
+
+    /// Adds a volume that nothing uses, on the machine of the first service.
+    /// Answers its ID.
+    pub fn free_volume(&mut self) -> String {
+        let mut volume = Self::new(3).volumes.remove(0);
+        let id = id(0x3c, 100 + self.volumes.len());
+        volume["id"] = json!(id);
+        volume["observed"]["attached"] = json!(false);
+        self.volumes.push(volume);
+        id
+    }
+
+    /// Puts the first copy of a service on this machine.
+    pub fn runs_on(&mut self, service: usize, node: &str) {
+        let copy = &mut self.services[service]["replicaSteps"][0];
+        copy["remotePlacement"]["nodeId"] = json!(node);
+    }
+
+    /// Puts a volume on this machine.
+    pub fn keeps_on(&mut self, volume: usize, node: &str) {
+        self.volumes[volume]["spec"]["placement"]["nodeId"] = json!(node);
+    }
+
+    /// Gives a service these volumes, as an edit of it does.
+    pub fn attach(&mut self, service: usize, volumes: Value) {
+        let service = &mut self.services[service];
+        let version = service["version"].as_u64().unwrap();
+        service["version"] = json!(version + 1);
+        service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    }
+
+    /// Adds a virtual machine in this state, with the volume of this number if
+    /// it has one.
+    pub fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {
+        let number = self.vms.len() + 1;
+        let volumes: Vec<_> = volume
+            .iter()
+            .map(|volume| json!({ "id": id(0x3c, *volume) }))
+            .collect();
+        self.vms.push(json!({
+            "id": id(0x5d, number), "version": 1, "generation": 1, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "project": { "organisationId": LAB, "projectId": PROJECT },
+            "observed": [{ "replica": 0, "state": state, "restarts": 0, "exits": 0,
+                           "generation": 1, "permitId": 1, "sequence": 1,
+                           "stopEvidence": null }],
+            "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "vm",
+                "config": { "architecture": "x86_64",
+                    "boot": { "platform": "linux", "image": { "id": IMAGE } },
+                    "resources": { "cpuMillicores": 2000, "memoryBytes": 4_294_967_296_u64,
+                                   "diskBytes": 42_949_672_960_u64, "gpuMemoryBytes": 0 },
+                    "secrets": [], "volumes": volumes } } },
+        }));
+    }
+
     fn len(&self) -> usize {
-        self.services.len() + self.volumes.len() + self.routes.len()
+        self.services.len() + self.vms.len() + self.volumes.len() + self.routes.len()
     }
 
     fn add(&mut self, number: usize, part: &Part, room: usize) {
@@ -169,14 +252,24 @@ impl Shop {
                 }] } } },
         }));
         if let Some((_, size)) = folder {
+            // The third is nearly full, and the others have room.
+            let percent = if number == 3 {
+                95
+            } else {
+                20 + number as u64 * 3 % 50
+            };
+            let used = (size << 30) / 100 * percent;
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "spec": { "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null,
+                "usage": { "totalBytes": size << 30, "usedBytes": used,
+                           "availableBytes": (size << 30) - used },
+                "spec": { "name": format!("{}-data", part.name), "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
-                "conditions": [],
+                "conditions": if number == 3 { json!(["nearly_full"]) } else { json!([]) },
             }));
         }
         if let Some(hostname) = hostname {
@@ -225,11 +318,76 @@ impl Shop {
                 .api
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
+        fixture.api.reply("listVms", page(&self.vms));
         fixture.api.reply("listVolumes", page(&self.volumes));
+        fixture.api.reply("listSecrets", page(&self.secrets));
         let places = json!({ "places": self.places });
         fixture
             .api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_apps(fixture);
+    }
+
+    fn answer_apps(&self, fixture: &Fixture) {
+        match &self.apps {
+            Some(apps) => {
+                let apps = FakeResponse::new(200, apps.clone());
+                fixture.api.reply("listShownApps", apps);
+            }
+            None => fixture.answer_no_choice(),
+        }
+    }
+
+    /// Shows a service to the members, of whom one says that it does not work.
+    pub fn report(&mut self, service: usize) {
+        let id = self.services[service]["id"].as_str().expect("an ID");
+        let mut app = app(id, "Lunch list", "works");
+        app["reportedAt"] = json!(1_880);
+        app["reportedBy"] = json!("Lin Example");
+        self.apps = Some(json!({
+            "items": [app], "manages": true, "admins": ["Ada Example"], "clock": 2_000,
+        }));
+    }
+
+    /// Takes in the service that the Console asked for, healthy at once.
+    /// Everything that is read after `answer` has the service.
+    pub fn create(&mut self, fixture: &Fixture, answer: FakeReply) {
+        let request = || {
+            let mut requests = fixture.api.requests();
+            requests.retain(|request| request.operation == "createService");
+            assert!(requests.len() < 2, "only one service is created");
+            requests.pop()
+        };
+        // The request goes out on a thread of the SDK.
+        let request = (0..5_000).find_map(|_| {
+            thread::sleep(Duration::from_millis(1));
+            request()
+        });
+        let service = self.take_in(&request.expect("a service is created"));
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
+    }
+
+    /// Takes in the service of this request, healthy at once.
+    pub fn take_in(&mut self, request: &FakeRequest) -> Value {
+        let id = request.path.rsplit('/').next().unwrap().to_owned();
+        let asked = &request.body["spec"];
+        let mut service = Self::new(1).services.remove(0);
+        service["id"] = json!(id);
+        service["spec"]["name"] = asked["name"].clone();
+        for field in ["containers/0/image", "containers/0/resources", "replicas"] {
+            let field = format!("/workload/config/{field}");
+            let asked = asked.pointer(&field).unwrap().clone();
+            *service["spec"].pointer_mut(&field).unwrap() = asked;
+        }
+        let copies = service["spec"]["workload"]["config"]["replicas"].as_u64();
+        for field in ["observed", "replicaSteps"] {
+            let all = service[field].as_array_mut().unwrap();
+            all.truncate(copies.unwrap() as usize);
+        }
+        self.services.push(service.clone());
+        service
     }
 
     /// Answers the reads of the panel of one service, which are its own.
@@ -249,6 +407,7 @@ impl Shop {
             fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
+        self.answer_apps(fixture);
     }
 
     /// Answers the lists that the panel shares with other screens. The Console
@@ -257,7 +416,9 @@ impl Shop {
         for (operation, items) in [
             ("listServices", &self.services),
             ("listRoutes", &self.routes),
+            ("listVms", &self.vms),
             ("listVolumes", &self.volumes),
+            ("listSecrets", &self.secrets),
         ] {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
             fixture.api.reply(operation, FakeResponse::new(200, page));

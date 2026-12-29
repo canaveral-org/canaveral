@@ -317,7 +317,7 @@ async fn enrol_voter(
         control: false,
         host: BTreeSet::from([HostRole::Vm]),
     };
-    propose(
+    tests::setup_write(
         store,
         None,
         operator,
@@ -330,9 +330,8 @@ async fn enrol_voter(
         },
         operation(100 + index * 10),
     )
-    .await
-    .unwrap();
-    propose(
+    .await;
+    tests::setup_write(
         store,
         None,
         Actor::Join(verifier),
@@ -349,9 +348,8 @@ async fn enrol_voter(
         },
         operation(101 + index * 10),
     )
-    .await
-    .unwrap();
-    let activated = propose(
+    .await;
+    let activated = tests::setup_write(
         store,
         None,
         Actor::Node(first.subject.actor()),
@@ -366,34 +364,28 @@ async fn enrol_voter(
         },
         operation(102 + index * 10),
     )
-    .await
-    .unwrap();
+    .await;
     let Applied::Resource(Resource::Node(current)) = activated else {
         panic!("activation did not return the enrolled node");
     };
-    let outcome = store
-        .propose(Command::V2(CommandV2 {
-            actor: operator,
-            at: now(),
-            operation: operation(103 + index * 10),
-            if_match: Some(current.version),
-            mutation: Mutation::ConfigureNode {
-                node: voter.subject.actor(),
-                name: None,
-                budgets: None,
-                tenancy: None,
-                roles: Some(NodeRoles {
-                    control: true,
-                    ..roles
-                }),
-            },
-        }))
-        .await
-        .unwrap();
-    assert!(matches!(
-        outcome,
-        Outcome::V1(Applied::Resource(Resource::Node(_)))
-    ));
+    let configured = tests::setup_write(
+        store,
+        Some(current.version),
+        operator,
+        Mutation::ConfigureNode {
+            node: voter.subject.actor(),
+            name: None,
+            budgets: None,
+            tenancy: None,
+            roles: Some(NodeRoles {
+                control: true,
+                ..roles
+            }),
+        },
+        operation(103 + index * 10),
+    )
+    .await;
+    assert!(matches!(configured, Applied::Resource(Resource::Node(_))));
 }
 
 async fn commit_membership(
@@ -710,7 +702,10 @@ async fn fixed_voters_with_clock(
     let mut voters = Vec::new();
     for id in ids {
         let mut voter = TestVoter::new(id, directory().unwrap()).await;
-        if matches!(fixture, VoterFixture::VmMove { .. }) {
+        if matches!(
+            fixture,
+            VoterFixture::Membership | VoterFixture::VmMove { .. } | VoterFixture::PromisePair(_)
+        ) {
             // The first voter leads while the others join.
             voter.elections = Some(Arc::new(ElectionClock::new(!voters.is_empty())));
         }
@@ -753,7 +748,7 @@ async fn fixed_voters_with_clock(
         },
     )
     .await;
-    propose(
+    tests::setup_write(
         &leader,
         None,
         Actor::Node(first.subject.actor()),
@@ -764,8 +759,7 @@ async fn fixed_voters_with_clock(
         },
         operation(105),
     )
-    .await
-    .unwrap();
+    .await;
     if matches!(fixture, VoterFixture::Renewal) {
         place_host_vm(&leader, operator, first.subject, 0).await;
     }

@@ -438,6 +438,7 @@ fn crash_at_each_publication_boundary() {
         (Action::Detach(Some(proof(2))), Some(Exposure::Path)),
         (Action::Resolve(proof(2)), Some(Exposure::Path)),
         (Action::Grow(16 * BLOCK), None),
+        (Action::Grow(16 * BLOCK), Some(Exposure::Path)),
         (Action::Delete, None),
     ] {
         let mut expected = journal.to_vec();
@@ -529,7 +530,11 @@ fn crash_at_each_publication_boundary() {
                 }
                 Action::Grow(_) => {
                     let observed = known(&restored).unwrap();
-                    assert_eq!(observed.state, VolumeState::Ready);
+                    let expected = match held {
+                        Some(_) => VolumeState::AttachedUncertain,
+                        None => VolumeState::Ready,
+                    };
+                    assert_eq!(observed.state, expected);
                     assert_eq!(
                         observed.usage.unwrap().logical,
                         if position == 0 { 8 * BLOCK } else { 16 * BLOCK }
@@ -547,6 +552,69 @@ fn crash_at_each_publication_boundary() {
             }
         }
     }
+}
+
+/// A loop device keeps the writer's lock when its executor dies. The next one
+/// must finish the grow from the journal while that writer still runs.
+#[test]
+fn a_grow_in_use_survives_a_crash_and_keeps_the_writers_lock() {
+    // Before the intent is durable nothing happened. After it, all of it does.
+    for (position, size) in [(0, 8 * BLOCK), (4, 16 * BLOCK), (5, 16 * BLOCK)] {
+        let (_dir, engine) = fixture();
+        provision(&engine);
+        let mut handle = attach_as(&engine, req(2, 2), Exposure::Path);
+        let writer = File::from(handle.disk().unwrap().try_clone_to_owned().unwrap());
+        writer.write_all_at(b"payload", BLOCK).unwrap();
+        engine.trace.borrow_mut().clear();
+        engine.cut.set(Some(position));
+        assert!(engine
+            .grow_attached(req(3, 2), 16 * BLOCK, &mut handle, NO)
+            .is_err());
+        // Only the descriptor of the loop device is left of the old executor.
+        drop(handle);
+        let restored = reopen(&engine).unwrap();
+        let observed = known(&restored).unwrap();
+        assert_eq!(observed.state, VolumeState::AttachedLive, "{position}");
+        assert_eq!(observed.usage.unwrap().logical, size, "{position}");
+        assert_eq!(
+            restored.delete(req(4, 2), NO).unwrap(),
+            Outcome::Refused(Refusal::NotDetached)
+        );
+        let mut data = [0; 7];
+        writer.read_exact_at(&mut data, BLOCK).unwrap();
+        assert_eq!(&data, b"payload");
+    }
+}
+
+#[test]
+fn only_the_writer_grows_a_volume_in_use() {
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let mut handle = attach_as(&engine, req(2, 2), Exposure::Path);
+    let grown =
+        |outcome| matches!(outcome, Outcome::Grown(usage, _) if usage.logical == 16 * BLOCK);
+    assert_eq!(
+        engine.grow(req(3, 2), 16 * BLOCK, NO).unwrap(),
+        Outcome::Refused(Refusal::NotDetached)
+    );
+    let grow = |request, bytes, handle: &mut Attachment| {
+        engine.grow_attached(request, bytes, handle, NO).unwrap()
+    };
+    assert!(grown(grow(req(4, 2), 16 * BLOCK, &mut handle)));
+    // A repeated operation reports the same result.
+    assert!(grown(grow(req(4, 2), 16 * BLOCK, &mut handle)));
+    // It never shrinks.
+    assert_eq!(
+        grow(req(5, 2), 8 * BLOCK, &mut handle),
+        Outcome::Refused(Refusal::Shrink)
+    );
+    let stopped = engine.detach(req(6, 2), Some(&mut handle), Some(proof(2)), NO);
+    assert_eq!(stopped.unwrap(), detached(2));
+    assert_eq!(
+        grow(req(7, 2), 32 * BLOCK, &mut handle),
+        Outcome::Refused(Refusal::AttachmentRequired)
+    );
+    assert_eq!(known(&engine).unwrap().usage.unwrap().logical, 16 * BLOCK);
 }
 
 impl Action {
@@ -943,6 +1011,73 @@ fn path_exposure_detach_requires_a_stop_proof() {
         Outcome::Refused(Refusal::InvalidProof)
     );
     assert_eq!(detach(&engine, req(9, 3), &mut sealed), detached(3));
+}
+
+#[test]
+fn a_writer_control_no_longer_knows_gives_way_once_it_is_gone() {
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let next = req(5, 9);
+    let holder = attach_as(&engine, req(2, 2), Exposure::Path);
+    let mounted = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+    mounted.write_at(b"volume bytes", BLOCK).unwrap();
+    drop(holder);
+    // A mount keeps the disk lock. The same operation can be tried again.
+    for _ in 0..2 {
+        assert!(matches!(
+            engine.attach_after_lapsed_writer(next, NO),
+            Err(Error::Busy)
+        ));
+    }
+    assert_eq!(entry(&engine).last_holder, Some(req(2, 2).identity));
+    drop(mounted);
+    assert_eq!(state(&engine), VolumeState::AttachedUncertain);
+    // Only a later writer may follow, and never by an ordinary attachment.
+    assert_eq!(
+        engine
+            .attach_after_lapsed_writer(req(3, 2), NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert_eq!(
+        engine
+            .attach(req(4, 9), Exposure::Path, NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::NotDetached)
+    );
+    let reply = engine.attach_after_lapsed_writer(next, NO).unwrap();
+    assert_eq!(reply.outcome, attached(9));
+    let mut holder = reply.attachment.unwrap();
+    let mut data = [0; 12];
+    File::from(holder.disk().unwrap().try_clone_to_owned().unwrap())
+        .read_exact_at(&mut data, BLOCK)
+        .unwrap();
+    assert_eq!(&data, b"volume bytes");
+    // A replay mints no second writer, and the old one can no longer act.
+    let replay = engine.attach_after_lapsed_writer(next, NO).unwrap();
+    assert!(replay.outcome == attached(9) && replay.attachment.is_none());
+    assert_eq!(
+        engine.resolve_detach(req(6, 2), proof(2), NO).unwrap(),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert_eq!(
+        engine
+            .detach(req(7, 9), Some(&mut holder), Some(proof(9)), NO)
+            .unwrap(),
+        detached(9)
+    );
+    // A block writer keeps the ordinary rule.
+    let sealed = attach_as(&engine, req(8, 10), SEALED);
+    drop(sealed);
+    assert_eq!(
+        engine
+            .attach_after_lapsed_writer(req(9, 11), NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::NotDetached)
+    );
 }
 
 #[test]
@@ -1629,7 +1764,12 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     else {
         panic!("not provisioned")
     };
-    assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    // Linux takes the space at once. Elsewhere the file starts empty.
+    if cfg!(target_os = "linux") {
+        assert!(empty.allocated >= empty.logical, "{empty:?}");
+    } else {
+        assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    }
     let mut holder = attach(&engine);
     let descriptor = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
     let data: Vec<u8> = (0..BLOCK as usize * 64)
@@ -1639,12 +1779,20 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     drop(descriptor);
     assert_eq!(detach(&engine, req(3, 2), &mut holder), detached(2));
     let used = known(&engine).unwrap().usage.unwrap();
-    assert!(used.allocated > empty.allocated, "{used:?}");
+    if cfg!(target_os = "linux") {
+        assert_eq!(used.allocated, empty.allocated);
+    } else {
+        assert!(used.allocated > empty.allocated, "{used:?}");
+    }
     let Outcome::Grown(grown, _) = engine.grow(req(4, 2), empty.logical * 2, NO).unwrap() else {
         panic!("not grown")
     };
     assert_eq!(grown.logical, empty.logical * 2);
-    assert_eq!(grown.allocated, used.allocated);
+    if cfg!(target_os = "linux") {
+        assert!(grown.allocated >= grown.logical, "{grown:?}");
+    } else {
+        assert_eq!(grown.allocated, used.allocated);
+    }
     let mut read = vec![0; data.len()];
     File::open(path(&engine))
         .unwrap()
@@ -1655,6 +1803,110 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
         engine.grow(req(5, 2), empty.logical, NO).unwrap(),
         Outcome::Refused(Refusal::Shrink)
     );
+}
+
+#[test]
+fn a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    let journal = |engine: &LocalVolumes| std::fs::read(engine.root.path.join(JOURNAL)).unwrap();
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert!(known(&engine).is_none());
+    // A repeat asks again and writes nothing, so waiting costs no space.
+    let waits = journal(&engine);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), waits);
+    assert_eq!(
+        engine.provision(req(1, 1), 2 * BLOCK, NO).unwrap(),
+        Outcome::Refused(Refusal::OperationConflict)
+    );
+    let engine = reopen(&engine).unwrap();
+    let made = engine.provision(req(1, 1), BLOCK, NO).unwrap();
+    assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), made);
+
+    engine.root.full.set(true);
+    let before = journal(&engine);
+    assert_eq!(engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), before);
+    engine.root.full.set(false);
+    let grown = engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap();
+    assert!(matches!(grown, Outcome::Grown(..)), "{grown:?}");
+    // Where the space is reserved, asking for the same size needs no more.
+    if cfg!(target_os = "linux") {
+        engine.root.full.set(true);
+        let again = engine.grow(req(3, 1), 2 * BLOCK, NO).unwrap();
+        assert!(matches!(again, Outcome::Grown(..)), "{again:?}");
+    }
+}
+
+#[test]
+fn volumes_leave_a_small_part_of_every_disk_free() {
+    use crate::disk::spare;
+    const MIB: u64 = 1 << 20;
+    assert_eq!(spare(4 * MIB), MIB);
+    assert_eq!(spare(20_000 * MIB), 1000 * MIB);
+    assert_eq!(spare(4_000_000 * MIB), 2048 * MIB);
+}
+
+#[test]
+fn a_volume_that_never_fitted_can_be_deleted() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(
+        engine.delete(req(2, 1), NO).unwrap(),
+        Outcome::Refused(Refusal::Missing)
+    );
+    let engine = reopen(&engine).unwrap();
+    // A late repeat must not make the volume that its delete found absent.
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert!(!path(&engine).exists());
+    assert!(engine.confirms_unprovisioned_delete(req(2, 1), NO).unwrap());
+}
+
+#[test]
+fn a_provision_that_waited_for_room_survives_a_crash_at_any_step() {
+    for step in 0.. {
+        let (_dir, engine) = fixture();
+        engine.root.full.set(true);
+        engine.provision(req(1, 1), BLOCK, NO).unwrap();
+        engine.root.full.set(false);
+        engine.cut.set(Some(step));
+        if engine.provision(req(1, 1), BLOCK, NO).is_ok() {
+            assert!(step > 4);
+            break;
+        }
+        // Afterwards the volume is there, or its delete can prove it is not.
+        let engine = reopen(&engine).unwrap();
+        let there = path(&engine).exists();
+        let deleted = engine.delete(req(2, 1), NO).unwrap();
+        if there {
+            assert!(matches!(deleted, Outcome::Deleted(_)), "{step} {deleted:?}");
+        } else {
+            assert_eq!(deleted, Outcome::Refused(Refusal::Missing), "{step}");
+            let confirmed = engine.confirms_unprovisioned_delete(req(2, 1), NO);
+            assert!(confirmed.unwrap(), "{step}");
+        }
+        assert!(!path(&engine).exists());
+    }
+}
+
+/// Volumes from before space was reserved have holes.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_attachment_takes_the_space_a_volume_still_misses() {
+    use rustix::fs::{fallocate, FallocateFlags};
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let file = File::options().write(true).open(path(&engine)).unwrap();
+    let holes = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+    fallocate(&file, holes, 0, 8 * BLOCK).unwrap();
+    assert!(usage(&file).unwrap().allocated < 8 * BLOCK);
+    let _holder = attach(&engine);
+    assert!(usage(&file).unwrap().allocated >= 8 * BLOCK);
 }
 
 #[test]

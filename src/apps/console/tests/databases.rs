@@ -19,8 +19,8 @@ use canaveral_sdk::{
     ErrorCode,
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, INDEX,
-    LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
+    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, LAB,
+    ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
 };
 use gpui_kit::{
     px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -144,10 +144,9 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     let tree = spoken(cx, window);
-    let unnamed = format!("volume-{}", &INDEX[INDEX.len() - 12..]);
     for expected in [
-        "/var/lib/uploads, volume of 10 GB, In use, used by Example API".to_owned(),
-        format!("{unnamed}, volume of 2 GB, Being made, not used by a service"),
+        "uploads, volume of 10 GB, In use, used by Example API".to_owned(),
+        "index, volume of 2 GB, Being made, not used by a service".to_owned(),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
     }
@@ -163,7 +162,7 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
     click(cx, window, "refresh-databases");
     let tree = spoken(cx, window);
     assert!(tree.contains("volume of 10 GB, Being removed"), "{tree}");
-    assert!(!tree.contains(&unnamed), "{tree}");
+    assert!(!tree.contains("index, volume"), "{tree}");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find(format!("volume-{UPLOADS}")).visible());
@@ -260,7 +259,7 @@ async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
     .await;
     let tree = spoken(cx, window);
     for expected in [
-        "/var/lib/uploads, volume of 10 GB, In use, used by Example API (being removed)",
+        "uploads, volume of 10 GB, In use, used by Example API (being removed)",
         "orders, PostgreSQL, Connected to Example API (being removed)",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -705,6 +704,10 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, format!("disconnect-{ORDERS}"));
     let disconnect = dialog(cx, &shell);
+    cx.update(|cx| {
+        assert!(disconnect.read(cx).is_destructive());
+        assert_eq!(disconnect.read(cx).note(), ["orders"]);
+    });
     assert!(spoken(cx, window).contains(words::DISCONNECT_INTRO));
     fixture.api.reply(
         "bindDatabase",

@@ -20,7 +20,7 @@ fn command(name: &'static str, answer: Result<(), Refusal>) -> Command {
 
 impl Stage {
     /// The entries of the open menu, with why some cannot be chosen.
-    fn menu(&self, cx: &App) -> Vec<String> {
+    pub(super) fn menu(&self, cx: &App) -> Vec<String> {
         let view = self.view.read(cx);
         let Some((subject, _)) = &view.menu else {
             return Vec::new();
@@ -111,6 +111,17 @@ fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
         keys(&["m"], window, cx);
         assert!(!stage.menu(cx).contains(&"Remove…".into()));
         assert_eq!(stage.menu(cx).len(), 5);
+
+        // A line needs a port that it can start at.
+        let line = |answer: Option<Result<(), Refusal>>, cx: &mut App| {
+            stage.counter.rule_override.replace(Some(answer));
+            stage.refresh(cx);
+            let mut entries = stage.menu(cx).into_iter();
+            entries.find(|entry| entry.starts_with("Draw a line"))
+        };
+        let refused = line(Some(Err(Refusal::new("Made elsewhere."))), cx);
+        assert_eq!(refused.as_deref(), Some("Draw a line: Made elsewhere."));
+        assert_eq!(line(None, cx), None);
     });
     let chosen: Vec<_> = events
         .into_iter()
@@ -167,6 +178,45 @@ fn escape_closes_only_the_menu(cx: &mut TestAppContext) {
         assert!(stage.has_focus(window, cx));
         keys(&["right"], window, cx);
         assert_eq!(stage.selection(cx), [READOUT]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_screen_reader_closes_the_menu_and_leaves_the_keys_to_the_canvas(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let choose = |window: &mut Window, cx: &mut App| {
+            stage.view.update(cx, |view, cx| {
+                view.answer_reader(window, cx, |view, _, cx| view.select(Some(READOUT), cx));
+            });
+            window.render_frame(cx);
+        };
+        right_click(stage.on(COUNTER, 60., 30., cx), window, cx);
+        choose(window, cx);
+        assert!(stage.view.read(cx).menu.is_none());
+        assert_eq!(stage.selection(cx), [COUNTER], "as a press beside it");
+        assert!(stage.has_focus(window, cx));
+        choose(window, cx);
+        assert_eq!(stage.selection(cx), [READOUT]);
+        keys(&["left"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+
+        // An open search closes too, and an old refusal goes away.
+        stage.view.update(cx, |view, cx| view.find(window, cx));
+        window.render_frame(cx);
+        stage
+            .view
+            .update(cx, |view, _| view.refuse(Refusal::new("Not here.")));
+        choose(window, cx);
+        assert!(stage.view.read(cx).search.is_none());
+        assert_eq!(stage.notice(cx), None);
+        assert!(stage.has_focus(window, cx));
+        keys(&["left"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+
+        // While a line is drawn it changes nothing.
+        keys(&["c"], window, cx);
+        choose(window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
     });
 }
 
@@ -249,13 +299,14 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
                 "Find a block…",
                 "Show all",
                 "Select all",
+                "Arrange all",
             ]
         );
         keys(&["down", "enter"], window, cx);
         place = BlockPosition { x: 460., y: 220. };
 
         // Without a selection the keys open it as well.
-        keys(&["m", "up", "enter"], window, cx);
+        keys(&["m", "up", "up", "enter"], window, cx);
         assert_eq!(stage.selection(cx).len(), 3);
         stage.view.update(cx, |view, cx| view.select(None, cx));
         stage.view.update(cx, |view, cx| view.zoom_to(0.5, cx));
@@ -302,9 +353,8 @@ fn removing_a_line_is_a_draft_that_can_be_taken_back(cx: &mut TestAppContext) {
         let twice = "This connection already has a pending removal.";
         assert_eq!(stage.notice(cx).as_deref(), Some(twice));
         keys(&["l"], window, cx);
-        let spoken = stage.view.read(cx).spoken.clone();
         let words = "Line from Counter 1 to Readout, to be removed";
-        assert_eq!(spoken.as_ref(), words);
+        assert_eq!(stage.view.read(cx).read_out(), words);
         keys(&["secondary-z"], window, cx);
         assert_eq!(stage.removal(line, cx), None);
         assert!(stage.counter.removal.borrow().is_none());

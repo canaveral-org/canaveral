@@ -12,6 +12,7 @@ const ALL: Support = Support {
     images: true,
     volumes: true,
     environment: true,
+    clients: true,
     internet: true,
     secrets: true,
 };
@@ -596,10 +597,12 @@ fn a_service_stops_only_for_another_size_or_architecture() {
 fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
     let mut text = canaveral_stack::write(&shop().stack);
     text = text.replacen("aarch64\n", "aarch64\n    internet: true\n", 1);
+    text = text.replacen("http: 8080\n", "http: 8080\n        clients: [http]\n", 1);
     let none = Support {
         images: false,
         volumes: false,
         environment: false,
+        clients: false,
         internet: false,
         secrets: false,
     };
@@ -632,6 +635,10 @@ fn a_setting_the_cluster_cannot_give_is_refused_with_its_line() {
             (
                 line("environment"),
                 "service \"web\" asks for environment variables, which this cluster cannot give yet"
+            ),
+            (
+                line("clients"),
+                "service \"web\" asks for ports that are open to clients, which this cluster cannot give yet"
             ),
             (
                 volumes + 2,
@@ -705,6 +712,15 @@ fn an_exported_app_is_adopted_without_changes() {
     );
     live.services[0].spec.as_mut().unwrap().stopped = false;
 
+    // So is a place that somebody chose for a volume.
+    live.volumes[0].spec.as_mut().unwrap().fixed = true;
+    let fixed = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
+    assert_eq!(fixed.text, exported.text);
+    assert_eq!(
+        fixed.left_out,
+        ["volume \"uploads\" is on a chosen node, which the file does not say"]
+    );
+
     // What a file cannot say is named, also when the rest then misses it.
     live.volumes[0].spec = Err("a size that a file cannot hold".into());
     let exported = export("mine", stack_id(PROJECT, "mine"), &live, &[]);
@@ -718,6 +734,86 @@ fn an_exported_app_is_adopted_without_changes() {
         )
     );
     assert!(exported.left_out[1].contains("volume \"uploads\", which is not defined"));
+}
+
+/// A volume is found by its name, so another name must not quietly leave its
+/// data behind and start the app with nothing.
+#[test]
+fn a_volume_with_another_name_does_not_start_its_service_empty_unasked() {
+    let shop = shop();
+    let live = |name: &str, drift: Option<Manager>, id: Option<Uuid>| {
+        let mut live = applied(&shop);
+        let volume = &mut live.volumes[0];
+        volume.name = name.into();
+        volume.drift = drift;
+        volume.id = id.unwrap_or(volume.id);
+        let web = live.services[0].spec.as_mut().unwrap();
+        let mounts = &mut web.containers.get_mut("web").unwrap().volumes;
+        *mounts = [(name.to_owned(), "/data".to_owned())].into();
+        live
+    };
+    let by_hand = Some(Manager::Direct);
+    let adopted = Some(Uuid::from_u128(5));
+    // Its ID tells the first name, also when the stack took it back since.
+    // For an adopted one, that a person changed it does.
+    for live in [
+        live("archive", by_hand, None),
+        live("archive", None, None),
+        live("archive", by_hand, adopted),
+    ] {
+        let blocked = compare(&shop, &live);
+        assert_eq!(reasons(&blocked), [Reason::Renamed]);
+        let blocker = &blocked.blockers[0];
+        assert_eq!((blocker.name.as_str(), blocker.consent), ("uploads", None));
+        assert!(blocker.message.contains("called \"archive\" now"));
+        // With that name in the file, nothing that runs changes.
+        let text = canaveral_stack::write(&shop.stack).replace("uploads", "archive");
+        let followed = compare(&file(&text), &live);
+        assert!(followed.ready() && !followed.interrupts(), "{followed:#?}");
+        assert!(followed.steps.iter().all(|step| step.changes.is_empty()));
+    }
+    // The service cannot be read, and the volume is still known by its ID.
+    let mut unknown = live("archive", None, None);
+    unknown.services[0].spec = Err("a setting that this version does not know".into());
+    assert_eq!(reasons(&compare(&shop, &unknown)), [Reason::Renamed]);
+
+    // The file has another name. That can be meant, so it is a question.
+    let other = file(&canaveral_stack::write(&shop.stack).replace("uploads", "fresh"));
+    let mut live = applied(&shop);
+    let plan = compare(&other, &live);
+    assert!(plan.ready() && plan.interrupts());
+    let empty = |plan: &Plan| {
+        let steps = plan.steps.iter().filter(|step| step.name == "web");
+        steps
+            .flat_map(|step| step.empty_volumes.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(empty(&plan), ["fresh"]);
+    assert_eq!(plan.kept_volumes, ["uploads"]);
+    // Back to the old one, which is still there, or to none.
+    let mut both = applied(&other);
+    both.volumes.extend(applied(&shop).volumes);
+    let mut none = shop.stack.clone();
+    none.volumes.clear();
+    let web = none.services.get_mut("web").unwrap();
+    web.containers.get_mut("web").unwrap().volumes.clear();
+    let none = file(&canaveral_stack::write(&none));
+    for (file, live, lost) in [(&shop, &both, "fresh"), (&none, &live, "uploads")] {
+        let plan = compare(file, live);
+        assert!(plan.ready() && plan.interrupts(), "{plan:#?}");
+        assert_eq!(plan.steps[0].lost_volumes, [lost]);
+        assert!(plan.steps[0].empty_volumes.is_empty());
+    }
+    live.services[0].spec = Err("a setting that this version does not know".into());
+    assert_eq!(empty(&compare(&other, &live)), ["fresh"]);
+
+    // A first volume takes nothing away.
+    let mut live = applied(&shop);
+    live.volumes.clear();
+    let web = live.services[0].spec.as_mut().unwrap();
+    web.containers.get_mut("web").unwrap().volumes.clear();
+    let first = compare(&shop, &live);
+    assert!(first.ready() && !first.interrupts(), "{first:#?}");
 }
 
 /// Whoever applies the file has to know what that does to the rest.

@@ -115,6 +115,7 @@ pub(crate) enum Owner {
     Container,
     Storage,
     Network,
+    Access,
     /// The execution owner by kind, for keys and handlers that carry no
     /// permanent kind, until CVRL-97 and CVRL-98 split them.
     Execution,
@@ -189,6 +190,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Ct, C, "permanent_reservation", Legacy("CVRL-98")),
     row(Ct, C, "permanent_usage", Legacy("CVRL-98")),
     row(Ct, C, "subject", Legacy("CVRL-98")),
+    // Hosts run services and Linux VMs through one placement path.
+    row(Ct, Cm, "subject", Composed),
     row(S, C, "capacity_ledger", Legacy("CVRL-96")),
     row(S, C, "subject", Legacy("CVRL-96")),
     row(S, Cm, "subject", Legacy("CVRL-96")),
@@ -263,6 +266,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkHost(_)
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
+        | K::VolumeName(..)
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
@@ -277,8 +281,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ExecutionVolumes(_)
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
-        | K::VolumeOperationSequence(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) => Owner::Container,
+        | K::VolumeOperationSequence(_)
+        | K::VolumeSnapshotData(_)
+        | K::VolumeSnapshotActive(_) => Owner::Storage,
+        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -381,7 +387,10 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
-        | Collection::VolumeEngineFloors { .. } => Owner::Storage,
+        | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeSnapshots { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -399,6 +408,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,
+        Collection::ShownApps { .. } => Owner::Access,
     }
 }
 
@@ -451,6 +461,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::DeleteSecret { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
+        | M::EditVolume { .. }
+        | M::ManageVolume { .. }
+        | M::ReportVolumeUsage { .. }
         | M::DeleteVolume { .. }
         | M::AllocateVolume { .. }
         | M::GrantVolumeAttachments { .. }
@@ -458,7 +471,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BeginVolumeOperation { .. }
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
-        | M::ClearVolumeHold { .. } => Owner::Storage,
+        | M::ClearVolumeHold { .. }
+        | M::CreateVolumeSnapshot { .. }
+        | M::DeleteVolumeSnapshot { .. }
+        | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
@@ -466,11 +482,15 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
         | M::SetPermanentProtection { object, .. }
+        | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
-        M::ReportServiceProbe { .. }
-        | M::RefreshServiceReadiness { .. }
-        | M::FinishServiceScaleDown { .. } => Owner::Container,
+        M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
+        M::ShowApp { .. }
+        | M::HideApp { .. }
+        | M::SetAppFavourite { .. }
+        | M::ReportApp { .. }
+        | M::ClearAppReport { .. } => Owner::Access,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt

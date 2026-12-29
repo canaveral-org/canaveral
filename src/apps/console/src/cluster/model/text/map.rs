@@ -6,10 +6,11 @@ use super::{
     super::{
         fills::Takes,
         format,
+        look::Tone,
         map::{
             ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
         },
-        tone::Tone,
+        usage::{MachineHour, Measure},
     },
     permanent,
 };
@@ -31,8 +32,8 @@ pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
 pub const HEALTHY: &str = "Healthy";
-/// In the panel of a machine that is away.
-pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
+/// The headline when nothing is wrong, but nobody knows how each machine is.
+pub const NO_ATTENTION: &str = "Nothing needs attention";
 /// At Remove, for a machine that is away with work on it.
 pub const REMOVE_AWAY: &str =
     "Nobody can see whether its apps still run there. If it may come back, wait for it.";
@@ -50,6 +51,9 @@ pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
+pub const HOUR_FAILED: &str = "What it used in the last hour could not be read.";
+/// Below the charts of a machine.
+pub const HOUR: &str = "Last hour";
 pub const USES_FAILED: &str = "What each app uses could not be read.";
 pub const APPS: &str = "Apps";
 /// What fills a machine besides the apps that are listed.
@@ -174,6 +178,7 @@ pub fn disk(share: Share) -> String {
 pub fn condition(condition: Condition) -> Option<String> {
     let text = match condition {
         Condition::Working => return None,
+        Condition::Control => CONTROL,
         Condition::Removed => "Removed",
         Condition::Joining => "Joining",
         Condition::Away(seconds) => {
@@ -192,6 +197,29 @@ pub fn condition(condition: Condition) -> Option<String> {
     Some(text.into())
 }
 
+/// In the panel of a machine that is away.
+pub fn last_known(machine: &Machine) -> String {
+    let at = format::moment(machine.reported_at);
+    format!("Last heard from on {at}. This may have changed since.")
+}
+
+/// A chart in words, such as "Memory in the last hour: at most 97%, nothing for
+/// the last 12 minutes".
+pub fn hour(name: &str, hour: &MachineHour, measure: Measure) -> String {
+    let peak = hour
+        .peak(measure)
+        .map(|share| format!("at most {}%", share.percent()));
+    let peak = peak.unwrap_or_else(|| "not known".into());
+    let silent = hour.silent().map(|seconds| {
+        let minutes = count((seconds / 60) as usize, "minute", "minutes");
+        format!(", nothing for the last {minutes}")
+    });
+    format!(
+        "{name} in the last hour: {peak}{}",
+        silent.unwrap_or_default()
+    )
+}
+
 pub const CONTROL: &str = "Runs the cluster";
 
 /// What a machine is, such as "Runs the cluster · 8 CPUs · 16 GB".
@@ -204,6 +232,14 @@ pub fn about(machine: &Machine) -> String {
 /// full it is, such as "Takes no apps · 8 CPUs · 16 GB".
 pub fn no_apps(machine: &Machine) -> String {
     parts(Some(NO_APPS.into()), machine)
+}
+
+/// What a machine is, below how it is.
+pub fn about_below(machine: &Machine) -> String {
+    match machine.condition {
+        Condition::Control => parts(None, machine),
+        _ => about(machine),
+    }
 }
 
 fn parts(first: Option<String>, machine: &Machine) -> String {
@@ -228,7 +264,7 @@ pub fn tile(tile: &Tile) -> String {
 
 fn tone(tone: Tone) -> &'static str {
     match tone {
-        Tone::Good => "healthy",
+        Tone::Active => "healthy",
         Tone::Idle => "state not known",
         Tone::Busy => "changing",
         Tone::Warning => "needs attention",
@@ -257,14 +293,15 @@ pub fn tile_name(item: &Tile) -> String {
     parts.join(", ")
 }
 
-/// Where the app that is lit up runs, such as "web is on 3 machines".
-pub fn spread(item: &Tile, machines: usize) -> String {
-    let name = tile(item);
-    match machines {
-        0 => format!("{name} is on no known machine"),
-        1 => format!("{name} is on 1 machine"),
-        machines => format!("{name} is on {machines} machines"),
-    }
+/// The app that is lit up and where it runs, such as "web" and "is on 3
+/// machines".
+pub fn spread(item: &Tile, machines: usize) -> [String; 2] {
+    let place = match machines {
+        0 => "is on no known machine".into(),
+        1 => "is on 1 machine".into(),
+        machines => format!("is on {machines} machines"),
+    };
+    [tile(item).to_string(), place]
 }
 
 /// The button that lights up an app wherever it is, or stops that.
@@ -310,7 +347,12 @@ pub fn takes(name: String, takes: &Takes) -> String {
 /// All that a card shows, for a screen reader.
 pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
-    parts.push(condition(machine.condition).unwrap_or_else(|| HEALTHY.into()));
+    parts.extend(match machine.condition {
+        Condition::Working => Some(HEALTHY.into()),
+        // What it is says so already.
+        Condition::Control => None,
+        other => condition(other),
+    });
     if machine.only_control {
         parts.push(NO_APPS.into());
     }
@@ -407,7 +449,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     waiting.sort_unstable();
     waiting.dedup();
     let mut parts = Vec::new();
-    let mut worst = Tone::Good;
+    let mut worst = Tone::Active;
     for (number, one, many, tone) in [
         (away, "machine is away", "machines are away", Tone::Danger),
         (
@@ -459,7 +501,8 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Busy,
         ),
         (
-            machines(|condition| matches!(condition, Condition::Unheard | Condition::Unreported)),
+            // One that only runs the cluster never says it, and that is right.
+            machines(|condition| condition == Condition::Unreported),
             "machine does not say how it is",
             "machines do not say how they are",
             Tone::Idle,
@@ -485,22 +528,22 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     if !parts.is_empty() {
         return (worst, parts.join(" · "));
     }
-    let text = if work_known {
+    let text = if machines(|condition| condition == Condition::Unheard) > 0 {
+        NO_ATTENTION
+    } else if work_known {
         "Everything is healthy"
     } else {
         "Every machine is healthy"
     };
-    (Tone::Good, text.into())
+    (Tone::Active, text.into())
 }
 
 /// Said when the account cannot see inside some projects.
 pub fn hidden(projects: u64) -> Option<String> {
     match projects {
         0 => None,
-        1 => Some("What runs in 1 project is not drawn, because you have no access to it.".into()),
-        projects => Some(format!(
-            "What runs in {projects} projects is not drawn, because you have no access to them."
-        )),
+        1 => Some("1 project is hidden from you".into()),
+        projects => Some(format!("{projects} projects are hidden from you")),
     }
 }
 

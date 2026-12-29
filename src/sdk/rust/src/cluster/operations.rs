@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ExplainPlacementOptions, GetNodeMetricsOptions, ListNodeMetricsOptions, ListOptions, RemoveNodeOptions};
+use crate::generated::options::{ExplainPlacementOptions, GetNodeMetricsOptions, ListNodeMetricsOptions, ListOptions, ReadNodeLogOptions, RemoveNodeOptions};
 
 crate::operations::operations! {
     /// Read installation settings.
@@ -94,6 +94,12 @@ crate::operations::operations! {
     revoke_join_token: REVOKE_JOIN_TOKEN
         (join_token_id) if_match [version]
         -> ();
+    /// Read whether each node can go down now, and whether it is back.
+    ///
+    /// `getNodeMaintenance`: `GET /node-maintenance`
+    get_node_maintenance: GET_NODE_MAINTENANCE
+        ()
+        -> crate::types::NodeMaintenanceReport;
     /// Read the measured use of every machine.
     ///
     /// `listNodeMetrics`: `GET /node-metrics`
@@ -142,6 +148,84 @@ crate::operations::operations! {
     set_node_placement: SET_NODE_PLACEMENT
         (node_id) if_match [version] json [body: crate::types::NodePlacementPut]
         -> crate::types::Node;
+    /// Read the operating system of one machine.
+    ///
+    /// `getNodeSystem`: `GET /nodes/{nodeId}/system`
+    get_node_system: GET_NODE_SYSTEM
+        (node_id)
+        -> crate::types::NodeSystem;
+    /// Start the previous version of one machine again.
+    ///
+    /// `goBackNodeSystem`: `POST /nodes/{nodeId}/system/go-back`
+    go_back_node_system: GO_BACK_NODE_SYSTEM
+        (node_id) json [body: crate::types::NodeGoBackRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Read the hardware, disks and network ports of one machine.
+    ///
+    /// `getNodeHardware`: `GET /nodes/{nodeId}/system/hardware`
+    get_node_hardware: GET_NODE_HARDWARE
+        (node_id)
+        -> crate::types::NodeHardware;
+    /// Read the newest lines of the system log of one machine.
+    ///
+    /// `readNodeLog`: `GET /nodes/{nodeId}/system/log`
+    read_node_log: READ_NODE_LOG
+        (node_id) query [options: ReadNodeLogOptions]
+        -> crate::types::NodeLog;
+    /// Read the network settings of one machine.
+    ///
+    /// `getNodeNetwork`: `GET /nodes/{nodeId}/system/network`
+    get_node_network: GET_NODE_NETWORK
+        (node_id)
+        -> crate::types::NodeNetwork;
+    /// Try new network settings on one machine.
+    ///
+    /// `setNodeNetwork`: `PUT /nodes/{nodeId}/system/network`
+    set_node_network: SET_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Keep the new network settings of one machine.
+    ///
+    /// `keepNodeNetwork`: `POST /nodes/{nodeId}/system/network/keep`
+    keep_node_network: KEEP_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkKeepRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Restart one machine.
+    ///
+    /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
+    restart_node: RESTART_NODE
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Restart one system service of one machine.
+    ///
+    /// `restartNodeService`: `POST /nodes/{nodeId}/system/restart-service`
+    restart_node_service: RESTART_NODE_SERVICE
+        (node_id) json [body: crate::types::NodeServiceRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Read the system services of one machine.
+    ///
+    /// `listNodeServices`: `GET /nodes/{nodeId}/system/services`
+    list_node_services: LIST_NODE_SERVICES
+        (node_id)
+        -> crate::types::NodeServices;
+    /// Shut down one machine.
+    ///
+    /// `shutDownNode`: `POST /nodes/{nodeId}/system/shut-down`
+    shut_down_node: SHUT_DOWN_NODE
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Install the newest version on one machine now.
+    ///
+    /// `updateNodeSystem`: `POST /nodes/{nodeId}/system/update`
+    update_node_system: UPDATE_NODE_SYSTEM
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Choose which versions one machine installs and when.
+    ///
+    /// `setNodeUpdateSettings`: `PUT /nodes/{nodeId}/system/update-settings`
+    set_node_update_settings: SET_NODE_UPDATE_SETTINGS
+        (node_id) json [body: crate::types::NodeUpdateSettings]
+        -> crate::types::NodeSystemReceipt;
     /// Read aggregate node budget usage.
     ///
     /// `getNodeUsage`: `GET /nodes/{nodeId}/usage`

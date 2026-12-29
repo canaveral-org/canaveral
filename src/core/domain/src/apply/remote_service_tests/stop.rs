@@ -167,7 +167,7 @@ pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> Perm
 }
 
 /// Whether the node that holds `work` may run it.
-fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(work.node()),
@@ -231,7 +231,7 @@ pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     condition
 }
 
-fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
+pub(super) fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     let later = maintenance::clock(tx).unwrap().at + seconds;
     maintenance::advance(tx, later).unwrap();
     later
@@ -821,10 +821,14 @@ fn a_replica_that_has_to_go_is_named_for_as_long_as_its_end_is_unconfirmed() {
         (started, ReadinessPending),
     ] {
         // Contact with the host does not prove that its clean-up works.
-        for wait in [0, 3_600] {
+        for (wait, sequence) in [(0, 3), (3_600, 4)] {
             tick(&mut tx, wait);
             attest(&mut tx, HOST);
             attest(&mut tx, SECOND);
+            if carrier == ScalingDown {
+                // The replica that stays keeps reporting.
+                report(&mut tx, works[0], sequence, RemoteResult::Started);
+            }
             let value = shown(&tx, owner, object);
             assert!(!value.conditions.iter().any(|c| c.kind == HostUncertain));
             let named = value.conditions.iter().find(|c| c.kind == carrier).unwrap();

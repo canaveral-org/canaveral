@@ -42,6 +42,13 @@ pub enum VolumeEffect {
     Observe,
 }
 
+impl VolumeEffect {
+    /// Whether a full disk is a reason to wait, and to say so.
+    fn takes_room(self) -> bool {
+        matches!(self, Self::Provision { .. } | Self::Grow { .. })
+    }
+}
+
 /// One engine call, taken unchanged from a committed dispatch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,6 +78,8 @@ pub enum VolumeFault {
     Diverged(String),
     /// The driver has not been opened with committed floors.
     Closed,
+    /// The disk has no room. The engine changed nothing.
+    Full,
     /// I/O or another engine failure.
     Engine(String),
 }
@@ -105,6 +114,8 @@ pub enum VolumeHold {
     Floor,
     /// The driver could not answer. The dispatch stays outstanding.
     Fault(VolumeFault),
+    /// The volume starts as a copy of a snapshot, which this host cannot make.
+    Restore,
 }
 
 /// What one step did.
@@ -174,6 +185,7 @@ struct Copy {
     observed_sequence: Version,
     attached: bool,
     dispatch: Option<VolumeDispatch>,
+    no_room: bool,
 }
 
 /// The next engine step for a copy without an outstanding dispatch.
@@ -396,14 +408,23 @@ impl<D: VolumeDriver> StorageHost<D> {
         if let Some(held) = self.prepare(store).await? {
             return Ok(held);
         }
+        let told = candidate.copy.no_room;
         let job = match owner.dispatch(store, candidate).await? {
             Ok(job) => job,
             Err(step) => return Ok(step),
         };
+        if job.dispatch.restore.is_some() {
+            // Only a host with its own snapshots can fill it, and an empty
+            // volume must never pass for the restored one.
+            return Ok(StorageStep::Held(VolumeHold::Restore));
+        }
         let event = match self.driver.call(job.call, job.floor) {
             Ok(event) => event,
             Err(fault) => {
                 self.open = false;
+                if !told && fault == VolumeFault::Full && job.call.effect.takes_room() {
+                    owner.report(store, job, VolumeEvent::NoRoom).await?;
+                }
                 return Ok(StorageStep::Held(VolumeHold::Fault(fault)));
             }
         };
@@ -533,6 +554,7 @@ impl VolumeAuthority {
             observed_sequence: copy.observed_sequence,
             attached: copy.attachment.is_some(),
             dispatch: copy.dispatch,
+            no_room: copy.no_room,
         }) else {
             return Ok(Err(StorageStep::Unallocated));
         };
@@ -567,7 +589,15 @@ impl VolumeAuthority {
             volume,
             copy,
         } = candidate;
-        let dispatch = match copy.dispatch {
+        // A volume that waits for room on a full disk can still be deleted. The
+        // delete replaces an operation that changed nothing yet. If it did after
+        // all, with its report lost, then the delete finds and removes the copy.
+        let waits = |dispatch: &VolumeDispatch| {
+            copy.no_room
+                && volume.state == VolumeState::Deleting
+                && effect(dispatch).is_some_and(VolumeEffect::takes_room)
+        };
+        let dispatch = match copy.dispatch.filter(|dispatch| !waits(dispatch)) {
             Some(dispatch) => dispatch,
             None => {
                 let operation = match next(&volume, &copy) {
@@ -695,12 +725,17 @@ mod tests {
 
     fn volume(state: VolumeState) -> Volume {
         Volume {
+            managed_by: Default::default(),
+            drift: None,
+            usage: None,
+            restored_from: None,
             id: Uuid::from_u128(1),
             project: ProjectScope {
                 organisation_id: Uuid::from_u128(2),
                 project_id: Uuid::from_u128(3),
             },
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 8192,
                 placement: VolumePlacement::Scheduled,
             },
@@ -730,6 +765,7 @@ mod tests {
             observed_sequence: 1,
             attached: false,
             dispatch: None,
+            no_room: false,
         }
     }
 
@@ -785,6 +821,7 @@ mod tests {
         assert_eq!(next(&desired, &ready), Ok(None));
 
         let dispatch = |operation| VolumeDispatch {
+            restore: None,
             engine_generation: 1,
             engine_consumer: Uuid::from_u128(4),
             operation_id: 7,

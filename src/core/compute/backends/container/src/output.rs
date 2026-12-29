@@ -32,6 +32,9 @@
 
 pub use canaveral_domain::container_output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 
+mod log;
+pub use log::{read_runs, RunLog, CONTAINER_LOG_BYTES};
+
 #[cfg(any(target_os = "linux", test))]
 mod ring {
     use super::*;
@@ -210,4 +213,9 @@ fn tail_types_omit_debug() {
     assert!(has_debug(Probe::<String>::DEBUG));
     assert!(!has_debug(Probe::<StreamTail>::DEBUG));
     assert!(!has_debug(Probe::<MemberOutput>::DEBUG));
+    use canaveral_domain::container_output::{LogLine, LogPage, LogRun};
+    assert!(!has_debug(Probe::<LogLine>::DEBUG));
+    assert!(!has_debug(Probe::<LogRun>::DEBUG));
+    assert!(!has_debug(Probe::<LogPage>::DEBUG));
+    assert!(!has_debug(Probe::<RunLog>::DEBUG));
 }

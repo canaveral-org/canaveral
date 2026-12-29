@@ -3,7 +3,11 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
+use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
 use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
+
+#[path = "host_executor_native/machine.rs"]
+mod machine;
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
@@ -216,16 +220,37 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
     (registry, digests)
 }
 
+async fn read_lines(
+    relay: &canaverald::container_output::Relay,
+    node: NodeActor,
+    slot: canaverald::container_output::Slot,
+    from: Option<LogPosition>,
+) -> LogPage {
+    use canaverald::container_output::{LogRead, Read, Tail};
+    let read = Read {
+        slot,
+        prefer_exit: false,
+        log: Some(LogRead {
+            from,
+            bytes: LOG_PAGE_BYTES,
+        }),
+    };
+    match relay.read(node, vec![read]).await.unwrap().pop() {
+        Some(Tail::Log { page }) => page,
+        _ => panic!("the host sent no lines"),
+    }
+}
+
 fn tool(path: PathBuf) -> serde_json::Value {
     let path = path.canonicalize().unwrap();
     serde_json::json!({"path": path, "sha256":hex(&std::fs::read(path).unwrap())})
 }
 
 fn setup_worker(root: &Path, private: &Path, project: ProjectScope) -> PathBuf {
-    configure_worker(root, private, project, false)
+    configure_worker(root, private, project, Case::Renewal)
 }
 
-fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed: bool) -> PathBuf {
+fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Case) -> PathBuf {
     let path = private.join("host-worker.json");
     let bin = |name| tool(root.join("bin").join(name));
     let system = |name: &str| {
@@ -253,14 +278,32 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
         "conntrack": system("conntrack"),
     });
-    if managed {
-        config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+    if case != Case::Renewal {
+        // The machine of a test ends without a keeper.
+        if case != Case::Machine {
+            config["keeperSocket"] = serde_json::json!(keeper_socket(private));
+        }
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
         config["volumeMount"] = serde_json::json!({
             "root": root.join("service-mounts"), "mkfs": system("mke2fs"),
         });
+    }
+    if case == Case::Renewal {
+        // This one cannot start, which must not keep containers from running.
+        let missing = private.join("no-hypervisor");
+        config["virtualMachines"] = serde_json::json!({
+            "root": private.join("machines"), "imageRoot": private.join("machine-images"),
+            "imageCacheBytes": 1 << 30, "qemu": { "path": missing, "sha256": "0".repeat(64) },
+            "firmwareCode": missing, "firmwareVariables": missing,
+        });
+    }
+    if case == Case::Machine {
+        config["virtualMachines"] = machine::settings(private);
+        config["cpuMillis"] = machine::BUDGET.cpu_millicores.into();
+        config["memoryBytes"] = machine::BUDGET.memory_bytes.into();
+        config["processLimit"] = 512.into();
     }
     save(&path, &config, false).unwrap();
     path
@@ -282,8 +325,21 @@ impl Drop for FixtureProcess {
     }
 }
 
-fn all_features() -> std::collections::BTreeSet<String> {
-    SERVICE_FEATURES.map(String::from).into()
+/// Whether the executor has told this daemon what it can run. It then says
+/// all of it, and what it runs itself.
+fn reports_executor(inventory: &NodeInventory) -> bool {
+    let software = NodeSoftware::from_features(&inventory.features);
+    assert!(software.daemon.is_some());
+    let reported = software.executor.is_some();
+    let others = [
+        canaverald::CONTROL_CHANGE_FEATURE,
+        VOLUME_SNAPSHOT_FEATURE,
+        VOLUME_SNAPSHOT_FOLLOW_FEATURE,
+    ];
+    for feature in SERVICE_FEATURES.into_iter().chain(others) {
+        assert_eq!(inventory.features.contains(feature), reported, "{feature}");
+    }
+    reported
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -295,7 +351,8 @@ fn restart_child(root: &Path, local: &Path) {
         while !observer.opened.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(20));
         }
-        private_file::write_durable(&marker, b"", false).unwrap();
+        // The case that starts more than one finds the marker of the first.
+        private_file::write_durable(&marker, b"", true).unwrap();
     });
     executor::Worker::run_fixture(
         local.join("daemon"),
@@ -418,6 +475,20 @@ impl Drop for FinishWorker {
     }
 }
 
+/// The names of what this fixture's organisation has in containerd.
+fn owned(root: &Path, project: ProjectScope, kind: &str) -> String {
+    let output = std::process::Command::new(root.join("bin/ctr"))
+        .arg("--address")
+        .arg(root.join("run/containerd.sock"))
+        .args(["--timeout", "5s", "--namespace"])
+        .arg(format!("org-{}", project.organisation_id.simple()))
+        .args([kind, "list", "--quiet"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "fixture {kind} inventory");
+    String::from_utf8(output.stdout).unwrap()
+}
+
 fn owned_tasks(root: &Path, project: ProjectScope) -> String {
     let output = std::process::Command::new(root.join("bin/ctr"))
         .arg("--address")
@@ -487,6 +558,41 @@ fn renewed_deadline(queue: &Path) -> Option<u64> {
     armed["armed"]["due"].as_u64()
 }
 
+/// A keeper that answers nothing for a while.
+#[derive(Default)]
+enum Silence {
+    #[default]
+    Before,
+    Since(std::time::Instant, u64),
+    /// The last deadline seen, and how many came since the keeper goes on.
+    After(u64, u8),
+}
+
+impl Silence {
+    /// Whether it is over, and the keeper has confirmed `due` since.
+    fn over(&mut self, keeper: &crate::host_keeper::native::Process, due: u64) -> bool {
+        match self {
+            Self::Before => {
+                keeper.pause();
+                *self = Self::Since(std::time::Instant::now(), due);
+            }
+            Self::Since(since, first) if since.elapsed() > Duration::from_secs(10) => {
+                assert!(due > *first, "the executor renewed nothing meanwhile");
+                keeper.resume();
+                *self = Self::After(due, 0);
+            }
+            Self::Since(..) => {}
+            // The first one can still be from before the keeper went on.
+            Self::After(last, renewals) if due > *last => {
+                *last = due;
+                *renewals += 1;
+            }
+            Self::After(..) => {}
+        }
+        matches!(self, Self::After(_, 2))
+    }
+}
+
 /// Watch the only service of a host without an executor until it has ended.
 async fn ends_at_its_deadline(root: &Path, project: ProjectScope, queue: &Path) {
     let events = server_cgroup(root, project).join("cgroup.events");
@@ -527,6 +633,12 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the prepared Linux host executor fixture, KVM and a system image"]
+async fn enrolled_vm_keeps_its_disk_and_reaches_its_project() {
+    run(Case::Machine).await;
+}
+
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
@@ -539,14 +651,254 @@ async fn enrolled_container_ends_at_its_deadline_without_an_executor() {
     run(Case::VolumeAfterLoss).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_that_its_keeper_ended_reports_no_exit() {
+    run(Case::VolumeAfterKeeperLoss).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_goes_on_when_its_executor_restarts() {
+    run(Case::Restart).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_sees_its_managed_volume_grow() {
+    run(Case::VolumeGrowth).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_fills_its_managed_volume_and_goes_on() {
+    run(Case::VolumeFull).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    /// Stops while its volume is paused, then starts again.
     VolumeAfterStop,
     /// The executor is killed and none is started until the lease is over.
     VolumeAfterLoss,
+    /// The keeper is killed and its stop step ends the service.
+    VolumeAfterKeeperLoss,
+    /// A virtual machine beside the service.
+    Machine,
+    /// A service without a volume or a secret, whose executor is killed and
+    /// started.
+    Restart,
+    /// Grows once under the running service, and once while its executor is
+    /// dead.
+    VolumeGrowth,
+    /// Fills its volume and goes on once there is room again.
+    VolumeFull,
+}
+
+impl Case {
+    /// The file in the volume after which the running executor is killed.
+    fn kill_after(self) -> Option<&'static str> {
+        match self {
+            Self::VolumeAfterRestart | Self::VolumeAfterLoss => Some("marker"),
+            Self::VolumeGrowth => Some("grown"),
+            _ => None,
+        }
+    }
+}
+
+/// A host whose executor is killed and started while its service runs.
+struct RestartedHost<'a> {
+    root: &'a Path,
+    local: &'a Path,
+    socket: &'a Path,
+    project: ProjectScope,
+    queue: &'a Path,
+    last: Option<RemoteProgress>,
+    permits: Vec<u64>,
+}
+
+impl RestartedHost<'_> {
+    fn saw(&mut self, progress: RemoteProgress) {
+        let permit = progress.work.permit.id;
+        if self.permits.last() != Some(&permit) {
+            self.permits.push(permit);
+        }
+        if self.last.map(|last| last.result) != Some(progress.result) {
+            println!("permit {permit}: {:?}", progress.result);
+        }
+        self.last = Some(progress);
+    }
+
+    fn start(&self) -> (FixtureProcess, std::time::Instant) {
+        let process = executor_process(self.local, Some(self.socket));
+        (process, std::time::Instant::now())
+    }
+
+    async fn until(
+        &mut self,
+        what: &str,
+        pass: &mut impl AsyncFnMut(&mut Self),
+        done: impl Fn(&Self) -> bool,
+    ) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !done(self) {
+                pass(self).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{what}: {:?}", self.last.map(|last| last.result)));
+    }
+
+    /// Replaces the executor while its records no longer say of the container
+    /// that runs that it did start.
+    fn start_unaccounted(&self, mut executor: FixtureProcess) -> FixtureProcess {
+        let pid = server_pid(self.root, self.project);
+        executor.0.kill().unwrap();
+        executor.0.wait().unwrap();
+        let mut changed = 0;
+        for path in std::fs::read_dir(self.queue).unwrap() {
+            let path = path.unwrap().path();
+            if !path.to_str().unwrap().ends_with("-execution.json") {
+                continue;
+            }
+            let mut row: serde_json::Value = load(&path).unwrap().unwrap();
+            if row["done"] == false {
+                row["start_confirmed"] = false.into();
+                save(&path, &row, true).unwrap();
+                changed += 1;
+            }
+        }
+        assert_eq!(changed, 1);
+        assert_eq!(server_pid(self.root, self.project), pid);
+        self.start().0
+    }
+
+    /// The fixture's script owns containerd, and restarts it when asked.
+    async fn restart_engine(&self) {
+        let asked = self.root.join("restart-engine");
+        std::fs::write(&asked, b"").unwrap();
+        tokio::time::timeout(Duration::from_secs(40), async {
+            while asked.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("containerd did not start again");
+    }
+
+    /// The service answers its health check, by a result later than `than`.
+    fn healthy(&self, than: u64) -> bool {
+        self.last.is_some_and(|last| {
+            matches!(last.result, RemoteResult::Probe { sample }
+                if sample.passed && sample.sequence > than)
+        })
+    }
+
+    fn sample(&self) -> u64 {
+        match self.last.unwrap().result {
+            RemoteResult::Probe { sample } => sample.sequence,
+            other => panic!("no health check result: {other:?}"),
+        }
+    }
+
+    async fn run(
+        &mut self,
+        config: &Path,
+        relay: &canaverald::container_output::Relay,
+        node: NodeActor,
+        object: Object,
+        pass: &mut impl AsyncFnMut(&mut Self),
+    ) {
+        let slot = |last: RemoteProgress| canaverald::container_output::Slot {
+            object,
+            generation: last.work.generation(),
+            replica: 0,
+            reservation_revision: last.work.permit.reservation_revision.unwrap(),
+        };
+        let (mut executor, _) = self.start();
+        self.until("the service did not start", pass, |host| {
+            host.healthy(1) && renewed_deadline(host.queue).is_some()
+        })
+        .await;
+        let pid = server_pid(self.root, self.project);
+        let started = process_start(pid);
+        let before = read_lines(relay, node, slot(self.last.unwrap()), None).await;
+        assert!(before.runs[0].lines[0].text.starts_with("count "));
+
+        // Twice, so that a container taken over is one that can be.
+        // An upgrade also stops and starts containerd in between.
+        for upgrade in [false, true] {
+            let (due, sample) = (renewed_deadline(self.queue).unwrap(), self.sample());
+            executor.0.kill().unwrap();
+            executor.0.wait().unwrap();
+            let gone = std::time::Instant::now();
+            if upgrade {
+                self.restart_engine().await;
+            }
+            let begun;
+            (executor, begun) = self.start();
+            self.until("the lease was not renewed", pass, |host| {
+                renewed_deadline(host.queue).is_some_and(|next| next > due)
+            })
+            .await;
+            println!(
+                "the next executor renewed the lease after {} ms, {} ms from its start",
+                gone.elapsed().as_millis(),
+                begun.elapsed().as_millis()
+            );
+            self.until("no new health check", pass, |host| host.healthy(sample))
+                .await;
+            assert_eq!(server_pid(self.root, self.project), pid);
+            assert_eq!(process_start(pid), started);
+            assert_eq!(self.permits.len(), 1, "a second copy was asked for");
+        }
+
+        // Nothing the service wrote meanwhile is lost, and it is not stuck.
+        let after = read_lines(relay, node, slot(self.last.unwrap()), None).await;
+        let numbers: Vec<u64> = after
+            .runs
+            .iter()
+            .flat_map(|run| &run.lines)
+            .map(|line| line.text.strip_prefix("count ").unwrap().parse().unwrap())
+            .collect();
+        assert!(after.dropped, "the lines of the earlier executor are gone");
+        assert!(numbers.len() > 10, "{numbers:?}");
+        assert!(
+            numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{numbers:?}"
+        );
+
+        // What the host cannot account for ends, and a new copy follows.
+        let executor = self.start_unaccounted(executor);
+        self.until("the service did not start again", pass, |host| {
+            host.permits.len() == 2 && host.healthy(0)
+        })
+        .await;
+        assert_ne!(server_pid(self.root, self.project), pid);
+        assert!(config.exists());
+
+        // Nobody asks for a third copy, so the host ends with none.
+        let last = self.start_unaccounted(executor);
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !owned(self.root, self.project, "containers").is_empty() {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the last container did not end");
+        assert_eq!(owned(self.root, self.project, "tasks"), "");
+        drop(last);
+    }
+}
+
+/// When the kernel started a process, so that a number used twice shows.
+fn process_start(pid: u32) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let fields = stat.rsplit(')').next().unwrap();
+    fields.split_whitespace().nth(19).unwrap().to_owned()
 }
 
 /// Stops or starts a service, as an edit of that one setting.
@@ -663,6 +1015,8 @@ fn disk_blocks(local: &Path) -> u64 {
 
 async fn run(case: Case) {
     let managed = case != Case::Renewal;
+    // The service with the volume. Next to a VM it is a plain server.
+    let keeps = managed && case != Case::Machine;
     use tracing_subscriber::{filter::LevelFilter, layer::SubscriberExt, util::SubscriberInitExt};
     let targets = tracing_subscriber::filter::Targets::new()
         .with_default(LevelFilter::WARN)
@@ -702,8 +1056,10 @@ async fn run(case: Case) {
         fixture.store.clone(),
         fixture.directory.path().join("service-secrets-key"),
     ));
+    let changes = ChangeSignal::default();
     let serve = |socket| {
         let custody = Arc::clone(&custody);
+        let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let clients = Arc::clone(&client_relay);
@@ -733,7 +1089,7 @@ async fn run(case: Case) {
                     &control_state,
                     true,
                     600,
-                    None,
+                    Some(changes),
                     receiver,
                 )
                 .await;
@@ -851,9 +1207,30 @@ async fn run(case: Case) {
     let image_id = Uuid::new_v4();
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
-    let volume = managed.then(|| volume_object(project, Uuid::new_v4()));
-    let secret = managed.then(|| secret_object(project, Uuid::new_v4()));
-    let shelf = managed.then(|| stock_model(&daemon));
+    let final_bytes = match case {
+        Case::VolumeGrowth => VOLUME_BYTES * 3,
+        _ => VOLUME_BYTES,
+    };
+    let volume_bytes = match case {
+        Case::Renewal => 0,
+        Case::Machine => machine::DISK_BYTES,
+        // The volume, its snapshot and the one made from it.
+        Case::VolumeAfterRestart => VOLUME_BYTES * 3,
+        _ => final_bytes,
+    };
+    let budget = if case == Case::Machine {
+        machine::BUDGET
+    } else {
+        Resources {
+            cpu_millicores: resources.cpu_millicores * 4,
+            memory_bytes: resources.memory_bytes * 4,
+            disk_bytes: resources.disk_bytes * 4,
+            gpu_memory_bytes: 0,
+        }
+    };
+    let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
+    let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
+    let shelf = volume.map(|_| stock_model(&daemon));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -870,20 +1247,17 @@ async fn run(case: Case) {
                 name: None,
                 roles: Some(NodeRoles {
                     control: !managed,
-                    host: if managed {
-                        [HostRole::Container, HostRole::Volume].into()
-                    } else {
-                        [HostRole::Container].into()
+                    host: match case {
+                        Case::Renewal => [HostRole::Container].into(),
+                        Case::Machine => {
+                            [HostRole::Container, HostRole::Volume, HostRole::Vm].into()
+                        }
+                        _ => [HostRole::Container, HostRole::Volume].into(),
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: if managed { VOLUME_BYTES } else { 0 },
-                    permanent: Resources {
-                        cpu_millicores: resources.cpu_millicores * 4,
-                        memory_bytes: resources.memory_bytes * 4,
-                        disk_bytes: resources.disk_bytes * 4,
-                        gpu_memory_bytes: 0,
-                    },
+                    volume_bytes,
+                    permanent: budget,
                     ..NodeBudgets::default()
                 }),
                 tenancy: Some(NodeTenancy::Dedicated {
@@ -933,7 +1307,7 @@ async fn run(case: Case) {
                                 port: 80,
                                 clients: None,
                             }],
-                            health_check: (!managed).then_some(HealthCheck {
+                            health_check: volume.is_none().then_some(HealthCheck {
                                 port: "http".into(),
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
@@ -955,15 +1329,21 @@ async fn run(case: Case) {
                                 .collect(),
                             secrets: secret
                                 .into_iter()
-                                .map(|secret| SecretRef { id: secret.id })
+                                .map(|secret| ServiceSecretRef {
+                                    id: secret.id,
+                                    environment_variable: Some("FIXTURE_SECRET".into()),
+                                })
                                 .collect(),
-                            command: managed.then(|| vec!["/hello".into()]),
-                            args: managed.then(|| {
+                            command: keeps.then(|| vec!["/hello".into()]),
+                            args: keeps.then(|| {
                                 vec![match case {
-                                    Case::VolumeAfterRestart | Case::VolumeAfterLoss => {
-                                        "persist-hold"
-                                    }
+                                    Case::VolumeAfterRestart
+                                    | Case::VolumeAfterLoss
+                                    | Case::VolumeAfterKeeperLoss => "persist-hold",
                                     Case::VolumeAfterStop => "persist-term",
+                                    Case::Restart => "count",
+                                    Case::VolumeGrowth => "persist-grow",
+                                    Case::VolumeFull => "persist-full",
                                     _ => "persist",
                                 }
                                 .into()]
@@ -974,10 +1354,10 @@ async fn run(case: Case) {
                                     value: "hello from the service".into(),
                                 }]
                             }),
-                            model: managed
-                                .then_some(canaveral_domain::ServiceModelRef { id: MODEL }),
+                            model: volume.map(|_| canaveral_domain::ServiceModelRef { id: MODEL }),
                         }],
                         stopped: false,
+                        internet_access: false,
                     }),
                 }),
             },
@@ -1055,8 +1435,11 @@ async fn run(case: Case) {
                 None,
                 fixture.operator,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
+                    manager: Default::default(),
                     object: pin,
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: VOLUME_BYTES,
                         placement: VolumePlacement::Local {
                             node_id: subject.node_id,
@@ -1135,25 +1518,128 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports = crate::remote_placement::ImageResolver::open(
-        (!managed).then_some(catalogue.as_path()),
-        local.path(),
-    )
-    .unwrap();
-    imports.fixture_ca = Some(ca.clone());
+    let resolver = || {
+        let mut images = crate::remote_placement::ImageResolver::open(
+            (!managed).then_some(catalogue.as_path()),
+            local.path(),
+        )
+        .unwrap();
+        images.fixture_ca = Some(ca.clone());
+        images
+    };
+    let imports = resolver();
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
-    if let Some(pin) = volume {
-        use canaverald::container_output::{Read, Slot, Tail};
-        let config = configure_worker(&root, local.path(), project, true);
+    if case == Case::Machine {
+        configure_worker(&root, local.path(), project, case);
+        machine::Case {
+            store: fixture.store.clone(),
+            operator: fixture.operator,
+            controller,
+            root: &root,
+            local: local.path(),
+            daemon: &daemon,
+            socket: &socket,
+            project,
+            server: object,
+            subject,
+            state: &state,
+            key: &key,
+            probe,
+            planner: &mut planner,
+            imports: &imports,
+            ca,
+            member: placement::Member::open(&daemon, subject).unwrap(),
+            reported: false,
+        }
+        .run()
+        .await;
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
+    if case == Case::Restart {
+        let config = configure_worker(&root, local.path(), project, case);
         let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
-        let _keeper = crate::host_keeper::native::keeper(
+        let keeper = crate::host_keeper::native::keeper(
             Path::new(parent.trim()),
             &keeper_socket(local.path()),
         );
+        let mut member = placement::Member::open(&daemon, subject).unwrap();
+        let executor = executor::socket_fixture(socket.clone());
+        let mut host = RestartedHost {
+            root: &root,
+            local: local.path(),
+            socket: &socket,
+            project,
+            queue: &queue_path,
+            last: None,
+            permits: Vec::new(),
+        };
+        let mut unreported = true;
+        let mut pass = async |host: &mut RestartedHost<'_>| {
+            let inventory = canaverald::inventory(&daemon, true).await.unwrap();
+            if unreported && reports_executor(&inventory) {
+                unreported = false;
+                let report = Mutation::ReportInventory {
+                    node_id: subject.node_id,
+                    incarnation: subject.incarnation,
+                    inventory,
+                };
+                propose(
+                    fixture.store.as_ref(),
+                    None,
+                    Actor::Node(subject.actor()),
+                    report,
+                    None,
+                )
+                .await
+                .unwrap();
+            }
+            let seen = std::cell::Cell::new(None);
+            let passed = member
+                .pass(&probe, Some(executor.as_ref()), &mut |request, probe| {
+                    let (state, key, seen) = (&state, &key, &seen);
+                    async move {
+                        let reply = contact_placement(state, key, request, probe).await?;
+                        if let placement::Reply::Reported { progress, .. } = &reply {
+                            seen.set(Some(*progress));
+                        }
+                        Ok(reply)
+                    }
+                })
+                .await
+                .is_ok();
+            if let Some(progress) = seen.take() {
+                host.saw(progress);
+            }
+            planner
+                .step(&fixture.store, true, Some(&imports), None)
+                .await
+                .unwrap();
+            tokio::time::sleep(member.next_pause(passed)).await;
+        };
+        let run = host.run(&config, &output_relay, subject.actor(), object, &mut pass);
+        run.await;
+        drop(keeper);
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
+    if let Some(pin) = volume {
+        use canaverald::container_output::{Read, Slot, Tail};
+        let config = configure_worker(&root, local.path(), project, case);
+        let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
+        let parent = Path::new(parent.trim());
+        let start_keeper =
+            || crate::host_keeper::native::keeper(parent, &keeper_socket(local.path()));
+        let mut keeper = Some(start_keeper());
+        let mut keeper_lost = false;
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
@@ -1169,15 +1655,16 @@ async fn run(case: Case) {
             });
             (worker, finish)
         };
+        let mut silence = Silence::default();
         // To kill the executor, it first runs as a process of its own.
-        let killed = matches!(case, Case::VolumeAfterRestart | Case::VolumeAfterLoss);
-        let (mut worker, mut crashing) = if killed {
+        let kill_after = case.kill_after();
+        let (mut worker, mut crashing) = if kill_after.is_some() {
             (None, Some(executor_process(local.path(), Some(&socket))))
         } else {
             (Some(start()), None)
         };
-        // A restart kills the first run, and a stopped service asks it to end,
-        // so no exit of its own is reported.
+        // A restart or a lost keeper kills the first run, and a stopped service
+        // asks it to end, so no exit of its own is reported.
         let exits: &[u32] = if case == Case::VolumeAfterExit {
             &[42, 0]
         } else {
@@ -1188,10 +1675,15 @@ async fn run(case: Case) {
         if case != Case::VolumeAfterStop {
             asks.clear();
         }
+        let let_go = Arc::<std::sync::atomic::AtomicBool>::default();
+        let (mut paused, mut was_paused) = (None, false);
+        let mut told_full = false;
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
         let mut last = None;
+        let mut confirmed_bytes = None;
+        let mut asked_bytes = VOLUME_BYTES;
         let version = async |object| {
             let kind = QueryKind::Get(Subject::Object(object));
             let actor = fixture.operator;
@@ -1219,7 +1711,63 @@ async fn run(case: Case) {
             let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
             applied
         };
+        let grow = async |bytes: u64| {
+            let edit = Mutation::EditVolume {
+                object: pin,
+                name: None,
+                size_bytes: Some(bytes),
+                manager: PermanentManager::Direct,
+            };
+            change(pin, edit).await
+        };
+        let project_object = |collection| Object {
+            collection,
+            id: Uuid::new_v4(),
+        };
+        let snapshot = project_object(Collection::VolumeSnapshots { project });
+        let restored = project_object(pin.collection);
+        let ask = async |mutation: Mutation| {
+            let operation = Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+            });
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation,
+                if_match: None,
+                mutation,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
+        };
+        let look = async |object| {
+            let query = Query {
+                actor: fixture.operator,
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(object)),
+            };
+            match fixture.store.read(query).await.unwrap() {
+                Ok(versioned) => match versioned.value {
+                    View::Resource(resource) => Some(resource),
+                    other => panic!("unexpected {other:?}"),
+                },
+                Err(ErrorCode::NotFound) => None,
+                Err(code) => panic!("could not read: {code:?}"),
+            }
+        };
+        // Only the restart case takes one, while the service writes.
+        let mut filled = case != Case::VolumeAfterRestart;
         let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let volume_state = async || {
+            let kind = QueryKind::Get(Subject::Object(pin));
+            let actor = fixture.operator;
+            let query = Query { actor, at: 0, kind };
+            match fixture.store.read(query).await.unwrap().unwrap().value {
+                View::Resource(Resource::Volume(volume)) => volume.state,
+                _ => panic!("expected a volume"),
+            }
+        };
         let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
@@ -1238,7 +1786,7 @@ async fn run(case: Case) {
         } else {
             120
         });
-        tokio::time::timeout(bound, async {
+        let passes = async {
             loop {
                 assert!(
                     worker
@@ -1249,7 +1797,7 @@ async fn run(case: Case) {
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-                if unreported && !inventory.features.is_empty() {
+                if unreported && reports_executor(&inventory) {
                     unreported = false;
                     let service = fixture
                         .store
@@ -1264,7 +1812,6 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert_eq!(inventory.features, all_features());
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -1279,9 +1826,10 @@ async fn run(case: Case) {
                     .await
                     .unwrap();
                 }
-                let marked =
-                    || mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists());
-                if !refused_in_use && marked() {
+                let holds = |name: &str| {
+                    mounted_volume(&root).is_some_and(|mount| mount.join(name).exists())
+                };
+                if !refused_in_use && holds("marker") {
                     let reply = delete_volume().await;
                     assert!(
                         matches!(reply, Applied::Rejected(ErrorCode::VolumeReferenced)),
@@ -1289,18 +1837,93 @@ async fn run(case: Case) {
                     );
                     refused_in_use = true;
                 }
-                let renewed =
-                    || case != Case::VolumeAfterLoss || renewed_deadline(&queue_path).is_some();
-                if crashing.is_some() && marked() && renewed() {
-                    if case == Case::VolumeAfterRestart {
-                        // As an executor that ends in the middle of a snapshot.
+                // Refused only until the attachment is confirmed.
+                if case == Case::VolumeGrowth
+                    && asked_bytes == VOLUME_BYTES
+                    && holds("marker")
+                    && matches!(grow(VOLUME_BYTES * 2).await, Applied::Resource(_))
+                {
+                    asked_bytes = VOLUME_BYTES * 2;
+                    println!("asked for more space under the running service");
+                }
+                if !filled && holds("busy") && confirmed_bytes == Some(asked_bytes) {
+                    match look(snapshot).await {
+                        None => {
+                            let taken = ask(Mutation::CreateVolumeSnapshot {
+                                object: snapshot,
+                                volume_id: pin.id,
+                            })
+                            .await;
+                            assert!(
+                                matches!(
+                                    taken,
+                                    Applied::Resource(_)
+                                        | Applied::Rejected(ErrorCode::VolumeNotReady)
+                                ),
+                                "{taken:?}"
+                            );
+                        }
+                        Some(Resource::VolumeSnapshot(value))
+                            if value.state == VolumeSnapshotState::Creating => {}
+                        Some(Resource::VolumeSnapshot(value)) => {
+                            let result = value.result.expect("a finished snapshot");
+                            assert!(result.paused_milliseconds.is_some(), "it was in use");
+                            match look(restored).await {
+                                None => {
+                                    println!("snapshot of a volume in use: {result:?}");
+                                    let made = ask(Mutation::CreateVolume {
+                                        object: restored,
+                                        spec: VolumeSpec {
+                                            name: "restored".into(),
+                                            size_bytes: VOLUME_BYTES,
+                                            placement: VolumePlacement::Scheduled,
+                                        },
+                                        manager: PermanentManager::Direct,
+                                        snapshot_id: Some(snapshot.id),
+                                    })
+                                    .await;
+                                    assert!(matches!(made, Applied::Resource(_)), "{made:?}");
+                                }
+                                Some(Resource::Volume(value)) => {
+                                    filled = value.observed.is_some_and(|observed| {
+                                        observed.size_bytes == Some(VOLUME_BYTES)
+                                    });
+                                }
+                                other => panic!("unexpected {other:?}"),
+                            }
+                        }
+                        other => panic!("unexpected {other:?}"),
+                    }
+                }
+                if case == Case::VolumeAfterKeeperLoss && !keeper_lost && holds("marker") {
+                    drop(keeper.take());
+                    crate::host_keeper::native::end(parent);
+                    keeper = Some(start_keeper());
+                    keeper_lost = true;
+                    println!("the keeper was lost and its stop step ended the service");
+                }
+                // The service runs on through a short silence of the keeper.
+                let mut ready = || {
+                    case != Case::VolumeAfterLoss
+                        || renewed_deadline(&queue_path)
+                            .is_some_and(|due| silence.over(keeper.as_ref().unwrap(), due))
+                };
+                if crashing.is_some()
+                    && filled
+                    && confirmed_bytes == Some(asked_bytes)
+                    && kill_after.is_some_and(holds)
+                    && ready()
+                {
+                    // As an executor that ends in the middle of a snapshot.
+                    let paused = case == Case::VolumeAfterRestart;
+                    if paused {
                         let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
                         canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
                     }
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
-                    if case == Case::VolumeAfterRestart {
+                    if paused {
                         wait_until_stuck(server_pid(&root, project)).await;
                     }
                     assert!(
@@ -1319,6 +1942,10 @@ async fn run(case: Case) {
                         );
                         // The next run has only the image this host kept.
                         drop(registry.take());
+                    } else if case == Case::VolumeGrowth {
+                        println!("killed the executor of a service whose volume grew");
+                        let reply = grow(final_bytes).await;
+                        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
                     } else {
                         ends_at_its_deadline(&root, project, &queue_path).await;
                     }
@@ -1328,10 +1955,6 @@ async fn run(case: Case) {
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
-                planner
-                    .step(&fixture.store, true, Some(&imports), None)
-                    .await
-                    .unwrap();
                 let due = match asks.as_slice() {
                     [_, _] => {
                         mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
@@ -1342,7 +1965,30 @@ async fn run(case: Case) {
                 if due {
                     let stopped = asks.pop().unwrap();
                     println!("asking for a service with stopped = {stopped}");
+                    if stopped {
+                        // As if a snapshot of the volume began just now.
+                        let volume_id = volume_engine_id(pin);
+                        let query = Query {
+                            actor: Actor::Node(subject.actor()),
+                            at: 0,
+                            kind: QueryKind::VolumeEngineFloor { volume_id },
+                        };
+                        let found = fixture.store.read(query).await.unwrap().unwrap().value;
+                        let View::VolumeEngineFloor(Some(floor)) = found else {
+                            panic!("no floor of a mounted volume")
+                        };
+                        let (_, finish) = worker.as_ref().unwrap();
+                        let writers = finish.0.writers.get().expect("the executor's writers");
+                        paused = Some(writers.pause_for_fixture(&floor, &let_go).unwrap());
+                    }
                     set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
+                }
+                if paused.is_some() && let_go.load(Ordering::Acquire) {
+                    // Not only once its time to end by itself is over.
+                    assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
+                    println!("the service may write while it ends");
+                    paused = None;
+                    was_paused = true;
                 }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
@@ -1357,11 +2003,17 @@ async fn run(case: Case) {
                     .unwrap()
                     .value;
                 if let View::VolumeCopy {
-                    copy: Some(copy), ..
+                    copy: Some(copy),
+                    volume,
                 } = view
                 {
+                    if holds("full") && volume.conditions.contains(&VolumeCondition::NearlyFull) {
+                        let bulk = mounted_volume(&root).unwrap().join("bulk");
+                        told_full |= std::fs::remove_file(bulk).is_ok();
+                    }
                     assert_eq!(*copy_id.get_or_insert(copy.id), copy.id);
                     assert_eq!(copy.node, subject.actor());
+                    confirmed_bytes = copy.observed_bytes;
                     let phase = (
                         copy.provisioned,
                         copy.epoch,
@@ -1406,16 +2058,28 @@ async fn run(case: Case) {
                         && copy.attachment.is_none()
                         && copy.dispatch.is_none()
                     {
-                        assert_eq!(copy.observed_bytes, Some(VOLUME_BYTES));
+                        assert_eq!(copy.observed_bytes, Some(final_bytes));
                         break;
                     }
                 }
                 tokio::time::sleep(host_member.next_pause(passed)).await;
             }
+        };
+        // Control keeps its own pace, as it does in the daemon.
+        let images = resolver();
+        let control =
+            crate::remote_placement::run(&fixture.store, controller, true, images, Some(&changes));
+        tokio::time::timeout(bound, async {
+            tokio::select! {
+                () = passes => {}
+                () = control => unreachable!("control stopped placing"),
+            }
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        assert_eq!(told_full, case == Case::VolumeFull);
+        let runs = if case == Case::VolumeFull { 1 } else { 2 };
+        assert_eq!(writers.len(), runs, "each run needs a writer of its own");
         let reader = exited.last().unwrap();
         let slot = Slot {
             object,
@@ -1429,6 +2093,7 @@ async fn run(case: Case) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -1447,7 +2112,28 @@ async fn run(case: Case) {
         let file = shelf.path(MODEL).unwrap().join(MODEL_FILE.0);
         assert_eq!(std::fs::read(file).unwrap(), MODEL_FILE.1);
         assert!(shelf.remove(MODEL).unwrap());
+        if case == Case::VolumeAfterRestart {
+            let name = format!("volume-{}-", volume_engine_id(restored));
+            let disk = std::fs::read_dir(local.path().join("disks"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(&name)
+                })
+                .expect("the restored disk");
+            let marker = std::process::Command::new("/usr/sbin/debugfs")
+                .args(["-R", "cat /marker"])
+                .arg(&disk)
+                .output()
+                .unwrap();
+            assert_eq!(marker.stdout, b"fixture-volume-marker\n", "{marker:?}");
+            println!("the snapshot filled a new volume with the service's data");
+        }
         assert!(refused_in_use);
+        assert_eq!(was_paused, case == Case::VolumeAfterStop);
         let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
             drop(finish);
             let result: Result<(), _> = tokio::time::timeout(Duration::from_secs(15), worker)
@@ -1481,6 +2167,7 @@ async fn run(case: Case) {
             stopped(worker.take().unwrap()).await;
             let kept = disk_blocks(local.path());
             assert!(kept > 0, "the volume went with its service");
+            assert_eq!(volume_state().await, VolumeState::Desired);
             let reply = delete_volume().await;
             assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
             assert_eq!(disk_blocks(local.path()), kept);
@@ -1494,7 +2181,7 @@ async fn run(case: Case) {
         drop(stop);
         server.await.unwrap();
         clock_worker.abort();
-        println!("enrolled host recovered the marker on one managed copy with two permits");
+        println!("enrolled host kept the marker on one managed copy with {runs} permits");
         return;
     }
 
@@ -1534,6 +2221,7 @@ async fn run(case: Case) {
         let request = Read {
             slot: running_slot,
             prefer_exit: false,
+            log: None,
         };
         let mut other = Box::pin(output_relay.read(stale, vec![request]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
@@ -1541,11 +2229,17 @@ async fn run(case: Case) {
             reservation_revision: running_slot.reservation_revision + 1,
             ..running_slot
         };
+        let polled = Default::default();
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
                 &state,
                 subject,
+                member::OutputPoll {
+                    endpoint: 0,
+                    session: false,
+                    polled: &polled,
+                },
                 vec![running_slot, old_reservation],
                 |read| {
                     assert_eq!(read.slot, running_slot);
@@ -1554,7 +2248,7 @@ async fn run(case: Case) {
                 |expired| assert_eq!(expired, vec![old_reservation]),
             ),
         );
-        assert!(fetched.is_ok());
+        assert_eq!(fetched.unwrap(), member::OutputPolled::Served);
         assert!(matches!(current.unwrap().as_slice(), [Tail::TailGone]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
     }
@@ -1750,6 +2444,7 @@ async fn run(case: Case) {
                     vec![canaverald::container_output::Read {
                         slot: running_slot,
                         prefer_exit: false,
+                        log: None,
                     }],
                 )
                 .await
@@ -1767,6 +2462,9 @@ async fn run(case: Case) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    let page = read_lines(&output_relay, subject.actor(), running_slot, None).await;
+    assert!(!page.runs[0].exited);
+    assert_eq!(page.runs[0].lines[0].text, "fixture: running output");
     // What the server really uses arrives on the same connection. Its rates
     // need two rounds.
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -1825,7 +2523,7 @@ async fn run(case: Case) {
     }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert_eq!(shared.features, all_features());
+    assert!(reports_executor(&shared));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()
@@ -1881,6 +2579,7 @@ async fn run(case: Case) {
                     model: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }),
     };
@@ -2476,6 +3175,7 @@ async fn run(case: Case) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -2486,6 +3186,16 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+        let page = read_lines(&output_relay, subject.actor(), slot, None).await;
+        let [run] = page.runs.as_slice() else {
+            panic!("expected the lines of one ended run");
+        };
+        assert!(run.exited && !page.more && !page.dropped);
+        assert_eq!(run.lines.len(), 1);
+        assert_eq!(run.lines[0].text, "fixture: known container stderr");
+        assert!(run.lines[0].stream == LogStream::Stderr && run.lines[0].at != 0);
+        let next = read_lines(&output_relay, subject.actor(), slot, Some(page.next)).await;
+        assert!(next.runs[0].lines.is_empty() && !next.dropped);
 
         // The worker asks control what it may forget. The records of the
         // finished container go, those of the older running server stay.
@@ -2611,24 +3321,8 @@ async fn run(case: Case) {
     // Stop, destroy, detach and namespace removal were each proven.
     assert_eq!(queue.observe(&dispatch).await, RemoteResult::Absent);
     assert!(!namespace_pin.exists());
-    let namespace = format!("org-{}", project.organisation_id.simple());
-    for command in ["tasks", "containers"] {
-        let output = std::process::Command::new(root.join("bin/ctr"))
-            .arg("--address")
-            .arg(root.join("run/containerd.sock"))
-            .args([
-                "--timeout",
-                "5s",
-                "--namespace",
-                &namespace,
-                command,
-                "list",
-                "--quiet",
-            ])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "fixture {command} inventory");
-        assert!(output.stdout.is_empty(), "fixture left owned {command}");
+    for kind in ["tasks", "containers"] {
+        assert_eq!(owned(&root, project, kind), "", "fixture left owned {kind}");
     }
     let links = std::process::Command::new("ip")
         .args(["-j", "link", "show", "type", "veth"])

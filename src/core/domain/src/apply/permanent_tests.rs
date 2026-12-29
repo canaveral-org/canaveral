@@ -11,6 +11,8 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
             boot: VmBoot::Linux { image },
             volumes: vec![],
             secrets: vec![SecretRef { id: id(992) }],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
         PermanentKind::Service => PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
@@ -33,6 +35,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                 })
                 .collect(),
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },
@@ -386,6 +389,93 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
         condition.kind == PermanentConditionType::PlacementBlocked
             && condition.reason == "no_eligible_host"
     }));
+}
+
+#[test]
+fn a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on() {
+    for macos in [false, true] {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Vm, 995);
+        let mut vm = spec(PermanentKind::Vm, 10);
+        if let PermanentConfig::Vm(vm) = &mut vm.workload {
+            vm.secrets.clear();
+            if macos {
+                vm.boot = VmBoot::Macos {
+                    image: ImageRef { id: id(990) },
+                };
+            }
+        }
+        let create = if macos {
+            create(object, vm, PermanentManager::Direct)
+        } else {
+            Mutation::CreateClusterVm {
+                object,
+                spec: Box::new(vm),
+                manager: PermanentManager::Direct,
+            }
+        };
+        let created = resource_reply(run(&mut tx, command(owner, 50, None, create)));
+        let shown = |tx: &MemoryTransaction| {
+            let reply = read_view(
+                tx,
+                Query {
+                    actor: owner,
+                    at: 100,
+                    kind: QueryKind::Get(Subject::Object(object)),
+                },
+            );
+            let View::Resource(Resource::Permanent(vm)) = reply.unwrap().unwrap().value else {
+                panic!("missing VM detail");
+            };
+            vm.replica_steps
+        };
+        // It waits, and nothing says for which node.
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+        // One that moves never goes to a node that runs the cluster.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.roles.control = false;
+        if macos {
+            host.inventory.platform = HostPlatform::Macos;
+        }
+        put_node(&mut tx, host.clone());
+        let assigned = run(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                51,
+                None,
+                Mutation::AssignPermanent {
+                    object,
+                    replica: 0,
+                    generation: created.generation,
+                    node: HOST,
+                    expected_revision: host.cluster.ledger_revision,
+                },
+            ),
+        );
+        assert!(
+            matches!(assigned, Applied::Resource(Resource::Node(_))),
+            "macOS: {macos}, {assigned:?}"
+        );
+        let placed = ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: HOST.node_id,
+            },
+        };
+        assert_eq!(shown(&tx), [placed], "macOS: {macos}");
+        assert!(stored(&tx, object).replica_steps.is_empty());
+
+        // The place of an earlier version says nothing about this one.
+        let mut edited = stored(&tx, object);
+        edited.generation += 1;
+        put_resource(
+            &mut tx,
+            Subject::Object(object),
+            Resource::Permanent(Box::new(edited)),
+        );
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+    }
 }
 
 #[test]
@@ -6336,5 +6426,138 @@ fn repeated_mark_dispatched_keeps_the_first_dispatch_id() {
     );
 }
 
+#[test]
+fn a_vm_turns_off_and_on_and_keeps_its_settings() {
+    let (mut tx, _, owner, project) = fixture_with_project();
+    let scope = EphemeralScope::Project { project };
+    let vm = object(project, PermanentKind::Vm, 1_310);
+    let created = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            1,
+            None,
+            create(vm, spec(PermanentKind::Vm, 10), PermanentManager::Direct),
+        ),
+    ));
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    let edit = |config: serde_json::Value| Mutation::EditPermanent {
+        object: vm,
+        patch: serde_json::json!({"workload": {"config": config}}),
+        manager: PermanentManager::Direct,
+    };
+    let kinds = |value: &PermanentResource| -> Vec<_> {
+        value.conditions.iter().map(|entry| entry.kind).collect()
+    };
+
+    // An entry logged before schema 70 keeps its refusal.
+    for config in [
+        serde_json::json!({"stopped": true}),
+        serde_json::json!({"sshKeys": []}),
+    ] {
+        let old = command(owner, 2, Some(created.version), edit(config));
+        let Outcome::V1(outcome) =
+            apply_under(&mut tx.clone(), Command::V2(old), CommandRules::ServiceStop).unwrap();
+        assert_eq!(outcome, Applied::Rejected(ErrorCode::InvalidRequest));
+    }
+
+    let off = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            3,
+            Some(created.version),
+            edit(serde_json::json!({"stopped": true})),
+        ),
+    ));
+    assert_eq!(kinds(&off), [PermanentConditionType::Stopping]);
+    // Its room comes free once control has confirmed that nothing runs.
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    run(
+        &mut tx,
+        CommandV2 {
+            if_match: Some(off.version),
+            ..command(
+                Actor::Node(CONTROL),
+                6,
+                None,
+                Mutation::FinishServiceScaleDown {
+                    object: vm,
+                    replica: 0,
+                },
+            )
+        },
+    );
+    let off = stored(&tx, vm);
+    assert_eq!(kinds(&off), [PermanentConditionType::Stopped]);
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 0);
+
+    // Its settings can change while it is off.
+    let key = format!("ssh-ed25519 {} someone", "A".repeat(68));
+    let keyed = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            4,
+            Some(off.version),
+            edit(serde_json::json!({"sshKeys": [key]})),
+        ),
+    ));
+    assert_eq!(kinds(&keyed), [PermanentConditionType::Stopped]);
+
+    let on = resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            5,
+            Some(keyed.version),
+            edit(serde_json::json!({"stopped": false})),
+        ),
+    ));
+    assert_eq!(kinds(&on), [PermanentConditionType::ReadinessPending]);
+    assert!(on.generation > created.generation);
+    assert_eq!(permanent::usage(&tx, scope).unwrap().count, 1);
+    let PermanentConfig::Vm(settings) = &on.spec.workload else {
+        panic!("not a VM")
+    };
+    assert_eq!((settings.stopped, &settings.ssh_keys), (false, &vec![key]));
+}
+
+#[test]
+fn only_whole_public_keys_reach_a_linux_vm() {
+    let text = "A".repeat(68);
+    let good = format!("ssh-ed25519 {text} someone@example.com");
+    let valid = |keys: Vec<String>, boot: Option<VmBoot>| {
+        let mut spec = spec(PermanentKind::Vm, 10);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        vm.ssh_keys = keys;
+        if let Some(boot) = boot {
+            vm.boot = boot;
+        }
+        spec.validate().is_ok()
+    };
+    assert!(valid(vec![good.clone()], None));
+    for bad in [
+        String::new(),
+        "ssh-ed25519".into(),
+        format!("ssh-ed25519 {text}\nssh-ed25519 {text}"),
+        format!("command=\"id\" ssh-ed25519 {text}"),
+        "ssh-ed25519 -----BEGIN OPENSSH PRIVATE KEY-----".into(),
+    ] {
+        assert!(!valid(vec![bad.clone()], None), "{bad:?}");
+    }
+    assert!(!valid(vec![good.clone(), good.clone()], None));
+    let macos = VmBoot::Macos {
+        image: ImageRef { id: id(990) },
+    };
+    assert!(valid(Vec::new(), Some(macos.clone())));
+    assert!(!valid(vec![good], Some(macos)));
+}
+
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

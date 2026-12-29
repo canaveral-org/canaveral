@@ -17,6 +17,11 @@ pub struct ServiceName {
     /// It is being removed: it still holds what it uses, and nothing new can be
     /// connected to it.
     pub leaving: bool,
+    /// Someone stopped it and no copy runs any more, so nothing is expected of
+    /// it.
+    pub stopped: bool,
+    /// The names of its ports, unless this version cannot read them all.
+    pub ports: Option<Vec<String>>,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -28,6 +33,12 @@ pub struct UsedVolume {
 }
 
 impl ServiceName {
+    /// Whether it is certain that it has no port of this name.
+    pub fn lacks_port(&self, name: &str) -> bool {
+        let ports = self.ports.as_ref();
+        ports.is_some_and(|ports| !ports.iter().any(|port| port == name))
+    }
+
     /// The same service once it is being removed, which its name says too.
     pub fn leave(self) -> Self {
         Self {
@@ -68,7 +79,7 @@ const NAME_MAX: usize = 63;
 
 /// Whether `name` is a DNS label as the contract asks: 1 to 63 lowercase
 /// letters, digits and hyphens, starting and ending with a letter or digit.
-fn is_label(name: &str) -> bool {
+pub fn is_label(name: &str) -> bool {
     let edge = |character: char| character.is_ascii_lowercase() || character.is_ascii_digit();
     !name.is_empty()
         && name.len() <= NAME_MAX
@@ -164,12 +175,16 @@ mod tests {
                 id: api,
                 name: "Example API".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
         ];
@@ -189,6 +204,8 @@ mod tests {
             id: "2c000000-0000-4000-8000-000000000001".parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: Vec::new(),
         };
         let services = [service("api"), service("worker").leave()];

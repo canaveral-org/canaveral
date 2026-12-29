@@ -14,12 +14,11 @@ use super::{
     form, Image, NewServiceScreen, Stage,
 };
 use crate::{
-    canvas,
+    canvas::{self, BlockVisual},
     kit::{self, Symbol},
     model::{
         errors::{self, Wording},
         look::{Kind, Tone},
-        palette::Appearance,
         route::Route,
         service_create::{Part, Verdict},
         text::{self, new_service as words},
@@ -233,7 +232,7 @@ impl NewServiceScreen {
             .flex()
             .items_center()
             .gap_3()
-            .p(px(14.))
+            .p(kit::points(14.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
             // Inside the edge of the card.
@@ -278,7 +277,7 @@ impl NewServiceScreen {
                 .children(content(cx))
                 .children(wrong.map(|wording| problem("wrong", Tone::Danger, &wording, cx)))
         });
-        kit::card::card(cx)
+        kit::card::surface(cx)
             .w_full()
             .child(head)
             .children(content)
@@ -311,7 +310,7 @@ impl NewServiceScreen {
                 .child(
                     svg()
                         .path("icons/close.svg")
-                        .size(px(12.))
+                        .size(kit::points(12.))
                         .text_color(colors.ink),
                 );
             let remove = cx.listener(move |this, _, _, cx| this.remove_port(index, cx));
@@ -377,6 +376,28 @@ impl NewServiceScreen {
         let refused = refused.map(|wording| problem("port-problem", Tone::Danger, wording, cx));
         let parts = [list, Some(beside(fields)), Some(add), refused, check];
         parts.into_iter().flatten().collect()
+    }
+
+    fn internet_content(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let screen = cx.entity().downgrade();
+        let check = kit::check(
+            "service-internet",
+            words::INTERNET_FIELD,
+            self.internet,
+            move |checked, _, cx| {
+                let _ = screen.update(cx, |this, cx| {
+                    if this.editing() {
+                        this.internet = checked;
+                        cx.notify();
+                    }
+                });
+            },
+        );
+        let help = [words::INTERNET_HELP, words::INTERNET_WAITS].map(Into::into);
+        vec![
+            check.into_any_element(),
+            quiet("internet-help", help.into(), cx),
+        ]
     }
 
     fn command_content(&self, platform: &ImagePlatform, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -472,6 +493,14 @@ impl NewServiceScreen {
                 cx,
             ))
             .child(self.part(
+                Part::Internet,
+                "internet",
+                words::INTERNET,
+                words::internet(self.internet).into(),
+                |cx| self.internet_content(cx),
+                cx,
+            ))
+            .child(self.part(
                 Part::Command,
                 "command",
                 words::COMMAND,
@@ -490,9 +519,8 @@ impl NewServiceScreen {
             .into_any_element()
     }
 
-    /// The block as it will be on the canvas, drawn by the canvas. Without room
-    /// beside the form it is one line above it.
-    fn preview(&self, wide: bool, cx: &App) -> AnyElement {
+    /// What the service will be called, and its image once one is known.
+    fn named(&self, cx: &App) -> (String, Option<String>) {
         let name = self.name.value(cx);
         let name = match name.trim() {
             "" => words::NAMELESS,
@@ -502,8 +530,23 @@ impl NewServiceScreen {
             Image::Found { found, .. } if !self.renamed(cx) => Some(words::image(found).0),
             _ => None,
         };
-        let said = words::preview(name, image.as_deref(), self.sizing.copies());
-        let copies = usize::try_from(self.sizing.copies()).unwrap_or_default();
+        (name.into(), image)
+    }
+
+    /// The block as the form describes it now.
+    pub fn block(&self, cx: &App) -> BlockVisual {
+        let (name, image) = self.named(cx);
+        let copies = usize::try_from(self.copies()).unwrap_or_default();
+        service_draft(&name, image, copies)
+    }
+
+    /// The block as it will be on the canvas, drawn by the canvas. Without room
+    /// beside the form it is one line above it.
+    fn preview(&self, wide: bool, cx: &App) -> AnyElement {
+        let (name, image) = self.named(cx);
+        let name = name.as_str();
+        let said = words::preview(name, image.as_deref(), self.copies());
+        let copies = usize::try_from(self.copies()).unwrap_or_default();
         let palette = kit::palette(cx);
         let preview = div()
             .id("preview")
@@ -514,10 +557,9 @@ impl NewServiceScreen {
             .flex_none();
         if !wide {
             let kind = service_kind();
-            let color = match kit::theme::shown(cx) {
-                Appearance::Light => kind.color.light,
-                Appearance::Dark => kind.color.dark,
-            };
+            let color = kind
+                .color
+                .shown(kit::theme::shown(cx), kit::system::contrast(cx));
             let marks = (copies <= MOST_MARKS).then(|| {
                 let tones = vec![Tone::Active; copies];
                 kit::copies("marks", "", &tones, Kind::Service, cx)
@@ -626,15 +668,32 @@ impl NewServiceScreen {
                 kit::main_action("retry", text::TRY_AGAIN, true, retry).into_any_element()
             }
             _ => {
-                let label = match self.editing() {
-                    true => words::CREATE,
-                    false => text::dialogs::SENDING,
+                let label = match (self.editing(), &self.plan) {
+                    (false, _) => text::dialogs::SENDING,
+                    (true, None) => words::CREATE,
+                    (true, Some(plan)) if plan.added => words::DONE,
+                    (true, Some(_)) => words::ADD_TO_CANVAS,
                 };
                 let ready = self.editing() && missing.is_none();
-                let create = cx.listener(|this, _, _, cx| this.create(cx));
+                let create = cx.listener(|this, _, window, cx| this.create(window, cx));
                 kit::main_action("create", label, ready, create).into_any_element()
             }
         };
+        let added = self.plan.as_ref().filter(|plan| plan.added);
+        if let Some(plan) = added {
+            let drop = plan.drop.clone();
+            let back = kit::action(
+                "drop",
+                words::NOT_WANTED,
+                None,
+                self.editing(),
+                move |_, window, cx| {
+                    let drop = drop.clone();
+                    window.defer(cx, move |window, cx| drop(window, cx));
+                },
+            );
+            return Self::buttons(said, lacks, vec![main, back.into_any_element()], cx);
+        }
         let cancel = self.act(
             "cancel",
             text::CANCEL,
@@ -645,6 +704,15 @@ impl NewServiceScreen {
             },
             cx,
         );
+        Self::buttons(said, lacks, vec![main, cancel], cx)
+    }
+
+    fn buttons(
+        said: Option<AnyElement>,
+        lacks: Option<AnyElement>,
+        actions: Vec<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
         div()
             .id("footer")
             .flex()
@@ -657,7 +725,7 @@ impl NewServiceScreen {
             .border_color(hue(kit::palette(cx).edge))
             .children(said)
             .children(lacks)
-            .child(kit::row("actions", vec![main, cancel]))
+            .child(kit::row("actions", actions))
             .into_any_element()
     }
 }
@@ -718,31 +786,46 @@ impl Render for NewServiceScreen {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .max_w(px(560.))
+            .max_w(kit::points(560.))
             .gap_4()
             .child(named)
             .child(looked_up)
             .child(self.name.render(cx))
             .children(settings);
         // The picture is beside the form, and above it where there is no room.
-        let wide = self.width.is_some_and(|width| width >= px(WIDE));
+        let wide = self
+            .width
+            .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
+        // Where little is in sight, the picture goes below the form.
+        let low = kit::is_low(window, cx);
+        let form = div()
+            .flex()
+            .map(|this| {
+                if low && !wide {
+                    this.flex_col()
+                } else {
+                    this.items_start()
+                }
+            })
+            .gap_6()
+            .p_6()
+            .child(form)
+            .children((self.plan.is_none() && (wide || low)).then(|| self.preview(wide, cx)));
         div()
-            .size_full()
+            .w_full()
             .relative()
             .flex()
             .flex_col()
             .child(self.measure(cx))
-            .children((!wide).then(|| self.preview(false, cx)))
-            .child(kit::scrolling(
-                "form",
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_6()
-                    .p_6()
-                    .child(form)
-                    .children(wide.then(|| self.preview(true, cx))),
-            ))
+            .children((self.plan.is_none() && !wide && !low).then(|| self.preview(false, cx)))
+            .map(|this| {
+                if low {
+                    // It scrolls with what is around it.
+                    this.child(form)
+                } else {
+                    this.h_full().child(kit::scrolling("form", form))
+                }
+            })
             .child(self.footer(cx))
             .into_any_element()
     }

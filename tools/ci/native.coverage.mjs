@@ -3,8 +3,8 @@ const unix = ['ubuntu-24.04', 'macos-15'];
 export const rustRuns = [{
   job: 'core/mobile-native',
   command: "cargo test -p 'canaveral-mobile*' --locked",
-  inventoryCommand: 'cargo test -p canaveral-mobile --locked',
-  targets: ['canaveral_mobile', 'android', 'ios'],
+  inventoryCommand: 'cargo test -p canaveral-mobile -p canaveral-mobile-control --locked',
+  targets: ['canaveral_mobile', 'canaveral_mobile_control', 'android', 'ios'],
   platformJob: true,
 }];
 

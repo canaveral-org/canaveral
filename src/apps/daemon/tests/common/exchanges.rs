@@ -565,6 +565,7 @@ pub fn service_spec() -> Value {
                 model: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     })
     .unwrap()

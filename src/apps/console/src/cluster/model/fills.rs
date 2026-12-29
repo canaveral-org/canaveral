@@ -115,8 +115,8 @@ mod tests {
 
     use super::*;
     use crate::model::{
+        look::Tone,
         map::{Condition, Shape},
-        tone::Tone,
     };
 
     const GIB: u64 = 1 << 30;
@@ -136,8 +136,9 @@ mod tests {
             copies,
             bytes: None,
             room,
+            keeps_data: false,
             removing: false,
-            tone: Tone::Good,
+            tone: Tone::Active,
             project: None,
             opens: None,
         }
@@ -158,6 +159,7 @@ mod tests {
             control: false,
             cpus: 4,
             memory_bytes: 8 * GIB,
+            reported_at: 100,
             condition: Condition::Working,
             takes_apps: true,
             only_control: false,
@@ -166,6 +168,10 @@ mod tests {
             unmeasured: None,
             disk: None,
             tiles,
+            unseen: false,
+            vms: false,
+            vm_disks: false,
+            public: false,
             empty: false,
         }
     }

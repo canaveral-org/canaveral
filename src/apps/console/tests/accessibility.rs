@@ -10,8 +10,9 @@ use canaveral_console::{
     api::Session,
     canvas::{
         Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasView,
-        GroupId, Provider, Refusal, Registry, Rgb, Zoom,
+        Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
     },
+    kit,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -25,8 +26,10 @@ use common::{
     Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
-    VisualTestContext,
+    px,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Focusable as _, Pixels, Role,
+    TestAppContext, VisualTestContext,
 };
 
 /// The screen to walk after `route`. A new screen does not compile until it
@@ -35,6 +38,7 @@ fn next(route: Route) -> Option<Route> {
     let id = |id: &str| id.parse().unwrap();
     let (lab, project) = (id(LAB), id(PROJECT));
     Some(match route {
+        Route::Home => Route::Connection,
         Route::Connection => Route::Account,
         Route::Account => Route::Installation,
         Route::Installation => Route::Organisations,
@@ -55,12 +59,13 @@ fn next(route: Route) -> Option<Route> {
         Route::Ephemeral(..) => Route::Routes,
         Route::Routes => Route::RouteDetail(lab, project, id(WEB)),
         Route::RouteDetail(..) => Route::Databases,
-        Route::Databases => return None,
+        Route::Databases => Route::Dashboard,
+        Route::Dashboard => return None,
     })
 }
 
 fn every_screen() -> impl Iterator<Item = Route> {
-    std::iter::successors(Some(Route::Connection), |route| next(*route))
+    std::iter::successors(Some(Route::Home), |route| next(*route))
 }
 
 async fn signed_in(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
@@ -84,7 +89,8 @@ fn walk_screens(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
     let mut problems = Vec::new();
     for route in every_screen() {
         visit(cx, window, shell, route);
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{}: {it}", route.title())));
     }
     report(problems);
@@ -110,6 +116,32 @@ fn the_walk_visits_every_screen_of_the_navigation() {
 #[gpui_kit::test]
 async fn every_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
+    walk_screens(cx, window, &shell);
+}
+
+/// Nothing may end up out of reach or out of sight when the text is twice as
+/// large, not even in the smallest window.
+fn largest_text(cx: &mut TestAppContext) {
+    let largest = *kit::text_size::STEPS.last().unwrap();
+    assert_eq!(largest, 200);
+    cx.update(|cx| kit::text_size::set(largest, cx));
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn every_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_screens(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_signed_out_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    largest_text(cx);
     walk_screens(cx, window, &shell);
 }
 
@@ -162,10 +194,22 @@ const NOT_PRESSED_ID: &str = "confirm-remove";
 #[gpui_kit::test]
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
+    walk_dialogs(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_dialog_and_menu_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_dialogs(cx, window, &shell);
+}
+
+/// Opens each dialog and menu of each screen and walks it.
+fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity<Shell>) {
     let mut problems = Vec::new();
     let (mut dialogs, mut menus, mut on_choices) = (0, 0, 0);
     for route in every_screen() {
-        visit(cx, window, &shell, route);
+        visit(cx, window, shell, route);
         let at_first = walk::buttons(&Tree::read(cx, window));
         let mut waiting = VecDeque::from(at_first.clone());
         let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
@@ -179,7 +223,7 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
             }
             let place = format!("{}, {}", route.title(), button.name);
             if cx.update(|cx| shell.read(cx).route()) != route {
-                visit(cx, window, &shell, route);
+                visit(cx, window, shell, route);
             }
             let opener = shown_by.get(&button.element);
             if let Some(opener) = opener.filter(|_| !is_there(cx, window, &button)) {
@@ -267,14 +311,35 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     assert!(menus > 5, "only {menus} menus were opened");
 }
 
-/// The form shows most of itself once an image is looked up.
 #[gpui_kit::test]
 async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (fixture, window, shell) = signed_in(cx).await;
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn the_form_of_a_new_service_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+/// The form shows most of itself once an image is looked up.
+fn walk_new_service(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) {
     let found = FakeResponse::new(200, nginx());
     fixture.api.reply("lookupImage", found);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
-    visit(cx, window, &shell, Route::NewService(lab, project));
+    visit(cx, window, shell, Route::NewService(lab, project));
+    report(fill_in(cx, window));
+}
+
+/// Walks the form with each of its parts open, and answers what is wrong.
+fn fill_in(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     let tree = Tree::read(cx, window);
     let image = tree.nodes.iter().find(|node| node.role == "TextInput");
     let image = image.expect("a field for the image");
@@ -312,13 +377,66 @@ async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppCo
     }
     let found = walk::problems(cx, window);
     problems.extend(found.iter().map(|it| format!("with variables: {it}")));
-    report(problems);
+    problems.extend(walk::too_low(cx, window));
+    problems
+}
+
+/// The same form in a panel, opened from the canvas.
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_form_on_canvas(100, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(200, cx).await;
+}
+
+async fn walk_form_on_canvas(text: u16, cx: &mut TestAppContext) {
+    let (fixture, window, _shell) = canvas_of_shop(text, cx).await;
+    let found = FakeResponse::new(200, nginx());
+    fixture.api.reply("lookupImage", found);
+    let buttons = walk::buttons(&Tree::read(cx, window));
+    let add = buttons.iter().find(|it| it.element.contains("add-service"));
+    assert!(walk::go_to(cx, window, add.expect("a service is added")));
+    press(cx, window, &["enter"]);
+    report(fill_in(cx, window));
+
+    press(cx, window, &["escape"]);
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("the canvas is back").clone();
+    assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
 }
 
 /// Tab leads to the canvas as a whole. The keys within it are its own, so this
 /// uses what the walk of the screen leaves alone.
 #[gpui_kit::test]
 async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_canvas(100, cx).await;
+}
+
+/// The first size at which the bars leave little room for the rest.
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_canvas(200, cx).await;
+}
+
+/// Opens the canvas of a small project in the smallest window.
+async fn canvas_of_shop(
+    text: u16,
+    cx: &mut TestAppContext,
+) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     // An address, the service behind it and the volume of that service.
@@ -332,9 +450,15 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     smallest(cx, window);
+    cx.update(|cx| kit::text_size::set(text, cx));
+    settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
+    (fixture, window, shell)
+}
 
+async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = canvas_of_shop(text, cx).await;
     let mut problems = Vec::new();
     let tree = Tree::read(cx, window);
     let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
@@ -364,7 +488,8 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
         if !on_canvas(cx, window, &canvas) {
             problems.push(format!("{block}: selecting it takes the focus away"));
         }
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{block}: {it}")));
         assert!(walk::go_to(cx, window, &canvas), "{block}: no way back");
         press(cx, window, &["m"]);
@@ -412,14 +537,20 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     assert!(matches!(route, Route::Service(..)), "{route:?}");
 }
 
-/// What the canvas announced last.
+/// What the canvas announced last or, when it said nothing about the last key,
+/// the block or line that this key led to.
 fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     let tree = Tree::read(cx, window);
     let region = tree
         .nodes
         .iter()
         .find(|node| node.element.contains("canvas-announcement"));
-    region.map(|node| node.name.clone()).unwrap_or_default()
+    let said = region.map(|node| node.name.clone()).unwrap_or_default();
+    if !said.is_empty() {
+        return said;
+    }
+    let marked = tree.marked.as_deref().and_then(|id| tree.node(id));
+    marked.map(|node| node.name.clone()).unwrap_or_default()
 }
 
 fn on_canvas(cx: &mut TestAppContext, window: AnyWindowHandle, canvas: &Node) -> bool {
@@ -431,7 +562,7 @@ struct Lamp;
 impl Provider for Lamp {
     fn visual(&self, block: BlockId, _: Zoom) -> BlockVisual {
         BlockVisual {
-            label: format!("Lamp {}", block.0),
+            label: format!("Lamp {}", block.0 % 10),
             ..Default::default()
         }
     }
@@ -451,7 +582,22 @@ fn canvas_with_a_collapsed_group() -> Canvas {
             light: Rgb(0x6b4fa0),
             dark: Rgb(0xb9a2e8),
         },
-        ports: &[],
+        ports: &[
+            Port {
+                name: "power",
+                side: Side::Left,
+                kind: PortType("power"),
+                direction: Direction::Input,
+                capacity: None,
+            },
+            Port {
+                name: "next",
+                side: Side::Right,
+                kind: PortType("power"),
+                direction: Direction::Output,
+                capacity: None,
+            },
+        ],
     };
     registry.register(kind, Lamp).unwrap();
     let mut canvas = Canvas::new(registry);
@@ -485,27 +631,11 @@ fn blocks_by_arrow(cx: &mut TestAppContext, window: AnyWindowHandle) -> BTreeSet
 /// the blocks in it are not there until it is expanded.
 #[gpui_kit::test]
 async fn a_collapsed_group_is_one_block_for_the_keyboard(cx: &mut TestAppContext) {
-    // Only what draws, and the runtime that a key press waits for, with nothing
-    // to do. The whole program would open the stored profile on a thread of
-    // that runtime, which wakes this test at any time.
-    let opened = cx.update(|cx| {
-        canaveral_console::kit::init(cx);
-        canaveral_console::bridge::init(cx);
-        cx.set_reduce_motion(true);
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| CanvasView::new(canvas_with_a_collapsed_group(), window, cx))
-        })
-    });
-    let (window, _view) = opened.await.unwrap();
-    let tree = Tree::read(cx, window);
-    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
-    let canvas = canvas.expect("a canvas is on screen").clone();
-    assert!(walk::go_to(cx, window, &canvas), "Tab does not reach it");
+    let (window, canvas, _) = on_a_canvas(cx, canvas_with_a_collapsed_group()).await;
     let mut problems = walk::problems(cx, window);
 
     let names = |names: &[&str]| -> BTreeSet<String> {
-        let words = names.iter().map(|name| format!("{name}, not connected"));
-        words.collect()
+        names.iter().map(|name| name.to_string()).collect()
     };
     let collapsed = names(&["Lamp 3", "Shelf, 2 blocks"]);
     assert_eq!(blocks_by_arrow(cx, window), collapsed);
@@ -528,4 +658,273 @@ async fn a_collapsed_group_is_one_block_for_the_keyboard(cx: &mut TestAppContext
     assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
     assert_eq!(blocks_by_arrow(cx, window), collapsed);
     report(problems);
+}
+
+/// A window with only a canvas, before a screen reader is on.
+async fn open_canvas(
+    cx: &mut TestAppContext,
+    canvas: Canvas,
+) -> (AnyWindowHandle, Entity<CanvasView>) {
+    // Only what draws, and the runtime that a key press waits for, with nothing
+    // to do. The whole program would open the stored profile on a thread of
+    // that runtime, which wakes this test at any time.
+    let opened = cx.update(|cx| {
+        canaveral_console::kit::init(cx);
+        canaveral_console::bridge::init(cx);
+        cx.set_reduce_motion(true);
+        gpui_kit::open_window(window_options(), cx, |window, cx| {
+            cx.new(|cx| CanvasView::new(canvas, window, cx))
+        })
+    });
+    opened.await.unwrap()
+}
+
+/// The same with the focus on the canvas.
+async fn on_a_canvas(
+    cx: &mut TestAppContext,
+    canvas: Canvas,
+) -> (AnyWindowHandle, Node, Entity<CanvasView>) {
+    let (window, view) = open_canvas(cx, canvas).await;
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("a canvas is on screen").clone();
+    assert!(walk::go_to(cx, window, &canvas), "Tab does not reach it");
+    (window, canvas, view)
+}
+
+fn items(tree: &Tree) -> Vec<&Node> {
+    let nodes = tree.nodes.iter();
+    nodes.filter(|node| node.role == "TreeItem").collect()
+}
+
+/// The canvas is a picture, so a screen reader gets an item for each block and
+/// line of it, and is told which one the keys are at.
+#[gpui_kit::test]
+async fn the_blocks_and_lines_of_a_canvas_can_be_read(cx: &mut TestAppContext) {
+    let mut canvas = canvas_with_a_collapsed_group();
+    // Its name is there twice.
+    let place = BlockPosition { x: 400., y: 200. };
+    canvas.observe_block_at(BlockId(13), "lamp", place).unwrap();
+    let end = |block, port: &str| Endpoint {
+        block: BlockId(block),
+        port: port.into(),
+    };
+    let ends = (end(1, "next"), end(3, "power"));
+    canvas.observe_connection(ends.0, ends.1).unwrap();
+    let (window, canvas, _) = on_a_canvas(cx, canvas).await;
+
+    let tree = Tree::read(cx, window);
+    let read = |tree: &Tree| -> Vec<(String, String, Option<u64>)> {
+        let nodes = items(tree).into_iter();
+        let read = nodes.map(|it| (it.name.clone(), it.description.clone(), it.level));
+        read.collect()
+    };
+    let item = |name: &str, description: &str, level| {
+        (name.to_owned(), description.to_owned(), Some(level))
+    };
+    let first = "Lamp 3 (1 of 2 with this name)";
+    let second = "Lamp 3 (2 of 2 with this name)";
+    assert_eq!(
+        read(&tree),
+        [
+            item("Shelf, 2 blocks", &format!("Connected to {first}"), 1),
+            item(first, "Connected to Shelf", 1),
+            item(second, "Not connected", 1),
+            item(&format!("Line from Shelf to {first}"), "", 1),
+        ]
+    );
+    assert_eq!(items(&tree)[0].expanded, Some(false));
+    assert!(items(&tree)[0].actions.iter().any(|it| it == "Expand"));
+    assert_eq!(tree.marked, None);
+    let mut problems = walk::problems(cx, window);
+
+    // One item has the mark, says that it is selected, and nothing is said
+    // twice. The focus stays on the canvas.
+    let mut read_out = BTreeSet::new();
+    for key in ["right", "left", "right", "down", "up", "l"] {
+        press(cx, window, &[key]);
+        let tree = Tree::read(cx, window);
+        let marked = tree.marked.as_deref().and_then(|id| tree.node(id));
+        let marked = marked.unwrap_or_else(|| panic!("{key} marks nothing"));
+        assert!(marked.selected, "{key}: {marked:?}");
+        read_out.insert(marked.name.clone());
+        let region = |node: &&Node| node.element.contains("canvas-announcement");
+        let region = tree.nodes.iter().find(region);
+        assert_eq!(region.map_or("", |node| &node.name), "", "{key}");
+        assert!(on_canvas(cx, window, &canvas), "{key} takes the focus away");
+    }
+    let every: BTreeSet<_> = read(&tree).into_iter().map(|(name, ..)| name).collect();
+    assert_eq!(read_out, every);
+
+    // What was in the group is one level below it.
+    press(cx, window, &["escape", "left", "left", "g"]);
+    let tree = Tree::read(cx, window);
+    assert_eq!(
+        read(&tree),
+        [
+            item("Shelf, 2 blocks", "", 1),
+            item("Lamp 1", &format!("Connected to {first}"), 2),
+            item("Lamp 2", "Not connected", 2),
+            item(first, "Connected to Lamp 1", 1),
+            item(second, "Not connected", 1),
+            item(&format!("Line from Lamp 1 to {first}"), "", 1),
+        ]
+    );
+    assert_eq!(items(&tree)[0].expanded, Some(true));
+    assert!(items(&tree)[0].actions.iter().any(|it| it == "Collapse"));
+    problems.extend(walk::problems(cx, window));
+    report(problems);
+}
+
+/// The field keeps the focus, so what the keys mark in its list is said.
+#[gpui_kit::test]
+async fn the_search_of_a_canvas_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let (window, canvas, _) = on_a_canvas(cx, canvas_with_a_collapsed_group()).await;
+    press(cx, window, &["/"]);
+    let tree = Tree::read(cx, window);
+    let field = tree.focused().expect("the field has the focus").clone();
+    assert_eq!(
+        (&*field.role, &*field.name),
+        ("SearchInput", "Find a block")
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.input("lamp", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert_eq!(said(cx, window), "3 blocks found. Lamp 1, in Shelf");
+    let mut marked = BTreeSet::new();
+    for _ in 0..3 {
+        press(cx, window, &["down"]);
+        let tree = Tree::read(cx, window);
+        assert_eq!(tree.focus.as_ref(), Some(&field.id));
+        let options = tree.nodes.iter().filter(|it| it.role == "ListBoxOption");
+        let chosen: Vec<_> = options.filter(|it| it.selected).collect();
+        assert_eq!(chosen.len(), 1, "{chosen:?}");
+        assert_eq!(said(cx, window), chosen[0].name);
+        marked.insert(chosen[0].name.clone());
+    }
+    let every = ["Lamp 1, in Shelf", "Lamp 2, in Shelf", "Lamp 3"];
+    assert!(marked.iter().eq(&every), "{marked:?}");
+    press(cx, window, &["escape"]);
+    assert!(on_canvas(cx, window, &canvas), "Escape goes elsewhere");
+
+    // Tab leads out of the field, which closes it.
+    press(cx, window, &["/", "tab"]);
+    let tree = Tree::read(cx, window);
+    assert!(!tree.nodes.iter().any(|node| node.role == "SearchInput"));
+}
+
+/// Where a screen reader draws its frame for each block, and where it is.
+fn frames(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<CanvasView>,
+) -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
+    // The frame that moves the canvas asks for one that moves the items.
+    Tree::read(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let elements = window.elements();
+        let of = |id: u64| {
+            let path = ElementId::from(("block", id));
+            let mut elements = elements.iter();
+            let item = elements.find(|it| it.path().last() == Some(&path));
+            let item = item.unwrap_or_else(|| panic!("no item for block {id}"));
+            (
+                item.bounds(),
+                view.read(cx).block_bounds(BlockId(id)).unwrap(),
+            )
+        };
+        [1, 2, 3].map(of).into()
+    })
+    .unwrap()
+}
+
+/// The items follow the picture, also out of view, and those of an open group
+/// are within another one.
+#[gpui_kit::test]
+async fn the_items_of_a_canvas_are_where_the_blocks_are(cx: &mut TestAppContext) {
+    let mut canvas = canvas_with_a_collapsed_group();
+    canvas.set_group_collapsed(GroupId(1), false).unwrap();
+    // These two are side by side, so the line between them is straight.
+    let end = |block, port: &str| Endpoint {
+        block: BlockId(block),
+        port: port.into(),
+    };
+    let ends = (end(1, "next"), end(3, "power"));
+    canvas.observe_connection(ends.0, ends.1).unwrap();
+    let (window, _, view) = on_a_canvas(cx, canvas).await;
+    let mut seen = Vec::new();
+    for key in ["f", "right", "secondary-=", "secondary-=", "secondary--"] {
+        press(cx, window, &[key]);
+        let frames = frames(cx, window, &view);
+        for (item, block) in &frames {
+            let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+            assert!(near(item.left(), block.left()), "{key}: {item:?} {block:?}");
+            assert!(near(item.top(), block.top()), "{key}: {item:?} {block:?}");
+            assert!(near(item.size.width, block.size.width), "{key}: {item:?}");
+        }
+        seen.push(frames[0].1);
+        let empty = cx.update_window(window, |_, window, _| {
+            let items = window.elements().into_iter();
+            let items = items.filter(|it| it.role() == Some(Role::TreeItem));
+            let sizes: Vec<_> = items.map(|it| it.bounds().size).collect();
+            assert_eq!(sizes.len(), 5, "a group, its two, one more and a line");
+            sizes
+                .iter()
+                .any(|it| it.width < px(8.) || it.height < px(8.))
+        });
+        assert!(!empty.unwrap(), "{key}: an item has no size");
+    }
+    assert_ne!(seen[1], seen[3], "the canvas never moved");
+}
+
+/// Also a group and a block, which are in one list.
+#[gpui_kit::test]
+async fn groups_of_a_canvas_with_one_name_are_told_apart(cx: &mut TestAppContext) {
+    let mut canvas = canvas_with_a_collapsed_group();
+    canvas.set_group_collapsed(GroupId(1), false).unwrap();
+    for (id, block, label) in [(2, 3, "Shelf"), (3, 14, "Lamp 1")] {
+        let place = BlockPosition { x: 800., y: 0. };
+        if block == 14 {
+            canvas.observe_block_at(BlockId(14), "lamp", place).unwrap();
+        }
+        canvas.create_group(GroupId(id), label).unwrap();
+        canvas
+            .set_block_group(BlockId(block), Some(GroupId(id)))
+            .unwrap();
+    }
+    let (window, ..) = on_a_canvas(cx, canvas).await;
+    let tree = Tree::read(cx, window);
+    let names: Vec<_> = items(&tree).into_iter().map(|it| &*it.name).collect();
+    assert_eq!(
+        names,
+        [
+            "Shelf (1 of 2 with this name), 2 blocks",
+            "Lamp 1 (1 of 2 with this name)",
+            "Lamp 2",
+            "Shelf (2 of 2 with this name), 1 block",
+            "Lamp 3",
+            "Lamp 1 (2 of 2 with this name), 1 block",
+            "Lamp 4",
+        ]
+    );
+    report(walk::problems(cx, window));
+}
+
+/// A screen reader that starts later finds the mark where it is.
+#[gpui_kit::test]
+async fn a_screen_reader_can_start_with_a_block_selected(cx: &mut TestAppContext) {
+    let (window, view) = open_canvas(cx, canvas_with_a_collapsed_group()).await;
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.select(Some(BlockId(3)), cx));
+        window.focus(&view.focus_handle(cx), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    // The first tree that it gets.
+    let tree = Tree::read(cx, window);
+    let marked = tree.marked.as_deref().and_then(|id| tree.node(id));
+    assert_eq!(marked.map(|node| &*node.name), Some("Lamp 3"));
 }

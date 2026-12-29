@@ -913,8 +913,9 @@ pub(super) fn attach(
     let mut spec = attachment(network, identity, "routed", egress);
     spec.replica = format!("routed-{identity}").try_into().unwrap();
     let clock = lab.driver.clock().unwrap();
+    // Nothing renews it: longer than the longest test on a slow machine.
     spec.deadline = Some(Deadline {
-        millis: n(clock.millis.get() + 60_000),
+        millis: n(clock.millis.get() + 600_000),
         ..clock
     });
     let result = lab
@@ -948,6 +949,8 @@ pub(super) fn run() {
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
     verify_bridge_filter_scope(&first);
+    // Loading the module turned the filter on here as well.
+    filter_bridges(Some(&second), false);
     println!("native packet proof: bridge filtering counts only where the project bridges live");
 
     let (_journal_a, mut a) = controller(&first, None);

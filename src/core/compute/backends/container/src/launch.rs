@@ -3,11 +3,9 @@
 //! launches, refusing what a host does not run.
 
 use crate::registry::{ImageProcessRefusal, PulledImage};
-use crate::{
-    ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount, MODEL_DIRECTORY,
-    SECRETS_DIRECTORY,
-};
-use canaveral_domain::{service_volume_destination_valid, ServiceSpec};
+use crate::spec::{is_launcher, is_model, is_secrets};
+use crate::{ContainerSpec, Limits, Port, Protocol, ReplicaSpec, VolumeMount};
+use canaveral_domain::{service_volume_destination_valid, ServiceContainer, ServiceSpec};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -17,8 +15,7 @@ use uuid::Uuid;
 /// Why a service replica cannot be launched as specified.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LaunchRefusal {
-    /// The delivery of a volume, secrets or a model is incomplete, or a member
-    /// requests GPU memory.
+    /// Attached volume or secret delivery is incomplete, or a member requests GPU memory.
     AttachedInputs,
     /// The image a member names is not among the pulled images, by its key.
     ImageMissing(Uuid),
@@ -50,30 +47,57 @@ pub fn replica_spec_with_volumes(
     process_limit: u32,
     mounted: BTreeMap<Uuid, VolumeMount>,
 ) -> Result<ReplicaSpec, LaunchRefusal> {
-    replica_spec_with_inputs(service, images, process_limit, mounted, BTreeMap::new())
+    replica_spec_with_inputs(
+        service,
+        images,
+        process_limit,
+        mounted,
+        BTreeMap::new(),
+        BTreeMap::new(),
+    )
 }
 
-/// As [`replica_spec_with_volumes`], with the directories bound for each member
-/// by its name: first its secrets when it names any, then its AI model.
+/// What is bound for a member that names secrets.
+#[derive(Clone, Debug)]
+pub struct SecretMounts {
+    pub directory: VolumeMount,
+    /// For a member that takes a secret as an environment variable.
+    pub launcher: Option<VolumeMount>,
+}
+
+impl SecretMounts {
+    fn fit(&self, member: &ServiceContainer) -> bool {
+        let variables = member
+            .secrets
+            .iter()
+            .any(|secret| secret.environment_variable.is_some());
+        !member.secrets.is_empty()
+            && is_secrets(&self.directory)
+            && self.launcher.is_some() == variables
+            && self.launcher.as_ref().is_none_or(is_launcher)
+    }
+}
+
+/// As [`replica_spec_with_volumes`], with what is bound for the secrets of
+/// each member that names any, and the directory of the AI model of each
+/// member that names one, by member name. The caller adds
+/// [`ContainerSpec::secret_variables`] once it knows the names of the files.
 pub fn replica_spec_with_inputs(
     service: &ServiceSpec,
     images: &BTreeMap<Uuid, PulledImage>,
     process_limit: u32,
     mut mounted: BTreeMap<Uuid, VolumeMount>,
-    mut inputs: BTreeMap<String, Vec<VolumeMount>>,
+    mut secrets: BTreeMap<String, SecretMounts>,
+    mut models: BTreeMap<String, VolumeMount>,
 ) -> Result<ReplicaSpec, LaunchRefusal> {
     let mut containers = Vec::with_capacity(service.containers.len());
     for member in &service.containers {
-        let inputs = inputs.remove(&member.name).unwrap_or_default();
-        let named = [
-            (!member.secrets.is_empty()).then_some(SECRETS_DIRECTORY),
-            member.model.map(|_| MODEL_DIRECTORY),
-        ];
-        if !inputs.iter().all(VolumeMount::is_input)
-            || !inputs
-                .iter()
-                .map(|mount| mount.destination.as_str())
-                .eq(named.into_iter().flatten())
+        let secrets = secrets.remove(&member.name);
+        let model = models.remove(&member.name);
+        if member.secrets.is_empty() != secrets.is_none()
+            || !secrets.as_ref().is_none_or(|mounts| mounts.fit(member))
+            || member.model.is_none() != model.is_none()
+            || !model.as_ref().is_none_or(is_model)
             || member.resources.gpu_memory_bytes != 0
         {
             return Err(LaunchRefusal::AttachedInputs);
@@ -159,11 +183,20 @@ pub fn replica_spec_with_inputs(
                     protocol: Protocol::Tcp,
                 })
                 .collect(),
-            volumes: volumes.into_iter().chain(inputs).collect(),
+            secret_variables: BTreeMap::new(),
+            volumes: volumes
+                .into_iter()
+                .chain(
+                    secrets.into_iter().flat_map(|mounts| {
+                        std::iter::once(mounts.directory).chain(mounts.launcher)
+                    }),
+                )
+                .chain(model)
+                .collect(),
             secrets: Vec::new(),
         });
     }
-    if !mounted.is_empty() || !inputs.is_empty() {
+    if !mounted.is_empty() || !secrets.is_empty() || !models.is_empty() {
         return Err(LaunchRefusal::AttachedInputs);
     }
     Ok(ReplicaSpec { containers })
@@ -211,6 +244,7 @@ mod tests {
             containers,
             replicas: 1,
             stopped: false,
+            internet_access: false,
         }
     }
 
@@ -353,9 +387,12 @@ mod tests {
             destination: None,
         });
         let mut with_secret = member("web");
-        with_secret.secrets.push(SecretRef {
-            id: Uuid::from_u128(4),
-        });
+        with_secret.secrets.push(
+            SecretRef {
+                id: Uuid::from_u128(4),
+            }
+            .into(),
+        );
         let mut with_gpu = member("web");
         with_gpu.resources.gpu_memory_bytes = 1;
         let mut with_model = member("web");
@@ -372,100 +409,195 @@ mod tests {
 
     #[test]
     fn a_member_with_secrets_needs_exactly_its_own_directory() {
-        let plain = member("web");
         let mut web = member("web");
-        web.secrets.push(SecretRef {
-            id: Uuid::from_u128(4),
-        });
-        needs_exactly(&plain, &web, SECRETS_DIRECTORY);
+        web.secrets.push(
+            SecretRef {
+                id: Uuid::from_u128(4),
+            }
+            .into(),
+        );
+        let mount = |destination: &str, read_only| VolumeMount {
+            attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+            destination: destination.into(),
+            read_only,
+        };
+        let launch = |member: &ServiceContainer, bound: &[(&str, VolumeMount)]| {
+            replica_spec_with_inputs(
+                &service(vec![member.clone()]),
+                &images(Ok(process())),
+                64,
+                BTreeMap::new(),
+                bound
+                    .iter()
+                    .map(|(name, mount)| {
+                        let mounts = SecretMounts {
+                            directory: mount.clone(),
+                            launcher: None,
+                        };
+                        ((*name).to_owned(), mounts)
+                    })
+                    .collect(),
+                BTreeMap::new(),
+            )
+        };
+        let own = mount(crate::SECRETS_DIRECTORY, true);
+        let replica = launch(&web, &[("web", own.clone())]).unwrap();
+        assert_eq!(replica.containers[0].volumes, std::slice::from_ref(&own));
+        for bound in [
+            vec![],
+            vec![("worker", own.clone())],
+            vec![("web", own.clone()), ("worker", own.clone())],
+            vec![("web", mount(crate::SECRETS_DIRECTORY, false))],
+            vec![("web", mount("/data", true))],
+        ] {
+            assert_eq!(launch(&web, &bound), Err(LaunchRefusal::AttachedInputs));
+        }
+        let plain = member("web");
+        assert_eq!(
+            launch(&plain, &[("web", own)]),
+            Err(LaunchRefusal::AttachedInputs)
+        );
     }
 
     #[test]
     fn a_member_with_a_model_needs_exactly_its_own_directory() {
-        let plain = member("web");
+        let mount = |destination: &str, read_only| VolumeMount {
+            attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+            destination: destination.into(),
+            read_only,
+        };
+        let launch = |member: &ServiceContainer, secret: Option<&VolumeMount>, bound: &[_]| {
+            let secret = secret.map(|directory| SecretMounts {
+                directory: directory.clone(),
+                launcher: None,
+            });
+            let models = bound
+                .iter()
+                .map(|(name, mount): &(&str, VolumeMount)| ((*name).to_owned(), mount.clone()));
+            replica_spec_with_inputs(
+                &service(vec![member.clone()]),
+                &images(Ok(process())),
+                64,
+                BTreeMap::new(),
+                secret
+                    .map(|mounts| ("web".into(), mounts))
+                    .into_iter()
+                    .collect(),
+                models.collect(),
+            )
+        };
         let mut web = member("web");
         web.model = Some(ServiceModelRef {
             id: Uuid::from_u128(5),
         });
-        let own = needs_exactly(&plain, &web, MODEL_DIRECTORY);
+        let own = mount(crate::MODEL_DIRECTORY, true);
+        let replica = launch(&web, None, &[("web", own.clone())]).unwrap();
+        assert_eq!(replica.containers[0].volumes, std::slice::from_ref(&own));
+        let secrets = mount(crate::SECRETS_DIRECTORY, true);
+        for bound in [
+            vec![],
+            vec![("worker", own.clone())],
+            vec![("web", own.clone()), ("worker", own.clone())],
+            vec![("web", mount(crate::MODEL_DIRECTORY, false))],
+            vec![("web", mount("/data", true))],
+            vec![("web", secrets.clone())],
+        ] {
+            let launched = launch(&web, None, &bound);
+            assert_eq!(launched, Err(LaunchRefusal::AttachedInputs), "{bound:?}");
+        }
+        let given = [("web", own.clone())];
+        assert_eq!(
+            launch(&member("web"), None, &given),
+            Err(LaunchRefusal::AttachedInputs)
+        );
         // It is not a volume of the service, and it never stands in for one.
         let bindings = [(None, "web", &own)];
         let mounts = crate::attached_volumes::service_mounts(&service(vec![web.clone()]), bindings);
         assert!(mounts.unwrap().is_empty());
 
-        // With secrets as well it needs both, one of each.
-        web.secrets.push(SecretRef {
-            id: Uuid::from_u128(4),
-        });
-        let secrets = input(SECRETS_DIRECTORY, true);
-        let both = [secrets.clone(), own.clone()];
-        let replica = launch_with(&web, &[("web", &both)]).unwrap();
-        assert_eq!(replica.containers[0].volumes, both);
-        for bound in [
-            std::slice::from_ref(&own),
-            std::slice::from_ref(&secrets),
-            &[secrets.clone(), secrets.clone()],
-            &[secrets.clone(), own.clone(), own.clone()],
+        // With secrets as well it needs both.
+        web.secrets.push(
+            SecretRef {
+                id: Uuid::from_u128(4),
+            }
+            .into(),
+        );
+        let replica = launch(&web, Some(&secrets), &given).unwrap();
+        assert_eq!(
+            replica.containers[0].volumes,
+            [secrets.clone(), own.clone()]
+        );
+        for (secret, bound) in [
+            (None, &given[..]),
+            (Some(&secrets), &[]),
+            (Some(&own), &given),
         ] {
             assert_eq!(
-                launch_with(&web, &[("web", bound)]),
+                launch(&web, secret, bound),
                 Err(LaunchRefusal::AttachedInputs)
             );
         }
     }
 
-    fn input(destination: &str, read_only: bool) -> VolumeMount {
-        VolumeMount {
-            attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+    #[test]
+    fn a_secret_as_a_variable_starts_through_the_launcher() {
+        let mount = |id, destination: &str| VolumeMount {
+            attachment: crate::AttachmentId(Uuid::from_u128(id).try_into().unwrap()),
             destination: destination.into(),
-            read_only,
+            read_only: true,
+        };
+        let directory = mount(8, crate::SECRETS_DIRECTORY);
+        let own = mount(9, crate::LAUNCHER_DIRECTORY);
+        let mut web = member("web");
+        web.secrets.push(canaveral_domain::ServiceSecretRef {
+            id: Uuid::from_u128(4),
+            environment_variable: Some("TOKEN".into()),
+        });
+        let launch = |member: &ServiceContainer, launcher: Option<&VolumeMount>| {
+            let mounts = SecretMounts {
+                directory: directory.clone(),
+                launcher: launcher.cloned(),
+            };
+            replica_spec_with_inputs(
+                &service(vec![member.clone()]),
+                &images(Ok(process())),
+                64,
+                BTreeMap::new(),
+                [("web".into(), mounts)].into(),
+                BTreeMap::new(),
+            )
+        };
+        for launcher in [None, Some(&directory)] {
+            assert_eq!(launch(&web, launcher), Err(LaunchRefusal::AttachedInputs));
         }
-    }
-
-    /// What each container was given, by its name.
-    type Bound<'a> = &'a [(&'a str, &'a [VolumeMount])];
-
-    fn launch_with(
-        member: &ServiceContainer,
-        bound: Bound<'_>,
-    ) -> Result<ReplicaSpec, LaunchRefusal> {
-        replica_spec_with_inputs(
-            &service(vec![member.clone()]),
-            &images(Ok(process())),
-            64,
-            BTreeMap::new(),
-            bound
-                .iter()
-                .map(|(name, mounts)| ((*name).to_owned(), mounts.to_vec()))
-                .collect(),
-        )
-    }
-
-    /// `web` names something that arrives in `directory`, and `plain` nothing.
-    fn needs_exactly(
-        plain: &ServiceContainer,
-        web: &ServiceContainer,
-        directory: &str,
-    ) -> VolumeMount {
-        let own = input(directory, true);
-        let one = std::slice::from_ref(&own);
-        let replica = launch_with(web, &[("web", one)]).unwrap();
-        assert_eq!(replica.containers[0].volumes, one);
-        let wrong: [(&ServiceContainer, Bound<'_>); 6] = [
-            (web, &[]),
-            (web, &[("worker", one)]),
-            (web, &[("web", one), ("worker", one)]),
-            (web, &[("web", &[input(directory, false)])]),
-            (web, &[("web", &[input("/data", true)])]),
-            (plain, &[("web", one)]),
-        ];
-        for (member, bound) in wrong {
-            assert_eq!(
-                launch_with(member, bound),
-                Err(LaunchRefusal::AttachedInputs)
-            );
+        let mut replica = launch(&web, Some(&own)).unwrap();
+        // Nothing starts before the names of the files are known.
+        assert!(!replica.validate());
+        let program = replica.containers[0].command.clone();
+        replica.containers[0].secret_variables = [("TOKEN".into(), "api-token".into())].into();
+        assert!(replica.validate());
+        assert_eq!(
+            replica.containers[0].process(),
+            [
+                &[
+                    "/run/canaveral/launch".to_owned(),
+                    "TOKEN=/run/secrets/api-token".into(),
+                    "--".into()
+                ],
+                &program[..]
+            ]
+            .concat()
+        );
+        for (name, file) in [("TO=KEN", "api-token"), ("TOKEN", "../key"), ("TOKEN", "")] {
+            replica.containers[0].secret_variables = [(name.into(), file.into())].into();
+            assert!(!replica.validate(), "{name} {file}");
         }
-        own
+        // Without a variable there is no launcher.
+        web.secrets[0].environment_variable = None;
+        assert_eq!(launch(&web, Some(&own)), Err(LaunchRefusal::AttachedInputs));
+        let plain = launch(&web, None).unwrap();
+        assert!(plain.validate());
+        assert_eq!(plain.containers[0].process(), program);
     }
 
     #[test]

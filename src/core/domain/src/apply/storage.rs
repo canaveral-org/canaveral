@@ -8,11 +8,12 @@ mod images;
 pub(in crate::apply) mod keys;
 pub(super) mod models;
 pub(super) mod secrets;
+pub(in crate::apply) mod snapshots;
 pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
 use keys::{
     ConsumerStoppedKey, CopyIdentityKey, CopyOwner, ExecutionVolumesKey, FloorKey,
-    FloorRevisionKey, LiveKey, OperationSequenceKey, RecoveryAuditKey, ReferenceKey, VolumeCopyKey,
-    VolumeKey, VolumeUsageKey,
+    FloorRevisionKey, LiveKey, NameKey, OperationSequenceKey, RecoveryAuditKey, ReferenceKey,
+    VolumeCopyKey, VolumeKey, VolumeUsageKey,
 };
 use scope::{OwnedKey, OwnerView, Staged};
 
@@ -55,9 +56,9 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
         Mutation::ClearVolumeHold { .. } | Mutation::DiscardVolumeCopy { .. } => {
             check(reader, identity, Action::EditNode, Target::Installation)
         }
-        Mutation::ReportVolume { .. } | Mutation::BeginVolumeOperation { .. } => {
-            host(reader, identity).map(|_| ())
-        }
+        Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
+        | Mutation::BeginVolumeOperation { .. } => host(reader, identity).map(|_| ()),
         _ => Ok(()),
     }
 }
@@ -132,6 +133,10 @@ pub(in crate::apply) fn mark_node_copies_stale(
         else {
             return Err(StoreError::Corrupt.into());
         };
+        if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
+            snapshots::mark_lost(plan, reader, object, node)?;
+            continue;
+        }
         let mut copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
         if copy.id != copy_id || copy.node != node {
             return Err(StoreError::Corrupt.into());
@@ -161,6 +166,12 @@ pub(in crate::apply) fn live_node_copies(
         else {
             return Err(StoreError::Corrupt.into());
         };
+        if matches!(object.collection, Collection::VolumeSnapshots { .. }) {
+            if !snapshots::is_lost(reader, object)? {
+                live.push(copy_id);
+            }
+            continue;
+        }
         let copy = copy(reader, object)?.ok_or(StoreError::Corrupt)?;
         if copy.id != copy_id || (!copy.stale && copy.node != node) {
             return Err(StoreError::Corrupt.into());
@@ -243,7 +254,8 @@ pub(super) fn volume_scan(
         {
             return Err(StoreError::Corrupt.into());
         }
-        (!copy.stale && copy.node == node).then_some(object)
+        let live = !copy.stale && copy.node == node;
+        (live && !snapshots::out_of_reach(reader, object, copy)?).then_some(object)
     };
     Ok(View::VolumeScan {
         object,
@@ -378,6 +390,12 @@ fn publish(
     if value.state == VolumeState::Deleting {
         conditions.push(VolumeCondition::DeletionPending);
     }
+    if value.drift.is_some() {
+        conditions.push(VolumeCondition::ManagementDrift);
+    }
+    if value.usage.is_some_and(|usage| usage.nearly_full()) {
+        conditions.push(VolumeCondition::NearlyFull);
+    }
     if let Some(copy) = copy {
         if copy.stale {
             conditions.push(VolumeCondition::StaleCopy);
@@ -385,9 +403,15 @@ fn publish(
         if copy.refusal.is_some() {
             conditions.push(VolumeCondition::EngineRefused);
         }
+        if copy.no_room {
+            conditions.push(VolumeCondition::NodeFull);
+        }
         match copy.observed_bytes {
             None if !copy.provisioned && !copy.ownership_uncertain => {
-                conditions.push(VolumeCondition::ProvisionPending)
+                conditions.push(match value.restored_from {
+                    Some(_) => VolumeCondition::RestorePending,
+                    None => VolumeCondition::ProvisionPending,
+                })
             }
             None => conditions.push(VolumeCondition::Unavailable),
             Some(bytes) if bytes != value.spec.size_bytes => {
@@ -466,6 +490,51 @@ fn quota(
             VolumeUsageKey::new(scope),
             (bytes != 0).then_some(bytes),
         );
+    }
+    Ok(())
+}
+
+/// Gives a volume a name of its own within the project and frees its old one.
+fn claim_name(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    project: ProjectScope,
+    old: Option<&str>,
+    name: &str,
+) -> Decision<()> {
+    if !canaveral_domain_foundation::label(name) {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let key = NameKey {
+        project,
+        name: name.into(),
+    };
+    let holder = view(reader).get(&key)?.flatten();
+    if reserved_volume_name(name, object.id) || holder.is_some_and(|id| id != object.id) {
+        return Err(ErrorCode::VolumeNameTaken.into());
+    }
+    if let Some(old) = old.filter(|old| *old != name) {
+        release_name(plan, reader, object, project, old)?;
+    }
+    stage(plan, key, Some(object.id));
+    Ok(())
+}
+
+/// A volume from before names were stored has no row to release.
+fn release_name(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    project: ProjectScope,
+    name: &str,
+) -> StorageResult<()> {
+    let key = NameKey {
+        project,
+        name: name.into(),
+    };
+    if view(reader).get(&key)?.flatten() == Some(object.id) {
+        stage(plan, key, None);
     }
     Ok(())
 }
@@ -587,7 +656,9 @@ pub(super) fn plan_volume(
             let Record::Resource(Resource::Node(node)) = record else {
                 continue;
             };
-            if candidate(&cluster, &node, &value).is_err() {
+            if candidate(&cluster, &node, &value).is_err()
+                || !snapshots::fits_source(reader, &value, &node)?
+            {
                 continue;
             }
             if let Some(ledger_revision) = cluster.probe_volume(&node, value.spec.size_bytes)? {
@@ -681,6 +752,30 @@ pub(super) fn service_copies(
     Ok(Some(copies))
 }
 
+/// Whether the growth of this copy waits: for room on the disk of its node, or
+/// for a writer after a restore of the control node. The data is there at the
+/// size it had, so a service can go on with that.
+fn waits_for_room(copy: &VolumeCopy) -> bool {
+    copy.no_room
+        && copy
+            .observed_bytes
+            .is_some_and(|bytes| bytes < copy.reserved_bytes)
+}
+
+/// Whether one of these volumes is smaller than was asked for.
+pub(super) fn growing(reader: &impl Reader, grants: &[Object]) -> Decision<bool> {
+    for &object in grants {
+        let size = row(reader, object)?.spec.size_bytes;
+        if copy(reader, object)?
+            .and_then(|copy| copy.observed_bytes)
+            .is_some_and(|bytes| bytes < size)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn mark_stopped(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -754,17 +849,33 @@ pub(super) fn requirements(
         } else {
             result.access = VolumeAccess::RequiresAttachment;
         }
+        // A volume that grows under its running writer stays usable. So does
+        // one whose growth waits for room: it starts at the size it has.
+        let growing = waits_for_room(&copy)
+            || copy
+                .attachment
+                .is_some_and(|attachment| attachment.attached)
+                && copy
+                    .observed_bytes
+                    .is_some_and(|bytes| bytes < row.spec.size_bytes);
         if row.state != VolumeState::Desired
             || copy.stale
-            || copy.observed_bytes != Some(row.spec.size_bytes)
+            || (copy.observed_bytes != Some(row.spec.size_bytes) && !growing)
             || result.node.is_some_and(|node| node != copy.node)
             || permit.is_some_and(|permit| permit.node != copy.node)
         {
             return blocked(ErrorCode::VolumeNotReady);
         }
         match mutation::cluster_view::node_at(reader, copy.node) {
-            Ok(node) if candidate(&ClusterReservations::reading(reader), &node, &row).is_ok() => {}
-            Ok(_) | Err(Failure::Rejected(_)) => return blocked(ErrorCode::VolumeNotReady),
+            Ok(mut node) => {
+                // A draining host takes no new copy, but the one it holds
+                // stays usable until its service leaves.
+                node.cluster.placement.draining = false;
+                if candidate(&ClusterReservations::reading(reader), &node, &row).is_err() {
+                    return blocked(ErrorCode::VolumeNotReady);
+                }
+            }
+            Err(Failure::Rejected(_)) => return blocked(ErrorCode::VolumeNotReady),
             Err(error) => return Err(error),
         }
         result.node = Some(copy.node);
@@ -813,6 +924,16 @@ fn grant_attachments(
         {
             continue;
         }
+        // A growth that waits for room gives way to the service. The volume
+        // grows under it, by a new operation. If this one still took effect,
+        // then the new one finds the size it asks for.
+        if waits_for_room(&copy)
+            && copy
+                .dispatch
+                .is_some_and(|dispatch| dispatch.operation == VolumeOperation::Grow)
+        {
+            copy.dispatch = None;
+        }
         if copy.attachment.is_some() || copy.dispatch.is_some() {
             return Err(ErrorCode::VolumeWriterBusy.into());
         }
@@ -855,7 +976,9 @@ fn finish_delete(
     value: &Volume,
 ) -> Decision<()> {
     quota(plan, reader, value.project, value.spec.size_bytes, 0)?;
+    snapshots::unclaim(plan, reader, value)?;
     stage(plan, live_key(object, value.project), None);
+    release_name(plan, reader, object, value.project, &value.spec.name)?;
     if let Some(copy) = copy(reader, object)? {
         stage(plan, CopyIdentityKey::new(copy.id), CopyOwner::Retired);
         write_floor(plan, object, copy, true);
@@ -896,6 +1019,9 @@ pub(super) fn prepare(
         }
         CreateVolume { object, .. }
         | GrowVolume { object, .. }
+        | EditVolume { object, .. }
+        | ManageVolume { object, .. }
+        | ReportVolumeUsage { object, .. }
         | DeleteVolume { object }
         | AllocateVolume { object, .. }
         | BeginVolumeOperation { object, .. }
@@ -906,7 +1032,29 @@ pub(super) fn prepare(
     };
     let project = scope(object)?;
     let mut plan = Plan::new(Applied::Empty);
-    if let CreateVolume { spec, .. } = command.mutation {
+    if let CreateVolume { manager, .. }
+    | EditVolume { manager, .. }
+    | ManageVolume { manager, .. } = command.mutation
+    {
+        if !manager.enabled() {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        if matches!(manager, PermanentManager::Stack { .. }) {
+            check(
+                reader,
+                identity,
+                Action::ManagePermanent,
+                Target::Project(project),
+            )?;
+        }
+    }
+    if let CreateVolume {
+        spec,
+        manager,
+        snapshot_id,
+        ..
+    } = &command.mutation
+    {
         required(reader, project_object(project))?;
         validate_size(spec.size_bytes)?;
         if object.id.is_nil()
@@ -921,6 +1069,18 @@ pub(super) fn prepare(
             return Err(ErrorCode::AlreadyExists.into());
         }
         quota(&mut plan, reader, project, 0, spec.size_bytes)?;
+        let mut spec = spec.clone();
+        if spec.name.is_empty() {
+            // An entry from before names. It wrote no name row then, so it
+            // must not write one when it is replayed.
+            spec.name = default_volume_name(object.id);
+        } else {
+            claim_name(&mut plan, reader, object, project, None, &spec.name)?;
+        }
+        if let Some(snapshot) = *snapshot_id {
+            let snapshot = volume_snapshot_object(project, snapshot);
+            snapshots::claim(&mut plan, reader, snapshot, object.id, &mut spec)?;
+        }
         publish_write(
             &mut plan,
             identity,
@@ -932,7 +1092,11 @@ pub(super) fn prepare(
                 generation: 1,
                 version: 0,
                 state: VolumeState::Desired,
+                managed_by: *manager,
+                drift: None,
                 observed: None,
+                usage: None,
+                restored_from: *snapshot_id,
                 conditions: Vec::new(),
             },
             None,
@@ -942,7 +1106,7 @@ pub(super) fn prepare(
     let stored_copy = copy(reader, object)?;
     if matches!(
         command.mutation,
-        ReportVolume { .. } | BeginVolumeOperation { .. }
+        ReportVolume { .. } | ReportVolumeUsage { .. } | BeginVolumeOperation { .. }
     ) && !stored_copy.is_some_and(|copy| {
         !copy.stale && matches!(identity, Identity::Node(node) if copy.node == node)
     }) {
@@ -951,7 +1115,11 @@ pub(super) fn prepare(
     let mut value = row(reader, object)?;
     if matches!(
         command.mutation,
-        GrowVolume { .. } | DeleteVolume { .. } | AllocateVolume { .. }
+        GrowVolume { .. }
+            | EditVolume { .. }
+            | ManageVolume { .. }
+            | DeleteVolume { .. }
+            | AllocateVolume { .. }
     ) {
         let expected = command.if_match.ok_or(ErrorCode::PreconditionRequired)?;
         if expected != value.version {
@@ -960,8 +1128,8 @@ pub(super) fn prepare(
             }));
         }
     }
-    match command.mutation {
-        AllocateVolume {
+    match &command.mutation {
+        &AllocateVolume {
             copy_id,
             node,
             expected_ledger,
@@ -976,6 +1144,9 @@ pub(super) fn prepare(
             let cluster = ClusterReservations::new(reader, command.at);
             let node = mutation::cluster_view::node_at(reader, node)?;
             candidate(&cluster, &node, &value)?;
+            if !snapshots::fits_source(reader, &value, &node)? {
+                return Err(ErrorCode::VolumeNotReady.into());
+            }
             let ledger_revision = cluster.ledger(node.id)?.ledger.revision;
             mutation::expect_version(ledger_revision, Some(expected_ledger))?;
             quota(
@@ -1013,57 +1184,108 @@ pub(super) fn prepare(
                 epoch: 1,
                 attachment: None,
                 dispatch: None,
+                no_room: false,
             };
             write_floor(&mut plan, object, copy, false);
             bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
             publish(&mut plan, object, value, Some(copy))?;
         }
-        GrowVolume { size_bytes, .. } => {
-            validate_size(size_bytes)?;
-            if size_bytes < value.spec.size_bytes {
-                return Err(ErrorCode::VolumeShrink.into());
+        &GrowVolume { size_bytes, .. } => {
+            let copy = grow(
+                &mut plan,
+                reader,
+                command.at,
+                &mut value,
+                stored_copy,
+                size_bytes,
+                false,
+            )?;
+            publish_write(&mut plan, identity, object, value, copy)?;
+        }
+        EditVolume {
+            name,
+            size_bytes,
+            manager,
+            ..
+        } => {
+            if name.is_none() && size_bytes.is_none() {
+                return Err(ErrorCode::InvalidRequest.into());
             }
             if value.state != VolumeState::Desired {
                 return Err(ErrorCode::VolumeNotReady.into());
             }
-            if stored_copy.is_some_and(|copy| copy.stale) {
-                return Err(ErrorCode::VolumeNotReady.into());
+            if value.drift.is_some_and(|drifter| *manager != drifter) {
+                return Err(ErrorCode::PermanentManagementConflict.into());
             }
-            if stored_copy.is_some_and(|copy| copy.attachment.is_some() || copy.dispatch.is_some())
-            {
-                return Err(ErrorCode::VolumeWriterBusy.into());
-            }
-            if size_bytes != value.spec.size_bytes {
-                quota(
+            let before = value.spec.clone();
+            let mut copy = stored_copy;
+            if let Some(size_bytes) = *size_bytes {
+                copy = grow(
                     &mut plan,
                     reader,
-                    project,
-                    value.spec.size_bytes,
+                    command.at,
+                    &mut value,
+                    stored_copy,
                     size_bytes,
+                    true,
                 )?;
-                value.spec.size_bytes = size_bytes;
-                value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
             }
-            let copy = if let Some(mut copy) = stored_copy {
-                if copy.reserved_bytes != size_bytes {
-                    let node = live_copy_node(reader, copy)?;
-                    ClusterReservations::new(reader, command.at)
-                        .charge_volume(&mut plan, &node, copy.id, size_bytes)
-                        .map_err(volume_grow_error)?;
-                    copy.reserved_bytes = size_bytes;
-                }
-                Some(copy)
-            } else {
-                None
-            };
+            if let Some(name) = name {
+                let old = Some(before.name.as_str());
+                claim_name(&mut plan, reader, object, project, old, name)?;
+                value.spec.name.clone_from(name);
+            }
+            if value.spec != before && *manager != value.managed_by {
+                value.drift = Some(*manager);
+            }
             publish_write(&mut plan, identity, object, value, copy)?;
         }
+        ManageVolume { manager, .. } => {
+            if value.state != VolumeState::Desired {
+                return Err(ErrorCode::VolumeNotReady.into());
+            }
+            value.managed_by = *manager;
+            value.drift = None;
+            publish_write(&mut plan, identity, object, value, stored_copy)?;
+        }
+        ReportVolumeUsage {
+            copy_id,
+            epoch,
+            usage,
+            ..
+        } => {
+            // A late report from an earlier writer must not replace a newer one.
+            let copy = stored_copy.ok_or(ErrorCode::VolumeReportAuthority)?;
+            if copy.id != *copy_id
+                || copy.epoch != *epoch
+                || !copy
+                    .attachment
+                    .is_some_and(|attachment| attachment.attached)
+            {
+                return Err(ErrorCode::VolumeReportStale.into());
+            }
+            if usage.total_bytes > copy.reserved_bytes
+                || usage.used_bytes > usage.total_bytes
+                || usage.available_bytes > usage.total_bytes
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            if value.usage != Some(*usage) {
+                value.usage = Some(*usage);
+                publish(&mut plan, object, value, Some(copy))?;
+                plan.outcome = Applied::Empty;
+            }
+        }
         DeleteVolume { .. } => {
+            snapshots::ensure_idle(reader, object)?;
             if !reader
                 .objects(references(project, object.id), None, 1)?
                 .is_empty()
             {
                 return Err(ErrorCode::VolumeReferenced.into());
+            }
+            if !value.managed_by.is_direct() || value.drift.is_some() {
+                return Err(ErrorCode::PermanentManagementConflict.into());
             }
             if let Some(copy) = stored_copy {
                 if copy.stale {
@@ -1085,7 +1307,7 @@ pub(super) fn prepare(
                 finish_delete(&mut plan, reader, object, &value)?;
             }
         }
-        ClearVolumeHold { copy_id, epoch, .. } => {
+        &ClearVolumeHold { copy_id, epoch, .. } => {
             let mut copy = stored_copy.ok_or(ErrorCode::VolumeReportStale)?;
             if copy.id != copy_id || copy.epoch != epoch || copy.stale {
                 return Err(ErrorCode::VolumeReportStale.into());
@@ -1107,7 +1329,7 @@ pub(super) fn prepare(
             }
             plan.outcome = Applied::Empty;
         }
-        DiscardVolumeCopy { copy_id, epoch, .. } => {
+        &DiscardVolumeCopy { copy_id, epoch, .. } => {
             let mut copy = stored_copy.ok_or(ErrorCode::NotFound)?;
             if copy.id != copy_id || copy.epoch != epoch {
                 return Err(ErrorCode::VolumeReportStale.into());
@@ -1136,7 +1358,7 @@ pub(super) fn prepare(
             publish(&mut plan, object, value, None)?;
             plan.outcome = Applied::Empty;
         }
-        BeginVolumeOperation {
+        &BeginVolumeOperation {
             copy_id,
             generation,
             epoch,
@@ -1169,10 +1391,39 @@ pub(super) fn prepare(
                     return Ok(plan);
                 }
             }
+            // A stopped writer can no longer grow its volume. Let it detach.
+            // The volume then grows without a writer, under a new operation.
+            if operation == VolumeOperation::Detach
+                && copy.attachment.is_some()
+                && copy
+                    .dispatch
+                    .is_some_and(|dispatch| dispatch.operation == VolumeOperation::Grow)
+            {
+                copy.dispatch = None;
+            }
+            // What waits for room must not hold up a delete. The host changed
+            // nothing yet. If it did since, the delete finds and removes that.
+            if operation == VolumeOperation::Delete
+                && copy.no_room
+                && copy.dispatch.is_some_and(|dispatch| {
+                    matches!(
+                        dispatch.operation,
+                        VolumeOperation::Provision | VolumeOperation::Grow
+                    )
+                })
+            {
+                copy.dispatch = None;
+            }
             if let Some(dispatch) = copy.dispatch {
                 if dispatch.operation == operation {
                     if matches!(operation, VolumeOperation::Attach { .. }) {
                         attach_authority(reader, &copy)?;
+                    }
+                    // The software of the node can be older than it was.
+                    if dispatch.restore.is_some()
+                        && !snapshots::fits_source(reader, &value, &live_copy_node(reader, copy)?)?
+                    {
+                        return Err(ErrorCode::VolumeNotReady.into());
                     }
                     return Ok(Plan::new(Applied::VolumeDispatch(dispatch)));
                 }
@@ -1189,13 +1440,13 @@ pub(super) fn prepare(
             stage(&mut plan, VolumeCopyKey::new(object), Some(copy));
             plan.outcome = Applied::VolumeDispatch(dispatch);
         }
-        ReportVolume { report, .. } => {
+        &ReportVolume { report, .. } => {
             let mut copy = stored_copy.ok_or(ErrorCode::VolumeReportAuthority)?;
             let before = copy;
             if apply_report(&mut plan, reader, object, &value, &mut copy, report)? {
                 plan = release_copy(reader, copy, command.at)?;
                 finish_delete(&mut plan, reader, object, &value)?;
-            } else {
+            } else if copy != before {
                 if copy.attachment != before.attachment
                     || copy.answered_epoch != before.answered_epoch
                 {
@@ -1208,6 +1459,65 @@ pub(super) fn prepare(
         _ => return Err(StoreError::Corrupt.into()),
     }
     Ok(plan)
+}
+
+/// Records a larger size, within the project's and the node's room. Only the
+/// record changes here: the host then grows the data file and filesystem, so
+/// neither is ever larger than what is charged. `in_use` also allows it under
+/// a running writer, whose host grows the volume in place.
+fn grow(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    at: Timestamp,
+    value: &mut Volume,
+    mut copy: Option<VolumeCopy>,
+    size_bytes: u64,
+    in_use: bool,
+) -> Decision<Option<VolumeCopy>> {
+    validate_size(size_bytes)?;
+    if size_bytes < value.spec.size_bytes {
+        return Err(ErrorCode::VolumeShrink.into());
+    }
+    if in_use && size_bytes == value.spec.size_bytes {
+        return Ok(copy);
+    }
+    if value.state != VolumeState::Desired || copy.is_some_and(|copy| copy.stale) {
+        return Err(ErrorCode::VolumeNotReady.into());
+    }
+    // A snapshot fills a volume of its own size. It can grow after that.
+    if value.restored_from.is_some() && !copy.is_some_and(|copy| copy.provisioned) {
+        return Err(ErrorCode::VolumeNotReady.into());
+    }
+    if copy.is_some_and(|copy| {
+        copy.dispatch.is_some()
+            || copy
+                .attachment
+                .is_some_and(|writer| !in_use || !writer.attached || writer.held)
+    }) {
+        return Err(ErrorCode::VolumeWriterBusy.into());
+    }
+    if size_bytes != value.spec.size_bytes {
+        snapshots::ensure_idle(reader, volume_object(value.project, value.id))?;
+        quota(
+            plan,
+            reader,
+            value.project,
+            value.spec.size_bytes,
+            size_bytes,
+        )?;
+        value.spec.size_bytes = size_bytes;
+        value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
+    }
+    if let Some(copy) = &mut copy {
+        if copy.reserved_bytes != size_bytes {
+            let node = live_copy_node(reader, *copy)?;
+            ClusterReservations::new(reader, at)
+                .charge_volume(plan, &node, copy.id, size_bytes)
+                .map_err(volume_grow_error)?;
+            copy.reserved_bytes = size_bytes;
+        }
+    }
+    Ok(copy)
 }
 
 fn live_copy_node(reader: &impl Reader, copy: VolumeCopy) -> Decision<Node> {
@@ -1269,17 +1579,20 @@ fn begin(
                     || (!copy.provisioned && copy.refusal == Some(VolumeRefusal::Missing)))
                 && !copy.ownership_uncertain
                 && attachment.is_none()
+                && (value.restored_from.is_none()
+                    || snapshots::fits_source(reader, value, &live_copy_node(reader, *copy)?)?)
         }
+        // Under a running writer the host grows the volume in place.
         Grow => {
             value.state == VolumeState::Desired
-                && attachment.is_none()
+                && attachment.is_none_or(|writer| writer.attached && !writer.held)
                 && copy
                     .observed_bytes
                     .is_some_and(|bytes| bytes < value.spec.size_bytes)
         }
         Attach { .. } => {
             value.state == VolumeState::Desired
-                && copy.observed_bytes == Some(value.spec.size_bytes)
+                && (copy.observed_bytes == Some(value.spec.size_bytes) || waits_for_room(copy))
                 && attachment.is_some_and(|a| a.first_dispatch.is_none() && !a.held)
         }
         Detach | ResolveDetach { .. } => {
@@ -1325,9 +1638,14 @@ fn begin(
             ResolveDetach { proof_id } => Some(proof_id),
             _ => None,
         },
+        restore: value
+            .restored_from
+            .filter(|_| operation == Provision)
+            .map(|id| volume_snapshot_engine_id(volume_snapshot_object(value.project, id))),
         size_bytes: matches!(operation, Provision | Grow).then_some(copy.reserved_bytes),
     };
     copy.dispatch = Some(dispatch);
+    copy.no_room &= operation != Delete;
     if matches!(operation, Detach | ResolveDetach { .. }) {
         copy.attachment
             .as_mut()
@@ -1382,6 +1700,48 @@ fn detach(
     Ok(())
 }
 
+/// The counters a node's volume engine compares with what it last saw.
+pub(super) fn node_counters(node: Uuid) -> [RecordKey; 2] {
+    [
+        OperationSequenceKey::new(node).record_key(),
+        FloorRevisionKey::new(node).record_key(),
+    ]
+}
+
+/// Release a copy whose consumer lapsed with the control node a restore
+/// replaces, and raise its writer epoch by `margin`, above every writer that
+/// node may have attached since. The engine's last answer stays the floor: a
+/// newer one only shows that the engine moved on. The next attachment names a
+/// writer the engine has not seen, so its host first lets go of the old one.
+pub(super) fn release_lapsed_writer(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(mut copy) = copy(reader, object)?.filter(|copy| !copy.stale) else {
+        return Ok(None);
+    };
+    let mut plan = Plan::new(Applied::Empty);
+    if copy.attachment.is_some() {
+        detach(&mut plan, reader, object, &mut copy)?;
+    }
+    copy.dispatch = None;
+    copy.epoch = copy
+        .epoch
+        .checked_add(margin)
+        .filter(|epoch| *epoch <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    // The engine still names the lost writer, so it refuses to grow the copy
+    // before the next one has attached. That one starts at the size it finds.
+    copy.no_room = copy
+        .observed_bytes
+        .is_some_and(|bytes| bytes < copy.reserved_bytes);
+    write_floor(&mut plan, object, copy, false);
+    bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
+    publish(&mut plan, object, row(reader, object)?, Some(copy))?;
+    Ok(Some(plan))
+}
+
 fn apply_report(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -1403,6 +1763,16 @@ fn apply_report(
     {
         return Err(ErrorCode::VolumeReportStale.into());
     }
+    if report.event == VolumeEvent::NoRoom {
+        if !matches!(
+            dispatch.operation,
+            VolumeOperation::Provision | VolumeOperation::Grow
+        ) {
+            return Err(ErrorCode::VolumeReportStale.into());
+        }
+        copy.no_room = true;
+        return Ok(false);
+    }
     let result = match (dispatch.operation, report.event) {
         (VolumeOperation::Provision, VolumeEvent::Provisioned { size_bytes })
         | (VolumeOperation::Grow, VolumeEvent::Grown { size_bytes })
@@ -1413,6 +1783,7 @@ fn apply_report(
             copy.ownership_uncertain = false;
             copy.refusal = None;
             if dispatch.operation == VolumeOperation::Provision {
+                snapshots::unclaim(plan, reader, value)?;
                 copy.answered_epoch = Some(copy.epoch);
             }
             false
@@ -1468,6 +1839,8 @@ fn apply_report(
             false
         }
         (VolumeOperation::Observe, VolumeEvent::Observed { state, size_bytes }) => {
+            let sized = size_bytes == Some(copy.reserved_bytes)
+                || (waits_for_room(copy) && size_bytes == copy.observed_bytes);
             let detached = match copy.attachment {
                 None => true,
                 // A grant alone has not given the engine a holder.
@@ -1475,14 +1848,14 @@ fn apply_report(
                     if attachment.first_dispatch.is_none()
                         && !attachment.attached
                         && state == VolumeEngineState::Ready
-                        && size_bytes == Some(copy.reserved_bytes) =>
+                        && sized =>
                 {
                     true
                 }
                 Some(attachment)
                     if attachment.refused_without_holder
                         && state == VolumeEngineState::Ready
-                        && size_bytes == Some(copy.reserved_bytes)
+                        && sized
                         && consumer_stopped(reader, attachment.work)? =>
                 {
                     // There was no engine holder. The owned observation and
@@ -1492,7 +1865,13 @@ fn apply_report(
                 }
                 Some(_) => false,
             };
-            if state == VolumeEngineState::Ready
+            // The engine has the volume, but only a finished provision says
+            // that the snapshot is in it. So the node provisions again.
+            let unfilled = value.restored_from.is_some() && !copy.provisioned;
+            if state == VolumeEngineState::Ready && unfilled && copy.provision_started {
+                copy.ownership_uncertain = false;
+                copy.refusal = Some(VolumeRefusal::Missing);
+            } else if state == VolumeEngineState::Ready
                 && copy.provision_started
                 && detached
                 && size_bytes.is_some_and(|bytes| {
@@ -1515,7 +1894,7 @@ fn apply_report(
                     copy.refusal = Some(VolumeRefusal::Missing);
                 }
             } else if state == VolumeEngineState::AttachedLive
-                && size_bytes == Some(copy.reserved_bytes)
+                && sized
                 && copy
                     .attachment
                     .is_some_and(|attachment| attachment.attached)
@@ -1539,5 +1918,7 @@ fn apply_report(
     };
     copy.observed_sequence = report.sequence;
     copy.dispatch = None;
+    // Attaching and detaching do not make room. Only a finished growth does.
+    copy.no_room = waits_for_room(copy);
     Ok(result)
 }

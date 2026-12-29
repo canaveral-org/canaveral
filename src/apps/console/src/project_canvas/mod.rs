@@ -6,6 +6,10 @@
 //! [`outline`] tells in short what is in a project, for its card.
 //! [`screen`] shows it.
 
+mod adding;
+mod applying;
+mod attach;
+mod changes;
 mod details;
 pub mod layout;
 pub mod map;
@@ -13,7 +17,7 @@ pub mod outline;
 mod places;
 pub mod provider;
 pub mod screen;
-mod text;
+pub(crate) mod text;
 
 #[cfg(test)]
 mod tests;

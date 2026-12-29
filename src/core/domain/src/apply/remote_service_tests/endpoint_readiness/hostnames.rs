@@ -2,6 +2,7 @@
 //! it is served, and how its source address goes back.
 
 use super::*;
+use crate::apps::{AppHistory, APP_START_SECONDS};
 use IngressRuntimeState::*;
 
 const ADDRESS: &str = "192.0.2.11";
@@ -280,6 +281,51 @@ fn a_verified_hostname_reaches_ready_replicas_and_becomes_active() {
     assert_eq!(named.status().state, HostnameState::Active);
 }
 
+/// Members are told about the address, not about the machines behind it.
+#[test]
+fn an_app_at_a_hostname_works_while_one_of_its_nodes_serves_it() {
+    let mut named = named(None);
+    named.published.show_app(named.route);
+    let app = |named: &Named| {
+        let app = named.published.app();
+        assert_eq!(app.url.as_deref(), Some("https://app.example.com"));
+        (app.state, app.since)
+    };
+
+    // A second node has the name too, and does not serve it yet.
+    let key = RecordKey::HostnameClaim(named.route);
+    let Some(Record::HostnameClaim(mut claim)) = named.published.tx.get(&key).unwrap() else {
+        panic!("hostname claim")
+    };
+    claim.nodes.push(HostnameNode {
+        node: SECOND,
+        ..claim.nodes[0].clone()
+    });
+    let tx = &mut named.published.tx;
+    tx.put(key, Record::HostnameClaim(claim)).unwrap();
+    named.refresh(None);
+    named.certify();
+    named.refresh(None);
+    assert_eq!(app(&named), (AppState::Starting, None));
+
+    named.refresh(Some(Listening));
+    let status = named.status();
+    assert_eq!(status.state, HostnameState::Verified);
+    assert_eq!(status.ready_nodes, [HOST.node_id]);
+    assert_eq!(app(&named), (AppState::Works, None));
+
+    // The service still runs, and nobody can reach it. That is a start for a
+    // while, and then it does not work.
+    named.refresh(Some(CertificatePending));
+    assert_eq!(app(&named), (AppState::Starting, None));
+    let history = AppHistory::default();
+    assert_eq!(
+        history.unreachable(APP_START_SECONDS - 1),
+        AppState::Starting
+    );
+    assert_eq!(history.unreachable(APP_START_SECONDS), AppState::Broken);
+}
+
 /// The service clock stands still while control is off, so the node learns the
 /// committed time of day and expiry follows it.
 #[test]
@@ -523,4 +569,26 @@ fn a_used_up_daily_limit_is_shown_with_the_next_attempt() {
         Some(HostnameOrderFailure::OrderLimitReached)
     );
     assert_eq!(certificate.next_attempt_at, Some(now + 86_400));
+}
+
+#[test]
+fn a_name_without_its_dns_record_has_no_failed_certificate() {
+    let mut named = named(None);
+    let tx = &mut named.published.tx;
+    let key = RecordKey::HostnameClaim(named.route);
+    let Some(Record::HostnameClaim(mut claim)) = tx.get(&key).unwrap() else {
+        panic!("hostname claim")
+    };
+    claim.state = HostnameState::Pending;
+    let proof = claim.verification.as_mut().unwrap();
+    proof.result = HostnameProofResult::TokenMissing;
+    tx.put(key, Record::HostnameClaim(claim)).unwrap();
+    let status = named.status();
+    let proof = status.verification.unwrap();
+    assert_eq!(proof.result, HostnameProofResult::TokenMissing);
+    assert_eq!(
+        status.certificate.state,
+        HostnameCertificateState::NotRequested
+    );
+    assert_eq!(status.certificate.failure_reason, None);
 }

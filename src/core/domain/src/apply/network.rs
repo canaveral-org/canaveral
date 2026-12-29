@@ -21,9 +21,9 @@ pub(in crate::apply) use ports::{member_reservation, retirement_revision, Endpoi
 // Network's own files outside this module (`apply::project_network` and
 // `apply::project_endpoints`) reach its records through these.
 pub(in crate::apply) use records::{
-    host_networks, ingress_claim, ingress_project_routes, network_sequence, network_slots,
-    project_network, stage_host_networks, stage_network_sequence, stage_network_slots,
-    stage_project_network,
+    host_networks, ingress_claim, ingress_project_routes, network_sequence,
+    network_sequence_counter, network_slots, project_network, stage_host_networks,
+    stage_network_sequence, stage_network_slots, stage_project_network,
 };
 
 /// Network's admission for a mutation: hostname first, then ingress.
@@ -149,6 +149,29 @@ pub(in crate::apply) fn project_status(
     grants: &impl EndpointGrants,
 ) -> Decision<()> {
     ingress::project_status(reader, object, value, grants)
+}
+
+/// Where a published route answers people.
+pub(in crate::apply) struct PublicAddress {
+    pub url: String,
+    /// A node serves it now.
+    pub serving: bool,
+}
+
+/// The address of a route, while it is published and not being withdrawn.
+pub(in crate::apply) fn public_address(
+    reader: &impl Reader,
+    route: Object,
+    value: &PermanentResource,
+    grants: &impl EndpointGrants,
+) -> Decision<Option<PublicAddress>> {
+    let PermanentConfig::Route(spec) = &value.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    match spec.listener {
+        RouteListener::Https { .. } => hostname::public_address(reader, route),
+        RouteListener::Tcp { .. } => ingress::public_address(reader, route, value, grants),
+    }
 }
 
 /// Refuse to edit or delete a route that is still published or claimed.

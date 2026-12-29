@@ -1,4 +1,7 @@
-use crate::{ContainerSpec, VolumeMount, MODEL_DIRECTORY, SECRETS_DIRECTORY};
+use crate::{
+    spec::{is_launcher, is_own},
+    ContainerSpec, VolumeMount,
+};
 use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +28,7 @@ pub(crate) fn service_mounts<'a>(
     }
     let mut mounted = BTreeMap::new();
     for (volume, member, mount) in bindings {
-        if volume.is_none() && mount.is_input() {
+        if volume.is_none() && is_own(mount) {
             continue;
         }
         let id = volume.ok_or(Error::PrivateDirectory)?;
@@ -53,7 +56,7 @@ pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -
         && member.volumes.len() == bindings.len()
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
             mount == binding.mount
-                && (destination_valid(&mount.destination) || mount.is_input())
+                && (destination_valid(&mount.destination) || is_own(mount))
                 && destinations.insert(&mount.destination)
                 && attachments.insert(mount.attachment.0)
         })
@@ -67,7 +70,8 @@ fn exact_task_mount(info: &str, mount_id: u64, mount: &VolumeMount) -> bool {
             && fields.nth(3) == Some(mount.destination.as_str())
             && fields.next().is_some_and(|options| {
                 let has = |option| options.split(',').any(|value| value == option);
-                ["nosuid", "nodev", "noexec"].into_iter().all(has)
+                ["nosuid", "nodev"].into_iter().all(has)
+                    && has("noexec") != is_launcher(mount)
                     && has(if mount.read_only { "ro" } else { "rw" })
             })
     })
@@ -232,7 +236,10 @@ pub use linux::{GUEST_UID, RAMFS_MAGIC};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::ReplicaSpec;
+    use crate::{
+        spec::{is_model, is_secrets},
+        ReplicaSpec,
+    };
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags, StatVfsMountFlags, StatxAttributes, StatxFlags};
     use std::path::Path;
@@ -280,17 +287,19 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            let input = read_only && service_volume.is_none();
-            let secrets = input && destination == SECRETS_DIRECTORY;
-            let model = input && destination == MODEL_DIRECTORY;
-            if !secrets && !model && !destination_valid(destination) {
+            let own = read_only
+                && service_volume.is_none()
+                && [
+                    crate::SECRETS_DIRECTORY,
+                    crate::LAUNCHER_DIRECTORY,
+                    crate::MODEL_DIRECTORY,
+                ]
+                .contains(&destination);
+            if !own && !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
             let (pin, identity) = source_identity(source, read_only, self.session)?;
-            if secrets {
-                secrets_source(&pin)?;
-            }
             let mount = VolumeMount {
                 attachment: attachment(
                     root,
@@ -303,6 +312,7 @@ mod linux {
                 destination: destination.into(),
                 read_only,
             };
+            own_source(&mount, &pin)?;
             if recorded.is_some_and(|existing| existing != &mount) {
                 return Err(Error::PrivateDirectory);
             }
@@ -351,7 +361,7 @@ mod linux {
                                 || binding.mount.attachment == pin.mount.attachment))
                         // Any number of containers may read one model.
                         || (overlaps
-                            && !(binding.mount.is_model() && pin.mount.is_model())
+                            && !(is_model(&binding.mount) && is_model(&pin.mount))
                             && (*other == execution
                                 || !pin.mount.read_only
                                 || !binding.mount.read_only))
@@ -456,9 +466,7 @@ mod linux {
             for binding in bound {
                 let (source, current) =
                     source_identity(&binding.source, binding.mount.read_only, self.session)?;
-                if binding.mount.is_secrets() {
-                    secrets_source(&source)?;
-                }
+                own_source(&binding.mount, &source)?;
                 if current != binding.identity {
                     return Err(Error::PrivateDirectory);
                 }
@@ -502,12 +510,34 @@ mod linux {
                 {
                     return Err(Error::PrivateDirectory);
                 }
-                if binding.mount.is_secrets() {
-                    secrets_source(&leaf)?;
-                }
+                own_source(&binding.mount, &leaf)?;
             }
             Ok(())
         }
+    }
+
+    fn own_source(mount: &VolumeMount, directory: &OwnedFd) -> Result<(), Error> {
+        if is_secrets(mount) {
+            secrets_source(directory)
+        } else if is_launcher(mount) {
+            launcher_source(directory)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Only root can change the program that sees the secrets first.
+    fn launcher_source(directory: &OwnedFd) -> Result<(), Error> {
+        let root_only =
+            |info: fs::Stat| info.st_uid == 0 && info.st_gid == 0 && info.st_mode & 0o7777 == 0o555;
+        let launcher = fs::statat(directory, crate::LAUNCHER_NAME, AtFlags::SYMLINK_NOFOLLOW)?;
+        if !root_only(fs::fstat(directory)?)
+            || fs::FileType::from_raw_mode(launcher.st_mode) != fs::FileType::RegularFile
+            || !root_only(launcher)
+        {
+            return Err(Error::PrivateDirectory);
+        }
+        Ok(())
     }
 
     /// Secrets stay in memory that is never written to a disk, and only the
@@ -643,6 +673,7 @@ mod linux {
                     model: None,
                 }],
                 stopped: false,
+                internet_access: false,
             };
             // Exercise the runtime index only. No mount or guest ownership is required.
             let mut pins = DirectoryBindings::new();

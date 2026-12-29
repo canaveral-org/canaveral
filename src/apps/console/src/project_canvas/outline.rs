@@ -6,11 +6,15 @@ use std::collections::BTreeMap;
 use super::{
     layout::{arrange, height, STEP},
     map::{Answers, Map, Thing},
+    places,
 };
 use crate::{
     api::ProjectLists,
-    canvas::{self, BlockVisual},
-    model::look::{Kind, Miniature, MiniatureBlock, Tone},
+    canvas::BlockVisual,
+    model::{
+        look::{Kind, Miniature, MiniatureBlock, Tone},
+        text::volumes,
+    },
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,10 +22,14 @@ pub struct Outline {
     pub miniature: Miniature,
     pub services: usize,
     pub healthy: usize,
+    pub vms: usize,
+    pub running: usize,
     pub volumes: usize,
     pub addresses: usize,
     /// What the first service does that is not healthy.
     pub other: Option<String>,
+    /// What the first virtual machine does that does not run.
+    pub idle: Option<String>,
     /// What someone has to look at, by its name and what is wrong, the worst
     /// first.
     pub attention: Vec<(String, String, Tone)>,
@@ -31,20 +39,19 @@ impl Outline {
     pub fn new(things: &ProjectLists) -> Self {
         let map = Map::new(Answers {
             services: &things.services,
+            vms: &things.vms,
             volumes: &things.volumes,
             routes: &things.routes,
+            secrets: &[],
             hostnames: None,
             nodes: &[],
         });
-        let places = arrange(&map, &BTreeMap::new());
+        let places = arrange(&map, &places::kept(&things.places));
         let mut outline = Self::default();
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {
-            let tone = block
-                .state
-                .as_ref()
-                .map_or(Tone::Idle, |state| tone(state.tone));
-            match thing {
+            let tone = block.state.as_ref().map_or(Tone::Idle, |state| state.tone);
+            let kind = match thing {
                 Thing::Service(_) => {
                     outline.services += 1;
                     if tone == Tone::Active {
@@ -52,10 +59,28 @@ impl Outline {
                     } else if let (None, Some(state)) = (&outline.other, &block.state) {
                         outline.other = Some(state.text.clone());
                     }
+                    Kind::Service
                 }
-                Thing::Volume(_) => outline.volumes += 1,
-                Thing::Route(_) => outline.addresses += 1,
-            }
+                Thing::Vm(_) => {
+                    outline.vms += 1;
+                    if tone == Tone::Active {
+                        outline.running += 1;
+                    } else if let (None, Some(state)) = (&outline.idle, &block.state) {
+                        outline.idle = Some(state.text.clone());
+                    }
+                    Kind::Vm
+                }
+                Thing::Volume(_) => {
+                    outline.volumes += 1;
+                    Kind::Volume
+                }
+                Thing::Route(_) => {
+                    outline.addresses += 1;
+                    Kind::Address
+                }
+                // The lists have no secrets.
+                Thing::Secret(_) => continue,
+            };
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
                     let item = (block.label.clone(), state.text.clone(), tone);
@@ -66,7 +91,7 @@ impl Outline {
             order.insert(*thing, outline.miniature.blocks.len());
             outline.miniature.blocks.push(MiniatureBlock {
                 name: short(*thing, block),
-                kind: kind(*thing),
+                kind,
                 tone,
                 x: place.x,
                 y: place.y,
@@ -86,8 +111,8 @@ impl Outline {
     }
 
     /// How the project is doing: what is wrong first, and otherwise how many
-    /// of its services are healthy. It says so of the services alone, because
-    /// the lists do not tell whether an address takes traffic.
+    /// of its services are healthy, or of its virtual machines run if it has no
+    /// services. The lists do not tell whether an address takes traffic.
     pub fn standing(&self) -> (Tone, String) {
         if let Some((name, what, tone)) = self.attention.first() {
             let more = match self.attention.len() {
@@ -98,6 +123,7 @@ impl Outline {
         }
         match (self.healthy, self.services) {
             _ if self.miniature.blocks.is_empty() => (Tone::Idle, "Nothing in it yet".into()),
+            (_, 0) if self.vms > 0 => self.machines(),
             (_, 0) => (Tone::Idle, "No services".into()),
             (1, 1) => (Tone::Active, "Service healthy".into()),
             (healthy, services) if healthy == services => {
@@ -107,6 +133,20 @@ impl Outline {
             (healthy, services) => (
                 Tone::Busy,
                 format!("{healthy} of {services} services healthy"),
+            ),
+        }
+    }
+
+    fn machines(&self) -> (Tone, String) {
+        match (self.running, self.vms) {
+            (1, 1) => (Tone::Active, "Virtual machine running".into()),
+            (running, vms) if running == vms => {
+                (Tone::Active, format!("{vms} virtual machines running"))
+            }
+            (0, 1) => (Tone::Busy, self.idle.clone().unwrap_or_default()),
+            (running, vms) => (
+                Tone::Busy,
+                format!("{running} of {vms} virtual machines running"),
             ),
         }
     }
@@ -130,6 +170,7 @@ impl Outline {
     pub fn counts(&self) -> Vec<(Kind, usize, String)> {
         [
             (Kind::Service, self.services, "service", "services"),
+            (Kind::Vm, self.vms, "virtual machine", "virtual machines"),
             (Kind::Volume, self.volumes, "volume", "volumes"),
             (Kind::Address, self.addresses, "address", "addresses"),
         ]
@@ -149,7 +190,7 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
     let label = block.label.as_str();
     let named = match thing {
         Thing::Volume(_) if label.starts_with('/') => label.rsplit('/').next(),
-        Thing::Volume(_) => {
+        Thing::Volume(id) if label == volumes::unnamed(id) => {
             let detail = block.detail.as_deref();
             detail.and_then(|detail| Some(detail.split_once(", ")?.1))
         }
@@ -157,22 +198,4 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
     };
     let named = named.filter(|name| !name.is_empty());
     named.unwrap_or(label).into()
-}
-
-fn kind(thing: Thing) -> Kind {
-    match thing {
-        Thing::Route(_) => Kind::Address,
-        Thing::Service(_) => Kind::Service,
-        Thing::Volume(_) => Kind::Volume,
-    }
-}
-
-fn tone(tone: canvas::Tone) -> Tone {
-    match tone {
-        canvas::Tone::Idle => Tone::Idle,
-        canvas::Tone::Active => Tone::Active,
-        canvas::Tone::Busy => Tone::Busy,
-        canvas::Tone::Warning => Tone::Warning,
-        canvas::Tone::Danger => Tone::Danger,
-    }
 }

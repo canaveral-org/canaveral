@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, Node, RouteResource, ServiceResource, VolumeResource,
+    CanvasPlace, HostnameStatus, Id, Node, RouteResource, SecretResource, ServiceResource,
+    VmResource, VolumeResource,
 };
 use serde_json::{json, Value};
 
@@ -15,7 +16,7 @@ use super::{
 use crate::{
     api::ProjectLists,
     canvas::{Action, BlockPosition, BlockRow, Canvas, ConnectionState, Tone},
-    model::look,
+    model::{look, text::volumes},
 };
 
 const NODE: &str = "4d000000-0000-4000-8000-000000000001";
@@ -31,8 +32,10 @@ fn id(kind: u8, number: usize) -> Id {
 #[derive(Default)]
 struct Project {
     services: Vec<ServiceResource>,
+    vms: Vec<VmResource>,
     volumes: Vec<VolumeResource>,
     routes: Vec<RouteResource>,
+    secrets: Vec<SecretResource>,
     nodes: Vec<Node>,
     hostnames: Option<Vec<HostnameStatus>>,
 }
@@ -41,8 +44,10 @@ impl Project {
     fn map(&self) -> Map {
         Map::new(Answers {
             services: &self.services,
+            vms: &self.vms,
             volumes: &self.volumes,
             routes: &self.routes,
+            secrets: &self.secrets,
             nodes: &self.nodes,
             hostnames: self.hostnames.as_deref(),
         })
@@ -76,13 +81,39 @@ impl Project {
         self.services.last_mut().unwrap()
     }
 
+    /// A virtual machine that runs, with these volumes.
+    fn vm(&mut self, name: &str, volumes: &[usize]) -> &mut VmResource {
+        let volumes: Vec<_> = volumes
+            .iter()
+            .map(|volume| json!({ "id": id(3, *volume) }))
+            .collect();
+        self.vms.push(
+            serde_json::from_value(json!({
+                "id": id(5, self.vms.len() + 1), "version": 1, "generation": 1,
+                "state": "desired", "drift": null, "conditions": [],
+                "managedBy": { "kind": "direct" },
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+                "observed": [report(0, "ready")],
+                "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "vm",
+                    "config": { "architecture": "x86_64",
+                        "boot": { "platform": "linux", "image": { "id": id(9, 2) } },
+                        "resources": { "cpuMillicores": 2000, "memoryBytes": 4_u64 << 30,
+                                       "diskBytes": 0, "gpuMemoryBytes": 0 },
+                        "secrets": [], "volumes": volumes } } },
+            }))
+            .unwrap(),
+        );
+        self.vms.last_mut().unwrap()
+    }
+
     fn volume(&mut self, conditions: Value) -> &mut VolumeResource {
         let number = self.volumes.len() + 1;
         self.volumes.push(
             serde_json::from_value(json!({
                 "id": id(3, number), "version": 1, "generation": 1, "state": "desired",
                 "project": { "organisationId": SCOPE, "projectId": SCOPE },
-                "spec": { "sizeBytes": 10_u64 << 30,
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": format!("volume-{number}"), "sizeBytes": 10_u64 << 30,
                           "placement": { "kind": "local", "nodeId": NODE } },
                 "observed": { "attached": true, "copyId": id(4, number),
                               "sizeBytes": 10_u64 << 30 },
@@ -91,6 +122,23 @@ impl Project {
             .unwrap(),
         );
         self.volumes.last_mut().unwrap()
+    }
+
+    /// A secret that these services read, by their number.
+    fn secret(&mut self, name: &str, services: &[usize]) {
+        let secret = id(6, self.secrets.len() + 1);
+        self.secrets.push(
+            serde_json::from_value(json!({
+                "id": secret, "name": name, "version": 1,
+                "project": { "organisationId": SCOPE, "projectId": SCOPE },
+            }))
+            .unwrap(),
+        );
+        for service in services {
+            let config = &mut self.services[service - 1].spec.workload.config;
+            let secret = serde_json::from_value(json!({ "id": secret })).unwrap();
+            config.containers[0].secrets.push(secret);
+        }
     }
 
     /// An address of the service with this number, on this port of it.
@@ -133,7 +181,9 @@ fn state(map: &Map, thing: Thing) -> (Tone, &str) {
 
 fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
     let rows = map.blocks[&thing].rows.iter().filter_map(|row| match row {
-        BlockRow::Text { name, value } => Some((name.as_str(), value)),
+        BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+            Some((name.as_str(), value))
+        }
         _ => None,
     });
     let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
@@ -175,7 +225,44 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
     assert_eq!(detail, Some("Volume, 10 GB"));
-    assert_eq!(map.blocks[&volume].label, "/data-1");
+    assert_eq!(map.blocks[&volume].label, "volume-1");
+    assert_eq!(value(&map, volume, "Folder"), Some("/data-1"));
+    // Nobody measured it yet.
+    assert!(map.blocks[&volume].rows.is_empty());
+}
+
+#[test]
+fn a_secret_has_a_line_from_every_service_that_uses_it() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.service("web", &[1]);
+    project.service("worker", &[]);
+    project.secret("database-password", &[1, 2]);
+    project.secret("mail-key", &[]);
+    let (web, worker) = (Thing::Service(id(2, 1)), Thing::Service(id(2, 2)));
+    let (used, loose) = (Thing::Secret(id(6, 1)), Thing::Secret(id(6, 2)));
+    let map = project.map();
+    for from in [web, worker] {
+        assert!(map.lines.contains(&Line { from, to: used }), "{from:?}");
+    }
+    assert_eq!(map.lines.len(), 3);
+    assert_eq!(map.blocks[&used].label, "database-password");
+    assert_eq!(state(&map, used), (Tone::Active, "In use"));
+    assert_eq!(state(&map, loose), (Tone::Idle, "Not used by a service"));
+    assert_eq!(
+        value(&map, used, text::FILE),
+        Some("/run/secrets/database-password")
+    );
+    // It stands on the side of what a service uses, and covers no volume.
+    let places = arrange(&map, &BTreeMap::new());
+    assert!(places[&used].x > places[&web].x);
+    assert_eq!(overlaps(&map, &places), []);
+
+    // Someone who may not see the secrets reads nothing wrong of the service.
+    project.secrets.clear();
+    let map = project.map();
+    assert_eq!(map.lines.len(), 1);
+    assert_eq!(state(&map, web), (Tone::Active, "Healthy"));
 }
 
 #[test]
@@ -434,7 +521,35 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
+}
+
+#[test]
+fn a_volume_shows_how_full_it_is() {
+    let mut project = Project::default();
+    for free in [12, 0] {
+        let nearly_full = if free == 0 {
+            json!(["nearly_full"])
+        } else {
+            json!([])
+        };
+        let volume = project.volume(nearly_full);
+        let usage = json!({ "totalBytes": 100, "usedBytes": 36, "availableBytes": free });
+        volume.usage = serde_json::from_value(usage).unwrap();
+    }
+    // One that nobody gave a name goes by the folder it is in.
+    let unnamed = project.volume(json!([]));
+    unnamed.spec.name = volumes::unnamed(unnamed.id);
+    project.service("web", &[3]);
+    let map = project.map();
+    let (some, full) = (Thing::Volume(id(3, 1)), Thing::Volume(id(3, 2)));
+    assert_eq!(value(&map, some, "Space"), Some("75% used"));
+    assert_eq!(value(&map, full, "Space"), Some("100% used"));
+    assert_eq!(state(&map, full), (Tone::Danger, "Full"));
+    let unnamed = Thing::Volume(id(3, 3));
+    assert_eq!(map.blocks[&unnamed].label, "/data-3");
+    assert_eq!(value(&map, unnamed, "Folder"), None);
 }
 
 #[test]
@@ -445,6 +560,9 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     unused.observed.as_mut().unwrap().attached = false;
     // A newer cluster can say more than this Console knows.
     project.volume(json!(["being_mirrored"]));
+    // Who manages it says nothing about how it does.
+    project.volume(json!(["management_drift", "nearly_full"]));
+    project.volume(json!(["provision_pending", "restore_pending"]));
     let map = project.map();
     assert_eq!(
         state(&map, Thing::Volume(id(3, 1))),
@@ -457,6 +575,14 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     assert_eq!(
         state(&map, Thing::Volume(id(3, 3))),
         (Tone::Idle, "Other state (being_mirrored)")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 4))),
+        (Tone::Warning, "Nearly full")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 5))),
+        (Tone::Busy, "Being filled from a snapshot")
     );
 }
 
@@ -651,6 +777,7 @@ fn only_what_works_may_be_done_with_a_block() {
     project.volume(json!([]));
     project.service("web", &[1]);
     project.route("example.com", 1, "http");
+    project.secret("mail-key", &[1]);
     let (mut blocks, mut canvas) = ProjectBlocks::canvas();
     blocks
         .show(project.map(), &BTreeMap::new(), &mut canvas)
@@ -669,20 +796,28 @@ fn only_what_works_may_be_done_with_a_block() {
         refused(text::VOLUME_NOT_OPENED)
     );
     assert_eq!(answer(&canvas, volume, Action::Move), Ok(()));
-    for action in [
-        Action::Change,
-        Action::ConnectFrom,
-        Action::ConnectTo,
-        Action::Remove,
-    ] {
+    let secret = Thing::Secret(id(6, 1));
+    assert_eq!(
+        answer(&canvas, secret, Action::Open),
+        refused(text::SECRET_NOT_OPENED)
+    );
+    assert_eq!(answer(&canvas, secret, Action::Move), Ok(()));
+    for action in [Action::Change, Action::Remove] {
         assert!(answer(&canvas, service, action).is_err());
         assert!(answer(&canvas, volume, action).is_err());
+        assert!(answer(&canvas, secret, action).is_err());
     }
-    // A line stays, and what it starts at says why.
+    // The line of an address stays, and the address says why.
     let route = Thing::Route(id(1, 1));
     let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
     assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
-    assert_eq!(disconnect(service), refused(text::LINE_OF_SERVICE));
+    assert_eq!(disconnect(service), Ok(()));
+    // Nor is a secret given or taken with a line: the panel does that.
+    assert_eq!(disconnect(secret), refused(text::LINE_OF_SECRET));
+    for action in [Action::ConnectFrom, Action::ConnectTo] {
+        assert!(answer(&canvas, secret, action).is_err());
+    }
+    assert_eq!(disconnect(volume), Ok(()));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));
@@ -691,9 +826,145 @@ fn only_what_works_may_be_done_with_a_block() {
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
 }
 
+#[test]
+fn a_volume_comes_only_where_the_api_takes_one() {
+    use canaveral_sdk::types::{PermanentManager, PermanentState};
+    let mut project = Project::default();
+    let (one, used) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
+    let free = Thing::Volume(id(3, 2));
+    project.service("api", &[1]);
+    project.volume(json!([]));
+    project.volume(json!([]));
+    let refused = |reason: String| Some(Err(reason));
+    let joins = |project: &Project, thing| project.map().joins.get(&thing).cloned();
+    assert_eq!(joins(&project, one), Some(Ok(())));
+    assert_eq!(joins(&project, free), Some(Ok(())));
+    assert_eq!(
+        joins(&project, used),
+        refused("api already uses this volume, and only one can.".into())
+    );
+
+    // The volume of a virtual machine is taken as well, and it has no answer.
+    project.vm("builder", &[2]);
+    let taken = refused("builder already uses this volume, and only one can.".into());
+    assert_eq!(joins(&project, free), taken);
+    assert_eq!(joins(&project, Thing::Vm(id(5, 1))), None);
+
+    project.services[0].spec.workload.config.replicas = 3;
+    let copies =
+        "It has 3 copies, and only one copy can write to a volume. Make it one copy first.";
+    assert_eq!(joins(&project, one), refused(copies.into()));
+    // More copies do not keep a line that is there.
+    assert_eq!(project.map().fixed.get(&one), None);
+
+    let stack = json!({ "kind": "stack", "id": id(9, 1) });
+    let stack: PermanentManager = serde_json::from_value(stack).unwrap();
+    project.services[0].managed_by = stack;
+    let elsewhere = "A stack file manages this service, so it is changed there.";
+    assert_eq!(joins(&project, one), refused(elsewhere.into()));
+    assert_eq!(project.map().fixed[&one], elsewhere);
+
+    project.services[0].state = PermanentState::Deleting;
+    assert_eq!(joins(&project, one), refused(text::BEING_REMOVED.into()));
+}
+
+#[test]
+fn a_virtual_machine_is_a_block_with_a_line_to_its_volume() {
+    let mut project = Project::default();
+    project.volume(json!([]));
+    project.vm("builder", &[1]);
+    project.vm("tester", &[7]);
+    let (builder, tester) = (Thing::Vm(id(5, 1)), Thing::Vm(id(5, 2)));
+    let volume = Thing::Volume(id(3, 1));
+    let map = project.map();
+    assert_eq!(state(&map, builder), (Tone::Active, "Running"));
+    let detail = map.blocks[&builder].detail.as_deref();
+    assert_eq!(detail, Some("Virtual machine, Linux"));
+    let line = Line {
+        from: builder,
+        to: volume,
+    };
+    assert_eq!(map.lines, BTreeSet::from([line]));
+    assert_eq!(state(&map, volume), (Tone::Active, "In use"));
+    // The other one names a volume that is gone.
+    assert_eq!(state(&map, tester), (Tone::Danger, text::VOLUME_GONE));
+    let facts = &map.facts[&builder];
+    assert_eq!(facts.last().unwrap().1, "Intel or AMD, 64-bit");
+
+    // All of it fits the canvas, in the same columns as services.
+    let (mut blocks, mut canvas) = ProjectBlocks::canvas();
+    blocks.show(map, &BTreeMap::new(), &mut canvas).unwrap();
+    assert_eq!(lines(&blocks, &canvas), BTreeSet::from([line]));
+    let block = blocks.block(builder).unwrap();
+    assert_eq!(canvas.action(block, Action::Open), Ok(()));
+}
+
+#[test]
+fn a_virtual_machine_says_how_it_does() {
+    let mut project = Project::default();
+    let vm = Thing::Vm(id(5, 1));
+    project.vm("builder", &[]);
+    for (reported, tone, words) in [
+        ("starting", Tone::Busy, "Starting"),
+        ("ready", Tone::Active, "Running"),
+        ("not_ready", Tone::Warning, "Not ready yet"),
+        ("stopped", Tone::Danger, "Stopped"),
+        ("uncertain", Tone::Warning, "Its machine does not answer"),
+        ("paused", Tone::Idle, "Other state (paused)"),
+    ] {
+        let report = serde_json::from_value(report(0, reported)).unwrap();
+        project.vms[0].observed = vec![report];
+        assert_eq!(state(&project.map(), vm), (tone, words));
+    }
+    // It was edited, and the report is of the version before that.
+    project.vms[0].generation = 2;
+    for (reported, tone, words) in [
+        ("ready", Tone::Busy, "Replacing the old version"),
+        ("stopped", Tone::Idle, "Not reported yet"),
+    ] {
+        let report = serde_json::from_value(report(0, reported)).unwrap();
+        project.vms[0].observed = vec![report];
+        assert_eq!(state(&project.map(), vm), (tone, words));
+    }
+    project.vms[0].observed.clear();
+    let silent = (Tone::Idle, "Not reported yet");
+    assert_eq!(state(&project.map(), vm), silent);
+    let blocked = json!([{ "type": "placement_blocked", "reason": "no_eligible_host" }]);
+    project.vms[0].conditions = serde_json::from_value(blocked).unwrap();
+    let blocked = (Tone::Warning, "No machine can take it");
+    assert_eq!(state(&project.map(), vm), blocked);
+    project.vms[0].state = canaveral_sdk::types::PermanentState::Deleting;
+    assert_eq!(state(&project.map(), vm), (Tone::Busy, "Being removed"));
+}
+
+#[test]
+fn a_card_counts_virtual_machines() {
+    let mut project = Project::default();
+    project.vm("builder", &[]);
+    let says = |project: &Project| outline(project).standing();
+    let one = (look::Tone::Active, "Virtual machine running".to_owned());
+    assert_eq!(says(&project), one);
+    let starting = serde_json::from_value(report(0, "starting")).unwrap();
+    project.vm("tester", &[]).observed = vec![starting];
+    let some = "1 of 2 virtual machines running".to_owned();
+    assert_eq!(says(&project), (look::Tone::Busy, some));
+    let counts = outline(&project).counts();
+    let expected = (look::Kind::Vm, 2, "2 virtual machines".to_owned());
+    assert_eq!(counts, [expected]);
+    // Beside services, those say how the project does.
+    project.service("web", &[]);
+    assert_eq!(says(&project).1, "Service healthy");
+}
+
 fn outline(project: &Project) -> Outline {
+    outline_at(project, Vec::new())
+}
+
+fn outline_at(project: &Project, places: Vec<CanvasPlace>) -> Outline {
     Outline::new(&ProjectLists {
+        places,
         services: project.services.clone(),
+        vms: project.vms.clone(),
         volumes: project.volumes.clone(),
         routes: project.routes.clone(),
     })
@@ -761,8 +1032,13 @@ fn a_card_says_how_a_project_does() {
 #[test]
 fn a_miniature_is_the_canvas_in_small() {
     let mut project = Project::default();
-    project.volume(json!([]));
-    project.volume(json!([]));
+    for _ in 0..3 {
+        project.volume(json!([]));
+    }
+    // Only the last one has a name that someone gave it.
+    for volume in &mut project.volumes[..2] {
+        volume.spec.name = volumes::unnamed(volume.id);
+    }
     project.service("web", &[1]);
     project.route("shop.example", 1, "http");
     let outline = outline(&project);
@@ -771,7 +1047,7 @@ fn a_miniature_is_the_canvas_in_small() {
         .into_iter()
         .map(|(.., words)| words)
         .collect();
-    assert_eq!(counts, ["1 service", "2 volumes", "1 address"]);
+    assert_eq!(counts, ["1 service", "3 volumes", "1 address"]);
 
     let miniature = outline.miniature;
     let places = arrange(&project.map(), &BTreeMap::new());
@@ -787,8 +1063,43 @@ fn a_miniature_is_the_canvas_in_small() {
     let place = places[&Thing::Service(id(2, 1))];
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));
-    // A volume that nothing uses has no folder, so it goes by its size.
+    // One without a name or a folder goes by its size.
     named("10 GB");
+    named("volume-3");
+}
+
+/// The picture on the card of a project is of the canvas that opens from it.
+#[test]
+fn a_miniature_has_the_blocks_where_people_put_them() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    project.service("api", &[]);
+    project.route("shop.example", 1, "http");
+    let place = |kind: &str, thing: Id, x: i64| {
+        serde_json::from_value(json!({ "kind": kind, "id": thing, "x": x, "y": -40 })).unwrap()
+    };
+    // One of them is of a service that is gone.
+    let gone = place("service", id(2, 9), 90_000);
+    let outline = outline_at(&project, vec![place("service", id(2, 1), 2_000), gone]);
+    let at = |name: &str| {
+        let mut blocks = outline.miniature.blocks.iter();
+        let block = blocks.find(|block| block.name == name).unwrap();
+        (block.x, block.y)
+    };
+    assert_eq!(outline.miniature.blocks.len(), 3);
+    assert_eq!(at("web"), (2_000., -40.));
+    // What nobody put anywhere is where the canvas puts it then.
+    let saved = [(
+        Thing::Service(id(2, 1)),
+        BlockPosition { x: 2_000., y: -40. },
+    )];
+    let places = arrange(&project.map(), &saved.into());
+    for (name, thing) in [
+        ("api", Thing::Service(id(2, 2))),
+        ("shop.example", Thing::Route(id(1, 1))),
+    ] {
+        assert_eq!(at(name), (places[&thing].x, places[&thing].y), "{name}");
+    }
 }
 
 #[test]

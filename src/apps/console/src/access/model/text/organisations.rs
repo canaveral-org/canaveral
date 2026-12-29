@@ -14,9 +14,9 @@ pub const FIRST_OWNERS: [(&str, &str); 2] =
 pub const INVITED: usize = 0;
 pub const CREATE: &str = "Create";
 pub const OPEN: &str = "Open";
-pub const DETAILS_SECTION: &str = "Details";
 pub const STATE: &str = "State";
 pub const OWNER_SETUP: &str = "First owner";
+pub const NO_OWNER: &str = "Has no owner yet";
 pub const MEMBERS: &str = "Members";
 pub const PROJECTS: &str = "Projects";
 pub const ORGANISATION_ID: &str = "Organisation ID";
@@ -47,25 +47,24 @@ pub fn count(count: u64, one: &str, many: &str) -> String {
     }
 }
 
-/// What a row of the list shows below the name.
-pub fn row_detail(item: &OrganisationListItem) -> String {
-    format!(
-        "{} · {} · {}",
-        state(&item.state),
-        count(item.member_count, "member", "members"),
-        count(item.project_count, "project", "projects")
-    )
+pub fn members(item: &OrganisationListItem) -> String {
+    count(item.member_count, "member", "members")
 }
 
-/// A row of the list, as it is read out.
-pub fn row_name(item: &OrganisationListItem) -> String {
-    format!(
-        "{}, {}, {}, {}",
-        item.name,
-        state(&item.state),
-        count(item.member_count, "member", "members"),
-        count(item.project_count, "project", "projects")
-    )
+pub fn projects(item: &OrganisationListItem) -> String {
+    count(item.project_count, "project", "projects")
+}
+
+/// The state of an organisation that is not active.
+pub fn unusual(item: &OrganisationListItem) -> Option<String> {
+    (item.state != OrganisationState::Active).then(|| state(&item.state).to_owned())
+}
+
+/// Its card, as it is read out.
+pub fn card_name(item: &OrganisationListItem) -> String {
+    let mut parts = vec![open(&item.name), members(item), projects(item)];
+    parts.extend(unusual(item));
+    parts.join(", ")
 }
 
 /// The name of the button that opens an organisation.

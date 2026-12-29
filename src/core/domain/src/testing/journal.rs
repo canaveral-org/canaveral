@@ -181,6 +181,7 @@ fn service_spec() -> PermanentSpec {
                 model: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     }
 }

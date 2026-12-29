@@ -33,6 +33,10 @@ pub fn export(name: &str, id: Uuid, live: &Live, items: &[Item]) -> Exported {
     left_out.extend(stopped.map(|(name, _)| {
         format!("service {name:?} is stopped now, but in the file it is one that runs")
     }));
+    let fixed = stack.volumes.iter().filter(|(_, volume)| volume.fixed);
+    left_out.extend(fixed.map(|(name, _)| {
+        format!("volume {name:?} is on a chosen node, which the file does not say")
+    }));
     let text = write(&stack);
     // What the API accepts and a file refuses, such as two services on one
     // volume, is said here instead of when someone applies the file.
@@ -194,6 +198,7 @@ fn container(out: &mut Lines, container: &Container) {
         args,
         environment,
         ports,
+        clients,
         health,
         restart,
         volumes,
@@ -221,6 +226,9 @@ fn container(out: &mut Lines, container: &Container) {
     let values = environment.iter().map(|(name, value)| (name, text(value)));
     out.rows(4, "environment", values);
     out.rows(4, "ports", ports.iter());
+    if !clients.is_empty() {
+        out.list(4, "clients", clients.iter());
+    }
     if let Some(health) = health {
         let Health {
             port,

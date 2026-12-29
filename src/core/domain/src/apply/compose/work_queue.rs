@@ -19,14 +19,14 @@ const RUNNING_LIMIT: usize = 1_000;
 /// reserve it.
 type Host<'a> = (&'a Node, &'a CapacityLedger, PlacementRequest);
 
-struct Known {
-    work: WorkRef,
+pub(super) struct Known {
+    pub(super) work: WorkRef,
     project: ProjectScope,
-    until: Option<Timestamp>,
+    pub(super) until: Option<Timestamp>,
 }
 
 impl Known {
-    fn borrowed(&self) -> bool {
+    pub(super) fn borrowed(&self) -> bool {
         self.until.is_some()
     }
 }
@@ -44,11 +44,7 @@ pub(in crate::apply) fn read(
         Some(project) => (OperationId::GetProjectWorkQueue, Target::Project(project)),
     };
     check(reader, identity, route(operation).action(), target)?;
-    let mut sight = Sight {
-        reader,
-        identity,
-        projects: BTreeMap::new(),
-    };
+    let mut sight = Sight::new(reader, identity);
     let (_, nodes) = cluster_nodes(reader)?;
     let mut hosts = Vec::new();
     for node in nodes {
@@ -98,7 +94,11 @@ pub(in crate::apply) fn read(
 }
 
 /// The work behind a reservation, or nothing for one that no longer has any.
-fn running(reader: &impl Reader, workload: Uuid, resources: Resources) -> Decision<Option<Known>> {
+pub(super) fn running(
+    reader: &impl Reader,
+    workload: Uuid,
+    resources: Resources,
+) -> Decision<Option<Known>> {
     if let Some(value) = environment::assigned(reader, workload)? {
         return Ok(Some(borrowed_work(&value)));
     }
@@ -138,7 +138,11 @@ fn borrowed_work(value: &EphemeralRequest) -> Known {
     }
 }
 
-fn permanent_work(value: &PermanentResource, replica: u16, resources: Resources) -> Known {
+pub(super) fn permanent_work(
+    value: &PermanentResource,
+    replica: u16,
+    resources: Resources,
+) -> Known {
     Known {
         work: WorkRef {
             kind: match value.spec.workload {
@@ -159,13 +163,21 @@ fn permanent_work(value: &PermanentResource, replica: u16, resources: Resources)
 
 /// Which projects the reader may look into. An operator without a role in a
 /// project learns that its work takes room, and nothing else about it.
-struct Sight<'r, R> {
+pub(super) struct Sight<'r, R> {
     reader: &'r R,
     identity: Identity,
     projects: BTreeMap<ProjectScope, (bool, bool)>,
 }
 
-impl<R: Reader> Sight<'_, R> {
+impl<'r, R: Reader> Sight<'r, R> {
+    pub(super) fn new(reader: &'r R, identity: Identity) -> Self {
+        Self {
+            reader,
+            identity,
+            projects: BTreeMap::new(),
+        }
+    }
+
     fn sees(&mut self, project: ProjectScope, borrowed: bool) -> Decision<bool> {
         let (permanent, ephemeral) = match self.projects.get(&project) {
             Some(known) => *known,
@@ -188,7 +200,7 @@ impl<R: Reader> Sight<'_, R> {
         Ok(if borrowed { ephemeral } else { permanent })
     }
 
-    fn shown(&mut self, known: &Known) -> Decision<WorkRef> {
+    pub(super) fn shown(&mut self, known: &Known) -> Decision<WorkRef> {
         let mut work = known.work.clone();
         if !self.sees(known.project, known.borrowed())? {
             work.project_id = None;
@@ -454,10 +466,10 @@ fn permanent_reason<R: Reader>(
     if permanent::restart_blocked(reader, object, replica, value.generation)? {
         return Ok(None);
     }
-    let service = matches!(value.spec.workload, PermanentConfig::Service(_));
-    // Nothing on the cluster starts a virtual machine that it cannot restart
-    // on another machine, however much room there is.
-    if !service && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
+    let executor = placement::for_executor(reader, object, value)?;
+    // Nothing on the cluster starts a virtual machine without a Linux guest
+    // that it cannot restart on another machine, however much room there is.
+    if !executor && permanent::protection(reader, object)? != PermanentProtection::FailoverProtected
     {
         return Ok(Some((WaitReason::Machine, None)));
     }
@@ -472,11 +484,11 @@ fn permanent_reason<R: Reader>(
     if matches!(volumes.access, VolumeAccess::Blocked(_)) {
         return Ok(Some((WaitReason::NotReady, None)));
     }
-    if service && !placement::ready(reader, &environment::Quota, object, value)? {
+    if executor && !placement::ready(reader, &environment::Quota, object, value)? {
         return Ok(Some((WaitReason::NotReady, None)));
     }
     let hosts = judge.hosts(|node| {
-        if service {
+        if executor {
             // The room is judged with the ledgers that are loaded already.
             let request = placement::host_request(
                 reader,
@@ -487,7 +499,7 @@ fn permanent_reason<R: Reader>(
                 volumes.node,
                 judge.clock,
                 Gate::Committed,
-                CommandRules::CURRENT,
+                true,
             )?;
             return Ok(request.ok());
         }

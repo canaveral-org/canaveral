@@ -9,10 +9,9 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context,
-    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    WeakEntity, Window,
+    canvas, div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -191,8 +190,11 @@ impl NodesScreen {
     }
 
     /// The panel beside the map, while a node is open.
-    fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn panel(&self, reads: &Reads, narrow: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
+        // Before the map itself is drawn, or the panel would start with what
+        // was known when it was last on screen.
+        reads.map.update(cx, |map, cx| map.seen(cx));
         let machine = reads.map.read(cx).machine(id, cx);
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
@@ -229,7 +231,15 @@ impl NodesScreen {
                     }
                 })
                 .relative()
+                .flex()
                 .flex_none()
+                .map(|this| {
+                    if narrow {
+                        this.w_full()
+                    } else {
+                        this.max_w(kit::most_beside())
+                    }
+                })
                 .h_full()
                 .child(self.take_focus())
                 .child(kit::side_panel(
@@ -367,7 +377,8 @@ impl NodesScreen {
     }
 
     /// Opens the dialog that revokes a join token.
-    pub fn revoke(&mut self, id: Id, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn revoke(&mut self, token: &JoinToken, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, version) = (token.id, token.version);
         let Some(tokens) = self.tokens().cloned() else {
             return;
         };
@@ -382,6 +393,7 @@ impl NodesScreen {
             outcome: None,
         };
         self.open(change, window, cx);
+        change_dialog::takes_away(&self.dialog, cluster::token_name(token), cx);
     }
 
     /// Opens the dialog of a step of a control membership change.
@@ -517,7 +529,7 @@ impl NodesScreen {
                 let rows = cluster::tokens_in_order(items)
                     .into_iter()
                     .map(|token| {
-                        let (id, version) = (token.id, token.version);
+                        let (id, revoked) = (token.id, token.clone());
                         let actions = if token.state == JoinTokenState::Available {
                             vec![kit::action(
                                 ElementId::Name(format!("revoke-{id}").into()),
@@ -525,7 +537,7 @@ impl NodesScreen {
                                 Some(cluster::revoke(token)),
                                 true,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.revoke(id, version, window, cx)
+                                    this.revoke(&revoked, window, cx)
                                 }),
                             )
                             .into_any_element()]
@@ -723,10 +735,10 @@ impl NodesScreen {
 }
 
 impl Render for NodesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
             let text = super::signed_out(&self.session, cx);
-            return div().p_6().child(text).into_any_element();
+            return kit::scrolling("signed-out", div().p_6().child(text)).into_any_element();
         };
         let operator = me.account.operator;
         let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
@@ -735,7 +747,8 @@ impl Render for NodesScreen {
         };
         let selected = self.open.as_ref().map(|(id, _)| *id);
         reads.map.update(cx, |map, _| map.selected = selected);
-        let panel = self.panel(reads, cx);
+        let narrow = kit::is_narrow(window, cx);
+        let panel = self.panel(reads, narrow, cx);
         let settings = self.settings.then(|| self.settings_part(reads, cx));
         let label = if self.settings {
             cluster::HIDE_SETTINGS
@@ -743,7 +756,7 @@ impl Render for NodesScreen {
             cluster::SETTINGS
         };
         let map = div()
-            .p(px(if panel.is_some() { 16. } else { 24. }))
+            .p(kit::points(if panel.is_some() { 16. } else { 24. }))
             .flex()
             .flex_col()
             .gap_8()
@@ -762,15 +775,15 @@ impl Render for NodesScreen {
         div()
             .size_full()
             .flex()
-            .child(
+            .children((!narrow || panel.is_none()).then(|| {
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .child(kit::scrolling("map-scroll", map)),
-            )
+                    .child(kit::scrolling("map-scroll", map))
+            }))
             .children(panel)
             .into_any_element()
     }

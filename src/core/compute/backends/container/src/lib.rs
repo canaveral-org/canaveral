@@ -26,6 +26,8 @@ mod native;
 #[path = "native/oci.rs"]
 mod oci;
 mod output;
+#[cfg(any(target_os = "linux", test))]
+mod pinned;
 pub mod registry;
 #[cfg(any(target_os = "linux", test))]
 mod runtime;
@@ -47,9 +49,13 @@ pub use native::OutputReader;
 #[cfg(target_os = "linux")]
 pub use native::{
     CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
-    VerifiedTool,
+    VerifiedTool, LAUNCHER,
 };
-pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
+pub use output::{
+    read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,
+};
+#[cfg(any(target_os = "linux", test))]
+pub use pinned::{install_pinned_runtime, PinnedRuntime};
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime, UnusedImages};
 pub use spec::*;

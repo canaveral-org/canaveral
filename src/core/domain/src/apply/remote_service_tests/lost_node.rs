@@ -54,6 +54,11 @@ pub(super) fn settle(tx: &mut MemoryTransaction, object: Object, replica: u16) {
                 workload_id: permanent_assignment(object, replica),
             },
         ],
+        LostAction::Forget => {
+            let applied = remote(tx, CONTROL, RemotePlacement::Release { object, replica });
+            assert_eq!(applied, Applied::Empty);
+            vec![]
+        }
         LostAction::FinishScaleDown => vec![Mutation::FinishServiceScaleDown { object, replica }],
         LostAction::ConfirmRemoval => vec![Mutation::ConfirmPermanentRemoval { object }],
     };
@@ -70,7 +75,7 @@ fn delete(tx: &mut MemoryTransaction, owner: Actor, object: Object) {
     resource_reply(commit(tx, owner, Mutation::DeletePermanent { object }));
 }
 
-fn remove(tx: &mut MemoryTransaction, node: NodeActor) {
+pub(super) fn remove(tx: &mut MemoryTransaction, node: NodeActor) {
     let remove = Mutation::RemoveNode { node, force: true };
     assert_eq!(commit(tx, OPERATOR(), remove), Applied::Empty);
 }
@@ -290,4 +295,70 @@ fn a_volume_on_a_removed_node_holds_its_service_until_the_copy_is_given_up() {
     assert!(permanent::row(&f.tx, f.service).is_err());
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(&f.tx), SECOND.node_id).unwrap();
     assert!(ledger.reservations.is_empty() && ledger.volume_copies.is_empty());
+}
+
+#[test]
+fn a_restore_lets_go_of_a_replica_that_control_had_just_settled() {
+    for deleted in [false, true] {
+        let (mut tx, object, owner, works) = running();
+        if deleted {
+            delete(&mut tx, owner, object);
+        } else {
+            stop(&mut tx, owner, object, 50);
+        }
+        remove(&mut tx, HOST);
+        // The replica is settled, and its permit not cleaned up yet.
+        settle(&mut tx, object, 0);
+        let fence = RecordKey::PermanentExecutionFence(works[0].permit.id);
+        assert!(tx.get(&fence).unwrap().is_some());
+        super::restored_control::restore(&mut tx);
+        assert_invariants(&tx, &"a restore after a settled replica");
+        attest(&mut tx, SECOND);
+        drive(&mut tx, object);
+        assert_eq!(tx.get(&fence), Ok(None));
+        assert_invariants(&tx, &"its clean-up");
+        assert_eq!(held(&tx, object), 0);
+        assert_eq!(permanent::row(&tx, object).is_err(), deleted);
+    }
+}
+
+#[test]
+fn a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up() {
+    for deleted in [false, true] {
+        let (mut f, first) = super::vm::running_vm();
+        let vm = f.service;
+        let copy = f.copy();
+        if deleted {
+            f.delete_service();
+        } else {
+            stop(&mut f.tx, f.owner, vm, 50);
+        }
+        // Its host may still report.
+        assert_eq!(lost(&f.tx, vm, 0), None);
+        remove(&mut f.tx, SECOND);
+        let lost_vm = lost(&f.tx, vm, 0).unwrap();
+        assert_eq!(lost_vm.permit, first.permit);
+        assert!(lost_vm.execution.is_some() && lost_vm.attached);
+        // The disk is there and nowhere else, so the operator decides.
+        drive(&mut f.tx, vm);
+        assert_eq!(assigned(&f.tx, vm, 0), Some(SECOND.node_id));
+
+        let discard = Mutation::DiscardVolumeCopy {
+            object: f.volume,
+            copy_id: copy.id,
+            epoch: copy.epoch,
+        };
+        assert_eq!(commit(&mut f.tx, OPERATOR(), discard), Applied::Empty);
+        drive(&mut f.tx, vm);
+        assert_unheard(&mut f.tx, first);
+        assert_eq!(assigned(&f.tx, vm, 0), None);
+        assert_eq!(permanent::report_permit(&f.tx, vm, 0), Ok(None));
+        assert_eq!(permanent::row(&f.tx, vm).is_err(), deleted);
+        if !deleted {
+            assert_eq!(
+                only(&shown(&f.tx, f.owner, vm)).kind,
+                PermanentConditionType::Stopped
+            );
+        }
+    }
 }

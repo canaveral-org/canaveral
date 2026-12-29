@@ -1,31 +1,41 @@
 //! What is read of one service, and the dialogs that change it: each part that
 //! can change has its own. [`crate::service_panel`] draws it.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use canaveral_sdk::types::{Id, Node, ServiceReplicaOutput, ServiceResource};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement as _, Subscription, WeakEntity, Window,
+    App, AppContext as _, Context, Entity, IntoElement as _, Subscription, Task, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
     model::{
-        errors,
+        errors::{self, Wording},
         live::LiveState,
         route::Route,
+        secrets,
         service_forms::{self, ContainerForm},
         services::{self, Copy, CopyState},
-        text::{permanent as shared, services as words},
+        text::{
+            permanent as shared, secrets as secret_words, services as words,
+            volume_use as volume_words,
+        },
+        volume_use::{self, Around, Offer},
     },
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Content, Done, Form, Values},
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Content, Done, Form, Values},
     permanent::{self, field, Reload, Version},
     service_size::SizeForm,
+    show_app::ServiceTile,
     Navigate,
 };
+
+/// How long the service from before a change is shown without a word. Most
+/// answers are there sooner, and a line that comes and goes would only flicker.
+const PATIENCE: Duration = Duration::from_millis(500);
 
 /// Something this screen reads only for some, or only at times.
 struct Extra<T> {
@@ -41,13 +51,18 @@ pub struct ServiceScreen {
     /// read. It is shown until the changed one is read: without it everything
     /// would go for a moment, and the focus with the button that has it.
     before: Option<(u64, WithSpec<ServiceResource>)>,
+    /// Runs while the changed one is read, and says when that takes long.
+    waiting: Option<Task<()>>,
+    late: bool,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<Extra<Vec<Node>>>,
     /// What the copies wrote before they stopped, once one is not well.
     last_exit: Option<Extra<ServiceResource>>,
+    /// What members see of it.
+    tile: Entity<ServiceTile>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl ServiceScreen {
@@ -60,17 +75,22 @@ impl ServiceScreen {
     ) -> Self {
         let session = Session::global(cx);
         let service = live::service(organisation, project, id, cx);
+        let tile = cx.new(|cx| ServiceTile::new(organisation, project, id, cx));
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
+                cx.observe(&tile, |_, _, cx| cx.notify()),
             ],
             place: (organisation, project, id),
             session,
             service,
             before: None,
+            waiting: None,
+            late: false,
             nodes: None,
             last_exit: None,
+            tile,
             navigate,
             dialog: None,
         };
@@ -80,6 +100,10 @@ impl ServiceScreen {
 
     pub fn service(&self) -> &Entity<Live<WithSpec<ServiceResource>>> {
         &self.service
+    }
+
+    pub fn tile(&self) -> &Entity<ServiceTile> {
+        &self.tile
     }
 
     /// The dialog that changes the service, while it is open.
@@ -103,17 +127,41 @@ impl ServiceScreen {
         }
     }
 
+    /// Whether the service that is shown is from before a change made here, and
+    /// the changed one takes long to come. Nothing can be changed until then.
+    pub fn late(&self, cx: &App) -> bool {
+        self.late && self.service.read(cx).state().is_loading()
+    }
+
+    /// Keeps what is shown until the service is read again. When that starts
+    /// anew before the last read ended, the service from before that one stays.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        let epoch = self.session.read(cx).epoch();
+        if let Some(before) = epoch.zip(self.loaded(cx)) {
+            self.before = Some(before);
+        }
+        if self.waiting.is_none() {
+            self.waiting = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.late = true;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
     /// Reads the service again, and the lists it is in.
     fn reload(&self, cx: &Context<Self>) -> Reload {
         let (organisation, project, _) = self.place;
         let (screen, service) = (cx.weak_entity(), self.service.clone());
         Rc::new(move |cx| {
             let _ = screen.update(cx, |screen, cx| {
-                let epoch = screen.session.read(cx).epoch();
-                screen.before = epoch.zip(screen.loaded(cx));
+                screen.keep(cx);
             });
             service.update(cx, |live, cx| live.reload(cx));
             live::reload_services(organisation, project, cx);
+            live::reload_things(organisation, project, cx);
         })
     }
 
@@ -144,8 +192,24 @@ impl ServiceScreen {
             Some(_) => errors::describe_service_removal,
             None => errors::describe_service_change,
         };
+        self.show(change, form, done, window, cx);
+    }
+
+    fn show(
+        &mut self,
+        change: Change,
+        form: Form,
+        done: Option<Done>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let removes = done.is_some();
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+        // The note of a removal says which service it is, with what is lost.
+        if let Some(read) = self.loaded(cx).filter(|_| !removes) {
+            change_dialog::about(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     /// Opens the dialog that stops the service, or starts it when it is
@@ -175,6 +239,57 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that lets the service open connections to the internet,
+    /// or that takes this away again.
+    pub fn change_internet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let on = !services::internet(&read.resource.spec);
+        let (title, intro, submit) = match on {
+            true => (
+                words::INTERNET_ON_TITLE,
+                words::INTERNET_ON_INTRO,
+                words::INTERNET_ON,
+            ),
+            false => (
+                words::INTERNET_OFF_TITLE,
+                words::INTERNET_OFF_INTRO,
+                words::INTERNET_OFF,
+            ),
+        };
+        let mut note = words::internet(&read.resource, on);
+        note.extend(words::managed(&read.resource));
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::set_internet(place, version, &read.spec, on, move |cx| reload(cx), cx)
+        });
+        let change = Change::new(title, intro, Vec::new(), submit, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that replaces every copy.
+    pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (place, reload) = (self.place, self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| {
+            let reload = reload.clone();
+            api::restart(place, move |cx| reload(cx), cx)
+        });
+        let (title, intro) = (words::RESTART_TITLE, words::RESTART_INTRO);
+        let mut change = Change::new(title, intro, Vec::new(), words::RESTART, send);
+        change.describe = errors::describe_restart;
+        let form = Form {
+            note: words::restarting(),
+            ..Form::default()
+        };
+        self.show(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes how many copies there are and how much
@@ -273,6 +388,239 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    /// Opens the dialog that gives a container of the service one of these
+    /// secrets. What there is only one of is not asked.
+    pub fn give_secret(
+        &mut self,
+        offers: Vec<(Id, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let readers = secrets::readers(&read.resource);
+        let only = match offers.as_slice() {
+            [(_, name)] => Some(name.as_str()),
+            _ => None,
+        };
+        let note = secret_words::moving(only, &read.resource);
+        let mut choices = Vec::new();
+        let asks_secret = only.is_none();
+        if asks_secret {
+            let options = offers
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "secret-choice",
+                name: secret_words::SECRET_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        let asks_reader = readers.len() > 1;
+        if asks_reader {
+            let options = readers.iter().map(|(_, name)| (name.clone(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "reader-choice",
+                name: secret_words::READER_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        let intro = match services::rest(&read.resource) {
+            None => secret_words::GIVE_INTRO,
+            Some(_) => secret_words::GIVE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |values: &Values, cx: &mut App| {
+            let mut chosen = values.choices.iter().copied();
+            let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
+            let secret = choose(asks_secret).and_then(|index| offers.get(index));
+            let reader = choose(asks_reader).and_then(|index| readers.get(index));
+            let (secret, _) = secret.ok_or(errors::SECRET_MISSING)?;
+            let (container, _) = reader.ok_or(errors::READER_MISSING)?;
+            let given = (*container, *secret, true);
+            let (version, reload) = (version(cx)?, reload.clone());
+            api::edit_secrets(place, version, &read.spec, given, move |cx| reload(cx), cx)
+        });
+        let title = secret_words::GIVE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), secret_words::GIVE, send);
+        let form = Form {
+            note,
+            choices,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Gives the service a secret that was just made, as the next step.
+    pub fn give_new_secret(
+        &mut self,
+        made: (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.give_secret(vec![made], window, cx);
+        change_dialog::start_at_cancel(&self.dialog, window, cx);
+    }
+
+    /// Opens the dialog that takes a secret from a container of the service.
+    /// The project keeps it.
+    pub fn take_secret(
+        &mut self,
+        container: usize,
+        (secret, name): (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let note = secret_words::moving(Some(&name), &read.resource);
+        let intro = match services::rest(&read.resource) {
+            None => secret_words::TAKE_INTRO,
+            Some(_) => secret_words::TAKE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| -> Result<_, Wording> {
+            let (version, reload) = (version(cx)?, reload.clone());
+            let taken = (container, secret, false);
+            api::edit_secrets(place, version, &read.spec, taken, move |cx| reload(cx), cx)
+        });
+        let title = secret_words::TAKE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), secret_words::TAKE, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Opens the dialog that gives a container of the service one of these
+    /// volumes. What there is only one of is not asked.
+    pub fn give_volume(&mut self, offers: Vec<Offer>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let service = read.resource.clone();
+        let writers = volume_use::writers(&service);
+        let named = |offer| volume_words::offer(offer, self.nodes(cx));
+        let mut note = Vec::new();
+        let mut choices = Vec::new();
+        let asks_volume = offers.len() > 1;
+        if asks_volume {
+            let options = offers
+                .iter()
+                .map(|offer| (offer.id.to_string(), named(offer)));
+            choices.push(ChoiceSpec {
+                id: "volume-choice",
+                name: volume_words::VOLUME_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        } else {
+            note.extend(offers.first().map(named));
+        }
+        let asks_writer = writers.len() > 1;
+        if asks_writer {
+            let options = writers.iter().map(|(_, name)| (name.clone(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "writer-choice",
+                name: volume_words::WRITER_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        if volume_use::moves(&service, &offers) {
+            note.push(volume_words::FOLLOWS.into());
+        }
+        note.push(volume_words::HIDES.into());
+        note.extend(words::managed(&service));
+        let intro = match services::rest(&service) {
+            None => volume_words::GIVE_INTRO,
+            Some(_) => volume_words::GIVE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let screen = cx.weak_entity();
+        let send = Box::new(move |values: &Values, cx: &mut App| {
+            let mut chosen = values.choices.iter().copied();
+            let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
+            let offer = choose(asks_volume).and_then(|index| offers.get(index));
+            let writer = choose(asks_writer).and_then(|index| writers.get(index));
+            let offer = offer.ok_or(errors::VOLUME_MISSING)?;
+            let (container, _) = writer.ok_or(errors::WRITER_MISSING)?;
+            let folder = volume_use::folder(&values.text[0], &service, *container)?;
+            let (organisation, project, _) = place;
+            // Much may have changed since the dialog opened.
+            if let Err(why) = still_free(place, offer.id, &service, &screen, cx) {
+                live::reload_volumes(organisation, project, cx);
+                return Err(why);
+            }
+            let given = (offer.id, Some((*container, folder)));
+            let (version, reload) = (version(cx)?, reload.clone());
+            let reload = move |cx: &mut App| {
+                reload(cx);
+                live::reload_volumes(organisation, project, cx);
+            };
+            api::edit_volumes(place, version, &read.spec, given, reload, cx)
+        });
+        let folder = field(
+            "volume-folder",
+            volume_words::FOLDER_FIELD,
+            volume_words::FOLDER.into(),
+        );
+        let title = volume_words::GIVE_TITLE;
+        let change = Change::new(title, intro, vec![folder], volume_words::GIVE, send);
+        let form = Form {
+            note,
+            choices,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Gives the service a volume that was just made, as the next step.
+    pub fn give_new_volume(&mut self, made: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.give_volume(vec![made], window, cx);
+        change_dialog::start_at_cancel(&self.dialog, window, cx);
+    }
+
+    /// Opens the dialog that takes a volume, which the app has at `folder`,
+    /// from the service. The project keeps it with its data.
+    pub fn take_volume(
+        &mut self,
+        (volume, folder): (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let note = volume_words::taking(&folder, &read.resource, self.nodes(cx));
+        let intro = match services::rest(&read.resource) {
+            None => volume_words::TAKE_INTRO,
+            Some(_) => volume_words::TAKE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| -> Result<_, Wording> {
+            let (version, reload) = (version(cx)?, reload.clone());
+            let (organisation, project, _) = place;
+            let reload = move |cx: &mut App| {
+                reload(cx);
+                live::reload_volumes(organisation, project, cx);
+            };
+            api::edit_volumes(place, version, &read.spec, (volume, None), reload, cx)
+        });
+        let title = volume_words::TAKE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), volume_words::TAKE, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that edits the spec as JSON.
     pub fn edit_as_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
@@ -323,6 +671,7 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, Some(done), window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Reads the nodes for an operator, and what the copies wrote before they
@@ -330,6 +679,8 @@ impl ServiceScreen {
     fn follow(&mut self, cx: &mut Context<Self>) {
         if !self.service.read(cx).state().is_loading() {
             self.before = None;
+            self.waiting = None;
+            self.late = false;
         }
         let operator = self
             .session
@@ -403,5 +754,45 @@ impl ServiceScreen {
         let service = &self.shown(cx)?.resource;
         let copies = services::with_output(services::copies(service), self.output(cx));
         Some((service.clone(), copies))
+    }
+}
+
+/// Whether the service of `screen` can have a volume, by what was read last.
+fn still_free(
+    (organisation, project, _): (Id, Id, Id),
+    volume: Id,
+    service: &ServiceResource,
+    screen: &WeakEntity<ServiceScreen>,
+    cx: &mut App,
+) -> Result<(), Wording> {
+    let volumes = live::volumes(organisation, project, cx);
+    let services = live::service_resources(organisation, project, cx);
+    // Nothing read them for a volume that was just made, which none has.
+    let vms = match live::known_vms(organisation, project, cx) {
+        Some(vms) => vms.state().items(),
+        None => Some(&[][..]),
+    };
+    let volumes = volumes.read(cx).state().items();
+    let services = services.read(cx).state().items();
+    let (Some(volumes), Some(services), Some(vms)) = (volumes, services, vms) else {
+        return Err(errors::VOLUME_NOT_FREE);
+    };
+    let screen = screen.upgrade();
+    let screen = screen.as_ref().map(|screen| screen.read(cx));
+    let now = screen.and_then(|screen| screen.service.read(cx).state().loaded());
+    let around = Around {
+        volumes,
+        services,
+        vms,
+        nodes: screen.map_or(&[], |screen| screen.nodes(cx)),
+    };
+    let service = now.map_or(service, |now| &now.resource);
+    let unread = screen.is_some_and(|screen| {
+        let nodes = screen.nodes.as_ref();
+        nodes.is_some_and(|nodes| !nodes.live.read(cx).state().has_answered())
+    });
+    match around.check(service, volume) {
+        Err(why) if unread && why == errors::VOLUME_ELSEWHERE => Err(errors::MACHINES_UNREAD),
+        checked => checked.map(|_| ()),
     }
 }

@@ -805,6 +805,7 @@ fn continuation_evidence_names_verified_issuers_only_once_installed() {
             .filter(|record| record["event"] == "continuation")
             .collect()
     };
+    let _second = second_subscriber();
     let (exact, heartbeat, installed, peer) =
         tracing::subscriber::with_default(crate::supervisor_logger(writer), || {
             let peer = Uuid::new_v4();
@@ -942,12 +943,20 @@ fn continuation_evidence_names_verified_issuers_only_once_installed() {
     ns(record, "installed_ns");
 }
 
+/// Keep it while a test reads its log. With only one subscriber, `tracing`
+/// asks just the thread that reaches an event first, so a test that runs
+/// beside this one could turn the event off for both.
+fn second_subscriber() -> tracing::Dispatch {
+    tracing::Dispatch::new(tracing_subscriber::registry())
+}
+
 /// The placement evidence records `run` writes, read back as the JSON the
 /// supervisor journal carries. The subscriber is this thread's scoped
 /// default; each run thread inherits it from `spawn_run`.
 fn placement_evidence<T>(run: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
     let log = tempfile::NamedTempFile::new().unwrap();
     let writer = log.reopen().unwrap();
+    let _second = second_subscriber();
     let value = tracing::subscriber::with_default(crate::supervisor_logger(writer), run);
     (value, placement_records(log.path()))
 }
@@ -1055,6 +1064,7 @@ fn a_run_its_session_drops_records_its_stop_as_released() {
 
     let log = tempfile::NamedTempFile::new().unwrap();
     let writer = log.reopen().unwrap();
+    let _second = second_subscriber();
     let (exact, stop) = tracing::subscriber::with_default(crate::supervisor_logger(writer), || {
         let mut trial = Lifecycle::new();
         let (exact, heartbeat) = trial.prepare(None);

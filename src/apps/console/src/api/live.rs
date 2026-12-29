@@ -18,8 +18,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceMetrics,
-        ServiceResource, SetupAudit, VmResource, VolumeResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
+        ServiceMetrics, ServiceResource, SetupAudit, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
@@ -43,7 +43,8 @@ use crate::{
 #[path = "../project_canvas/api/read.rs"]
 mod project_canvas;
 
-pub use project_canvas::{project_places, project_things, ProjectThings};
+pub(super) use project_canvas::read_places;
+pub use project_canvas::{project_places, project_things, reload_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
@@ -102,6 +103,20 @@ mod tests {
         assert_eq!(refresh.next(&Err::<(), _>(invalid(401))), None);
         assert_eq!(refresh.next(&Err::<(), _>(invalid(403))), None);
     }
+
+    #[test]
+    fn a_service_is_stopped_once_no_copy_runs() {
+        let mut service = serde_json::json!({
+            "id": "2c000000-0000-4000-8000-000000000001",
+            "spec": { "name": "api", "workload": { "config": { "stopped": true } } },
+        });
+        let stopped = |service: &Value| ServiceName::decode(service.clone()).unwrap().stopped;
+        assert!(!stopped(&service));
+        service["conditions"] = serde_json::json!([{ "type": "stopped" }]);
+        assert!(stopped(&service));
+        service["spec"]["workload"]["config"]["stopped"] = false.into();
+        assert!(!stopped(&service));
+    }
 }
 
 /// Whether a screen drew the data since its last answer. See
@@ -128,6 +143,12 @@ pub struct Live<T> {
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    /// Every installation of this version has it, so "not found" means that
+    /// the installation is older.
+    always_there: bool,
+    /// Set when another version of the installation could be why the last read
+    /// failed: [`Session::changes`] at that time.
+    suspected: Option<u64>,
     /// The wait after a read that succeeded.
     every: Duration,
     sight: Option<Sight>,
@@ -150,6 +171,8 @@ impl<T: Send + 'static> Live<T> {
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            always_there: false,
+            suspected: None,
             every: REFRESH_INTERVAL,
             sight: None,
             _session: observing,
@@ -180,6 +203,11 @@ impl<T: Send + 'static> Live<T> {
     /// here than on every screen.
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
         self.describe = describe;
+        self
+    }
+
+    pub(super) fn always_there(mut self) -> Self {
+        self.always_there = true;
         self
     }
 
@@ -227,9 +255,21 @@ impl<T: Send + 'static> Live<T> {
         }
     }
 
+    /// Reads again after a change, and keeps what is on screen until the answer.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refresh.can_reload() {
+            self.read(false, cx);
+        }
+    }
+
     fn session_changed(&mut self, cx: &mut Context<Self>) {
-        let epoch = self.session.read(cx).epoch();
+        let session = self.session.read(cx);
+        let (epoch, changes) = (session.epoch(), session.changes());
         if epoch == self.epoch {
+            if self.suspected.is_some_and(|before| before != changes) {
+                self.suspected = None;
+                self.reload(cx);
+            }
             return;
         }
         self.epoch = epoch;
@@ -270,6 +310,11 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.report(error, cx));
                     return None;
                 }
+                let listed = this.always_there;
+                this.suspected = answer.as_ref().err().and_then(|error| {
+                    this.session
+                        .update(cx, |session, cx| session.suspect(error, listed, cx))
+                });
                 let delay = this.refresh.next(&answer);
                 if let Some(sight) = &mut this.sight {
                     sight.seen = false;
@@ -324,7 +369,7 @@ fn pages<T: Send + 'static, R: 'static>(
                 .collect()
         })
     });
-    Live::new(read, Vec::is_empty, cx)
+    Live::new(read, Vec::is_empty, cx).always_there()
 }
 
 /// The organisations that the account can see, shared by every screen that
@@ -371,6 +416,7 @@ pub fn installation(cx: &mut App) -> Entity<Live<Installation>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -384,6 +430,7 @@ pub fn diagnostics(cx: &mut App) -> Entity<Live<InstallationDiagnostics>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -467,6 +514,7 @@ pub fn node_defaults(cx: &mut App) -> Entity<Live<NodeDefaults>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -495,6 +543,7 @@ pub fn join_material(cx: &mut App) -> Entity<Live<JoinMaterial>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -508,6 +557,7 @@ pub fn control_set(cx: &mut App) -> Entity<Live<ControlSetReport>> {
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
@@ -540,12 +590,20 @@ pub fn placement(query: PlacementQuery, cx: &mut App) -> Entity<Live<PlacementEx
             |_| false,
             cx,
         )
+        .always_there()
     })
 }
 
 /// Reads a value of the contract from JSON.
 fn decode<T: Decode>(value: Value) -> Option<T> {
     T::decode(value)
+}
+
+/// As the API sent it.
+impl Decode for Value {
+    fn decode(value: Value) -> Option<Self> {
+        Some(value)
+    }
 }
 
 /// A generated type that a [`Live`] reads.
@@ -581,19 +639,37 @@ decode!(
     HostnameStatus,
     IngressStatus,
     DatabaseResource,
-    VolumeResource
+    VolumeResource,
+    SecretResource
 );
 
-/// A service of a project, by its ID, its name and its volumes. A service whose
-/// spec this version cannot read in full is still one that a database can be
-/// connected to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name, its ports and its volumes. A
+/// service whose spec this version cannot read in full is still one that a
+/// database can be connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
+        let asked = value.pointer("/spec/workload/config/stopped");
+        let conditions = value.get("conditions").and_then(Value::as_array);
+        let mut conditions = conditions.into_iter().flatten();
+        // Until it has this condition, copies of it can still run.
+        let stopped = asked.and_then(Value::as_bool) == Some(true)
+            && conditions.any(|one| one.get("type").and_then(Value::as_str) == Some("stopped"));
         let containers = value.pointer("/spec/workload/config/containers");
-        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let containers = containers.and_then(Value::as_array);
+        let ports = containers.and_then(|containers| {
+            let mut ports = Vec::new();
+            for container in containers {
+                for port in container.get("ports")?.as_array()? {
+                    ports.push(port.get("name")?.as_str()?.to_owned());
+                }
+            }
+            Some(ports)
+        });
         let volumes = containers
+            .into_iter()
+            .flatten()
             .filter_map(|container| container.get("volumes")?.as_array())
             .flatten()
             .filter_map(|used| {
@@ -610,6 +686,8 @@ impl Decode for ServiceName {
             id,
             name,
             leaving: false,
+            stopped,
+            ports,
             volumes,
         })
     }
@@ -974,6 +1052,12 @@ pub fn vms(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VmRes
     )
 }
 
+/// The virtual machines of a project, if a screen has read them.
+pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<&Live<Vec<VmResource>>> {
+    let ProjectList(kept, kept_project, live) = cx.try_global::<ProjectList<VmResource>>()?;
+    ((*kept, *kept_project) == (organisation, project)).then(|| live.read(cx))
+}
+
 /// One virtual machine: `getVm`.
 pub fn vm(
     organisation: Id,
@@ -1007,6 +1091,28 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
+}
+
+/// The secrets of a project by name, without their values: `listSecrets`, every
+/// page, shared. Only an admin of the project may read it.
+pub fn secrets(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<SecretResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_secrets(organisation, project, page),
+        cx,
+    )
+}
+
+/// Reads the secrets of a project again, also on its canvas.
+pub fn reload_secrets(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<SecretResource>(organisation, project, cx);
+    project_canvas::reload_things(organisation, project, cx);
+}
+
+/// Reads the volumes of a project again.
+pub fn reload_volumes(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<VolumeResource>(organisation, project, cx);
 }
 
 /// One route: `getRoute`.

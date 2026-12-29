@@ -155,12 +155,16 @@ sudo ./canaverald install
 A control node needs more steps, because the cluster must admit it first:
 
 1. Run `install --mode control-join --stage --network-config JSON`. The JSON
-   sets `replication_bind`.
+   sets `replication_bind` and `enrolment_bind`, two addresses that the other
+   machines reach.
 2. Enrol it with `join --system` as above, using an offer with control
    disabled, then grant it the control role through the existing cluster.
 3. As the service account, run the staged executable with
-   `control-request --system --replication-address ADDRESS:PORT`, the same
-   address as `replication_bind`. It prints an `AddLearner` change.
+   `control-request --system --replication-address ADDRESS:PORT
+   --enrolment-address ADDRESS:PORT`, with the addresses of `replication_bind`
+   and `enrolment_bind`. It prints an `AddLearner` change. While container
+   services or VMs run, a node without the second address cannot be
+   promoted.
 4. On the existing cluster, commit that change in two calls of
    `canaveral --operation-id ID node membership REQUEST.json`. Choose one new
    UUID as `ID` and use it for both. `REVISION` is the `term`, `index` and
@@ -170,6 +174,14 @@ A control node needs more steps, because the cluster must admit it first:
    second `{"action":"apply","expectedRevision":REVISION}`.
 5. Run `sudo ./canaverald install` again. It checks the admission before it
    starts the service. Wait until the node has caught up before you promote it.
+6. If the cluster orders certificates, give the new node the same settings for
+   them, such as `acme_accept_terms`, and a copy of the first control node's
+   `hostname-wrapping-key` in its state directory, with the daemon's account as
+   its owner and mode 0600. Then restart the service. Certificates are not
+   renewed while a control node without both leads.
+7. If the cluster has secrets, also copy `service-secrets-wrapping-key`, with
+   the same owner and mode. This needs no restart. A control node without it
+   can't store or read a secret while it leads.
 
 ### The mesh network (Linux)
 
@@ -189,6 +201,94 @@ then. It adds two services that start with the machine:
 - `canaveral-mesh.service` runs it, as the service account.
 
 An upgrade keeps the network in place, and `uninstall` removes both.
+
+### Containers (Linux)
+
+Add `--runtime containers` as well, and the machine runs containers for
+projects. It turns `--managed-mesh` on by itself and needs `--mode host-join`.
+
+```sh
+sudo ./canaverald install --mode host-join --runtime containers --stage
+```
+
+Canaveral downloads the versions of containerd and runc that belong to its
+release, checks them and keeps them in `/var/lib/canaveral-containers`. A new
+release brings newer versions along. Docker or another runtime on the same
+machine is neither used nor changed. The machine needs the memory controller of
+cgroup v2, 8 GB of free disk space and a few common programs. The installer
+names the packages that are missing and changes nothing then.
+
+Three more services start with the machine, all as root:
+
+- `canaveral-keeper.service` ends a container that no executor has renewed in
+  time. If it stops, it ends every container. An upgrade leaves it running, so a
+  new version of it starts with the machine's next restart. To start it earlier,
+  drain the node and restart this service, which also restarts the executor.
+  Drain it before you restart the machine too: the containers get no time to end
+  by themselves then.
+- `canaveral-containerd.service` runs the containers.
+- `canaveral-executor.service` starts and stops them for the daemon. After an
+  upgrade it takes over the containers that still run. It ends one that uses a
+  volume or a secret, or that it can't fully account for, and the service gets a
+  new copy.
+
+The machine takes work once an administrator dedicates it to an organisation. It
+then stays with that organisation. To give it to another one, remove it with its
+data and install it again.
+`uninstall` ends the containers and keeps their images and volumes. With
+`--purge-all-state-without-confirmation` it deletes those too.
+
+#### Take over a node you set up by hand
+
+A Linux node that runs from your own services can become a managed one and
+keep its identity and volumes. Use the version it runs today, and
+upgrade afterwards. For a node with containers:
+
+1. Stop every service with a container on this node, with
+   `canaveral permanent … service stop`, and wait until it shows `stopped`.
+   Its volumes and settings stay.
+2. Stop and disable your own system services, then restart the machine.
+3. Install, and name the directories your system services used:
+
+   ```sh
+   sudo ./canaverald install --mode host-join --runtime containers --adopt '{
+     "state": "/srv/node/state",
+     "executor": "/srv/node/executor.json",
+     "queue": "/srv/node/queue",
+     "imageDisk": "/srv/node/images.ext4"
+   }'
+   ```
+
+`state` is what you pass as `--state-dir`, `executor` as `--config` and `queue`
+as `--queue`. `imageDisk` is the file behind your directory for images. A node
+without containers needs only `state`, and `--managed-mesh` in place of
+`--runtime`. The node keeps its address range and the limits in `executor`.
+
+A control node needs `--mode bootstrap`, or `control-join` if it joined an
+existing cluster, and `--managed-mesh`. Put the settings it runs with today in
+`--network-config`. The installer refuses a setting it doesn't know, before it
+changes anything. Two kinds of files need attention:
+
+- **Paths:** `state` becomes `/var/lib/canaveral-core`. If a certificate, key
+  or list of registry images is in the old directory, give its new path. Copy
+  a list from elsewhere into the old directory first, and set
+  `registry_imports` to its new path.
+- **Access:** the service runs as the account `canaveral-core`, which must be
+  able to read the certificate and key. It can't read files in `/home`,
+  `/root`, `/tmp` or `/var/tmp`. The list of registry images must belong to
+  that account with mode 0600, also after you edit it. The service reads the
+  list only when it starts, so restart it after a change.
+
+The installer moves the data and makes no copy, so everything must be on the
+file system that holds `/var/lib`. It refuses while something still uses the
+data. It also refuses while the node has containers, and then prints the
+command for each one. Afterwards, start the services again with
+`canaveral permanent … service start`.
+
+To go back, stop the services in the same way, run
+`sudo ./canaverald uninstall --give-back` with the same version, and enable
+your system services again.
+If the earlier setup had no volumes, delete the volumes you made since then first.
 
 ## Verify a download
 

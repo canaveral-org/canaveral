@@ -48,7 +48,7 @@ impl Start {
         let PermanentConfig::Service(spec) = &mut desired.workload else {
             panic!("not a service");
         };
-        let refer = |object: Object| SecretRef { id: object.id };
+        let refer = |object: Object| SecretRef { id: object.id }.into();
         spec.containers[0].secrets = secrets.map(refer).into();
         spec.containers[1].secrets = vec![refer(secrets[1])];
         let edit = Mutation::EditPermanent {
@@ -158,8 +158,12 @@ impl Start {
     }
 }
 
+fn received(by_incarnation: BTreeMap<u64, Version>) -> Record {
+    Record::SecretDeliveries([(HOST.node_id, by_incarnation)].into())
+}
+
 fn on_record(revision: Version) -> Option<Record> {
-    Some(Record::SecretDeliveries([(HOST.node_id, revision)].into()))
+    Some(received([(HOST.incarnation, revision)].into()))
 }
 
 const REFUSED: ErrorCode = ErrorCode::PermanentReportAuthority;
@@ -257,6 +261,36 @@ fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
     }
 }
 
+/// A drain that begins during a start does not take its secrets away, or the
+/// copy would fail while its host still keeps it. Once control told the copy
+/// to leave, it gets nothing more.
+#[test]
+fn a_draining_host_gets_the_secrets_of_a_start_until_the_copy_must_leave() {
+    let mut start = Start::new();
+    let work = start.work;
+    start.report(1, RemoteResult::Accepted);
+    report_features(&mut start.tx, SECOND, &SERVICE_FEATURES);
+    let mut node = fixture_node(&start.tx, HOST);
+    node.cluster.placement.draining = true;
+    put_node(&mut start.tx, node);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert!(start.read(Actor::Node(HOST), 0).is_ok());
+
+    // The step that tells a copy to leave, without the extra copy before it.
+    let held = WithdrawnSlot {
+        node: HOST,
+        revision: work.permit.reservation_revision.unwrap(),
+    };
+    let moves = ServiceMoves {
+        withdrawn: [(0, held)].into(),
+        ..ServiceMoves::default()
+    };
+    let key = RecordKey::ServiceMoves(start.service);
+    start.tx.put(key, Record::ServiceMoves(moves)).unwrap();
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+}
+
 #[test]
 fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
     let mut start = Start::new();
@@ -290,6 +324,76 @@ fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
     );
 }
 
+/// Reading a secret names the machines that took its current value with them,
+/// to whoever may read it, until somebody stores a new one.
+#[test]
+fn a_secret_says_which_lost_machine_has_its_current_value() {
+    fn left_on(start: &Start, object: Object) -> Vec<Uuid> {
+        let get = QueryKind::Get(Subject::Object(object));
+        let Ok(View::Resource(Resource::Secret(shown))) = read_as(&start.tx, start.owner, get)
+        else {
+            panic!("no secret");
+        };
+        let list = QueryKind::List {
+            collection: object.collection,
+            after: None,
+            limit: 10,
+        };
+        let Ok(View::Page(page)) = read_as(&start.tx, start.owner, list) else {
+            panic!("no page");
+        };
+        assert!(page.items.contains(&Resource::Secret(shown.clone())));
+        shown.left_on
+    }
+    fn change(start: &mut Start, change: impl FnOnce(&mut Node)) {
+        let object = obj(Collection::Nodes, HOST.node_id);
+        let mut node = fixture_node(&start.tx, HOST);
+        change(&mut node);
+        start
+            .tx
+            .put(
+                RecordKey::Subject(Subject::Object(object)),
+                Record::Resource(Resource::Node(node)),
+            )
+            .unwrap();
+    }
+
+    let mut start = Start::new();
+    let work = start.work;
+    let [one, two] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    // A machine in use is no reason to replace anything.
+    assert!(left_on(&start, one).is_empty());
+
+    change(&mut start, |node| node.cluster.placement.fenced = true);
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    change(&mut start, |node| node.cluster.placement.fenced = false);
+    assert!(left_on(&start, one).is_empty());
+
+    change(&mut start, |node| node.cluster.state = NodeState::Removed);
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    // Another machine under the same ID does not bring the first one back.
+    change(&mut start, |node| {
+        node.cluster.state = NodeState::Active;
+        node.cluster.incarnation += 1;
+    });
+    assert_eq!(left_on(&start, one), [HOST.node_id]);
+    start.replace(one, 2, 7);
+    assert!(left_on(&start, one).is_empty());
+    assert_eq!(left_on(&start, two), [HOST.node_id]);
+
+    // It is worked out for the reader and never part of the record.
+    let key = RecordKey::Subject(Subject::Object(two));
+    let Some(Record::Resource(Resource::Secret(mut stored))) = start.tx.get(&key).unwrap() else {
+        panic!("no record");
+    };
+    assert!(stored.left_on.is_empty());
+    stored.left_on.push(HOST.node_id);
+    let row = Record::Resource(Resource::Secret(stored));
+    assert!(check_snapshot_row(&key, &row, Uuid::nil()).is_err());
+}
+
 /// A snapshot takes the record along, and only a sound one.
 #[test]
 fn a_snapshot_keeps_what_a_host_received() {
@@ -301,22 +405,66 @@ fn a_snapshot_keeps_what_a_host_received() {
     let key = RecordKey::SecretDeliveries(object);
     let check = |record: &Record| check_snapshot_row(&key, record, Uuid::nil());
     assert!(check(&start.received(object).unwrap()).is_ok());
-    for nodes in [
-        [].into(),
-        [(HOST.node_id, 0)].into(),
-        [(Uuid::nil(), 1)].into(),
+    for record in [
+        Record::SecretDeliveries([].into()),
+        Record::SecretDeliveries([(Uuid::nil(), [(1, 1)].into())].into()),
+        received([].into()),
+        received([(0, 1)].into()),
+        received([(1, 0)].into()),
     ] {
-        assert!(check(&Record::SecretDeliveries(nodes)).is_err());
+        assert!(check(&record).is_err());
     }
 }
 
-/// Before hosts delivered secrets, control placed such a service on any host.
-/// A control node that replays that entry later has to give the same answer.
+/// The machine that was removed still has the value, whoever joins under its
+/// ID afterwards.
 #[test]
-fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
-    let (mut tx, _, service, _) = Start::unplaced();
-    let mut able = tx.clone();
-    report_features(&mut able, HOST, &SERVICE_FEATURES);
+fn a_machine_that_joins_again_does_not_hide_what_the_old_one_received() {
+    let mut start = Start::new();
+    let [one, two] = start.secrets;
+    start.report(1, RemoteResult::Accepted);
+    for secret in [one, two] {
+        let earlier = Record::SecretDeliveries([(HOST.node_id, [(9, 1)].into())].into());
+        let key = RecordKey::SecretDeliveries(secret);
+        start.tx.put(key, earlier).unwrap();
+    }
+    start.replace(two, 2, 7);
+    assert_eq!(
+        start.read(Actor::Node(HOST), 0),
+        Err(ErrorCode::PermanentReportStale)
+    );
+    assert_eq!(start.deliver(start.work, HOST_KEY), Applied::Empty);
+    // The first value is still in use, so both count. The second was replaced.
+    assert_eq!(
+        (start.received(one), start.received(two)),
+        (
+            Some(received([(HOST.incarnation, 1), (9, 1)].into())),
+            on_record(2)
+        )
+    );
+}
+
+/// Apply a command of control the way the log does: always under the same
+/// rules, so only the command itself says that hosts deliver secrets.
+fn logged(tx: &mut MemoryTransaction, action: &RemotePlacement, secret_files: bool) -> Applied {
+    let entry = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        operation: None,
+        if_match: None,
+        mutation: Mutation::RemotePlacement {
+            controller: CONTROL,
+            time: SAMPLE,
+            action: Box::new(action.clone()),
+            secret_files,
+        },
+    });
+    let Outcome::V1(applied) = apply_under(tx, entry, CommandRules::OwnersBuild).unwrap();
+    applied
+}
+
+/// The reservation control asks for in this state, and the offer after it.
+fn asked_by_control(tx: &MemoryTransaction, service: Object) -> (NodeActor, [RemotePlacement; 2]) {
     let View::ServicePlacement {
         decision:
             PlacementDecision::Place {
@@ -325,11 +473,10 @@ fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
                 ..
             },
         ..
-    } = placement(&able, service, 0)
+    } = placement(tx, service, 0)
     else {
         panic!("no placement");
     };
-    assert_eq!(node, HOST);
     let reserve = RemotePlacement::Reserve {
         object: service,
         replica: 0,
@@ -343,34 +490,50 @@ fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
         generation: 2,
         node,
     };
-    let logged = |tx: &mut MemoryTransaction, action: &RemotePlacement, rules| {
-        let entry = Command::V2(CommandV2 {
-            actor: Actor::Internal,
-            at: 0,
-            operation: None,
-            if_match: None,
-            mutation: Mutation::RemotePlacement {
-                controller: CONTROL,
-                time: SAMPLE,
-                action: Box::new(action.clone()),
-            },
-        });
-        let Outcome::V1(applied) = apply_under(tx, entry, rules).unwrap();
-        applied
-    };
-    let (before, now) = (CommandRules::ServiceSecrets, CommandRules::CURRENT);
+    (node, [reserve, offer])
+}
+
+/// Apply asks the same of a host as control did when it chose one. Otherwise
+/// it prefers a host that cannot deliver, and refuses the right one for ever.
+#[test]
+fn a_service_with_secrets_is_placed_beside_a_host_that_cannot_deliver_them() {
+    let (mut tx, _, service, _) = Start::unplaced();
+    report_features(&mut tx, SECOND, &SERVICE_FEATURES);
+    let (node, [reserve, offer]) = asked_by_control(&tx, service);
+    assert_eq!(node, SECOND);
     assert_eq!(
-        logged(&mut tx.clone(), &reserve, now),
+        logged(&mut tx.clone(), &reserve, false),
         Applied::Rejected(ErrorCode::NoEligibleNode)
     );
-    let reserved = logged(&mut tx, &reserve, before);
+    let reserved = logged(&mut tx, &reserve, true);
+    assert!(!matches!(reserved, Applied::Rejected(_)), "{reserved:?}");
+    assert!(matches!(
+        logged(&mut tx, &offer, true),
+        Applied::PermanentPermit(_)
+    ));
+}
+
+/// Before hosts delivered secrets, control placed such a service on any host.
+/// A control node that replays that entry later has to give the same answer.
+#[test]
+fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
+    let (mut tx, _, service, _) = Start::unplaced();
+    let mut able = tx.clone();
+    report_features(&mut able, HOST, &SERVICE_FEATURES);
+    let (node, [reserve, offer]) = asked_by_control(&able, service);
+    assert_eq!(node, HOST);
+    assert_eq!(
+        logged(&mut tx.clone(), &reserve, true),
+        Applied::Rejected(ErrorCode::NoEligibleNode)
+    );
+    let reserved = logged(&mut tx, &reserve, false);
     assert!(!matches!(reserved, Applied::Rejected(_)), "{reserved:?}");
     assert_eq!(
-        logged(&mut tx.clone(), &offer, now),
+        logged(&mut tx.clone(), &offer, true),
         Applied::Rejected(REFUSED)
     );
     assert!(matches!(
-        logged(&mut tx, &offer, before),
+        logged(&mut tx, &offer, false),
         Applied::PermanentPermit(_)
     ));
 }

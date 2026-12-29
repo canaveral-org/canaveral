@@ -7,7 +7,7 @@ use canaveral_domain::ProjectImage;
 #[cfg(any(target_os = "linux", test))]
 use canaveral_domain::MAX_PROJECT_IMAGES;
 use canaverald::control_renewal::AuthorityEpoch;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 
 pub(super) const REPLY_BYTES: usize = 512 * 1024;
@@ -25,6 +25,22 @@ const SCAN_PAUSE: Duration = Duration::from_secs(2);
 /// consumer 14 s, so that keeps 7 s of slack. One request per step keeps
 /// the loop within 20 of a node's 32 placement requests per five seconds.
 const SCAN_STEP: Duration = Duration::from_millis(250);
+/// The wait between scans while this host replaces a container: it ended, or
+/// the host does not know yet whether it runs.
+/// Its next steps come from control one by one: hand back the old permit,
+/// release a volume, start the new one.
+const REPLACING_PAUSE: Duration = Duration::from_millis(750);
+/// The quick scans keep the loop within this many requests per five seconds.
+/// That is what it sends for three containers at its ordinary pace, so it
+/// takes nothing from the starts, the fence floors and the volumes, which
+/// share the node's 32. With more containers the pauses get longer, up to
+/// `SCAN_PAUSE`.
+const REPLACING_REQUESTS: usize = 12;
+/// The scans at that pace after a container ended: ten seconds of them. It is
+/// also the most the host has in hand for all its containers together, and
+/// each ordinary pause gives one back. A host that cannot finish, or whose
+/// containers keep ending, is back at `SCAN_PAUSE` after that.
+const REPLACING_SCANS: u32 = 14;
 /// The requests lost for want of a connection for which the member still
 /// retries and catches up at the scan step. Refused and reset connections
 /// fail at once, and these then span the 14 s a running sample leaves a
@@ -106,6 +122,10 @@ pub(super) enum Request {
     PinnedImages {
         nonce: Uuid,
         images: BTreeSet<ProjectImage>,
+    },
+    /// Which organisation this host serves.
+    Tenancy {
+        nonce: Uuid,
     },
     /// Which permits this host may still be asked about. A control node that
     /// does not know the request closes the connection, and the host keeps its
@@ -252,6 +272,14 @@ pub(super) enum Reply {
         recipient: SubjectId,
         pinned: BTreeSet<ProjectImage>,
     },
+    Tenancy {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        /// Absent while the node serves every organisation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organisation_id: Option<Uuid>,
+    },
     /// See [`canaveral_domain::View::SettledPermits`].
     SettledPermits {
         nonce: Uuid,
@@ -307,6 +335,7 @@ pub(super) enum Reply {
         /// another answer for the next container starts over, so a start
         /// never mixes values from before and after a replacement.
         revisions: BTreeMap<Uuid, Version>,
+        /// One for each secret of the container, in the order of their IDs.
         files: Vec<SecretFile>,
     },
 }
@@ -409,6 +438,14 @@ pub(super) struct Member {
     /// ran without losing one. Past `CATCH_UP_REQUESTS` neither retries nor
     /// scans are hurried.
     lost: u32,
+    /// Scans still to do at `REPLACING_PAUSE` since a container last ended.
+    replacing: u32,
+    /// How many of those this host may do at all; see `REPLACING_SCANS`.
+    allowance: u32,
+    /// When the requests of the last `MIN_HEARTBEAT` were sent.
+    sent: VecDeque<tokio::time::Instant>,
+    /// The requests of the scan under way, or of the last one.
+    scan_requests: usize,
 }
 
 impl Member {
@@ -457,6 +494,10 @@ impl Member {
             unreached: false,
             catch_up: false,
             lost: 0,
+            replacing: 0,
+            allowance: REPLACING_SCANS,
+            sent: VecDeque::new(),
+            scan_requests: 0,
         })
     }
 
@@ -465,7 +506,8 @@ impl Member {
     /// work to observe while polls are withheld, or a scan to catch up after
     /// a lost connection), or after a pending report or a poll with work
     /// executing that failed for want of a connection; otherwise and after
-    /// any other failure a full pause. A sustained loss of connections ends
+    /// any other failure a full pause. After a container ended the pauses are
+    /// short for a while (`REPLACING_SCANS`). A sustained loss of connections ends
     /// the catching up and the retries (`CATCH_UP_REQUESTS`).
     pub(super) fn next_pause(&self, passed: bool) -> Duration {
         let report = matches!(self.journal.active, Some(Stage::Report { .. }));
@@ -478,9 +520,29 @@ impl Member {
         let retry = hurry && self.unreached && (report || !self.executing.is_empty());
         if (passed && mid_scan) || (!passed && retry) {
             SCAN_STEP
+        } else if passed && self.replacing > 0 {
+            self.replacing_pause()
         } else {
             SCAN_PAUSE
         }
+    }
+
+    /// The shortest pause after which a scan like the last one stays within
+    /// `REPLACING_REQUESTS`.
+    fn replacing_pause(&self) -> Duration {
+        let now = tokio::time::Instant::now();
+        let fits = |pause: Duration| {
+            (1..=self.scan_requests as u32).all(|request| {
+                let at = now + pause + SCAN_STEP * (request - 1);
+                let recent = self.sent.iter().filter(|sent| at - **sent < MIN_HEARTBEAT);
+                recent.count() + request as usize <= REPLACING_REQUESTS
+            })
+        };
+        let mut pause = REPLACING_PAUSE;
+        while pause < SCAN_PAUSE && !fits(pause) {
+            pause += SCAN_STEP;
+        }
+        pause
     }
 
     /// Record whether a poll or report reached control.
@@ -598,6 +660,34 @@ impl Member {
         F: FnMut(Request, mesh::Probe) -> Fut,
         Fut: Future<Output = Result<Reply, Failure>>,
     {
+        let mut sent = Vec::new();
+        let mut counted = |request: Request, probe: mesh::Probe| {
+            sent.push(tokio::time::Instant::now());
+            exchange(request, probe)
+        };
+        let result = self.advance(probe, executor, &mut counted).await;
+        self.scan_requests += sent.len();
+        self.sent.extend(sent);
+        while self
+            .sent
+            .front()
+            .is_some_and(|at| at.elapsed() >= MIN_HEARTBEAT)
+        {
+            self.sent.pop_front();
+        }
+        result
+    }
+
+    async fn advance<F, Fut>(
+        &mut self,
+        probe: &mesh::Probe,
+        executor: Option<&dyn Executor>,
+        exchange: &mut F,
+    ) -> Result<(), Failure>
+    where
+        F: FnMut(Request, mesh::Probe) -> Fut,
+        Fut: Future<Output = Result<Reply, Failure>>,
+    {
         let subject = self.journal.subject;
         if let Some(Stage::Report { progress }) = self.journal.active {
             let sent = send_report(subject, progress, probe, exchange).await;
@@ -678,6 +768,13 @@ impl Member {
             // without a loss restores the fast retry.
             if !std::mem::take(&mut self.catch_up) {
                 self.lost = 0;
+            }
+            self.scan_requests = 0;
+            if self.replacing > 0 {
+                self.replacing -= 1;
+                self.allowance = self.allowance.saturating_sub(1);
+            } else {
+                self.allowance = REPLACING_SCANS.min(self.allowance + 1);
             }
             let scanned = std::mem::take(&mut self.scanned);
             if std::mem::take(&mut self.scan_complete) {
@@ -933,6 +1030,14 @@ impl Member {
                 );
             }
         }
+        // Unknown comes before the end when the executor restarts, and before
+        // the first running report of a new container.
+        if matches!(
+            progress.result,
+            RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Unknown
+        ) {
+            self.replacing = self.allowance;
+        }
         if matches!(
             progress.result,
             RemoteResult::Refused { .. } | RemoteResult::Exited { .. } | RemoteResult::Absent
@@ -1161,6 +1266,8 @@ pub(super) fn pinned_of_all(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    mod host_budget;
     use super::*;
     use std::{
         cell::{Cell, RefCell},
@@ -1435,6 +1542,7 @@ mod tests {
                     replicas: 1,
                     containers: vec![],
                     stopped: false,
+                    internet_access: false,
                 }),
             },
             images: Default::default(),
@@ -1504,6 +1612,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }
@@ -1708,6 +1817,7 @@ mod tests {
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
                     | Request::PinnedImages { .. }
+                    | Request::Tenancy { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ServiceSecrets { .. }
@@ -1767,6 +1877,92 @@ mod tests {
             .expect("new work blocked behind retired stage");
             assert_eq!(executor.starts.load(Ordering::SeqCst), 1);
             assert_eq!(member.observation_file(old.work).exists(), executing);
+        }
+    }
+
+    /// Containers that end right after they start, with a new permit ready each
+    /// time: the first replacements are quick, and then the host is back at its
+    /// ordinary pace. Afterwards a quiet host polls exactly as before.
+    #[tokio::test(start_paused = true)]
+    async fn replacements_are_quick_at_first_and_never_speed_up_the_host_for_long() {
+        let directory = tempfile::tempdir().unwrap();
+        let subject = subject();
+        let executor = FakeExecutor::new(RemoteResult::Exited {
+            container: 0,
+            exit_status: 1,
+        });
+        let mut member = Member::open(directory.path(), subject).unwrap();
+        let (probe, mut probes) = mesh::probe_channel();
+        let _grants = tokio::spawn(async move {
+            while let Some((_, reply)) = probes.recv().await {
+                let _ = reply.send(Some(mesh::placement_test_grant(15_000)));
+            }
+        });
+        let clock = Cell::new(Duration::ZERO);
+        let failing = Cell::new(true);
+        let permit = Cell::new(8);
+        let progressed = Cell::new(None);
+        let requests = RefCell::new(Vec::new());
+        let polls = RefCell::new(Vec::new());
+        let mut exchange = |request, _: mesh::Probe| {
+            requests.borrow_mut().push(clock.get());
+            ready(match request {
+                Request::Poll { nonce, .. } => {
+                    polls.borrow_mut().push(clock.get());
+                    let mut next = dispatch();
+                    next.work.permit.id = permit.get();
+                    next.progress = progressed.get();
+                    Ok(Reply::Dispatch {
+                        nonce,
+                        controller: control(),
+                        recipient: subject,
+                        epoch: EPOCH,
+                        revision: 10,
+                        dispatch: failing.get().then(|| Box::new(next)),
+                        next_after: None,
+                    })
+                }
+                Request::Report { nonce, progress } => {
+                    progressed.set(Some(progress));
+                    if matches!(progress.result, RemoteResult::Exited { .. }) {
+                        permit.set(permit.get() + 1);
+                        progressed.set(None);
+                    }
+                    Ok(Reply::Reported {
+                        nonce,
+                        recipient: subject,
+                        progress,
+                    })
+                }
+                _ => panic!("member loop sent an executor request"),
+            })
+        };
+        while clock.get() < Duration::from_secs(180) {
+            failing.set(clock.get() < Duration::from_secs(120));
+            let passed = member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_ok();
+            assert!(passed);
+            let pause = member.next_pause(passed);
+            clock.set(clock.get() + pause);
+            tokio::time::advance(pause).await;
+        }
+        let within = |times: &[Duration], from: u64, to: u64| {
+            let window = Duration::from_secs(from)..Duration::from_secs(to);
+            times.iter().filter(|at| window.contains(*at)).count()
+        };
+        let polls = polls.into_inner();
+        assert!(within(&polls, 0, 10) >= 8, "{}", within(&polls, 0, 10));
+        // Without the short pauses a minute of these takes 26 scans. The
+        // allowance adds at most one quick scan to each ordinary one.
+        let sustained = within(&polls, 60, 120);
+        assert!(sustained <= 40, "{sustained}");
+        // At rest: one poll every two seconds.
+        assert_eq!(within(&polls, 150, 180), 15);
+        for start in 0..175 {
+            let sent = within(&requests.borrow(), start, start + 5);
+            assert!(sent <= REPLACING_REQUESTS + 1, "{sent} from {start}");
         }
     }
 
@@ -1874,6 +2070,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }
@@ -2148,6 +2345,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }

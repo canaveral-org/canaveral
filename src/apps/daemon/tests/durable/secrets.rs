@@ -83,7 +83,7 @@ fn serve(work: &WorkingDirectory, key: &Path, port: u16, replication: SocketAddr
         .unwrap()
 }
 
-struct Cli<'a> {
+pub(super) struct Cli<'a> {
     work: &'a WorkingDirectory,
     origin: String,
     scope: [String; 4],
@@ -91,9 +91,19 @@ struct Cli<'a> {
     printed: Vec<u8>,
 }
 
-impl Cli<'_> {
+impl<'a> Cli<'a> {
+    /// The `secret` commands of one project, whose scope arguments are `scope`.
+    pub(super) fn new(work: &'a WorkingDirectory, daemon: &Daemon, scope: [String; 4]) -> Self {
+        Self {
+            work,
+            origin: daemon.origin(),
+            scope,
+            printed: Vec::new(),
+        }
+    }
+
     /// Run a `secret` command with `value` on standard input.
-    async fn secret(&mut self, args: &[&str], value: &str) -> Result<Value, Value> {
+    pub(super) async fn secret(&mut self, args: &[&str], value: &str) -> Result<Value, Value> {
         use tokio::io::AsyncWriteExt;
         let mut child = Command::new(common::client_binary())
             .args(["--output", "json", "--api", &self.origin, "--session-file"])
@@ -147,17 +157,13 @@ async fn a_secret_leaves_no_trace_of_its_value() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut cli = Cli {
-        work: &work,
-        origin: daemon.origin(),
-        scope: [
-            "--organisation".into(),
-            organisation,
-            "--project".into(),
-            project,
-        ],
-        printed: Vec::new(),
-    };
+    let scope = [
+        "--organisation".into(),
+        organisation,
+        "--project".into(),
+        project,
+    ];
+    let mut cli = Cli::new(&work, &daemon, scope);
     let mut key_create = vec!["key"];
     key_create.extend(cli.scope.iter().map(String::as_str));
     key_create.extend(["create", "Deploys", "--secret-use", "--secret-write"]);

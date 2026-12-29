@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -116,13 +122,30 @@ pub const NOT_LOADED: Wording = w(
 /// A name field was left empty.
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
-/// The first owner of a new organisation is not an account ID.
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
 pub const INVITATION_REFUSED: Wording = w(
     "The installation did not accept this setup credential.",
     "It may be used, expired or meant to set up a new account. Ask for a new invitation, or set up an account on the Connection screen.",
+);
+
+/// A tile that lacks what members read.
+pub const TILE_INCOMPLETE: Wording = w(
+    "The tile needs a name and a sentence.",
+    "Fill in both, so members know what the app is for.",
+);
+
+/// A tile of a service that has neither a port nor a public address.
+pub const NOTHING_TO_OPEN: Wording = w(
+    "This service has nothing to open.",
+    "Give it a port first. Then you can show it to members.",
+);
+
+/// What the tile opened is gone, and there is something else that it can open.
+pub const NOTHING_CHOSEN: Wording = w(
+    "This tile does not open anything yet.",
+    "Choose what it opens. What it opened before may be gone.",
 );
 
 /// An edit on a version that someone changed meanwhile. The Console has read
@@ -149,6 +172,12 @@ pub const CHANGE_UNCERTAIN: Wording = w(
 pub const SERVICE_MAY_EXIST: Wording = w(
     "The service may have been made, but its answer was lost.",
     "Look for it in the list of services. If it is not there, make it again.",
+);
+
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
 );
 
 /// A role that the installation does not define. The command line tool
@@ -309,6 +338,95 @@ pub const SERVICE_CHANGE_FOR_ADMINS: Wording = w(
     "Ask an admin of the project to make the change, or to make you an admin too.",
 );
 
+/// A size of a new volume that is not a whole number of GB, or too large.
+pub const VOLUME_SIZE_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, such as 10. The most is 1024 GB.",
+);
+
+/// Where a volume of a service has to be cannot be told.
+pub const VOLUME_HOME_UNKNOWN: Wording = w(
+    "The Console cannot tell which machine keeps the data of this service.",
+    "Use the command line tool to give it another volume.",
+);
+
+/// A new volume for a service that runs nowhere, for someone who cannot choose
+/// a machine.
+pub const VOLUME_NEEDS_MACHINE: Wording = w(
+    "The service does not run on a machine yet.",
+    "Start it first. The volume goes on the machine where it runs.",
+);
+
+/// A new volume while no machine that suits the service takes one, for someone
+/// who sees them all.
+pub const NO_MACHINE_HOLDS: Wording = w(
+    "No machine that can run this service takes a new volume now.",
+    "Give a machine that is for this organisation only the role volume first.",
+);
+
+/// A new volume without the machine that somebody has to choose.
+pub const MACHINE_MISSING: Wording = w(
+    "No machine is chosen.",
+    "Choose the machine that keeps the volume. The service then runs there.",
+);
+
+/// No volume was chosen for a service.
+pub const VOLUME_MISSING: Wording = w(
+    "No volume is chosen.",
+    "Choose the volume that the service gets.",
+);
+
+/// No container was chosen for a volume.
+pub const WRITER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that uses the volume.",
+);
+
+/// A volume that its machine has not made, or that something else has.
+pub const VOLUME_NOT_FREE: Wording = w(
+    "The volume is not ready to be used yet, or something else has it.",
+    "Try again in a moment. If it stays like this, an operator can see on the machine what is wrong.",
+);
+
+/// A volume on a machine where the service cannot run.
+pub const VOLUME_ELSEWHERE: Wording = w(
+    "The service cannot run on the machine that has this volume.",
+    "Close this and choose another volume. An operator can see on the machine what is wrong.",
+);
+
+/// A volume on another machine, while the machines are not read.
+pub const MACHINES_UNREAD: Wording = w(
+    "The Console could not read yet whether the service can run on the machine that has this volume.",
+    "Try again in a moment.",
+);
+
+/// The folder of a volume in a container is not one the contract takes.
+pub const FOLDER_INVALID: Wording = w(
+    "This is not a folder that a volume can have.",
+    "Enter one folder, such as /data. It has lowercase letters, digits and hyphens.",
+);
+
+pub const FOLDER_OF_SYSTEM: Wording = w(
+    "The system in the container needs this folder.",
+    "Enter another folder, such as /data.",
+);
+
+pub const FOLDER_TAKEN: Wording = w(
+    "Another volume of this container has this folder.",
+    "Enter another folder.",
+);
+
+/// The text for a volume that could not be made.
+pub fn describe_new_volume(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project make volumes.",
+            "Ask an admin of the project to make it, or to make you an admin too.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
 /// The removal of a service that a database is connected to.
 pub const SERVICE_HAS_DATABASE: Wording = w(
     "A database is still connected to this service.",
@@ -318,7 +436,7 @@ pub const SERVICE_HAS_DATABASE: Wording = w(
 /// The removal of a service that is not under direct management.
 pub const SERVICE_MANAGED: Wording = w(
     "Something else manages this service.",
-    "Change its management to direct changes first, then remove it.",
+    "Change its management to people and keys first, then remove it.",
 );
 
 /// The text for a failed change of a service.
@@ -333,6 +451,20 @@ pub fn describe_service_change(error: &Error) -> Wording {
     }
 }
 
+/// Someone who may not change the secrets of a project.
+pub const SECRETS_FOR_ADMINS: Wording = w(
+    "Only admins of this project change its secrets.",
+    "Ask an admin of the project to make the change, or to make you an admin too.",
+);
+
+/// The text for a failed change of a secret.
+pub fn describe_secret_change(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => SECRETS_FOR_ADMINS,
+        _ => describe_change(error),
+    }
+}
+
 /// The text for a failed removal of a service.
 pub fn describe_service_removal(error: &Error) -> Wording {
     match error.code() {
@@ -341,6 +473,85 @@ pub fn describe_service_removal(error: &Error) -> Wording {
         _ => describe_service_change(error),
     }
 }
+
+/// A new size of a volume that is not a whole number of GB, or too large.
+pub const GROWTH_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, up to 1024.",
+);
+
+/// A new size of a volume that is not larger than `now`.
+pub fn growth_too_small(now: &str) -> Wording {
+    Wording {
+        what: "A volume can only become larger.".into(),
+        then: format!("Enter more than the {now} that it has now.").into(),
+    }
+}
+
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
+            "The volume changed just before this arrived, so nothing was done.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
+        ),
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project change its volumes.",
+            "Ask an admin of the project to make the change, or to make you an admin too.",
+        ),
+        Some(ErrorCode::VolumeQuota) => w(
+            "This is more than the volumes of the project may have together.",
+            "Choose a smaller size, or ask an owner to raise the limit.",
+        ),
+        Some(ErrorCode::VolumeContribution) => w(
+            "The machine of this volume does not give this much space to volumes.",
+            "Choose a smaller size, or let the machine give more space to volumes.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
+pub const SIMULATOR_NOT_YOURS: Wording = w(
+    "Only the person who borrowed this simulator can use it.",
+    "Borrow one of your own: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_KEY_GONE: Wording = w(
+    "The key to this simulator was already given out, and it is given once.",
+    "Use it where it was opened first. If that is closed, return this simulator and borrow another one.",
+);
+
+pub const SIMULATOR_ENDED: Wording = w(
+    "The simulator was returned, or its time is up.",
+    "Borrow another one: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_AWAY: Wording = w(
+    "The Mac with this simulator does not answer.",
+    "Open the screen again in a moment.",
+);
 
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
@@ -403,6 +614,12 @@ pub const SIZE_INVALID: Wording = w(
     "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
 );
 
+/// A new project key that may do nothing.
+pub const KEY_ACTION_MISSING: Wording = w(
+    "The key may not do anything yet.",
+    "Tick at least one thing that it may do.",
+);
+
 /// A form that needs one of its choices made, such as a role.
 pub const CHOICE_MISSING: Wording = w("A choice is needed.", "Choose one of the options.");
 
@@ -444,21 +661,45 @@ pub const STACK_ID_INVALID: Wording = w(
 
 /// A spec typed as JSON that is not a JSON object.
 pub const SPEC_NOT_JSON: Wording = w(
-    "The spec is not a JSON object.",
-    "Paste the spec as the command line tool takes it in a file.",
+    "The description is not a JSON object.",
+    "Paste the description as the command line tool takes it in a file.",
 );
 
 /// A new spec typed as JSON that does not match the contract, or that has a
 /// field this version does not know. The command line tool refuses it too.
 pub const SPEC_UNKNOWN: Wording = w(
-    "The spec does not match this kind of resource, or has a field this Console does not know.",
-    "Check the spec against the contract, then try again.",
+    "The description does not match this kind of resource, or has a field this Console does not know.",
+    "Check the description against the contract, then try again.",
 );
 
 /// A database name that is not a DNS label, as the contract asks.
 pub const DATABASE_NAME_INVALID: Wording = w(
     "A database name is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
     "Enter a name such as orders or app-cache.",
+);
+
+/// The name of a secret that is not a DNS label, as the contract asks.
+pub const SECRET_NAME_INVALID: Wording = w(
+    "The name of a secret is 1 to 63 lowercase letters, digits and hyphens, and starts and ends with a letter or a digit.",
+    "Enter a name such as database-password.",
+);
+
+/// A secret without a value.
+pub const SECRET_VALUE_MISSING: Wording = w("The value is empty.", "Type or paste the value.");
+
+/// A value that is longer than the contract takes.
+pub const SECRET_VALUE_TOO_LONG: Wording = w(
+    "The value is longer than 32 KB.",
+    "Keep a file of this size in a volume, and only the key to it here.",
+);
+
+/// A secret to give, without one chosen.
+pub const SECRET_MISSING: Wording = w("No secret is chosen.", "Choose a secret of this project.");
+
+/// A secret to give, without the container that reads it.
+pub const READER_MISSING: Wording = w(
+    "No container is chosen.",
+    "Choose the container that reads the secret.",
 );
 
 /// A new database without an engine.
@@ -491,10 +732,28 @@ pub const HOSTNAME_MISSING: Wording = w(
     "Enter a hostname, such as app.example.com.",
 );
 
-/// A backend whose service or ephemeral request ID is not a UUID.
-pub const BACKEND_ID_INVALID: Wording = w(
-    "The backend ID is not a UUID.",
-    "Enter the ID of a service, or of an ephemeral request, of this project.",
+/// A backend whose service is neither a name of one nor an ID.
+pub const SERVICE_UNKNOWN: Wording = w(
+    "This project has no service with that name.",
+    "Enter the name of a service of this project, or its ID.",
+);
+
+/// A service typed by a name that several services have.
+pub const SERVICE_NAME_SHARED: Wording = w(
+    "Several services of this project have that name.",
+    "Enter the ID of the one you mean.",
+);
+
+/// A service typed by its name while the services are not read.
+pub const SERVICES_UNREAD: Wording = w(
+    "The services of this project are not read yet, so the name can't be looked up.",
+    "Try again in a moment, or enter the ID of the service.",
+);
+
+/// A backend whose ephemeral request is not an ID.
+pub const REQUEST_ID_INVALID: Wording = w(
+    "An ephemeral request is found by its ID, and this is not one.",
+    "Enter the ID of an ephemeral request of this project.",
 );
 
 /// A backend without a port.
@@ -568,10 +827,68 @@ pub fn describe_service_use(error: &Error) -> Wording {
     }
 }
 
+/// The API answers the same for a service that is gone as for a request that a
+/// cluster from before restarts does not know.
+pub const NO_RESTART: Wording = w(
+    "The service is gone, or this cluster can't restart one in one step yet.",
+    "Close this to see whether it is still there. If it is, update the cluster, or stop the service and start it again.",
+);
+
+/// A restart ends in a running service or says why it does not.
+pub const RESTART_NOT_RUNNING: Wording = w(
+    "The service is stopped or being removed.",
+    "Close this to see how it is now.",
+);
+
+/// A restart is a stop and a start, and other changes can come before either.
+pub const RESTART_MOVED: Wording = w(
+    "The service kept changing, so the restart did not finish.",
+    "Close this to see whether it is stopped. If it is, start it again.",
+);
+
+/// Whether a refused restart says that the service is not as it is shown.
+pub fn restart_found_other(error: &Error) -> bool {
+    matches!(
+        error.code(),
+        Some(ErrorCode::NotFound | ErrorCode::PermanentBusy)
+    )
+}
+
+/// The text for a failed restart of a service.
+pub fn describe_restart(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound) => NO_RESTART,
+        Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            RESTART_MOVED
+        }
+        _ => describe_service_change(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a borrowed simulator that ended or did not open.
+pub fn describe_simulator_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound | ErrorCode::Forbidden) => SIMULATOR_NOT_YOURS,
+        Some(ErrorCode::LeaseKeyAlreadyIssued | ErrorCode::LeaseKeyClaimRaced) => {
+            SIMULATOR_KEY_GONE
+        }
+        Some(ErrorCode::CapabilityLeaseEnded) => SIMULATOR_ENDED,
+        Some(
+            ErrorCode::CapabilityUnavailable
+            | ErrorCode::CapabilityUnsupported
+            | ErrorCode::CapabilityRemote
+            | ErrorCode::CapabilityChannelLost,
+        ) => SIMULATOR_AWAY,
         _ => describe(error),
     }
 }
@@ -880,6 +1197,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
         ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
+        ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
             ASK_OPERATOR,
@@ -1141,6 +1466,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
+        VolumeNameTaken => w(
+            "Another volume in this project has this name.",
+            "Choose another name.",
+        ),
         VolumeShrink => w(
             "A volume cannot be made smaller.",
             "Choose a size at least as large as now.",
@@ -1169,6 +1498,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         VolumeDetachHeld => w(
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
+        ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
         ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
@@ -1420,7 +1765,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ClientConnectionLimit => w(
             "Too many connections to services are open.",
-            "Close some, then try again.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })
@@ -1538,6 +1883,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

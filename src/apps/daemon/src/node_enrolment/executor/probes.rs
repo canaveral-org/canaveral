@@ -14,8 +14,8 @@ struct Sample {
 }
 
 /// The newest result of each check. A result only counts in the boot that
-/// made it, and no execution outlives its executor, so neither this row nor
-/// [`Acknowledged`] is flushed to the disk.
+/// made it, and memory outlives every executor of that boot, so neither this
+/// row nor [`Acknowledged`] is flushed to the disk.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
@@ -238,11 +238,14 @@ mod linux {
             namespace: Arc<File>,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
-            let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-                return Err(local("host_executor_workload_unsupported"));
+            let members = match &intent.dispatch.spec.workload {
+                PermanentConfig::Service(service) => service.containers.as_slice(),
+                // A machine has no checks. It answers while it runs.
+                PermanentConfig::Vm(_) => &[][..],
+                _ => return Err(local("host_executor_workload_unsupported")),
             };
             let mut checks = Vec::new();
-            for (index, member) in service.containers.iter().enumerate() {
+            for (index, member) in members.iter().enumerate() {
                 let Some(check) = &member.health_check else {
                     continue;
                 };
