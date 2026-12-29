@@ -17,6 +17,7 @@ const ABSENT_XATTR: Errno = Errno::NODATA;
 const ABSENT_XATTR: Errno = Errno::NOATTR;
 
 const MARKER: &str = "user.canaveral.service-filesystem";
+#[cfg(any(target_os = "linux", test))]
 const FORMATTING: &[u8] = b"ext4-v1:formatting";
 const FORMATTED: &[u8] = b"ext4-v1:ready";
 
