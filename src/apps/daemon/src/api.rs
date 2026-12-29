@@ -226,6 +226,7 @@ enum Endpoint {
     Nodes,
     Placement,
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue,
     EphemeralRequests,
     EphemeralRequest,
@@ -1238,6 +1239,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralChoices(items) => {

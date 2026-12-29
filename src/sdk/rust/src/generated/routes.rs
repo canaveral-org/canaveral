@@ -318,6 +318,16 @@ pub(crate) const REMOVE_MODEL: Route = Route {
     body: false,
 };
 
+/// `getNodeMaintenance`: `GET /node-maintenance`
+pub(crate) const GET_NODE_MAINTENANCE: Route = Route {
+    operation_id: "getNodeMaintenance",
+    method: "GET",
+    path: "/node-maintenance",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listNodeMetrics`: `GET /node-metrics`
 pub(crate) const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
@@ -1771,6 +1781,7 @@ pub(crate) const ROUTES: &[Route] = &[
     ADD_MODEL,
     SET_MODEL_NODES,
     REMOVE_MODEL,
+    GET_NODE_MAINTENANCE,
     LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
