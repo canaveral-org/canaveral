@@ -48,6 +48,17 @@ export const rustRuns = [
     platformJob: true,
   },
   {
+    job: 'core/host-executor-vm',
+    command: 'bash tools/ci/host-executor-vm-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',
+    targets: ['canaverald-bin'],
+    platformJob: true,
+    explicitIgnored: [
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project',
+      'node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host',
+    ],
+  },
+  {
     job: 'core/host-executor-native',
     command: 'bash tools/ci/host-executor-fixture.sh',
     inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --bin canaverald --locked',

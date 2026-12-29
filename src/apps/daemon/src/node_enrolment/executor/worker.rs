@@ -19,11 +19,12 @@ mod driver;
 mod images;
 mod ingress;
 mod internet;
+mod machine;
 mod routed;
 mod secrets;
 mod takeover;
 mod volumes;
-use driver::{ContainerDriver, Phase};
+use driver::{Engine, ExecutionDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::Served;
@@ -101,6 +102,8 @@ struct Settings {
     image_bytes: u64,
     range: network::Range,
     routed_network: Option<routed::Settings>,
+    /// Absent on hosts that run no virtual machines.
+    virtual_machines: Option<machine::Settings>,
     #[serde(default)]
     ingress: bool,
     ctr: Tool,
@@ -289,6 +292,7 @@ struct Host {
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    machines: Option<Arc<machine::Machines>>,
     /// Executions cleaned up since the volume worker last looked.
     containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
@@ -627,8 +631,10 @@ impl Worker {
             (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
             _ => None,
         };
-        let (host, _owner) = self.build_host(served.clone())?;
-        let _door = served
+        let (host, _owner) = self.build_host(served)?;
+        let _door = host
+            .served
+            .clone()
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
         if let Some(routed) = &host.settings.routed_network {
@@ -663,6 +669,7 @@ impl Worker {
         let served = socket.map(|socket| Served {
             socket,
             daemon: own,
+            machines: false,
         });
         let (mut host, _owner) = Self {
             state_dir,
@@ -671,8 +678,10 @@ impl Worker {
             socket: None,
             daemon_account: None,
         }
-        .build_host(served.clone())?;
-        let _door = served
+        .build_host(served)?;
+        let _door = host
+            .served
+            .clone()
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
         host.registry_ca = Some(ca);
@@ -721,9 +730,24 @@ impl Worker {
         let (subject, _) = identity.member()?.local_identity()?;
         settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
+        let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
+        let machines = settings
+            .virtual_machines
+            .as_ref()
+            .and_then(|machines| {
+                // The host still runs its containers. Control sends it no
+                // machine, because it does not report the feature.
+                let opened = machines.open(
+                    subject.installation_id,
+                    &settings.cgroup_parent,
+                    io.handle(),
+                );
+                opened.ok()
+            })
+            .map(Arc::new);
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root, false)?;
+            super::publish_features(&queue.root, false, machines.is_some())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -842,7 +866,10 @@ impl Worker {
             state_dir: self.state_dir,
             config: self.config,
             identity,
-            served,
+            served: served.map(|served| Served {
+                machines: machines.is_some(),
+                ..served
+            }),
             queue,
             writers: settings
                 .volume_mount
@@ -852,7 +879,8 @@ impl Worker {
             containers_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
-            io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
+            io,
+            machines,
             runtime: Arc::new(Mutex::new(runtime)),
             output: Arc::new(super::output::HostOutput::new(output_reader)),
             restart_cutoffs: Arc::new(restart_cutoffs),
@@ -1581,7 +1609,7 @@ impl Host {
         let work = intent.dispatch.work;
         let Collection::Permanent {
             project,
-            resource_kind: PermanentKind::Service,
+            resource_kind: PermanentKind::Service | PermanentKind::Vm,
         } = work.object.collection
         else {
             // The container journal takes every record it does not name
@@ -1633,6 +1661,9 @@ impl Host {
             if cut.may_have_started
                 && !cut.done
                 && cut.recover_exits(&exit_path, self.restart_contained_at, || {
+                    if is_machine(&intent) {
+                        return Ok(Vec::new());
+                    }
                     Ok(self
                         .runtime
                         .try_lock()
@@ -1689,6 +1720,17 @@ impl Host {
             };
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
+            let engine = match self.machine(&intent, project, assignment)? {
+                Some(machine) => {
+                    launch.reached("disk_ready");
+                    Engine::Machine(machine)
+                }
+                None => Engine::Containers {
+                    runtime: Arc::clone(&self.runtime),
+                    watchdog: Mutex::new(None),
+                    kept: self.kept(&intent),
+                },
+            };
             let owner = SupervisorToken::issue();
             // A full /run must not stop a healthy workload, so the record
             // continues on the disk when it cannot be written in memory.
@@ -1706,18 +1748,16 @@ impl Host {
             .map_err(engine_unavailable)?;
             store.provision(first).map_err(engine_unavailable)?;
             let instance = InstanceHandle::issue(target.installation, target.workload);
-            let driver = Arc::new(ContainerDriver {
+            let driver = Arc::new(ExecutionDriver {
                 instance: instance.clone(),
                 generation: intent.generation,
                 epoch,
                 execution,
                 clock: BootClock::open().ok_or_else(crypto_error)?,
-                runtime: Arc::clone(&self.runtime),
+                engine,
                 writers: self.writers.clone(),
                 work: intent.dispatch.work,
                 owner,
-                watchdog: Mutex::new(None),
-                kept: self.kept(&intent),
                 phase: Mutex::new(Phase::Empty),
                 armed_until: Default::default(),
                 forced: Default::default(),
@@ -1809,7 +1849,7 @@ impl Host {
             }
             launch.reached("authorized");
 
-            if !self.output.register(work, execution) {
+            if driver.machine().is_none() && !self.output.register(work, execution) {
                 tracing::warn!(
                     condition = "host_executor_output_replica_limit",
                     permit = work.permit.id,
@@ -1831,6 +1871,7 @@ impl Host {
                 &launch,
             );
             drop(binding);
+            driver.wind_down();
             keep_exit(&driver, &mut cut, &cut_file)?;
             started
         })();
@@ -1945,18 +1986,20 @@ impl Host {
         }
         let exit_path = private.join("natural-exit.json");
         let instance = InstanceHandle::issue(target.installation, target.workload);
-        let driver = Arc::new(ContainerDriver {
+        let driver = Arc::new(ExecutionDriver {
             instance: instance.clone(),
             generation: intent.generation,
             epoch,
             execution: settled::execution(work, intent.dispatch.assignment_id)?,
             clock: BootClock::open().ok_or_else(crypto_error)?,
-            runtime: Arc::clone(&self.runtime),
+            engine: Engine::Containers {
+                runtime: Arc::clone(&self.runtime),
+                watchdog: Mutex::new(Some(guard)),
+                kept: self.kept(intent),
+            },
             writers: self.writers.clone(),
             work,
             owner: record.supervisor_token,
-            watchdog: Mutex::new(Some(guard)),
-            kept: self.kept(intent),
             phase: Mutex::new(Phase::Released),
             armed_until: deadline.into(),
             forced: Default::default(),
@@ -2023,8 +2066,8 @@ impl Host {
         private: &Path,
         cut_file: &Path,
         cut: &mut Cut,
-        driver: &Arc<ContainerDriver>,
-        binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
+        driver: &Arc<ExecutionDriver>,
+        binding: &mut ss::DriverBinding<'_, ExecutionDriver, ss::FileStore>,
         trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
@@ -2034,33 +2077,35 @@ impl Host {
             network::Egress::Outbound => Some(self.internet.ask()?),
             network::Egress::None => None,
         };
-        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-            return Err(local("host_executor_workload_unsupported"));
+        // Only services get the secrets that they name.
+        let (mut containers, secrets) = match driver.machine() {
+            Some(_) => (None, None),
+            None => {
+                let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
+                    return Err(local("host_executor_workload_unsupported"));
+                };
+                let (directory, mounts) = self
+                    .secrets_directory(service, scope, driver.execution, private)?
+                    .unzip();
+                let ready = self.ready_images(
+                    intent,
+                    service,
+                    scope,
+                    driver.execution,
+                    mounts.unwrap_or_default(),
+                    launch,
+                )?;
+                (Some(ready), directory.map(|directory| (directory, service)))
+            }
         };
-        let (secrets, secret_mounts) = self
-            .secrets_directory(service, scope, driver.execution, private)?
-            .unzip();
-        let (mut spec, images) = self.io.block_on(self.pull(
-            intent,
-            service,
-            scope,
-            driver.execution,
-            secret_mounts.unwrap_or_default(),
-        ))?;
-        launch.reached("images_pulled");
-        // Unpack before taking the runtime that every other execution needs
-        // to observe its task: create then finds the images ready. The first
-        // replica of an organisation on this host still unpacks inside create.
-        self.prepare_images(intent.dispatch.work, driver.execution, &images)?;
-        launch.reached("images_ready");
         if let Some(asking) = &asking {
             asking.opened(internet::OPENING)?;
         }
         let work = intent.dispatch.work;
         // As late as possible, so a slow image download does not start the
         // containers with a value that was replaced meanwhile.
-        if let Some(directory) = &secrets {
-            self.fill_secrets(directory, work, service, &mut spec)?;
+        if let (Some((directory, service)), Some((spec, _))) = (&secrets, &mut containers) {
+            self.fill_secrets(directory, work, service, spec)?;
             launch.reached("secrets_ready");
         }
         let op = |offset| driver.operation(offset).operation;
@@ -2107,33 +2152,35 @@ impl Host {
         let namespace =
             network::NetNamespace::new(probe_namespace.try_clone().map_err(engine_unavailable)?)
                 .map_err(engine_unavailable)?;
-        let pins = containers::AttachedNetwork::open(
-            scope,
-            driver.execution,
-            &namespace_path,
-            &resolver_path,
-            subnet.gateway(),
-        )
-        .map_err(engine_unavailable)?;
-        let result = self
-            .runtime
-            .lock()
-            .map_err(engine_unavailable)?
-            .create_with_registry_images_and_network(
+        if let Some((spec, images)) = containers {
+            let pins = containers::AttachedNetwork::open(
                 scope,
-                driver.operation(1),
-                spec,
-                images,
-                pins,
-                &container_floors(),
+                driver.execution,
+                &namespace_path,
+                &resolver_path,
+                subnet.gateway(),
             )
             .map_err(engine_unavailable)?;
-        if result != containers::Outcome::Applied(containers::Effect::Create) {
-            let foreign = |previous| self.report_foreign_namespace(previous);
-            let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
-            return Err(local(refusal));
+            let result = self
+                .runtime
+                .lock()
+                .map_err(engine_unavailable)?
+                .create_with_registry_images_and_network(
+                    scope,
+                    driver.operation(1),
+                    spec,
+                    images,
+                    pins,
+                    &container_floors(),
+                )
+                .map_err(engine_unavailable)?;
+            if result != containers::Outcome::Applied(containers::Effect::Create) {
+                let foreign = |previous| self.report_foreign_namespace(previous);
+                let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
+                return Err(local(refusal));
+            }
+            launch.reached("created");
         }
-        launch.reached("created");
         let deadline = binding
             .report()
             .authority
@@ -2193,6 +2240,10 @@ impl Host {
         if let Some(binding) = network_binding {
             self.activate_routed(work, binding)?;
         }
+        if let Some(machine) = driver.machine() {
+            self.prepare_machine(machine, intent, private, handle, &namespace)?;
+            launch.reached("created");
+        }
         after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
         if self
             .networks()?
@@ -2247,7 +2298,7 @@ impl Host {
         ending: &Ending<'_>,
         attached: Attached,
         cut: &mut Cut,
-        binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
+        binding: &mut ss::DriverBinding<'_, ExecutionDriver, ss::FileStore>,
         mut trust: HostRenewalTrust,
     ) -> Result<(), Failure> {
         let &Ending {
@@ -2300,7 +2351,7 @@ impl Host {
                     }
                 }
             }
-            if self.runtime.try_lock().is_err() {
+            if driver.machine().is_none() && self.runtime.try_lock().is_err() {
                 // Another execution's native mutation can hold the runtime.
                 // No tick observes the task meanwhile, so the receipt lapses
                 // a receipt period after the last observation.
@@ -2642,6 +2693,27 @@ impl Host {
         }
     }
 
+    fn ready_images(
+        &self,
+        intent: &Intent,
+        service: &ServiceSpec,
+        scope: registry::RegistryProject,
+        execution: containers::Execution,
+        secrets: secrets::Mounts,
+        launch: &LaunchClock,
+    ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
+        let (spec, images) = self
+            .io
+            .block_on(self.pull(intent, service, scope, execution, secrets))?;
+        launch.reached("images_pulled");
+        // Unpack before taking the runtime that every other execution needs
+        // to observe its task: create then finds the images ready. The first
+        // replica of an organisation on this host still unpacks inside create.
+        self.prepare_images(intent.dispatch.work, execution, &images)?;
+        launch.reached("images_ready");
+        Ok((spec, images))
+    }
+
     fn create_namespace(
         &self,
         namespace: &Path,
@@ -2853,6 +2925,10 @@ impl Host {
     /// refuses the work of every other execution on this host.
     fn end_cleanly(&self, ending: &Ending<'_>, lease_due: Instant) {
         let driver = ending.driver;
+        // A machine still needs its network to end well. `wind_down` follows.
+        if driver.machine().is_some() {
+            return;
+        }
         let mut cleanup = Cleanup {
             host: self,
             intent: ending.intent,
@@ -2862,6 +2938,7 @@ impl Host {
             private: ending.private,
             cut_file: ending.cut_file,
             retain_output: false,
+            recovering: false,
         };
         if recovery::Cleanup::withdraw_endpoints(&mut cleanup).is_err()
             || recovery::Cleanup::fence_network(&mut cleanup).is_err()
@@ -2943,6 +3020,7 @@ impl Host {
             private,
             cut_file,
             retain_output: cut.natural_exit.is_some(),
+            recovering,
         })?;
         self.output
             .cleanup(intent.dispatch.work, execution, cut.natural_exit.is_some());
@@ -3012,7 +3090,7 @@ impl Host {
 
 /// What ending a running task on request needs.
 struct Ending<'a> {
-    driver: &'a Arc<ContainerDriver>,
+    driver: &'a Arc<ExecutionDriver>,
     intent: &'a Intent,
     network_id: network::Network,
     assignment: network::AssignmentId,
@@ -3037,9 +3115,21 @@ struct Cleanup<'a> {
     private: &'a Path,
     cut_file: &'a Path,
     retain_output: bool,
+    recovering: bool,
+}
+
+fn is_machine(intent: &Intent) -> bool {
+    matches!(intent.dispatch.spec.workload, PermanentConfig::Vm(_))
 }
 
 impl Cleanup<'_> {
+    fn machines(&self) -> Result<&machine::Machines, Failure> {
+        self.host
+            .machines
+            .as_deref()
+            .ok_or_else(|| local("host_executor_workload_unsupported"))
+    }
+
     fn op(&self, offset: u64) -> NonZeroU64 {
         NonZeroU64::new(self.intent.dispatch.work.permit.id * 32 + offset).expect("positive op")
     }
@@ -3049,6 +3139,12 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_tasks(&mut self, need_proof: bool) -> Result<bool, Failure> {
         if let Some(writers) = &self.host.writers {
             writers.let_go(self.intent.dispatch.work);
+        }
+        if is_machine(self.intent) {
+            self.machines()?
+                .end(self.intent.generation, self.recovering)?;
+            // Nothing here tells whether the guest ran before it ended.
+            return Ok(false);
         }
         let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
         // Stop and destroy receipts allow replay after the cgroup is gone.
@@ -3112,6 +3208,17 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 
     fn remove_tasks(&mut self, may_have_started: bool) -> Result<(), Failure> {
+        if is_machine(self.intent) {
+            return match &self.host.machines {
+                // A host without the engine never made one.
+                None if !may_have_started => Ok(()),
+                _ => {
+                    let machines = self.machines()?;
+                    machines.let_go(self.intent);
+                    machines.remove(self.intent.generation)
+                }
+            };
+        }
         let request = |offset| containers::Request {
             execution: self.execution,
             operation: self.op(offset),
@@ -3232,7 +3339,7 @@ fn refusal_condition(error: &Failure) -> &'static str {
 }
 
 /// Saves the exit of a task that ended by itself, before its records go.
-fn keep_exit(driver: &ContainerDriver, cut: &mut Cut, cut_file: &Path) -> Result<(), Failure> {
+fn keep_exit(driver: &ExecutionDriver, cut: &mut Cut, cut_file: &Path) -> Result<(), Failure> {
     if driver.fence_natural_end().is_err() {
         driver.fence();
     }

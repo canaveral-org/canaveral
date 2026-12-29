@@ -309,11 +309,27 @@ pub fn press_far(
 
 /// Scrolls the screen to its end.
 pub fn scroll_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    // A wheel over the middle of the screen, right of the navigation.
+    scroll_at(cx, window, |_| gpui_kit::px(800.));
+}
+
+/// Scrolls the panel beside the canvas to its end.
+pub fn scroll_panel_to_end(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    scroll_at(cx, window, |width| width - gpui_kit::px(100.));
+}
+
+/// Turns the wheel all the way down, this far from the left of a window with
+/// this width.
+fn scroll_at(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    left: impl FnOnce(gpui_kit::Pixels) -> gpui_kit::Pixels,
+) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        // A wheel over the middle of the screen, right of the navigation.
+        let left = left(window.viewport_size().width);
         let event = gpui_kit::ScrollEvent {
-            position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
+            position: gpui_kit::point(left, gpui_kit::px(400.)),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
                 gpui_kit::px(-100_000.),

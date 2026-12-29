@@ -1,5 +1,5 @@
-//! The changes of the passwords and keys of a project: make one, and give one
-//! a new value. No answer holds a value.
+//! The changes of the passwords and keys of a project: make one, give one a
+//! new value and delete one. No answer holds a value.
 
 use canaveral_sdk::{
     types::{Id, SecretPatch, SecretPut},
@@ -44,5 +44,17 @@ pub fn replace_secret(
         value_base64: value.to_base64(),
     };
     let call = client(cx)?.replace_secret(organisation, project, secret, version, body);
+    Ok(send(call, true, reload, cx))
+}
+
+/// Deletes a secret with its value: `deleteSecret` on the version that was
+/// read. The API refuses it while a service uses the secret.
+pub fn delete_secret(
+    (organisation, project, secret): (Id, Id, Id),
+    version: u64,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.delete_secret(organisation, project, secret, version);
     Ok(send(call, true, reload, cx))
 }

@@ -5,6 +5,8 @@ mod adding;
 #[path = "project_canvas/changing.rs"]
 mod changing;
 mod common;
+#[path = "project_canvas/secrets.rs"]
+mod secrets;
 
 use std::time::Duration;
 
@@ -20,13 +22,13 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    click, open, press, project, project_members, settle,
+    click, click_within, open, press, project, project_members, settle,
     shop::{id, Shop},
     spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT,
 };
 
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, Focusable as _,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, ElementId, Entity, Focusable as _,
     TestAppContext,
 };
 use serde_json::{json, Value};
