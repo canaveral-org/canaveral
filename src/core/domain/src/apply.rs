@@ -10,7 +10,7 @@ mod apps;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::{database, secrets};
+use storage::{database, own_images, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -149,6 +149,8 @@ pub enum RecordKey {
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
+    /// How many system images the project keeps. Absent for none.
+    OwnImageCount(ProjectScope),
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -398,6 +400,7 @@ pub enum Record {
         #[serde(deserialize_with = "canaveral_domain_storage::decode_deliveries")] SecretDeliveries,
     ),
     SecretCount(u64),
+    OwnImageCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
@@ -692,7 +695,7 @@ impl CollectionAccess for Collection {
 
     fn read_action(self) -> Action {
         match self {
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
             Self::VolumeSnapshots { .. } => route(OperationId::GetVolumeSnapshot),
@@ -738,7 +741,7 @@ impl CollectionAccess for Collection {
             Self::Databases { .. } => route(OperationId::ListDatabases),
             Self::VolumeSnapshots { .. } => route(OperationId::ListVolumeSnapshots),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
@@ -925,10 +928,34 @@ pub enum CommandRules {
     LevelOrder,
     /// Also knows stored settings and the record of their changes.
     Settings,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::Settings;
+    pub const CURRENT: Self = Self::ServiceFolders;
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings => false,
+            Self::ServiceFolders => true,
+        }
+    }
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -945,7 +972,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -962,7 +990,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -982,7 +1011,7 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder => false,
-            Self::Settings => true,
+            Self::Settings | Self::ServiceFolders => true,
         }
     }
 
@@ -1002,7 +1031,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1022,7 +1052,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1043,7 +1074,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1063,7 +1095,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1083,7 +1116,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1103,7 +1137,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => true,
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1120,9 +1155,11 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::ServiceInternet | Self::SecretVariables | Self::LevelOrder | Self::Settings => {
-                true
-            }
+            Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -1140,7 +1177,9 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::ServiceInternet => false,
-            Self::SecretVariables | Self::LevelOrder | Self::Settings => true,
+            Self::SecretVariables | Self::LevelOrder | Self::Settings | Self::ServiceFolders => {
+                true
+            }
         }
     }
 
@@ -1159,7 +1198,7 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables => false,
-            Self::LevelOrder | Self::Settings => true,
+            Self::LevelOrder | Self::Settings | Self::ServiceFolders => true,
         }
     }
 
@@ -1178,7 +1217,8 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder
-            | Self::Settings => ProjectRules::AdminsBuild,
+            | Self::Settings
+            | Self::ServiceFolders => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -2433,6 +2473,7 @@ fn list(
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
+        | Collection::OwnImages { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }

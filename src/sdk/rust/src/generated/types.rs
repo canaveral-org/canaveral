@@ -7073,6 +7073,70 @@ string_enum! {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnSystemImageResource {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "spec")]
+    pub spec: OwnSystemImageSpec,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for OwnSystemImageResource {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.project.fits()
+            && self.spec.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnSystemImageSpec {
+    #[serde(rename = "architecture")]
+    pub architecture: OwnSystemImageSpecArchitecture,
+    #[serde(rename = "checksum")]
+    pub checksum: String,
+    #[serde(rename = "downloadBytes", default, skip_serializing_if = "Option::is_none")]
+    pub download_bytes: Option<u64>,
+    #[serde(rename = "format")]
+    pub format: OwnSystemImageSpecFormat,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "source")]
+    pub source: String,
+}
+
+impl Fits for OwnSystemImageSpec {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.checksum.fits()
+            && self.download_bytes.fits()
+            && self.format.fits()
+            && self.name.fits()
+            && self.source.fits()
+    }
+}
+
+string_enum! {
+    OwnSystemImageSpecArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+string_enum! {
+    OwnSystemImageSpecFormat {
+        Raw => "raw",
+        Qcow2 => "qcow2",
+    }
+}
+
 string_enum! {
     OwnerSetup {
         Pending => "pending",
@@ -7189,6 +7253,8 @@ pub struct PermanentContainer {
     pub restart_policy: PermanentRestartPolicy,
     #[serde(rename = "secrets")]
     pub secrets: Vec<ServiceSecretRef>,
+    #[serde(rename = "temporaryFolders", default, skip_serializing_if = "Option::is_none")]
+    pub temporary_folders: Option<Vec<String>>,
     #[serde(rename = "volumes")]
     pub volumes: Vec<ServiceVolumeRef>,
 }
@@ -7206,6 +7272,7 @@ impl Fits for PermanentContainer {
             && self.resources.fits()
             && self.restart_policy.fits()
             && self.secrets.fits()
+            && self.temporary_folders.fits()
             && self.volumes.fits()
     }
 }
@@ -9299,6 +9366,8 @@ pub struct ServiceResource {
     pub spec: ServiceSpec,
     #[serde(rename = "state")]
     pub state: PermanentState,
+    #[serde(rename = "unwritableFolders", default, skip_serializing_if = "Option::is_none")]
+    pub unwritable_folders: Option<Vec<UnwritableFolder>>,
     #[serde(rename = "version")]
     pub version: Version,
 }
@@ -9318,6 +9387,7 @@ impl Fits for ServiceResource {
             && self.replica_steps.fits()
             && self.spec.fits()
             && self.state.fits()
+            && self.unwritable_folders.fits()
             && self.version.fits()
     }
 }
@@ -10017,6 +10087,8 @@ pub struct SystemImage {
     pub id: Id,
     #[serde(rename = "name")]
     pub name: String,
+    #[serde(rename = "own")]
+    pub own: bool,
     #[serde(rename = "source")]
     pub source: Option<String>,
     #[serde(rename = "superseded")]
@@ -10038,6 +10110,7 @@ impl Fits for SystemImage {
             && self.download_bytes.fits()
             && self.id.fits()
             && self.name.fits()
+            && self.own.fits()
             && self.source.fits()
             && self.superseded.fits()
             && self.system.fits()
@@ -10343,6 +10416,25 @@ impl Fits for TransferReady {
         true
             && self.manifest.fits()
             && self.transfer.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnwritableFolder {
+    #[serde(rename = "folder")]
+    pub folder: String,
+    #[serde(rename = "member")]
+    pub member: String,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+}
+
+impl Fits for UnwritableFolder {
+    fn fits(&self) -> bool {
+        true
+            && self.folder.fits()
+            && self.member.fits()
+            && self.replica.fits()
     }
 }
 
@@ -11319,6 +11411,7 @@ string_enum! {
         VolumeSnapshot => "volume_snapshot",
         Database => "database",
         Secret => "secret",
+        SystemImage => "system_image",
     }
 }
 
@@ -11368,6 +11461,7 @@ union! {
         VolumeSnapshotResource(VolumeSnapshotResource),
         DatabaseResource(DatabaseResource),
         SecretResource(SecretResource),
+        OwnSystemImageResource(OwnSystemImageResource),
     }
 }
 
@@ -11939,6 +12033,10 @@ pub fn round_trip(
         "OrganisationPut" => again::<OrganisationPut>(value),
         "OrganisationRole" => again::<OrganisationRole>(value),
         "OrganisationState" => again::<OrganisationState>(value),
+        "OwnSystemImageResource" => again::<OwnSystemImageResource>(value),
+        "OwnSystemImageSpec" => again::<OwnSystemImageSpec>(value),
+        "OwnSystemImageSpecArchitecture" => again::<OwnSystemImageSpecArchitecture>(value),
+        "OwnSystemImageSpecFormat" => again::<OwnSystemImageSpecFormat>(value),
         "OwnerSetup" => again::<OwnerSetup>(value),
         "Password" => again::<Password>(value),
         "PasswordChange" => again::<PasswordChange>(value),
@@ -12127,6 +12225,7 @@ pub fn round_trip(
         "TransferManifest" => again::<TransferManifest>(value),
         "TransferPosition" => again::<TransferPosition>(value),
         "TransferReady" => again::<TransferReady>(value),
+        "UnwritableFolder" => again::<UnwritableFolder>(value),
         "Version" => again::<Version>(value),
         "VmPage" => again::<VmPage>(value),
         "VmResource" => again::<VmResource>(value),

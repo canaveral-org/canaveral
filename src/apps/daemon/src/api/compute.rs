@@ -1,9 +1,9 @@
 //! Compute's HTTP adapter: the operations of `src/core/compute/domain/api/compute.yaml`.
 //!
-//! The list of system images and the operations of a virtual machine. Those run
-//! on the shared permanent resource code in `api.rs` and `input.rs`, bound here
-//! for `PermanentKind::Vm`. Its screen and its SSH server are client
-//! connections, as to a service port.
+//! The system images and the operations of a virtual machine. Those run on the
+//! shared permanent resource code in `api.rs` and `input.rs`, bound here for
+//! `PermanentKind::Vm`. Its screen and its SSH server are client connections,
+//! as to a service port.
 
 mod system_images;
 
@@ -15,6 +15,8 @@ use canaveral_domain::*;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListSystemImages, Endpoint::SystemImages),
+    (OperationId::AddSystemImage, Endpoint::SystemImage),
+    (OperationId::RemoveSystemImage, Endpoint::SystemImage),
     (
         OperationId::ListVms,
         Endpoint::PermanentList(PermanentKind::Vm),
@@ -85,6 +87,10 @@ pub(super) async fn mutation(
         | Endpoint::PermanentManagement(PermanentKind::Vm) => {
             super::input::permanent(endpoint, method, ids, request).await
         }
+        Endpoint::SystemImage => match endpoint.object(ids) {
+            Ok(object) => system_images::mutation(object, method, request).await,
+            Err(error) => Ok(Err(error)),
+        },
         _ => Err(Box::new(request)),
     }
 }

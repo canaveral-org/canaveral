@@ -57,6 +57,10 @@ pub enum Collection {
     Secrets {
         project: ProjectScope,
     },
+    /// The system images a project added itself.
+    OwnImages {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -180,6 +184,7 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -199,6 +204,7 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -238,6 +244,8 @@ errors! {
     VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SystemImageQuota => ("system_image_quota", 409, "Project system image limit reached"),
+    SystemImageInUse => ("system_image_in_use", 409, "A virtual machine still uses this system image"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),

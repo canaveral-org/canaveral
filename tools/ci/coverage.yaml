@@ -8119,6 +8119,9 @@ coverage:
         tests:
           - stack_wire::what_is_sent_reads_back_as_the_same_stack
           - stack_wire::internet_access_is_sent_and_read_back_and_taken_away
+          - stack_wire::a_nested_folder_and_a_named_program_survive_an_export
+          - stack_wire::folders_and_programs_follow_the_rules_of_the_api
+          - stack_wire::volumes_inside_each_other_follow_the_rule_of_the_api
           - stack_wire::a_reference_without_an_id_gives_no_body
           - stack_wire::what_a_file_cannot_hold_is_kept_with_the_reason
           - stack_wire::a_resource_says_who_has_it_and_whether_it_can_change
@@ -13664,13 +13667,34 @@ coverage:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
       - api:listSystemImages
+      - api:addSystemImage
+      - api:removeSystemImage
+      - command:AddOwnImage
+      - command:RemoveOwnImage
+      - error:system_image_quota
+      - error:system_image_in_use
       - cli:image
       - cli:image list
+      - cli:image add
+      - cli:image remove
     checks:
       - job: core/foundation
         tests:
           - http::tenant_matrix
           - http::system_images_show_which_vms_of_the_project_use_them
+          - http::a_project_adds_its_own_image_by_address_and_removes_it
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain_storage::own_images::tests::an_own_image_names_one_exact_file
+          - canaveral_domain::apply::cluster_tests::own_image_tests::who_builds_adds_images_and_sees_them
+          - canaveral_store::snapshot::an_own_image_its_count_and_receipt_survive_restart_and_snapshot
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_removed_image_keeps_its_id_and_frees_its_place
+          - canaveral_domain::apply::cluster_tests::own_image_tests::an_image_stays_while_a_vm_of_its_project_starts_from_it
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_project_with_an_image_stays_until_the_image_is_removed
+          - canaveral_domain::apply::cluster_tests::own_image_tests::only_who_builds_in_the_project_hears_of_its_images
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_snapshot_with_a_broken_image_is_refused
       - job: core/sdk
         tests:
           - types::a_system_image_is_read_with_and_without_a_publisher
@@ -18257,6 +18281,35 @@ coverage:
       - job: core/container-native
         tests:
           - canaveral_container::attached_network::linux::resolver_lookup_keeps_absolute_symlinks_under_task_root
+  - capabilities:
+      - feature:service-volume-below-a-directory
+      - feature:service-temporary-folders
+      - feature:service-command-found-along-path
+      - feature:service-folders-need-a-newer-host
+      - feature:service-folder-edits-replay-their-first-answer
+      - feature:stopped-container-names-the-folder-it-could-not-write
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_container::tests::folders_are_apart_and_outside_what_the_system_provides
+          - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::a_create_replays_the_folder_rule_of_its_entry
+          - canaveral_domain::apply::cluster_tests::permanent_tests::an_edit_replays_the_exact_refusal_of_its_entry
+          - canaveral_domain::apply::cluster_tests::permanent_tests::service_volume_destinations_are_scoped_to_each_member_on_create_and_edit
+          - canaveral_domain::container::tests::declared_process_bounds_are_enforced_at_the_api
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::service_image::tests::the_written_spec_pins_the_digest_and_keeps_every_option
+          - canaverald::api::container::unwritable::tests::the_folder_is_named_from_the_messages_programs_print
+          - canaverald::api::container::unwritable::tests::only_a_stopped_container_gets_the_suggestion
+          - canaverald::api::container::output::tests::the_last_exit_names_the_folder_from_the_line_with_the_message
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_temporary_folder_stands_in_for_a_directory_the_image_declares
+          - canaveral_container::oci::tests::a_temporary_folder_is_bounded_memory_without_privileges
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
       - feature:image-start-command-found-along-path
       - feature:image-working-directory

@@ -369,6 +369,8 @@
                         "volume_writer_busy",
                         "volume_detach_held",
                         "volume_report_stale",
+                        "system_image_quota",
+                        "system_image_in_use",
                         "secret_quota",
                         "secret_in_use",
                         "secret_unresolved",
@@ -511,7 +513,7 @@
         "description": "Resource version changed",
         "headers": {
           "ETag": {
-            "description": "Current resource version on authorized permanent, volume, database and secret mutations.",
+            "description": "Current resource version on authorized permanent, volume, database, secret and system image mutations.",
             "schema": {
               "type": "string"
             }
@@ -4453,6 +4455,8 @@
           "volume_detach_held",
           "volume_report_stale",
           "volume_report_authority",
+          "system_image_quota",
+          "system_image_in_use",
           "volume_snapshot_in_progress",
           "volume_snapshot_in_use",
           "volume_snapshot_not_ready",
@@ -8784,6 +8788,78 @@
         ],
         "type": "string"
       },
+      "OwnSystemImageResource": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "spec": {
+            "$ref": "#/components/schemas/OwnSystemImageSpec"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "version",
+          "spec"
+        ],
+        "type": "object"
+      },
+      "OwnSystemImageSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "architecture": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "checksum": {
+            "pattern": "^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$",
+            "type": "string"
+          },
+          "downloadBytes": {
+            "description": "The exact size of the file. Leave it out when you don't know it.",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "format": {
+            "enum": [
+              "raw",
+              "qcow2"
+            ]
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[!-~]([ -~]*[!-~])?$",
+            "type": "string"
+          },
+          "source": {
+            "description": "An https address without a user name or password.",
+            "maxLength": 2048,
+            "minLength": 9,
+            "pattern": "^https://[!-~]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "architecture",
+          "source",
+          "checksum",
+          "format"
+        ],
+        "type": "object"
+      },
       "OwnerSetup": {
         "description": "Pending until the organisation's first owner redeems setup. Complete from creation if the operator takes ownership directly.",
         "enum": [
@@ -8884,7 +8960,7 @@
       "PermanentContainer": {
         "properties": {
           "args": {
-            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.",
+            "description": "Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Its first item is a program, as for command.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -8895,7 +8971,7 @@
             "type": "array"
           },
           "command": {
-            "description": "Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item is the absolute, normalized executable path of at most 256 bytes. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.",
+            "description": "Replaces the image's Entrypoint and drops its Cmd, so only args follow it. Omit it to keep the image's Entrypoint. The first item names the program, by its full, normalized path of at most 256 bytes or by a name that the container finds along its PATH. Together with args, at most 64 items, each at most 4096 bytes without NUL, and at most 16384 bytes in total.",
             "items": {
               "description": "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit.",
               "maxLength": 4096,
@@ -8951,6 +9027,18 @@
             "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.",
             "items": {
               "$ref": "#/components/schemas/ServiceSecretRef"
+            },
+            "maxItems": 8,
+            "minItems": 0,
+            "type": "array"
+          },
+          "temporaryFolders": {
+            "description": "Folders in memory, for an image that writes outside its volumes, such as /var/cache/nginx. Each holds at most 64 MiB, counts against the memory limit and starts with the image's own files. What is written there is lost when the container stops. The same paths are allowed as for a volume.",
+            "items": {
+              "maxLength": 256,
+              "minLength": 2,
+              "pattern": "^(?:/[A-Za-z0-9._-]{1,63})+$",
+              "type": "string"
             },
             "maxItems": 8,
             "minItems": 0,
@@ -11474,6 +11562,13 @@
           "state": {
             "$ref": "#/components/schemas/PermanentState"
           },
+          "unwritableFolders": {
+            "description": "Present with replicaOutput when a container stopped and its last output names a folder it could not write to. Adding that folder to temporaryFolders, or a volume there, may help.",
+            "items": {
+              "$ref": "#/components/schemas/UnwritableFolder"
+            },
+            "type": "array"
+          },
           "version": {
             "$ref": "#/components/schemas/Version"
           }
@@ -11568,10 +11663,10 @@
         "additionalProperties": false,
         "properties": {
           "destination": {
-            "description": "A top-level directory inside this container, such as /data. System directories are reserved. Each destination must be unique within the container. Omitting it records only the volume ID and selects no default path.",
-            "maxLength": 64,
+            "description": "A directory inside this container, such as /data or /var/lib/mysql. Each name in it is at most 63 letters, digits, dots, dashes and underscores. A system directory such as /var or /usr is refused as a whole, and /dev, /proc, /run, /sys and /tmp also below it. No volume or temporary folder is inside another one. Omitting it records only the volume ID and selects no default path.",
+            "maxLength": 256,
             "minLength": 2,
-            "pattern": "^/[a-z][a-z0-9-]{0,62}$",
+            "pattern": "^(?:/[A-Za-z0-9._-]{1,63})+$",
             "type": "string"
           },
           "id": {
@@ -12431,6 +12526,10 @@
             "minLength": 1,
             "type": "string"
           },
+          "own": {
+            "description": "The project added it. Only such an image can be removed.",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -12449,6 +12548,7 @@
             "type": "boolean"
           },
           "system": {
+            "description": "other for an image the project added.",
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
@@ -12476,6 +12576,7 @@
         },
         "required": [
           "id",
+          "own",
           "system",
           "version",
           "name",
@@ -12493,7 +12594,7 @@
         "additionalProperties": false,
         "properties": {
           "images": {
-            "description": "The whole list, the newest build of each system first.",
+            "description": "The whole list, the project's own images first, then the newest build of each system.",
             "items": {
               "$ref": "#/components/schemas/SystemImage"
             },
@@ -12833,6 +12934,31 @@
         "required": [
           "transfer",
           "manifest"
+        ],
+        "type": "object"
+      },
+      "UnwritableFolder": {
+        "properties": {
+          "folder": {
+            "maxLength": 256,
+            "minLength": 2,
+            "type": "string"
+          },
+          "member": {
+            "maxLength": 63,
+            "minLength": 1,
+            "type": "string"
+          },
+          "replica": {
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "replica",
+          "member",
+          "folder"
         ],
         "type": "object"
       },
@@ -13981,7 +14107,8 @@
               "volume",
               "volume_snapshot",
               "database",
-              "secret"
+              "secret",
+              "system_image"
             ],
             "type": "string"
           },
@@ -14053,6 +14180,9 @@
               },
               {
                 "$ref": "#/components/schemas/SecretResource"
+              },
+              {
+                "$ref": "#/components/schemas/OwnSystemImageResource"
               }
             ]
           },
@@ -29287,6 +29417,215 @@
           }
         }
       ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}": {
+      "delete": {
+        "description": "Returns system_image_in_use while a VM of the project starts from it. The version of an image is always 1. The ID cannot be used again.",
+        "operationId": "removeSystemImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Operation completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Remove a system image of your own",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::RemoveOwnImage"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum. An image can't be changed: add a changed file under a new ID. Everybody who can list the project's VMs sees the address, so don't put a password in it.",
+        "operationId": "addSystemImage",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OwnSystemImageSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnSystemImageResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Add a system image of your own",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::AddOwnImage"
+      }
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {
       "get": {

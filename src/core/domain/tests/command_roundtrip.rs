@@ -1290,6 +1290,7 @@ fn samples() -> Golden {
                     command: None,
                     args: None,
                     environment: None,
+                    temporary_folders: None,
                 },
                 ServiceContainer {
                     name: "client".into(),
@@ -1310,6 +1311,7 @@ fn samples() -> Golden {
                         "http://svc.cvl:8080/".into(),
                     ]),
                     environment: None,
+                    temporary_folders: None,
                 },
             ],
             stopped: false,
@@ -1669,6 +1671,14 @@ fn samples() -> Golden {
         bytes
     })
     .unwrap();
+    let own_image_spec = OwnImageSpec {
+        name: "Fixture image".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/fixture.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    };
     let storage_mutations = [
         (
             Actor::Internal,
@@ -1695,6 +1705,19 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::DeleteSecret { object: secret },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::AddOwnImage {
+                object: own_image_object(project, id),
+                spec: Box::new(own_image_spec.clone()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOwnImage {
+                object: own_image_object(project, id),
+            },
         ),
         (
             Actor::Session(verifier),
@@ -2015,6 +2038,12 @@ fn samples() -> Golden {
             name: "fixture-secret".into(),
             version,
             left_on: Vec::new(),
+        })),
+        Resource::OwnImage(Box::new(OwnImage {
+            id,
+            project,
+            version,
+            spec: own_image_spec,
         })),
         Resource::Database(Box::new(Database {
             id,

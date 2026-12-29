@@ -2003,6 +2003,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
+        | Mutation::AddOwnImage { .. }
+        | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
@@ -4904,6 +4906,8 @@ mod canvas_tests;
 mod database_tests;
 #[path = "model_tests.rs"]
 mod model_tests;
+#[path = "own_image_tests.rs"]
+mod own_image_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
 #[path = "secret_tests.rs"]
