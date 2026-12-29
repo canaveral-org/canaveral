@@ -463,11 +463,12 @@ async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut Test
 }
 
 #[gpui_kit::test]
-async fn management_changes_on_the_version_read(cx: &mut TestAppContext) {
+async fn management_names_the_vm_and_changes_on_the_version_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "manage");
     let dialog = detail_dialog(cx, &shell);
+    cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "Example Builder"));
     click(cx, window, "manager-stack");
     let stack = field(cx, &dialog, 0);
     retype(cx, window, &stack, "not a stack");

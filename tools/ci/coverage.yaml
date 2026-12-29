@@ -9190,7 +9190,7 @@ coverage:
           - members::a_refused_member_shows_no_credential
           - members::a_role_changed_meanwhile_is_read_again
           - members::the_last_owner_cannot_be_removed
-          - members::a_pending_member_gets_a_new_setup_credential
+          - members::a_setup_credential_dialog_names_its_pending_member
           - members::only_an_operator_issues_the_first_owner_setup
           - members::a_role_is_chosen_from_the_keyboard
           - canaveral_console::model::text::members::tests::a_member_reads_well_set_up_or_not
@@ -9304,7 +9304,7 @@ coverage:
           - vms::a_form_that_does_not_check_out_sends_nothing
           - vms::a_virtual_machine_is_created_from_json
           - vms::json_edit_keeps_lines_and_unknown_fields_after_a_conflict
-          - vms::management_changes_on_the_version_read
+          - vms::management_names_the_vm_and_changes_on_the_version_read
           - vms::a_refused_deletion_is_worded_and_a_deletion_goes_back
           - vms::the_project_is_chosen_from_the_keyboard
           - canaveral_console::model::specs::tests::a_virtual_machine_form_is_checked_before_it_is_sent
@@ -9330,7 +9330,7 @@ coverage:
           - services::a_size_is_held_against_the_machines_only_when_it_changes
           - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
-          - services::stopping_starts_at_cancel_and_the_service_can_start_again
+          - services::stop_names_its_service_and_starts_at_cancel
           - services::internet_access_is_turned_on_and_off_again
           - services::a_service_is_restarted_in_one_step
           - services::a_restart_of_a_service_that_was_stopped_shows_that
@@ -9470,7 +9470,7 @@ coverage:
           - queue::a_member_of_an_organisation_does_not_read_its_policy
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
-          - queue::a_waiting_request_says_why_and_is_cancelled
+          - queue::a_cancel_dialog_names_the_waiting_request
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped

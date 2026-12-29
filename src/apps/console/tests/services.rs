@@ -820,7 +820,7 @@ async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn stopping_starts_at_cancel_and_the_service_can_start_again(cx: &mut TestAppContext) {
+async fn stop_names_its_service_and_starts_at_cancel(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
@@ -833,6 +833,7 @@ async fn stopping_starts_at_cancel_and_the_service_can_start_again(cx: &mut Test
     expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
     assert_eq!(focused(cx, window), "Cancel");
     let confirmation = dialog(cx, &shell);
+    cx.update(|cx| assert_eq!(confirmation.read(cx).note()[0], "example-api"));
     assert!(!cx.update(|cx| confirmation.read(cx).is_destructive()));
     press(cx, window, &["enter"]);
     assert!(!dialog_open(cx, window));
