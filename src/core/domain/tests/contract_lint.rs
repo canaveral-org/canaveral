@@ -368,7 +368,8 @@ fn contract_lint() {
             assert_eq!(
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
-                    || (method == "delete" && id != "signOut")
+                    || (method == "delete"
+                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport"))
                     || matches!(
                         id,
                         "manageVm"

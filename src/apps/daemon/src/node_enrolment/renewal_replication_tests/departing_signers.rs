@@ -71,6 +71,18 @@ async fn departing_voter_signs_the_step_it_cannot_read_from_a_quorum() {
     }
     let ask = |voter: usize, anchor| step_after(endpoints[voter], &roots[voter], &host, anchor);
 
+    // A voter publishes its own CA through the leader before it answers anyone.
+    // One that is cut off before that stays silent, so wait for all three. With
+    // a quorum each of them confirms that nothing follows the three voters.
+    for voter in [last, departing, absent] {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while !matches!(ask(voter, three.position).await, Ok(None)) {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("voter {voter} never confirmed the three voters"));
+    }
     for other in [last, departing] {
         network.cut(ids[absent], ids[other], true);
         network.cut(ids[other], ids[absent], true);

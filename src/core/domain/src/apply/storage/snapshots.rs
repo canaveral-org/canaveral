@@ -613,6 +613,24 @@ pub(super) fn unclaim(plan: &mut Plan, reader: &impl Reader, volume: &Volume) ->
     Ok(())
 }
 
+/// Whether the node of a volume has nothing to do for it because its software
+/// is too old to fill it. Older software cannot even read the work it was
+/// given, and would stop looking at its other volumes.
+pub(super) fn out_of_reach(
+    reader: &impl Reader,
+    object: Object,
+    copy: VolumeCopy,
+) -> Decision<bool> {
+    let value = super::row(reader, object)?;
+    // One that is being deleted is not filled, which every software can do.
+    let filled = copy.provisioned || value.restored_from.is_none();
+    if filled || value.state != VolumeState::Desired {
+        return Ok(false);
+    }
+    let node = live_copy_node(reader, copy)?;
+    Ok(!fits_source(reader, &value, &node)?)
+}
+
 /// Whether the node can hold the volume: one that is filled from a snapshot
 /// only fits where the snapshot is. Software that knows no snapshots would
 /// make an empty volume and call it done.

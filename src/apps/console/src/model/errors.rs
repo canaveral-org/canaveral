@@ -450,13 +450,34 @@ pub fn growth_too_small(now: &str) -> Wording {
     }
 }
 
-/// The text for a volume that could not be made larger.
-pub fn describe_volume_growth(error: &Error) -> Wording {
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
     match error.code() {
         // One that may have been made before says so.
         Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
             "The volume changed just before this arrived, so nothing was done.",
-            "Try again. The Console has read it again, and says so if someone changed its size.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
         ),
         Some(ErrorCode::Forbidden) => w(
             "Only admins of this project change its volumes.",
@@ -1113,6 +1134,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
+        ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
         ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",

@@ -125,6 +125,10 @@ pub enum Collection {
     ProjectKeys {
         project: ProjectScope,
     },
+    /// The apps a project shows to its members, under the ID of each service.
+    ShownApps {
+        project: ProjectScope,
+    },
     SetupCredentials {
         organisation_id: Uuid,
     },
@@ -163,6 +167,7 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
@@ -181,6 +186,7 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
@@ -248,6 +254,8 @@ errors! {
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
+    AppLimit => ("app_limit", 409, "The project already shows as many apps as it can"),
+    AppTargetInvalid => ("app_target_invalid", 409, "The service has no such port or public address"),
     LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),

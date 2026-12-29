@@ -1502,9 +1502,10 @@ fn migrate(
             // Format 72 gates the internet access of a service.
             // Format 73 gates volume snapshots and restored volumes.
             // Format 74 gates the report of a full node.
-            // Format 75 gates databases with a server.
+            // Format 75 gates the apps a project shows to its members.
+            // Format 76 gates databases with a server.
             // None of them changes the SQLite tables.
-            56..=75 => {
+            56..=76 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

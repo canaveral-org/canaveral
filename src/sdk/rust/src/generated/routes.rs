@@ -828,6 +828,66 @@ pub(crate) const DELETE_PROJECT: Route = Route {
     body: false,
 };
 
+/// `listShownApps`: `GET /organisations/{organisationId}/projects/{projectId}/apps`
+pub(crate) const LIST_SHOWN_APPS: Route = Route {
+    operation_id: "listShownApps",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `showApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+pub(crate) const SHOW_APP: Route = Route {
+    operation_id: "showApp",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `hideApp`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+pub(crate) const HIDE_APP: Route = Route {
+    operation_id: "hideApp",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setAppFavourite`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite`
+pub(crate) const SET_APP_FAVOURITE: Route = Route {
+    operation_id: "setAppFavourite",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `reportApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+pub(crate) const REPORT_APP: Route = Route {
+    operation_id: "reportApp",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `clearAppReport`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+pub(crate) const CLEAR_APP_REPORT: Route = Route {
+    operation_id: "clearAppReport",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
 pub(crate) const GET_PROJECT_CANVAS: Route = Route {
     operation_id: "getProjectCanvas",
@@ -1852,6 +1912,12 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_PROJECT,
     EDIT_PROJECT,
     DELETE_PROJECT,
+    LIST_SHOWN_APPS,
+    SHOW_APP,
+    HIDE_APP,
+    SET_APP_FAVOURITE,
+    REPORT_APP,
+    CLEAR_APP_REPORT,
     GET_PROJECT_CANVAS,
     PLACE_CANVAS_BLOCKS,
     LIST_DATABASES,
