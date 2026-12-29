@@ -268,16 +268,18 @@ EOF
 data_packets() {
   ip netns exec "$host_a" nft -j list counter inet late data | jq '.nftables[] | .counter? // empty | .packets'
 }
-replaced_links() {
-  grep -c mesh_link_replaced "$scratch/member-worker.log"
-}
+# The report is up to half a second old and can still speak of the link before.
+# This one has its peer and its socket only once the worker opened it.
 opened_anew() {
-  (($(replaced_links) > replaced)) && member_status | jq -e '.mesh.gate == "open"' >/dev/null
+  [[ -n $(ip netns exec "$mesh_b" wg show cnvwg0 peers) ]] && (($(sockets "$host_b") > 0)) &&
+    member_status | jq -e '.mesh.gate == "open"' >/dev/null
 }
 late_packets() {
   wait_for 60 traffic
-  replaced=$(replaced_links)
   ip netns exec "$host_b" nft 'table inet cable { chain output { type filter hook output priority 0; udp dport 51820 drop; }; }'
+  # Two handshakes that start at the same moment cancel each other, and both
+  # sides then try again in step. Only this node may start one here.
+  ip netns exec "$host_b" nft 'table inet quiet { chain input { type filter hook input priority 0; udp dport 51820 @th,64,8 1 drop; }; }'
   # A new link has no session, so WireGuard holds the packet.
   ip -n "$mesh_b" link del cnvwg0
   member_network prepare >/dev/null
@@ -295,6 +297,7 @@ late_packets() {
   ip netns exec "$host_b" nft delete table inet cable
   sleep 12 # WireGuard tries a handshake every five seconds.
   late=$(($(data_packets) - before))
+  ip netns exec "$host_b" nft delete table inet quiet
   kill -CONT "$member_pid"
   start_member_worker
 }

@@ -3,7 +3,7 @@
 
 use std::{thread, time::Duration};
 
-use canaveral_sdk::testing::{FakeReply, FakeResponse};
+use canaveral_sdk::testing::{FakeReply, FakeRequest, FakeResponse};
 use serde_json::{json, Value};
 
 use super::fixture::{
@@ -99,7 +99,7 @@ pub fn id(kind: u8, number: usize) -> String {
 }
 
 /// The things of a shop, as each of them is read alone.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Shop {
     pub services: Vec<Value>,
     pub vms: Vec<Value>,
@@ -250,15 +250,24 @@ impl Shop {
                 }] } } },
         }));
         if let Some((_, size)) = folder {
+            // The third is nearly full, and the others have room.
+            let percent = if number == 3 {
+                95
+            } else {
+                20 + number as u64 * 3 % 50
+            };
+            let used = (size << 30) / 100 * percent;
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
-                "spec": { "name": part.name, "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null,
+                "usage": { "totalBytes": size << 30, "usedBytes": used,
+                           "availableBytes": (size << 30) - used },
+                "spec": { "name": format!("{}-data", part.name), "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
-                "conditions": [],
+                "conditions": if number == 3 { json!(["nearly_full"]) } else { json!([]) },
             }));
         }
         if let Some(hostname) = hostname {
@@ -330,7 +339,14 @@ impl Shop {
             thread::sleep(Duration::from_millis(1));
             request()
         });
-        let request = request.expect("a service is created");
+        let service = self.take_in(&request.expect("a service is created"));
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
+    }
+
+    /// Takes in the service of this request, healthy at once.
+    pub fn take_in(&mut self, request: &FakeRequest) -> Value {
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
         let mut service = Self::new(1).services.remove(0);
@@ -347,9 +363,7 @@ impl Shop {
             all.truncate(copies.unwrap() as usize);
         }
         self.services.push(service.clone());
-        self.answer(fixture);
-        self.answer_panel(fixture, self.services.len() - 1);
-        answer.send(FakeResponse::new(201, service));
+        service
     }
 
     /// Answers the reads of the panel of one service, which are its own.

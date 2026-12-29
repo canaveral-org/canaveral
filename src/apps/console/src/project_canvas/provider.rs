@@ -82,7 +82,7 @@ const fn color(light: u32, dark: u32) -> BlockColor {
 fn kind(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => ROUTE,
-        Thing::Service(_) | Thing::New => SERVICE,
+        Thing::Service(_) => SERVICE,
         Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
         Thing::Secret(_) => SECRET,
@@ -128,9 +128,10 @@ impl Provider for Things {
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
-        if thing == Thing::New {
+        if self.0.map.borrow().planned.contains(&thing) {
             // It is changed in its form, and can stand elsewhere.
-            return matches!(action, Action::Look | Action::Move).then_some(Ok(()));
+            let can = matches!(action, Action::Look | Action::Open | Action::Move);
+            return can.then_some(Ok(()));
         }
         let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
         let map = self.0.map.borrow();
@@ -139,7 +140,7 @@ impl Provider for Things {
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
                 Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
-                Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) | Thing::New => Ok(()),
+                Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
             },
             // Not possible on the canvas yet, so the menu leaves it out.
             Action::Change | Action::Remove => return None,
@@ -154,7 +155,7 @@ impl Provider for Things {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
                 Thing::Vm(_) => Err(Refusal::new(text::LINE_OF_VM)),
                 Thing::Secret(_) => Err(Refusal::new(text::LINE_OF_SECRET)),
-                Thing::Service(_) | Thing::Volume(_) | Thing::New => refused(map.fixed.get(&thing)),
+                Thing::Service(_) | Thing::Volume(_) => refused(map.fixed.get(&thing)),
             },
         })
     }
@@ -313,7 +314,9 @@ impl ProjectBlocks {
         // then looks for a free one again. The one that is being made stays where
         // the person who makes it sees it.
         kept.retain(|thing, at| {
-            *thing == Thing::New || saved.contains_key(thing) || !covers(&map, saved, *thing, *at)
+            map.planned.contains(thing)
+                || saved.contains_key(thing)
+                || !covers(&map, saved, *thing, *at)
         });
         kept.extend(saved);
         let places = arrange(&map, &kept);

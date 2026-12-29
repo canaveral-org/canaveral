@@ -261,6 +261,36 @@ fn only_the_host_of_a_start_that_has_not_run_gets_its_secrets() {
     }
 }
 
+/// A drain that begins during a start does not take its secrets away, or the
+/// copy would fail while its host still keeps it. Once control told the copy
+/// to leave, it gets nothing more.
+#[test]
+fn a_draining_host_gets_the_secrets_of_a_start_until_the_copy_must_leave() {
+    let mut start = Start::new();
+    let work = start.work;
+    start.report(1, RemoteResult::Accepted);
+    report_features(&mut start.tx, SECOND, &SERVICE_FEATURES);
+    let mut node = fixture_node(&start.tx, HOST);
+    node.cluster.placement.draining = true;
+    put_node(&mut start.tx, node);
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Empty);
+    assert!(start.read(Actor::Node(HOST), 0).is_ok());
+
+    // The step that tells a copy to leave, without the extra copy before it.
+    let held = WithdrawnSlot {
+        node: HOST,
+        revision: work.permit.reservation_revision.unwrap(),
+    };
+    let moves = ServiceMoves {
+        withdrawn: [(0, held)].into(),
+        ..ServiceMoves::default()
+    };
+    let key = RecordKey::ServiceMoves(start.service);
+    start.tx.put(key, Record::ServiceMoves(moves)).unwrap();
+    assert_eq!(start.deliver(work, HOST_KEY), Applied::Rejected(REFUSED));
+    assert_eq!(start.read(Actor::Node(HOST), 0), Err(REFUSED));
+}
+
 #[test]
 fn what_a_host_received_outlives_the_service_until_the_secret_goes() {
     let mut start = Start::new();
@@ -344,13 +374,27 @@ fn a_machine_that_joins_again_does_not_hide_what_the_old_one_received() {
     );
 }
 
-/// Before hosts delivered secrets, control placed such a service on any host.
-/// A control node that replays that entry later has to give the same answer.
-#[test]
-fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
-    let (mut tx, _, service, _) = Start::unplaced();
-    let mut able = tx.clone();
-    report_features(&mut able, HOST, &SERVICE_FEATURES);
+/// Apply a command of control the way the log does: always under the same
+/// rules, so only the command itself says that hosts deliver secrets.
+fn logged(tx: &mut MemoryTransaction, action: &RemotePlacement, secret_files: bool) -> Applied {
+    let entry = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        operation: None,
+        if_match: None,
+        mutation: Mutation::RemotePlacement {
+            controller: CONTROL,
+            time: SAMPLE,
+            action: Box::new(action.clone()),
+            secret_files,
+        },
+    });
+    let Outcome::V1(applied) = apply_under(tx, entry, CommandRules::OwnersBuild).unwrap();
+    applied
+}
+
+/// The reservation control asks for in this state, and the offer after it.
+fn asked_by_control(tx: &MemoryTransaction, service: Object) -> (NodeActor, [RemotePlacement; 2]) {
     let View::ServicePlacement {
         decision:
             PlacementDecision::Place {
@@ -359,11 +403,10 @@ fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
                 ..
             },
         ..
-    } = placement(&able, service, 0)
+    } = placement(tx, service, 0)
     else {
         panic!("no placement");
     };
-    assert_eq!(node, HOST);
     let reserve = RemotePlacement::Reserve {
         object: service,
         replica: 0,
@@ -377,34 +420,50 @@ fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
         generation: 2,
         node,
     };
-    let logged = |tx: &mut MemoryTransaction, action: &RemotePlacement, rules| {
-        let entry = Command::V2(CommandV2 {
-            actor: Actor::Internal,
-            at: 0,
-            operation: None,
-            if_match: None,
-            mutation: Mutation::RemotePlacement {
-                controller: CONTROL,
-                time: SAMPLE,
-                action: Box::new(action.clone()),
-            },
-        });
-        let Outcome::V1(applied) = apply_under(tx, entry, rules).unwrap();
-        applied
-    };
-    let (before, now) = (CommandRules::ServiceSecrets, CommandRules::CURRENT);
+    (node, [reserve, offer])
+}
+
+/// Apply asks the same of a host as control did when it chose one. Otherwise
+/// it prefers a host that cannot deliver, and refuses the right one for ever.
+#[test]
+fn a_service_with_secrets_is_placed_beside_a_host_that_cannot_deliver_them() {
+    let (mut tx, _, service, _) = Start::unplaced();
+    report_features(&mut tx, SECOND, &SERVICE_FEATURES);
+    let (node, [reserve, offer]) = asked_by_control(&tx, service);
+    assert_eq!(node, SECOND);
     assert_eq!(
-        logged(&mut tx.clone(), &reserve, now),
+        logged(&mut tx.clone(), &reserve, false),
         Applied::Rejected(ErrorCode::NoEligibleNode)
     );
-    let reserved = logged(&mut tx, &reserve, before);
+    let reserved = logged(&mut tx, &reserve, true);
+    assert!(!matches!(reserved, Applied::Rejected(_)), "{reserved:?}");
+    assert!(matches!(
+        logged(&mut tx, &offer, true),
+        Applied::PermanentPermit(_)
+    ));
+}
+
+/// Before hosts delivered secrets, control placed such a service on any host.
+/// A control node that replays that entry later has to give the same answer.
+#[test]
+fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
+    let (mut tx, _, service, _) = Start::unplaced();
+    let mut able = tx.clone();
+    report_features(&mut able, HOST, &SERVICE_FEATURES);
+    let (node, [reserve, offer]) = asked_by_control(&able, service);
+    assert_eq!(node, HOST);
+    assert_eq!(
+        logged(&mut tx.clone(), &reserve, true),
+        Applied::Rejected(ErrorCode::NoEligibleNode)
+    );
+    let reserved = logged(&mut tx, &reserve, false);
     assert!(!matches!(reserved, Applied::Rejected(_)), "{reserved:?}");
     assert_eq!(
-        logged(&mut tx.clone(), &offer, now),
+        logged(&mut tx.clone(), &offer, true),
         Applied::Rejected(REFUSED)
     );
     assert!(matches!(
-        logged(&mut tx, &offer, before),
+        logged(&mut tx, &offer, false),
         Applied::PermanentPermit(_)
     ));
 }

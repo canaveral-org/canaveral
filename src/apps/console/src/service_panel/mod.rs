@@ -82,6 +82,8 @@ pub struct ServicePanel {
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    /// The technical details are open.
+    technical: Entity<bool>,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
     focus: FocusHandle,
@@ -108,12 +110,14 @@ impl ServicePanel {
         let routes = live::routes(organisation, project, cx);
         let services = live::service_resources(organisation, project, cx);
         let secrets = live::secrets(organisation, project, cx);
+        let technical = cx.new(|_| false);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
                 cx.observe(&services, |this, _, cx| this.follow(cx)),
                 cx.observe(&secrets, |_, _, cx| cx.notify()),
+                cx.observe(&technical, |_, _, cx| cx.notify()),
             ],
             place,
             service,
@@ -128,6 +132,7 @@ impl ServicePanel {
             beside,
             navigate,
             changing: false,
+            technical,
             change_button: None,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],

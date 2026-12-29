@@ -20,6 +20,7 @@ mod miniature;
 mod paint;
 pub mod ring;
 mod said;
+pub mod screen;
 pub mod search;
 pub mod system;
 pub mod text_size;
@@ -59,9 +60,9 @@ use crate::model::{
 pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, columns, empty, facts, large_cards, most_beside,
-    named_technical, person, quiet, quiet_name, side_panel, side_panel_of, small_cards, spoken,
-    technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
+    most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
+    side_panel_of, small_cards, spoken, technical, technical_in, ticks, uneven_cards,
 };
 pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -738,21 +739,48 @@ pub fn wide_section(
     cx: &App,
 ) -> Stateful<Div> {
     let title = title.into();
+    part(id, title.clone())
+        .child(heading(title, cx))
+        .child(content)
+}
+
+/// The same with what can be done to it, such as adding one more, in the line
+/// of its title. It goes on below the title where there is no room.
+pub fn section_with(
+    id: &'static str,
+    title: &'static str,
+    action: impl IntoElement,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .child(heading(title, cx))
+        .child(action);
+    part(id, title.into()).child(head).child(content)
+}
+
+fn part(id: &'static str, title: SharedString) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title.clone())
+        .aria_label(title)
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            Label::new(title)
-                .id("title")
-                .text_sm()
-                .font_semibold()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(content)
+}
+
+fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(title)
+        .id("title")
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// The work, with its details at the right of it when there are any.

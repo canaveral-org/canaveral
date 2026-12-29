@@ -85,7 +85,9 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
 
 /// What the caller may reach on `port` of the service `object` from outside
 /// the cluster. The caller needs the right to connect in the service's
-/// project, and the port must say that it is open to clients.
+/// project, and the port must say that it is open to clients. For a member the
+/// project must also show the service: any other is to them as if it did not
+/// exist.
 pub(super) fn client_target(
     reader: &impl Reader,
     identity: Identity,
@@ -107,6 +109,9 @@ pub(super) fn client_target(
         Action::ConnectClient,
         Target::Object(object),
     )?;
+    if matches!(identity, Identity::Person { .. }) && !sees(reader, identity, object)? {
+        return Err(ErrorCode::NotFound.into());
+    }
     let principal = match identity {
         Identity::Person { account, .. } => ClientPrincipal::Account(account),
         Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
@@ -141,6 +146,25 @@ pub(super) fn client_target(
     })
 }
 
+/// Whether a person may know of the service `object`: they read what the
+/// project runs, or the project shows it to its members.
+fn sees(reader: &impl Reader, identity: Identity, object: Object) -> Decision<bool> {
+    match check(
+        reader,
+        identity,
+        Action::ReadPermanent,
+        Target::Object(object),
+    ) {
+        Ok(()) => return Ok(true),
+        Err(Failure::Rejected(_)) => {}
+        Err(error) => return Err(error),
+    }
+    let Some(project) = object.collection.project() else {
+        return Ok(false);
+    };
+    Ok(apps::get(&OwnerView::reader(reader), project, object.id)?.is_some())
+}
+
 /// The project whose endpoints the execution `consumer` may read, with the
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is
@@ -167,7 +191,7 @@ pub(super) fn consumer_project(
     else {
         return Err(ErrorCode::NotFound.into());
     };
-    if !canaveral_domain_container::eligible(
+    if !canaveral_domain_container::serves(
         &mutation::cluster_view::node_at(reader, actor)?,
         project,
     ) {
@@ -385,6 +409,7 @@ mod tests {
                         containers: Vec::new(),
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 version: 1,

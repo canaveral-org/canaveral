@@ -12,6 +12,10 @@
 pub enum ErrorCode {
     /// `already_exists`
     AlreadyExists,
+    /// `app_limit`
+    AppLimit,
+    /// `app_target_invalid`
+    AppTargetInvalid,
     /// `architecture_mismatch`
     ArchitectureMismatch,
     /// `assignment_already_reserved`
@@ -356,6 +360,14 @@ pub enum ErrorCode {
     VolumeShrink,
     /// `volume_size_invalid`
     VolumeSizeInvalid,
+    /// `volume_snapshot_in_progress`
+    VolumeSnapshotInProgress,
+    /// `volume_snapshot_in_use`
+    VolumeSnapshotInUse,
+    /// `volume_snapshot_not_ready`
+    VolumeSnapshotNotReady,
+    /// `volume_snapshot_unsupported`
+    VolumeSnapshotUnsupported,
     /// `volume_topology_unsupported`
     VolumeTopologyUnsupported,
     /// `volume_writer_busy`
@@ -370,6 +382,8 @@ impl ErrorCode {
     /// Every code this version of the SDK knows.
     pub const KNOWN: &'static [Self] = &[
         Self::AlreadyExists,
+        Self::AppLimit,
+        Self::AppTargetInvalid,
         Self::ArchitectureMismatch,
         Self::AssignmentAlreadyReserved,
         Self::BudgetCpuExceeded,
@@ -542,6 +556,10 @@ impl ErrorCode {
         Self::VolumeReportStale,
         Self::VolumeShrink,
         Self::VolumeSizeInvalid,
+        Self::VolumeSnapshotInProgress,
+        Self::VolumeSnapshotInUse,
+        Self::VolumeSnapshotNotReady,
+        Self::VolumeSnapshotUnsupported,
         Self::VolumeTopologyUnsupported,
         Self::VolumeWriterBusy,
         Self::VoterRequired,
@@ -551,6 +569,8 @@ impl ErrorCode {
     pub fn as_str(&self) -> &str {
         match self {
             Self::AlreadyExists => "already_exists",
+            Self::AppLimit => "app_limit",
+            Self::AppTargetInvalid => "app_target_invalid",
             Self::ArchitectureMismatch => "architecture_mismatch",
             Self::AssignmentAlreadyReserved => "assignment_already_reserved",
             Self::BudgetCpuExceeded => "budget_cpu_exceeded",
@@ -723,6 +743,10 @@ impl ErrorCode {
             Self::VolumeReportStale => "volume_report_stale",
             Self::VolumeShrink => "volume_shrink",
             Self::VolumeSizeInvalid => "volume_size_invalid",
+            Self::VolumeSnapshotInProgress => "volume_snapshot_in_progress",
+            Self::VolumeSnapshotInUse => "volume_snapshot_in_use",
+            Self::VolumeSnapshotNotReady => "volume_snapshot_not_ready",
+            Self::VolumeSnapshotUnsupported => "volume_snapshot_unsupported",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeWriterBusy => "volume_writer_busy",
             Self::VoterRequired => "voter_required",
@@ -735,6 +759,8 @@ impl From<&str> for ErrorCode {
     fn from(code: &str) -> Self {
         match code {
             "already_exists" => Self::AlreadyExists,
+            "app_limit" => Self::AppLimit,
+            "app_target_invalid" => Self::AppTargetInvalid,
             "architecture_mismatch" => Self::ArchitectureMismatch,
             "assignment_already_reserved" => Self::AssignmentAlreadyReserved,
             "budget_cpu_exceeded" => Self::BudgetCpuExceeded,
@@ -907,6 +933,10 @@ impl From<&str> for ErrorCode {
             "volume_report_stale" => Self::VolumeReportStale,
             "volume_shrink" => Self::VolumeShrink,
             "volume_size_invalid" => Self::VolumeSizeInvalid,
+            "volume_snapshot_in_progress" => Self::VolumeSnapshotInProgress,
+            "volume_snapshot_in_use" => Self::VolumeSnapshotInUse,
+            "volume_snapshot_not_ready" => Self::VolumeSnapshotNotReady,
+            "volume_snapshot_unsupported" => Self::VolumeSnapshotUnsupported,
             "volume_topology_unsupported" => Self::VolumeTopologyUnsupported,
             "volume_writer_busy" => Self::VolumeWriterBusy,
             "voter_required" => Self::VoterRequired,

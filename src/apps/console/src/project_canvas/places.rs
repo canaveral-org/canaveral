@@ -64,8 +64,8 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     }
 }
 
-/// Whether the project keeps the place of this. It does not have a new service
-/// yet, and keeps none of a secret.
+/// Whether the project keeps the place of a thing like this. It keeps none of a
+/// secret.
 pub fn is_kept(thing: Thing) -> bool {
     place(thing, BlockPosition { x: 0., y: 0. }).is_some()
 }
@@ -82,14 +82,14 @@ pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
 /// None for what the project keeps no place of, so that is never saved.
 fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
     let (kind, id) = match thing {
-        Thing::New | Thing::Secret(_) => return None,
+        Thing::Secret(_) => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);
-    Some(CanvasPlace { id, kind, x, y })
+    CanvasPlace { id, kind, x, y }
 }
 
 impl Places {
@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
-        in_project(thing, at).expect("the project has it")
+        in_project(thing, at).unwrap()
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {

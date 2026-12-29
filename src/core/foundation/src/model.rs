@@ -67,6 +67,17 @@ pub enum Collection {
     VolumeEngineFloors {
         node_id: Uuid,
     },
+    VolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots of a project that are not deleted yet.
+    LiveVolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots that a node still has to make or remove.
+    VolumeSnapshotWork {
+        node_id: Uuid,
+    },
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -114,6 +125,10 @@ pub enum Collection {
     ProjectKeys {
         project: ProjectScope,
     },
+    /// The apps a project shows to its members, under the ID of each service.
+    ShownApps {
+        project: ProjectScope,
+    },
     SetupCredentials {
         organisation_id: Uuid,
     },
@@ -131,6 +146,7 @@ impl Collection {
         match self {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -151,10 +167,13 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -167,10 +186,13 @@ impl Collection {
             Self::ProjectMembers { project }
             | Self::ProjectRoleChanges { project }
             | Self::ProjectKeys { project }
+            | Self::ShownApps { project }
             | Self::Permanent { project, .. }
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -204,6 +226,10 @@ errors! {
     VolumeNotReady => ("volume_not_ready", 409, "A required volume is unready"),
     VolumeWriterBusy => ("volume_writer_busy", 409, "The volume already has a writer"),
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
+    VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
+    VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
+    VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
+    VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
@@ -228,6 +254,8 @@ errors! {
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
+    AppLimit => ("app_limit", 409, "The project already shows as many apps as it can"),
+    AppTargetInvalid => ("app_target_invalid", 409, "The service has no such port or public address"),
     LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),

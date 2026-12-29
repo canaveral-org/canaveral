@@ -83,6 +83,7 @@
   },
   "modules": {
     "canaveral-domain::apply": "unsplit composition cluster CVRL-95",
+    "canaveral-domain::apply::apps": "access",
     "canaveral-domain::apply::compose": "foundation",
     "canaveral-domain::apply::compute": "compute converted",
     "canaveral-domain::apply::container": "container converted",
@@ -101,6 +102,7 @@
     "canaveral-domain::apply::project_network": "network converted",
     "canaveral-domain::apply::scope": "foundation",
     "canaveral-domain::apply::storage": "storage converted",
+    "canaveral-domain::apps": "access",
     "canaveral-domain::backup_key": "cluster",
     "canaveral-domain::boundary_fixtures": "foundation converted",
     "canaveral-domain::cluster_records": "cluster",
@@ -164,6 +166,7 @@
     "canaverald::reconcile::journal": "host converted",
     "canaverald::reconcile::slot": "host converted",
     "canaverald::secret_custody": "access converted",
+    "canaverald::software": "cluster converted",
     "canaverald::storage_compose": "composition converted",
     "canaverald::storage_host": "host converted",
     "canaverald::storage_host::fake": "storage converted",

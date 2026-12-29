@@ -156,6 +156,12 @@ pub const SERVICE_MAY_EXIST: Wording = w(
     "Look for it in the list of services. If it is not there, make it again.",
 );
 
+/// The same for one that is planned on a canvas, which keeps its ID.
+pub const PLANNED_MAY_EXIST: Wording = w(
+    "The service may be made already, because the answer was lost.",
+    "Applying it again does not make it twice.",
+);
+
 /// A role that the installation does not define. The command line tool
 /// refuses it too.
 pub const ROLES_INVALID: Wording = w(
@@ -450,6 +456,85 @@ pub fn describe_service_removal(error: &Error) -> Wording {
     }
 }
 
+/// A new size of a volume that is not a whole number of GB, or too large.
+pub const GROWTH_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, up to 1024.",
+);
+
+/// A new size of a volume that is not larger than `now`.
+pub fn growth_too_small(now: &str) -> Wording {
+    Wording {
+        what: "A volume can only become larger.".into(),
+        then: format!("Enter more than the {now} that it has now.").into(),
+    }
+}
+
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
+            "The volume changed just before this arrived, so nothing was done.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
+        ),
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project change its volumes.",
+            "Ask an admin of the project to make the change, or to make you an admin too.",
+        ),
+        Some(ErrorCode::VolumeQuota) => w(
+            "This is more than the volumes of the project may have together.",
+            "Choose a smaller size, or ask an owner to raise the limit.",
+        ),
+        Some(ErrorCode::VolumeContribution) => w(
+            "The machine of this volume does not give this much space to volumes.",
+            "Choose a smaller size, or let the machine give more space to volumes.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
+pub const SIMULATOR_NOT_YOURS: Wording = w(
+    "Only the person who borrowed this simulator can use it.",
+    "Borrow one of your own: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_KEY_GONE: Wording = w(
+    "The key to this simulator was already given out, and it is given once.",
+    "Use it where it was opened first. If that is closed, return this simulator and borrow another one.",
+);
+
+pub const SIMULATOR_ENDED: Wording = w(
+    "The simulator was returned, or its time is up.",
+    "Borrow another one: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_AWAY: Wording = w(
+    "The Mac with this simulator does not answer.",
+    "Open the screen again in a moment.",
+);
+
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
     "A mesh public key is needed.",
@@ -724,10 +809,68 @@ pub fn describe_service_use(error: &Error) -> Wording {
     }
 }
 
+/// The API answers the same for a service that is gone as for a request that a
+/// cluster from before restarts does not know.
+pub const NO_RESTART: Wording = w(
+    "The service is gone, or this cluster can't restart one in one step yet.",
+    "Close this to see whether it is still there. If it is, update the cluster, or stop the service and start it again.",
+);
+
+/// A restart ends in a running service or says why it does not.
+pub const RESTART_NOT_RUNNING: Wording = w(
+    "The service is stopped or being removed.",
+    "Close this to see how it is now.",
+);
+
+/// A restart is a stop and a start, and other changes can come before either.
+pub const RESTART_MOVED: Wording = w(
+    "The service kept changing, so the restart did not finish.",
+    "Close this to see whether it is stopped. If it is, start it again.",
+);
+
+/// Whether a refused restart says that the service is not as it is shown.
+pub fn restart_found_other(error: &Error) -> bool {
+    matches!(
+        error.code(),
+        Some(ErrorCode::NotFound | ErrorCode::PermanentBusy)
+    )
+}
+
+/// The text for a failed restart of a service.
+pub fn describe_restart(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound) => NO_RESTART,
+        Some(ErrorCode::PermanentBusy) => RESTART_NOT_RUNNING,
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            RESTART_MOVED
+        }
+        _ => describe_service_change(error),
+    }
+}
+
 /// The text for a failed read of what the containers of a service wrote.
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a borrowed simulator that ended or did not open.
+pub fn describe_simulator_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound | ErrorCode::Forbidden) => SIMULATOR_NOT_YOURS,
+        Some(ErrorCode::LeaseKeyAlreadyIssued | ErrorCode::LeaseKeyClaimRaced) => {
+            SIMULATOR_KEY_GONE
+        }
+        Some(ErrorCode::CapabilityLeaseEnded) => SIMULATOR_ENDED,
+        Some(
+            ErrorCode::CapabilityUnavailable
+            | ErrorCode::CapabilityUnsupported
+            | ErrorCode::CapabilityRemote
+            | ErrorCode::CapabilityChannelLost,
+        ) => SIMULATOR_AWAY,
         _ => describe(error),
     }
 }
@@ -1036,6 +1179,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
         ),
+        AppLimit => w(
+            "This project already shows as many apps as it can.",
+            "Stop showing another app first.",
+        ),
+        AppTargetInvalid => w(
+            "The app cannot open that.",
+            "Choose a port of this service, or a public address that leads to it.",
+        ),
         MembershipFanoutExceeded => w(
             "Your name appears in too many places to change at once.",
             ASK_OPERATOR,
@@ -1325,6 +1476,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         VolumeDetachHeld => w(
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
+        ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
         ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
@@ -1694,6 +1861,7 @@ mod tests {
             variable_value("A"),
             CHANGE_UNCERTAIN,
             SERVICE_MAY_EXIST,
+            PLANNED_MAY_EXIST,
             NO_MACHINE_FITS,
             PORT_NOT_ADDED,
             IMAGE_BLOCKED,

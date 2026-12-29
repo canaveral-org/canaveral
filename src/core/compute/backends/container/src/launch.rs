@@ -200,6 +200,7 @@ mod tests {
             containers,
             replicas: 1,
             stopped: false,
+            internet_access: false,
         }
     }
 

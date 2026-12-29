@@ -11,7 +11,10 @@ use super::{
 use crate::{
     api::ProjectLists,
     canvas::BlockVisual,
-    model::look::{Kind, Miniature, MiniatureBlock, Tone},
+    model::{
+        look::{Kind, Miniature, MiniatureBlock, Tone},
+        text::volumes,
+    },
 };
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -75,9 +78,8 @@ impl Outline {
                     outline.addresses += 1;
                     Kind::Address
                 }
-                // The lists have no secrets, and only the canvas itself has a
-                // new service, while its form is open.
-                Thing::Secret(_) | Thing::New => continue,
+                // The lists have no secrets.
+                Thing::Secret(_) => continue,
             };
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
@@ -188,7 +190,7 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
     let label = block.label.as_str();
     let named = match thing {
         Thing::Volume(_) if label.starts_with('/') => label.rsplit('/').next(),
-        Thing::Volume(_) => {
+        Thing::Volume(id) if label == volumes::unnamed(id) => {
             let detail = block.detail.as_deref();
             detail.and_then(|detail| Some(detail.split_once(", ")?.1))
         }

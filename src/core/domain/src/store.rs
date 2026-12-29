@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -181,6 +186,13 @@ pub enum QueryKind {
     VolumeEngineFloor {
         volume_id: Uuid,
     },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloors {
         after: Option<Uuid>,
         limit: u16,
@@ -189,6 +201,10 @@ pub enum QueryKind {
     /// ever used. Internal callers only.
     SecretsKey,
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
     ServiceArchitectures {
@@ -298,6 +314,7 @@ pub enum QueryKind {
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
@@ -333,6 +350,13 @@ pub enum QueryKind {
     /// Runs the same authentication, authorisation and receipt lookup as
     /// apply and changes nothing.
     Replay(Box<crate::CommandV2>),
+    /// As [`Self::Replay`], for the first command of a piece of work that must
+    /// not stop halfway. Unless it committed, the caller needs room for this
+    /// many receipts. The room is not kept for them.
+    ReplayWithRoom {
+        command: Box<crate::CommandV2>,
+        receipts: u16,
+    },
     HostContact {
         node: crate::NodeActor,
     },
@@ -444,6 +468,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,
@@ -463,12 +488,18 @@ pub enum View {
     },
     VolumeRecovery(crate::VolumeRecovery),
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {
@@ -515,6 +546,7 @@ pub enum View {
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    NodeMaintenance(Box<canaveral_domain_cluster::NodeMaintenanceReport>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
