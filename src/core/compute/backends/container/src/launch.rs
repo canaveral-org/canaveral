@@ -3,13 +3,12 @@
 //! launches, refusing what a host does not run.
 
 use crate::registry::{ImageProcessRefusal, PulledImage};
-use crate::spec::is_secrets;
+use crate::spec::{is_launcher, is_secrets};
 use crate::{ContainerSpec, Limits, Port, Profile, Protocol, ReplicaSpec, VolumeMount};
-use canaveral_domain::{service_volume_destination_valid, ServiceEngine, ServiceSpec};
-use std::{
-    borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+use canaveral_domain::{
+    service_volume_destination_valid, ServiceContainer, ServiceEngine, ServiceSpec,
 };
+use std::{borrow::Cow, collections::BTreeMap};
 use uuid::Uuid;
 
 /// Why a service replica cannot be launched as specified.
@@ -50,25 +49,47 @@ pub fn replica_spec_with_volumes(
     replica_spec_with_inputs(service, images, process_limit, mounted, BTreeMap::new())
 }
 
-/// As [`replica_spec_with_volumes`], with the directory bound for the secrets
-/// of each member that names any, by member name.
+/// What is bound for a member that names secrets.
+#[derive(Clone, Debug)]
+pub struct SecretMounts {
+    pub directory: VolumeMount,
+    /// For a member that takes a secret as an environment variable.
+    pub launcher: Option<VolumeMount>,
+}
+
+impl SecretMounts {
+    fn fit(&self, member: &ServiceContainer) -> bool {
+        let variables = member
+            .secrets
+            .iter()
+            .any(|secret| secret.environment_variable.is_some());
+        !member.secrets.is_empty()
+            && is_secrets(&self.directory)
+            && self.launcher.is_some() == variables
+            && self.launcher.as_ref().is_none_or(is_launcher)
+    }
+}
+
+/// As [`replica_spec_with_volumes`], with what is bound for the secrets of
+/// each member that names any, by member name. The caller adds
+/// [`ContainerSpec::secret_variables`] once it knows the names of the files.
 pub fn replica_spec_with_inputs(
     service: &ServiceSpec,
     images: &BTreeMap<Uuid, PulledImage>,
     process_limit: u32,
     mut mounted: BTreeMap<Uuid, VolumeMount>,
-    mut secrets: BTreeMap<String, VolumeMount>,
+    mut secrets: BTreeMap<String, SecretMounts>,
 ) -> Result<ReplicaSpec, LaunchRefusal> {
     let mut containers = Vec::with_capacity(service.containers.len());
     for member in &service.containers {
         let secrets = secrets.remove(&member.name);
         if member.secrets.is_empty() != secrets.is_none()
-            || !secrets.as_ref().is_none_or(is_secrets)
+            || !secrets.as_ref().is_none_or(|mounts| mounts.fit(member))
             || member.resources.gpu_memory_bytes != 0
         {
             return Err(LaunchRefusal::AttachedInputs);
         }
-        let mut destinations = BTreeSet::new();
+        let temporary_folders = member.temporary_folders.as_deref().unwrap_or_default();
         let volumes = member
             .volumes
             .iter()
@@ -82,13 +103,23 @@ pub fn replica_spec_with_inputs(
                         .destination
                         .as_ref()
                         .is_some_and(|path| path != &mount.destination)
-                    || !destinations.insert(mount.destination.clone())
                 {
                     return Err(LaunchRefusal::AttachedInputs);
                 }
                 Ok(mount)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        // The storage engine chose a destination that the service left out, so
+        // the whole set is checked again.
+        if !canaveral_domain::folders_valid(
+            volumes
+                .iter()
+                .map(|mount| &mount.destination)
+                .chain(temporary_folders)
+                .map(String::as_str),
+        ) {
+            return Err(LaunchRefusal::AttachedInputs);
+        }
         let image = images
             .get(&member.image.key())
             .ok_or(LaunchRefusal::ImageMissing(member.image.key()))?;
@@ -100,9 +131,9 @@ pub fn replica_spec_with_inputs(
         };
         let launch = match process {
             Ok(process) => Ok(process),
-            Err(ImageProcessRefusal::Volumes) if !volumes.is_empty() => {
-                image.process_for_mounts(&volumes).map(Cow::Owned)
-            }
+            Err(ImageProcessRefusal::Volumes) => image
+                .process_for_mounts(&volumes, temporary_folders)
+                .map(Cow::Owned),
             Err(refusal) => Err(refusal),
         }
         .map_err(LaunchRefusal::ImageProcess)?;
@@ -155,7 +186,16 @@ pub fn replica_spec_with_inputs(
                     protocol: Protocol::Tcp,
                 })
                 .collect(),
-            volumes: volumes.into_iter().chain(secrets).collect(),
+            secret_variables: BTreeMap::new(),
+            volumes: volumes
+                .into_iter()
+                .chain(
+                    secrets.into_iter().flat_map(|mounts| {
+                        std::iter::once(mounts.directory).chain(mounts.launcher)
+                    }),
+                )
+                .collect(),
+            temporary_folders: temporary_folders.to_vec(),
             secrets: Vec::new(),
             profile: match service.engine {
                 Some(ServiceEngine::Postgresql) => Profile::Postgresql,
@@ -201,6 +241,7 @@ mod tests {
             command: None,
             args: Some(vec!["--port".into(), "8080".into()]),
             environment: None,
+            temporary_folders: None,
         }
     }
 
@@ -354,9 +395,12 @@ mod tests {
             destination: None,
         });
         let mut with_secret = member("web");
-        with_secret.secrets.push(SecretRef {
-            id: Uuid::from_u128(4),
-        });
+        with_secret.secrets.push(
+            SecretRef {
+                id: Uuid::from_u128(4),
+            }
+            .into(),
+        );
         let mut with_gpu = member("web");
         with_gpu.resources.gpu_memory_bytes = 1;
         for member in [with_volume, with_secret, with_gpu] {
@@ -370,9 +414,12 @@ mod tests {
     #[test]
     fn a_member_with_secrets_needs_exactly_its_own_directory() {
         let mut web = member("web");
-        web.secrets.push(SecretRef {
-            id: Uuid::from_u128(4),
-        });
+        web.secrets.push(
+            SecretRef {
+                id: Uuid::from_u128(4),
+            }
+            .into(),
+        );
         let mount = |destination: &str, read_only| VolumeMount {
             attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
             destination: destination.into(),
@@ -386,7 +433,13 @@ mod tests {
                 BTreeMap::new(),
                 bound
                     .iter()
-                    .map(|(name, mount)| ((*name).to_owned(), mount.clone()))
+                    .map(|(name, mount)| {
+                        let mounts = SecretMounts {
+                            directory: mount.clone(),
+                            launcher: None,
+                        };
+                        ((*name).to_owned(), mounts)
+                    })
                     .collect(),
             )
         };
@@ -407,6 +460,66 @@ mod tests {
             launch(&plain, &[("web", own)]),
             Err(LaunchRefusal::AttachedInputs)
         );
+    }
+
+    #[test]
+    fn a_secret_as_a_variable_starts_through_the_launcher() {
+        let mount = |id, destination: &str| VolumeMount {
+            attachment: crate::AttachmentId(Uuid::from_u128(id).try_into().unwrap()),
+            destination: destination.into(),
+            read_only: true,
+        };
+        let directory = mount(8, crate::SECRETS_DIRECTORY);
+        let own = mount(9, crate::LAUNCHER_DIRECTORY);
+        let mut web = member("web");
+        web.secrets.push(canaveral_domain::ServiceSecretRef {
+            id: Uuid::from_u128(4),
+            environment_variable: Some("TOKEN".into()),
+        });
+        let launch = |member: &ServiceContainer, launcher: Option<&VolumeMount>| {
+            let mounts = SecretMounts {
+                directory: directory.clone(),
+                launcher: launcher.cloned(),
+            };
+            replica_spec_with_inputs(
+                &service(vec![member.clone()]),
+                &images(Ok(process())),
+                64,
+                BTreeMap::new(),
+                [("web".into(), mounts)].into(),
+            )
+        };
+        for launcher in [None, Some(&directory)] {
+            assert_eq!(launch(&web, launcher), Err(LaunchRefusal::AttachedInputs));
+        }
+        let mut replica = launch(&web, Some(&own)).unwrap();
+        // Nothing starts before the names of the files are known.
+        assert!(!replica.validate());
+        let program = replica.containers[0].command.clone();
+        replica.containers[0].secret_variables = [("TOKEN".into(), "api-token".into())].into();
+        assert!(replica.validate());
+        assert_eq!(
+            replica.containers[0].process(),
+            [
+                &[
+                    "/run/canaveral/launch".to_owned(),
+                    "TOKEN=/run/secrets/api-token".into(),
+                    "--".into()
+                ],
+                &program[..]
+            ]
+            .concat()
+        );
+        for (name, file) in [("TO=KEN", "api-token"), ("TOKEN", "../key"), ("TOKEN", "")] {
+            replica.containers[0].secret_variables = [(name.into(), file.into())].into();
+            assert!(!replica.validate(), "{name} {file}");
+        }
+        // Without a variable there is no launcher.
+        web.secrets[0].environment_variable = None;
+        assert_eq!(launch(&web, Some(&own)), Err(LaunchRefusal::AttachedInputs));
+        let plain = launch(&web, None).unwrap();
+        assert!(plain.validate());
+        assert_eq!(plain.containers[0].process(), program);
     }
 
     #[test]
@@ -577,6 +690,42 @@ mod tests {
             launch(web, bound("/proc")).err(),
             Some(LaunchRefusal::AttachedInputs)
         );
+    }
+
+    #[test]
+    fn a_temporary_folder_stands_in_for_a_directory_the_image_declares() {
+        let mut member = member("web");
+        member.temporary_folders = Some(vec!["/var/cache/app".into()]);
+        let images = images(Ok(process()));
+        let volume = Uuid::from_u128(3);
+        let launch = |bound: Option<&str>| {
+            let mut member = member.clone();
+            let bindings = bound.map(|path| {
+                member.volumes.push(ServiceVolumeRef {
+                    id: volume,
+                    destination: None,
+                });
+                let mount = VolumeMount {
+                    attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+                    destination: path.into(),
+                    read_only: false,
+                };
+                (volume, mount)
+            });
+            let service = service(vec![member]);
+            replica_spec_with_volumes(&service, &images, 64, bindings.into_iter().collect())
+        };
+        let spec = launch(None).unwrap();
+        assert!(spec.validate());
+        assert_eq!(spec.containers[0].temporary_folders, ["/var/cache/app"]);
+        assert!(launch(Some("/var/lib/app")).is_ok());
+        // The storage engine's choice may not hide it, or be hidden by it.
+        for path in ["/var/cache", "/var/cache/app", "/var/cache/app/x"] {
+            assert_eq!(
+                launch(Some(path)).err(),
+                Some(LaunchRefusal::AttachedInputs)
+            );
+        }
     }
 
     #[test]

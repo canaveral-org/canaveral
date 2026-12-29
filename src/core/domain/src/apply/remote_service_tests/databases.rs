@@ -422,6 +422,13 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     assert_eq!(status.address.as_deref(), Some("orders-db.cvl"));
     f.allocate();
     let work = f.launch();
+    // It keeps its room at the level that is meant for databases.
+    let queue = QueryKind::ProjectWorkQueue(f.project);
+    let View::WorkQueue(queue) = read_as(&f.tx, f.owner, queue).unwrap() else {
+        panic!("not a work queue");
+    };
+    let levels: Vec<_> = queue.running.iter().map(|row| row.work.level.id).collect();
+    assert_eq!(levels, [canaveral_domain_cluster::CRITICAL]);
     // The process runs, but no health check has passed yet.
     assert_eq!(f.phase(), DatabasePhase::NotReady);
     let sample = |sequence, passed| RemoteResult::Probe {
@@ -742,6 +749,27 @@ fn a_key_that_may_not_use_a_database_gets_no_copy_of_its_data() {
     assert_eq!(refused, Applied::Rejected(ErrorCode::NotFound));
     assert_eq!(f.by(key, None, take()), refused);
     let preview = QueryKind::VolumeSnapshotPreview { object: volume };
+    // A schedule makes copies too, and gives up earlier ones.
+    let version = |f: &Served| {
+        let View::Resource(value) = read_resource(&f.tx, f.owner, volume).unwrap() else {
+            panic!("no volume");
+        };
+        Some(value.version())
+    };
+    let schedule = |times| Mutation::SetVolumeSnapshotSchedule {
+        object: volume,
+        times,
+    };
+    let daily = Some(VolumeSnapshotTimes {
+        every_hours: 24,
+        keep: 7,
+    });
+    for times in [daily, None] {
+        let now = version(&f);
+        assert_eq!(f.by(key, now, schedule(times)), refused);
+        let set = f.send(now, schedule(times));
+        assert!(matches!(set, Applied::Resource(_)), "{set:?}");
+    }
     let hidden = read_as(&f.tx, key, preview.clone());
     assert_eq!(hidden, Err(ErrorCode::NotFound));
     assert!(read_as(&f.tx, f.owner, preview).is_ok());

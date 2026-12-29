@@ -13,6 +13,8 @@ use canaveral_domain::ProjectImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
 pub(crate) mod keeper;
+mod launcher;
+pub use launcher::LAUNCHER;
 mod output;
 pub use output::OutputReader;
 mod rpc;

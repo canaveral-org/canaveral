@@ -3,9 +3,10 @@
 
 use super::stop::{drive, execution, held, only, report, runnable, start, stop, tick, work};
 use super::*;
+use crate::container::{plan_visit, VisitAction};
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
-fn vm_with_disk() -> ServiceWithVolume {
+pub(super) fn vm_with_disk() -> ServiceWithVolume {
     let (mut tx, other_service, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = other_service.collection.project().unwrap();
     let vm = object(project, PermanentKind::Vm, 1_402);
@@ -13,6 +14,7 @@ fn vm_with_disk() -> ServiceWithVolume {
     give_volume_room(&mut tx, 4096);
     provision_service_volume(&mut tx, owner, volume, id(1_404), 2);
     let mut desired = spec(PermanentKind::Vm, 10);
+    desired.name = "build-box".into();
     let PermanentConfig::Vm(settings) = &mut desired.workload else {
         unreachable!()
     };
@@ -39,7 +41,7 @@ fn vm_with_disk() -> ServiceWithVolume {
 }
 
 /// The VM runs on SECOND, under the lease of that host's executor.
-fn running_vm() -> (ServiceWithVolume, PermanentWork) {
+pub(super) fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     let mut f = vm_with_disk();
     for host in [HOST, SECOND] {
         report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
@@ -70,7 +72,7 @@ fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     (f, work)
 }
 
-fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     crate::cluster_records::retired_container_execution(tx, work)
         .unwrap()
         .is_some()
@@ -138,6 +140,68 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
         checked_admission(&f.tx, &admission(&offered.spec)),
         Err(LeaseRefusal::NotAdmitted)
     );
+}
+
+#[test]
+fn a_linux_vm_looks_up_the_names_of_its_project() {
+    let (mut f, work) = running_vm();
+    let names = |tx: &_, work: PermanentWork| {
+        read_as(
+            tx,
+            Actor::Node(work.node()),
+            QueryKind::ProjectEndpoints { consumer: work },
+        )
+        .map(|view| {
+            let View::ProjectEndpoints(page) = view else {
+                panic!("no project view");
+            };
+            let names = crate::network::project_endpoint_aliases(tx, &page).unwrap();
+            assert_eq!(names.len(), page.endpoints.len());
+            (page.endpoints.iter().map(|row| row.service_id)).collect::<Vec<_>>()
+        })
+    };
+    // It is one of the names itself, until its host has not been heard for
+    // a while. That never spoils the names of the others.
+    let vm = f.service.id;
+    // It and a service of the project find each other.
+    let mut both = f.tx.clone();
+    let service = f.other_service;
+    let pinned = RemotePlacement::ResolveImages {
+        failure: None,
+        object: service,
+        generation: 1,
+        images: Some(images()),
+    };
+    resource_reply(remote(&mut both, CONTROL, pinned));
+    for host in [HOST, SECOND] {
+        let mut features = SERVICE_FEATURES.to_vec();
+        features.push(LINUX_VM_FEATURE);
+        report_features(&mut both, host, &features);
+        attest(&mut both, host);
+    }
+    drive(&mut both, service);
+    let server = self::work(&both, service, 0);
+    for (sequence, result) in [(1, RemoteResult::Accepted), (2, RemoteResult::Started)] {
+        report(&mut both, server, sequence, result);
+    }
+    let mut all = vec![vm, service.id];
+    all.sort_unstable();
+    for asking in [work, server] {
+        assert_eq!(names(&both, asking), Ok(all.clone()));
+    }
+    // It does so from a host that runs VMs only, and only while it runs.
+    let mut node = fixture_node(&f.tx, SECOND);
+    node.cluster.roles.host.remove(&HostRole::Container);
+    put_node(&mut f.tx, node);
+    assert_eq!(names(&f.tx, work), Ok(vec![vm]));
+    let mut silent = f.tx.clone();
+    tick(&mut silent, 60);
+    assert_eq!(names(&silent, work), Ok(vec![]));
+    let mut other = work;
+    other.permit.id += 1;
+    assert_eq!(names(&f.tx, other), Err(ErrorCode::NotFound));
+    stop(&mut f.tx, f.owner, f.service, 50);
+    assert_eq!(names(&f.tx, work), Err(ErrorCode::NotFound));
 }
 
 #[test]
@@ -276,6 +340,77 @@ fn a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk() {
     assert_eq!(f.copy(), disk);
 }
 
+fn door(tx: &MemoryTransaction, actor: Actor, vm: Object) -> Result<ClientTarget, ErrorCode> {
+    let kind = QueryKind::VmTarget {
+        object: vm,
+        door: VmDoor::Screen,
+    };
+    read_as(tx, actor, kind).map(|view| match view {
+        View::ClientTarget(target) => target,
+        other => panic!("{other:?}"),
+    })
+}
+
+#[test]
+fn only_an_admin_of_its_project_enters_a_running_vm() {
+    let (mut f, first) = running_vm();
+    let vm = f.service;
+    let project = vm.collection.project().unwrap();
+    let expected = ClientTarget {
+        principal: ClientPrincipal::Account(id(120)),
+        door: ClientDoor::Screen {},
+        copies: vec![first],
+    };
+    assert_eq!(door(&f.tx, f.owner, vm), Ok(expected.clone()));
+    let ssh = QueryKind::VmTarget {
+        object: vm,
+        door: VmDoor::Ssh,
+    };
+    let View::ClientTarget(ssh) = read_as(&f.tx, f.owner, ssh).unwrap() else {
+        panic!("a client target")
+    };
+    assert_eq!(ssh.door, ClientDoor::Port(22));
+    // A service has no screen.
+    assert_eq!(
+        door(&f.tx, f.owner, f.other_service),
+        Err(ErrorCode::NotFound)
+    );
+
+    let (person, account) = put_person(&mut f.tx, 77, false);
+    let (operator, _) = put_person(&mut f.tx, 78, true);
+    assert_eq!(door(&f.tx, person, vm), Err(ErrorCode::NotFound));
+    assert_eq!(door(&f.tx, operator, vm), Err(ErrorCode::NotFound));
+    for (role, allowed) in [
+        (ProjectRole::Admin, true),
+        (ProjectRole::Member, false),
+        (ProjectRole::Viewer, false),
+    ] {
+        put_tenant(
+            &mut f.tx,
+            project,
+            &[
+                (id(120), OrganisationRole::Owner, ProjectRole::Admin),
+                (account, OrganisationRole::Member, role),
+            ],
+        );
+        let entered = door(&f.tx, person, vm);
+        let expected = if allowed {
+            Ok(ClientTarget {
+                principal: ClientPrincipal::Account(account),
+                ..expected.clone()
+            })
+        } else {
+            // They do not learn that it exists.
+            Err(ErrorCode::NotFound)
+        };
+        assert_eq!(entered, expected, "{role:?}");
+    }
+
+    // A machine that is turned off lets nobody in.
+    stop(&mut f.tx, f.owner, vm, 60);
+    assert_eq!(door(&f.tx, f.owner, vm).unwrap().copies, []);
+}
+
 #[test]
 fn a_restored_linux_vm_starts_again_beside_its_disk() {
     use super::restored_control::{offer_again, restore, MARGIN};
@@ -353,16 +488,158 @@ fn a_linux_vm_leaves_a_draining_host_at_once() {
     };
     assert!(runnable(&f.tx, first));
     assert_eq!(floor(&f.tx), View::ContainerFenceFloor(Vec::new()));
+    set_draining(&mut f, 60, true);
+    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
+    assert!(!runnable(&f.tx, first));
+}
+
+fn set_draining(f: &mut ServiceWithVolume, at: u64, draining: bool) {
     let version = fixture_node(&f.tx, SECOND).version;
     let drain = Mutation::SetNodeDraining {
         node: SECOND,
-        draining: true,
+        draining,
     };
     let drained = run(
         &mut f.tx,
-        command(Actor::Session(verifier(1)), 60, Some(version), drain),
+        command(Actor::Session(verifier(1)), at, Some(version), drain),
     );
     assert!(matches!(drained, Applied::Resource(Resource::Node(_))));
-    assert_eq!(floor(&f.tx), View::ContainerFenceFloor(vec![id(33)]));
-    assert!(!runnable(&f.tx, first));
+    // The host stays in contact.
+    attest(&mut f.tx, SECOND);
+}
+
+/// What an upgrade waits for before it takes the machine down.
+fn still_leaving(f: &ServiceWithVolume) -> usize {
+    let View::NodeMaintenance(report) = read_as(
+        &f.tx,
+        Actor::Session(verifier(1)),
+        QueryKind::NodeMaintenance,
+    )
+    .unwrap() else {
+        panic!("not a maintenance report")
+    };
+    let host = report
+        .items
+        .iter()
+        .find(|entry| entry.node_id == SECOND.node_id);
+    host.unwrap().leaving.len()
+}
+
+/// The first offer after the VM ended, or never started, only clears its old
+/// permit, and control asks for it by itself.
+fn clear_permit(f: &mut ServiceWithVolume, old: PermanentWork) {
+    let next = plan_visit(&execution(&f.tx, old.object, 0), None, 0);
+    assert!(matches!(next, VisitAction::CleanupOffer { .. }), "{next:?}");
+    assert!(matches!(offer_again(f, old), Applied::Resource(_)));
+}
+
+fn offer_again(f: &mut ServiceWithVolume, old: PermanentWork) -> Applied {
+    let offer = RemotePlacement::Offer {
+        object: old.object,
+        replica: 0,
+        generation: old.permit.generation,
+        node: old.node(),
+    };
+    remote(&mut f.tx, CONTROL, offer)
+}
+
+/// A host reports only on work that control still hands it.
+fn handed_out(f: &ServiceWithVolume, work: PermanentWork) -> bool {
+    let next = dispatch(&f.tx, work.node(), None).0;
+    next.is_some_and(|next| next.work == work)
+}
+
+/// The VM is off and nothing of it holds the host back. Its disk keeps it
+/// there, and the host takes nothing new.
+fn assert_drained(f: &mut ServiceWithVolume, old: PermanentWork) {
+    assert_eq!(still_leaving(f), 0, "the machine can go down now");
+    assert_eq!(
+        offer_again(f, old),
+        Applied::Rejected(ErrorCode::PermanentReportAuthority)
+    );
+    assert_eq!(dispatch(&f.tx, SECOND, None).0, None);
+}
+
+fn assert_back(f: &mut ServiceWithVolume, old: PermanentWork, disk: Uuid) {
+    drive(&mut f.tx, old.object);
+    let next = work(&f.tx, old.object, 0);
+    assert_eq!(next.node(), SECOND);
+    assert!(next.permit.id > old.permit.id);
+    assert_eq!(f.copy().id, disk);
+}
+
+/// The host says that the VM ended while it drains or only afterwards. Either
+/// way the VM stays off during the drain and comes back beside its disk.
+#[test]
+fn a_linux_vm_comes_back_after_its_host_was_drained() {
+    for ended_during_the_drain in [true, false] {
+        let (mut f, first) = running_vm();
+        let disk = f.copy().id;
+        set_draining(&mut f, 60, true);
+        assert_eq!(still_leaving(&f), 1);
+        assert!(handed_out(&f, first));
+        if ended_during_the_drain {
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+            clear_permit(&mut f, first);
+            assert_drained(&mut f, first);
+        }
+        set_draining(&mut f, 61, false);
+        if !ended_during_the_drain {
+            assert!(!runnable(&f.tx, first));
+            assert!(handed_out(&f, first));
+            report(&mut f.tx, first, 3, RemoteResult::Absent);
+            assert!(retired_lease(&f.tx, first));
+            f.detach(first);
+        }
+        assert_back(&mut f, first, disk);
+    }
+}
+
+/// The drain can begin before the host took the VM, which can take a while
+/// when its disk is prepared first.
+#[test]
+fn a_linux_vm_that_a_drain_caught_before_its_start_comes_back() {
+    for cleared_during_the_drain in [true, false] {
+        let mut f = vm_with_disk();
+        for host in [HOST, SECOND] {
+            report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+        }
+        drive(&mut f.tx, f.service);
+        let first = work(&f.tx, f.service, 0);
+        let disk = f.copy().id;
+        set_draining(&mut f, 60, true);
+        assert_eq!(still_leaving(&f), 1);
+        assert!(!handed_out(&f, first));
+        if cleared_during_the_drain {
+            clear_permit(&mut f, first);
+            assert_drained(&mut f, first);
+        }
+        set_draining(&mut f, 61, false);
+        assert_back(&mut f, first, disk);
+    }
+}
+
+/// Here the host has already attached the disk. Its permit stays until the
+/// host let go of it.
+#[test]
+fn a_linux_vm_that_a_drain_caught_with_its_disk_attached_comes_back() {
+    let mut f = vm_with_disk();
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+    }
+    drive(&mut f.tx, f.service);
+    let first = work(&f.tx, f.service, 0);
+    let disk = f.copy().id;
+    f.attach_to(first);
+    set_draining(&mut f, 60, true);
+    let asked = offer_again(&mut f, first);
+    assert!(!matches!(asked, Applied::Rejected(_)), "{asked:?}");
+    assert_eq!(work(&f.tx, f.service, 0), first, "the disk is still there");
+    f.detach(first);
+    clear_permit(&mut f, first);
+    assert_drained(&mut f, first);
+    set_draining(&mut f, 61, false);
+    assert_back(&mut f, first, disk);
 }

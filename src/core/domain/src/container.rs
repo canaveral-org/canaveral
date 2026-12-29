@@ -3,17 +3,19 @@
 use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
-    absolute_guest_path, environment_name_valid, environment_value_valid, postgresql_launch,
-    process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    start_arguments_valid, ClientPrincipal, ClientTarget, DatabaseLaunch, EnvironmentVariable,
-    HealthCheck, ImageName, PinnedServiceImages, ProjectImage, RegistryBlob,
+    absolute_guest_path, environment_name_valid, environment_value_valid, folders_valid,
+    postgresql_launch, process_items_valid, service_volume_destination_valid,
+    start_arguments_valid, ClientDoor, ClientPrincipal, ClientTarget, DatabaseLaunch,
+    EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, ProjectImage, RegistryBlob,
     RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
     ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine,
-    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE,
+    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSecretRef, ServiceSpec,
+    ServiceVolumeRef, INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
+    MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_OBSERVATION_STALE_SECONDS, SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
+    TEMPORARY_FOLDER_BYTES,
 };
 pub use canaveral_domain_container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 use canaveral_domain_foundation::Fingerprint;
@@ -96,6 +98,7 @@ mod tests {
                     command: command.map(owned),
                     args: args.map(owned),
                     environment: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
                 internet_access: false,
@@ -218,7 +221,10 @@ mod tests {
             (Some(vec!["/bin/sh"]), Some(past), false),
             (Some(Vec::new()), None, false),
             (Some(Vec::new()), Some(vec!["/bin/wget"]), false),
-            (Some(vec!["wget"]), None, false),
+            (Some(vec!["wget"]), None, true),
+            (Some(vec!["./wget"]), None, true),
+            (Some(vec!["../wget"]), None, false),
+            (Some(vec![""]), None, false),
             (Some(vec!["/bin/../wget"]), None, false),
             (Some(vec!["/bin//wget"]), None, false),
             (Some(vec!["/bin/wget/"]), None, false),
@@ -262,10 +268,8 @@ mod tests {
             launch(Some(vec!["/bin/wget"]), Some(Vec::new())),
             ["/bin/wget"]
         );
-        assert!(process_arguments_valid(&launch(None, None)));
-        assert!(!process_arguments_valid(
-            &launch(None, Some(Vec::new()))[1..]
-        ));
+        assert!(start_arguments_valid(&launch(None, None)));
+        assert!(!start_arguments_valid(&launch(None, Some(Vec::new()))[1..]));
     }
 
     #[test]

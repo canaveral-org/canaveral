@@ -321,3 +321,44 @@ fn a_restore_lets_go_of_a_replica_that_control_had_just_settled() {
         assert_eq!(permanent::row(&tx, object).is_err(), deleted);
     }
 }
+
+#[test]
+fn a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up() {
+    for deleted in [false, true] {
+        let (mut f, first) = super::vm::running_vm();
+        let vm = f.service;
+        let copy = f.copy();
+        if deleted {
+            f.delete_service();
+        } else {
+            stop(&mut f.tx, f.owner, vm, 50);
+        }
+        // Its host may still report.
+        assert_eq!(lost(&f.tx, vm, 0), None);
+        remove(&mut f.tx, SECOND);
+        let lost_vm = lost(&f.tx, vm, 0).unwrap();
+        assert_eq!(lost_vm.permit, first.permit);
+        assert!(lost_vm.execution.is_some() && lost_vm.attached);
+        // The disk is there and nowhere else, so the operator decides.
+        drive(&mut f.tx, vm);
+        assert_eq!(assigned(&f.tx, vm, 0), Some(SECOND.node_id));
+
+        let discard = Mutation::DiscardVolumeCopy {
+            object: f.volume,
+            copy_id: copy.id,
+            epoch: copy.epoch,
+        };
+        assert_eq!(commit(&mut f.tx, OPERATOR(), discard), Applied::Empty);
+        drive(&mut f.tx, vm);
+        assert_unheard(&mut f.tx, first);
+        assert_eq!(assigned(&f.tx, vm, 0), None);
+        assert_eq!(permanent::report_permit(&f.tx, vm, 0), Ok(None));
+        assert_eq!(permanent::row(&f.tx, vm).is_err(), deleted);
+        if !deleted {
+            assert_eq!(
+                only(&shown(&f.tx, f.owner, vm)).kind,
+                PermanentConditionType::Stopped
+            );
+        }
+    }
+}

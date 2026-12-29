@@ -35,6 +35,7 @@ fn service() -> ServiceSpec {
             command: None,
             args: None,
             environment: None,
+            temporary_folders: None,
         }],
         stopped: false,
         internet_access: false,
@@ -270,6 +271,138 @@ fn environment_variables_are_unique_and_bounded() {
     }
 }
 
+fn volume(path: &str) -> ServiceVolumeRef {
+    ServiceVolumeRef {
+        id: Uuid::from_u128(77),
+        destination: Some(path.into()),
+    }
+}
+
+#[test]
+fn folders_are_apart_and_outside_what_the_system_provides() {
+    for path in [
+        "/data",
+        "/var/lib/mysql",
+        "/var/lib/postgresql/data",
+        "/home/node/.n8n",
+        "/etc/caddy",
+        "/etc/hosts.d",
+        "/usr/share/App_1",
+        "/processes",
+        "/runner",
+    ] {
+        assert!(service_volume_destination_valid(path), "{path}");
+        assert!(accepts(
+            |container| container.temporary_folders = Some(vec![path.into()])
+        ));
+    }
+    let long = format!("/{}", "a".repeat(64));
+    let deep = "/abc".repeat(65);
+    for path in [
+        "",
+        "/",
+        "data",
+        "/data/",
+        "/a//b",
+        "/a/./b",
+        "/a/../b",
+        "/a b",
+        "/a\n",
+        "/a:b",
+        "/a,b",
+        "/var",
+        "/usr",
+        "/etc",
+        "/lib64",
+        "/proc/x",
+        "/proc",
+        "/sys/fs",
+        "/dev/shm",
+        "/run",
+        "/run/secrets",
+        "/run/app",
+        "/tmp",
+        "/tmp/x",
+        "/etc/hosts",
+        "/etc/resolv.conf",
+        &long,
+        &deep,
+    ] {
+        assert!(!service_volume_destination_valid(path), "{path}");
+        assert!(!accepts(
+            |container| container.temporary_folders = Some(vec![path.into()])
+        ));
+    }
+    for (volumes, temporary, valid) in [
+        (
+            vec!["/var/lib/app"],
+            vec!["/var/cache/app", "/var/lib/app2"],
+            true,
+        ),
+        (vec!["/data"], vec!["/data"], false),
+        (vec!["/data"], vec!["/data/cache"], false),
+        (vec!["/data/files"], vec!["/data"], false),
+        (vec![], vec!["/a", "/b", "/a/c"], false),
+    ] {
+        let accepted = accepts(|container| {
+            container.volumes = volumes.iter().map(|path| volume(path)).collect();
+            container.temporary_folders = Some(temporary.iter().map(|&path| path.into()).collect());
+        });
+        assert_eq!(accepted, valid, "{volumes:?} {temporary:?}");
+    }
+    let many = |count: usize| {
+        accepts(|container| {
+            container.temporary_folders = Some((0..count).map(|n| format!("/t{n}")).collect());
+        })
+    };
+    assert!(many(MAX_TEMPORARY_FOLDERS) && !many(MAX_TEMPORARY_FOLDERS + 1));
+}
+
+#[test]
+fn a_secret_variable_has_one_source_and_needs_a_newer_host() {
+    let secret = |variable: Option<&str>| ServiceSecretRef {
+        id: Uuid::from_u128(4),
+        environment_variable: variable.map(Into::into),
+    };
+    let with = |variables: &[Option<&str>]| {
+        let secrets = variables.iter().map(|name| secret(*name)).collect();
+        move |container: &mut ServiceContainer| container.secrets = secrets
+    };
+    assert!(accepts(with(&[None, Some("TOKEN"), Some("_other2")])));
+    let longest = "A".repeat(128);
+    assert!(accepts(with(&[Some(&longest)])));
+    let longer = "A".repeat(129);
+    for refused in ["", "2ND", "TO-KEN", "A=B", "A B", "A\0", &longer] {
+        assert!(!accepts(with(&[Some(refused)])), "{refused:?}");
+    }
+    assert!(!accepts(with(&[Some("TOKEN"), Some("TOKEN")])));
+    // Nor twice over the plain settings and the secrets.
+    let plain = |name: &'static str| {
+        move |container: &mut ServiceContainer| {
+            container.secrets = vec![secret(Some("TOKEN"))];
+            container.environment = Some(vec![EnvironmentVariable {
+                name: name.into(),
+                value: "plain".into(),
+            }]);
+        }
+    };
+    assert!(accepts(plain("OTHER")));
+    assert!(!accepts(plain("TOKEN")));
+
+    let mut service = service();
+    service.containers[0].secrets = vec![secret(None)];
+    let files = BTreeSet::from([SERVICE_SECRETS_FEATURE.to_owned()]);
+    assert!(service.supported_by(&files));
+    // A service that does not use it is stored and compared as before.
+    assert_eq!(
+        serde_json::to_value(&service.containers[0].secrets).unwrap(),
+        serde_json::json!([{"id": Uuid::from_u128(4)}])
+    );
+    service.containers[0].secrets = vec![secret(Some("TOKEN"))];
+    assert!(!service.supported_by(&files));
+    assert!(service.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+}
+
 #[test]
 fn only_the_new_inputs_need_a_newer_host() {
     let none = BTreeSet::new();
@@ -287,6 +420,29 @@ fn only_the_new_inputs_need_a_newer_host() {
     configured.containers[0].environment = Some(Vec::new());
     assert!(configured.supported_by(&feature(SERVICE_ENVIRONMENT_FEATURE)));
     assert!(!configured.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+
+    // So are a place for files that it would refuse, and a bare program name.
+    let changes: [fn(&mut ServiceContainer); 3] = [
+        |container| container.temporary_folders = Some(vec!["/cache".into()]),
+        |container| container.command = Some(vec!["server".into()]),
+        |container| container.volumes = vec![volume("/var/lib/mysql")],
+    ];
+    for change in changes {
+        let mut service = service();
+        change(&mut service.containers[0]);
+        assert_eq!(service.valid_workload(), Ok(true));
+        assert!(service.supported_by(&feature(SERVICE_FOLDERS_FEATURE)));
+        assert!(!service.supported_by(&feature(SERVICE_ENVIRONMENT_FEATURE)));
+        assert!(service.for_earlier_host().supported_by(&none));
+    }
+    let mut known = service();
+    known.containers[0].volumes = vec![volume("/data")];
+    known.containers[0].command = Some(vec!["/bin/server".into()]);
+    assert!(known.supported_by(&none));
+    assert_eq!(
+        known.for_earlier_host().containers[0].volumes,
+        known.containers[0].volumes
+    );
 
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));

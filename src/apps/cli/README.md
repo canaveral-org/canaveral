@@ -104,6 +104,7 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `settings` | Settings of the cluster, a project or a machine |
 | `os` | Install Canaveral OS on a machine (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
@@ -134,6 +135,17 @@ canaveral environment --organisation ID --project ID run --image small -- uname 
 The output and the exit code are those of the command. The microVM has no
 network and gets no input. It is removed when the command ends, on Ctrl-C and
 when `--seconds` are over.
+
+A microVM that you requested with `environment request` can pause. It then keeps
+its files for 14 days and holds no processor or memory. Its programs stop:
+
+```sh
+canaveral environment --organisation ID --project ID pause REQUEST
+canaveral environment --organisation ID --project ID resume REQUEST
+```
+
+Only its own node can start it again, when that node has room. If that fails, it
+stays paused and `show` names the problem.
 
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts

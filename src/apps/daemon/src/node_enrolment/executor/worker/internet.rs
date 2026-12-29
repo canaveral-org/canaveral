@@ -418,15 +418,6 @@ pub(super) fn egress(spec: &PermanentSpec) -> network::Egress {
     }
 }
 
-impl Host {
-    fn publish_internet(&self, ready: bool) -> Result<(), Failure> {
-        match &self.served {
-            Some(served) => served.publish_features(ready).map_err(engine_unavailable),
-            None => super::super::publish_features(&self.queue.root, ready),
-        }
-    }
-}
-
 /// Keep the link on a thread of its own, or nothing on a host without the
 /// routed network.
 pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
@@ -437,7 +428,9 @@ pub(super) fn keep(host: &Host) -> Result<Option<threads::Polling>, Failure> {
     let failed = std::sync::atomic::AtomicBool::new(false);
     let announcer = {
         let host = host.clone();
-        Mutex::new(Announcer::new(move |ready| host.publish_internet(ready)))
+        Mutex::new(Announcer::new(move |ready| {
+            host.offers.publish(Some(ready))
+        }))
     };
     threads::Polling::start(&threads::INTERNET_LINK, move || {
         let Some(settings) = &host.settings.routed_network else {

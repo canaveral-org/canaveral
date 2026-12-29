@@ -206,6 +206,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
+    row(Co, C, "project_priority", Composed),
+    row(Co, C, "settings", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
     row(Co, E, "ephemeral_policy", Composed),
@@ -273,6 +275,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
+        | K::OwnImageCount(_)
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -297,6 +300,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
+        | K::PriorityLevels
+        | K::ProjectPriority(_)
+        | K::WaitingForRoom
+        | K::Settings(_)
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
         | K::HostContact(_)
@@ -377,13 +384,16 @@ fn kind_owner(kind: PermanentKind) -> Owner {
 /// resolve by kind; the shared execution indexes stay with Execution.
 fn object_owner(object: &Object) -> Owner {
     match object.collection {
-        Collection::Nodes | Collection::JoinTokens => Owner::Cluster,
+        Collection::Nodes | Collection::JoinTokens | Collection::SettingChanges { .. } => {
+            Owner::Cluster
+        }
         Collection::Permanent { resource_kind, .. }
         | Collection::PermanentLive { resource_kind, .. } => kind_owner(resource_kind),
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
         Collection::Models
         | Collection::Databases { .. }
         | Collection::Secrets { .. }
+        | Collection::OwnImages { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -465,6 +475,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CreateSecret { .. }
         | M::ReplaceSecret { .. }
         | M::DeleteSecret { .. }
+        | M::AddOwnImage { .. }
+        | M::RemoveOwnImage { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::EditVolume { .. }
@@ -480,6 +492,8 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ClearVolumeHold { .. }
         | M::CreateVolumeSnapshot { .. }
         | M::DeleteVolumeSnapshot { .. }
+        | M::SetVolumeSnapshotSchedule { .. }
+        | M::RunVolumeSnapshotSchedule { .. }
         | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
@@ -508,6 +522,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
+        | M::SetPriorityLevels { .. }
+        | M::SetProjectPriorityMaximum { .. }
+        | M::SetWorkPriority { .. }
+        | M::NoteWaiting { .. }
+        | M::ChangeSetting { .. }
+        | M::ChangeJoinDefaults { .. }
         | M::CreateJoinToken { .. }
         | M::RevokeJoinToken { .. }
         | M::EnrolNode { .. }
@@ -571,6 +591,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::CancelEphemeralPreemption { .. }
         | M::FinishEphemeralPreemption { .. }
         | M::FailEphemeral { .. }
+        | M::PauseEphemeral { .. }
+        | M::ResumeEphemeral { .. }
+        | M::PausedEphemeral { .. }
+        | M::AdmitResumedEphemeral { .. }
         | M::DestroyEphemeral { .. } => Owner::Environment,
     }
 }

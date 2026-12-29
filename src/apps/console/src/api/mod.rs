@@ -35,6 +35,8 @@ mod places;
 mod profiles;
 #[path = "../project_canvas/api/write.rs"]
 mod project_canvas;
+#[path = "../storage/api/secrets.rs"]
+mod secrets;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 #[path = "../compute/api/simulator_screen.rs"]
@@ -67,7 +69,7 @@ pub use ingress::{
     claim_hostname, publish, published, verify_hostname, withdraw_hostname, withdraw_publication,
     Published,
 };
-pub use live::{Live, WithSpec};
+pub use live::{change_setting, Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
 pub use map::{all_work, cluster_work, machine_hour, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
@@ -78,10 +80,11 @@ pub use nodes::{
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     change_volumes, create_from_json, create_route, create_service, create_vm, delete,
-    edit_container, edit_from_json, edit_route, edit_size, edit_vm, edit_volumes, manage, new_id,
-    restart, set_internet, set_stopped, spec_text, Kind, Place,
+    edit_container, edit_from_json, edit_route, edit_secrets, edit_size, edit_vm, edit_volumes,
+    manage, new_id, restart, set_internet, set_stopped, spec_text, Kind, Place,
 };
 pub use project_canvas::place_blocks;
+pub use secrets::{create_secret, delete_secret, replace_secret};
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
 pub use volumes::{create_volume, delete_volume, edit_volume};
 

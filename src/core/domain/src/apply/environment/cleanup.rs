@@ -27,10 +27,14 @@ pub(in crate::apply) fn scan_expiry(
     }
     for &id in &assigned {
         let value = lifecycle::assigned(reader, id)?.ok_or(StoreError::Corrupt)?;
-        if value.state.running() && lifecycle::lease_lapsed(&value, at)? {
+        if (value.state.running() || value.state.paused()) && lifecycle::lease_lapsed(&value, at)? {
             due.push(expiry_target(&value));
         }
     }
+    let resuming = lifecycle::resuming(reader, at)?
+        .iter()
+        .map(|(value, node)| (expiry_target(value), *node))
+        .collect();
     // Continue by the last inspected key, even when none was due. A short
     // page wraps so renewals and assignments behind the cursor are revisited.
     let next = EphemeralExpiryCursor {
@@ -41,6 +45,7 @@ pub(in crate::apply) fn scan_expiry(
     Ok(EphemeralExpiryPage {
         examined: waiting.len() + assigned.len(),
         due,
+        resuming,
         next,
     })
 }
@@ -206,13 +211,14 @@ fn sweep(
     }
     let batch = tx.objects(Collection::EphemeralWaiting, state.sweep_after, SWEEP_BATCH)?;
     let mut after = None;
+    let mut waiting = Vec::new();
     for (object, row) in batch {
         after = Some(object.id);
         let mut value = waiting_request(tx, &row)?;
         let declined = if at >= value.spec.queue_deadline {
             Some((EphemeralState::DeadlinePassed, None))
         } else {
-            let scopes = load_scopes(tx, value.project, state).map_err(projection_failure)?;
+            let scopes = load_scopes(tx, value.project, &state).map_err(projection_failure)?;
             if scopes.iter().any(|scope| {
                 !scope.usage.waiting.fits(scope.policy.waiting)
                     || !scope.policy.permits(&value.spec)
@@ -266,9 +272,19 @@ fn sweep(
                 index_shape(&mut plan, tx, &value, true).map_err(projection_failure)?;
                 commit_maintenance(tx, plan, at, ended)?;
             }
+            waiting.push(*value);
         }
     }
+    // Before there were levels no machine was kept free. The queue says so and
+    // not the rules of the tick: a replicated store logs its ticks as leader
+    // commands, which stay under older rules.
+    let kept = if state.counted_from.is_some() {
+        keep(tx, at, waiting).map_err(projection_failure)?
+    } else {
+        Vec::new()
+    };
     state = queue(tx)?;
+    state.kept = kept;
     state.sweep_after = after;
     records::put_now(tx, QueueKey, state)
 }

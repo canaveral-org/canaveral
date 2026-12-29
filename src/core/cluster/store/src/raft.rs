@@ -1585,6 +1585,24 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 83 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
+    },
+    // Schema 82 knows settings. An earlier version cannot read the entry.
+    Settings {
+        settings: RuleCommand,
+    },
+    // Admits waiting environments by priority level.
+    LevelOrder {
+        level_order: RuleCommand,
+    },
+    // Schema 78 recognizes the environment variable of a secret in raw service
+    // patches.
+    SecretVariables {
+        secret_variables: RuleCommand,
+    },
     // Schema 72 recognizes the internet access of a service in raw patches.
     ServiceInternet {
         service_internet: RuleCommand,
@@ -1674,6 +1692,21 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            },
+            EncodedCommand::Settings { settings } => Self::Command {
+                command: Box::new(settings.command),
+                forwarded_by: settings.forwarded_by,
+                rules: CommandRules::Settings,
+            },
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
@@ -1683,6 +1716,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::SecretVariables { secret_variables } => Self::Command {
+                command: Box::new(secret_variables.command),
+                forwarded_by: secret_variables.forwarded_by,
+                rules: CommandRules::SecretVariables,
             },
             EncodedCommand::VmSettings { vm_settings } => Self::Command {
                 command: Box::new(vm_settings.command),
@@ -1785,6 +1823,36 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::Settings,
+            } => Self::Settings {
+                settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
@@ -1798,6 +1866,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::SecretVariables,
+            } => Self::SecretVariables {
+                secret_variables: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

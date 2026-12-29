@@ -59,6 +59,8 @@ mod output;
 mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
+#[path = "cluster/priority.rs"]
+mod priority;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
 #[path = "compute/reference.rs"]
@@ -72,6 +74,8 @@ mod run;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "cluster/settings.rs"]
+mod settings;
 #[path = "compute/simulator.rs"]
 mod simulator;
 #[path = "compute/stack.rs"]
@@ -165,6 +169,11 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
+    #[command(about = "Show and change the settings of the cluster, a project or a machine")]
+    Settings {
+        #[command(subcommand)]
+        command: settings::Settings,
+    },
     /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
@@ -244,6 +253,11 @@ enum Operation {
         /// Show only this project, by name or ID
         #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
+    },
+    /// Show and set priority levels: which work gets room first.
+    Priority {
+        #[command(subcommand)]
+        command: priority::Priority,
     },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
@@ -327,7 +341,7 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
-    /// See the system images that VMs start from.
+    /// See the system images that VMs start from, and add your own.
     Image {
         #[command(flatten)]
         place: Place,
@@ -348,7 +362,9 @@ enum Operation {
         command: volume::Command,
     },
     /// Manage the passwords and keys a project keeps for its services.
-    /// Services cannot use them yet.
+    ///
+    /// A container of a service that names a secret reads it from a file, and
+    /// also from an environment variable if the service gives it one.
     Secret {
         #[command(flatten)]
         place: Place,
@@ -556,6 +572,11 @@ pub(crate) const NO_START: &str = "none";
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A setting was refused; `allowed` says what can be chosen.
+    Setting {
+        refusal: Refusal,
+        allowed: Box<str>,
+    },
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
@@ -685,6 +706,7 @@ impl Failure {
             Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::Setting { refusal, .. }
             | Self::AdminRoleRefused(refusal)
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
@@ -703,6 +725,11 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Setting { refusal, allowed } => {
+                let mut problem = refusal.json();
+                problem["allowed"] = json!(allowed);
+                problem
+            }
             Self::Machine(receipt) => json!({
                 "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
             }),
@@ -814,6 +841,7 @@ impl fmt::Display for Failure {
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
             ),
+            Self::Setting { refusal, allowed } => write!(out, "{refusal}. Allowed: {allowed}"),
             Self::AdminRoleRefused(refusal) => write!(
                 out,
                 "{refusal}. A daemon that is not upgraded yet does not know the admin role. Until you upgrade it, make this change with the CLI of its own release."
@@ -1328,6 +1356,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
+        Operation::Settings { command } => command.run(&api).await?,
         Operation::Setup {
             credential_file,
             password_file,
@@ -1468,6 +1497,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
+        Operation::Priority { command } => command.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
         Operation::Environment { place, command } => {
             let scope = place.resolve(&api).await?;

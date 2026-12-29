@@ -4,6 +4,10 @@
 //! reboot, and cleanup removes it once the containers are gone. A restarted
 //! executor ends a replica that has secrets, so it never asks for a value
 //! again.
+//!
+//! A container that takes a secret as an environment variable also gets the
+//! launcher, which sets it from the file. So the variable is never part of a
+//! container's configuration, which containerd keeps on the disk.
 
 use super::*;
 use crate::service_secrets::SecretFile;
@@ -13,9 +17,10 @@ use rustix::{
     fs::{fchmod, fchown, fstat, fstatfs, mkdirat, open, openat, Gid, Mode, OFlags, Uid},
     mount::{mount, unmount, MountFlags, UnmountFlags},
 };
-use std::io::Write;
+use std::{io::Write, os::unix::fs::OpenOptionsExt};
 
 const NAME: &str = "secrets";
+const LAUNCHERS: &str = "launchers";
 /// How often a start asks again for values that were replaced meanwhile.
 const ATTEMPTS: usize = 3;
 const DIRECTORY: OFlags = OFlags::RDONLY
@@ -32,8 +37,8 @@ fn unavailable(error: impl std::fmt::Display) -> Failure {
     local("host_executor_secrets_directory_unavailable")
 }
 
-/// The mount of each container that names a secret, by its name.
-pub(super) type Mounts = BTreeMap<String, containers::VolumeMount>;
+/// The mounts of each container that names a secret, by its name.
+pub(super) type Mounts = BTreeMap<String, containers::launch::SecretMounts>;
 
 /// The directories of one start. They are pinned while they are empty and
 /// filled just before the containers are created.
@@ -106,6 +111,32 @@ impl Directory {
     }
 }
 
+/// The launcher in a directory of its own, because two mounts of one start
+/// never share a source. Only root can change either.
+fn launcher(private: &Path, container: u16) -> Result<PathBuf, Failure> {
+    let parent = private.join(LAUNCHERS);
+    match rustix::fs::mkdir(&parent, Mode::RWXU) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+        Err(error) => return Err(unavailable(error)),
+    }
+    let directory = parent.join(container.to_string());
+    let all = Mode::from_raw_mode(0o555);
+    rustix::fs::mkdir(&directory, Mode::RWXU).map_err(unavailable)?;
+    let mut program = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o500)
+        .open(directory.join(containers::LAUNCHER_NAME))
+        .map_err(unavailable)?;
+    program
+        .write_all(containers::LAUNCHER)
+        .map_err(unavailable)?;
+    fchmod(&program, all).map_err(unavailable)?;
+    let opened = open(&directory, DIRECTORY, Mode::empty()).map_err(unavailable)?;
+    fchmod(&opened, all).map_err(unavailable)?;
+    Ok(directory)
+}
+
 fn in_memory(directory: &OwnedFd, owner: u32, mode: u32) -> Result<(), Failure> {
     let info = fstat(directory).map_err(unavailable)?;
     let filesystem = fstatfs(directory).map_err(unavailable)?;
@@ -128,9 +159,23 @@ fn names_a_file(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+/// Nobody can write to these directories, so not everyone could empty them.
+fn remove_launchers(parent: &Path) -> std::io::Result<()> {
+    let entries = match fs::read_dir(parent) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let directory = open(entry?.path(), DIRECTORY, Mode::empty())?;
+        fchmod(&directory, Mode::RWXU)?;
+    }
+    fs::remove_dir_all(parent)
+}
+
 /// Remove the directories and the values in them. The caller has removed the
 /// containers and released their pins.
 pub(super) fn remove(private: &Path) -> Result<(), Failure> {
+    remove_launchers(&private.join(LAUNCHERS)).map_err(engine_unavailable)?;
     let path = private.join(NAME);
     match unmount(&path, UnmountFlags::NOFOLLOW) {
         // Not mounted: a reboot came in between, or the mount never succeeded.
@@ -152,6 +197,28 @@ fn names_secrets(service: &ServiceSpec) -> impl Iterator<Item = (u16, &ServiceCo
         .filter(|(_, member)| !member.secrets.is_empty())
 }
 
+/// The secrets of one container in the order in which control sends their
+/// files: by ID, each once.
+fn in_file_order(member: &ServiceContainer) -> BTreeSet<Uuid> {
+    member.secrets.iter().map(|secret| secret.id).collect()
+}
+
+/// The file behind each variable that a container takes from a secret.
+fn variables(member: &ServiceContainer, files: &[SecretFile]) -> BTreeMap<String, String> {
+    let names: BTreeMap<_, _> = in_file_order(member)
+        .into_iter()
+        .zip(files.iter().map(|file| &file.name))
+        .collect();
+    member
+        .secrets
+        .iter()
+        .filter_map(|secret| {
+            let variable = secret.environment_variable.clone()?;
+            Some((variable, (*names.get(&secret.id)?).clone()))
+        })
+        .collect()
+}
+
 impl Host {
     /// Pin an empty directory for each container that names a secret.
     pub(super) fn secrets_directory(
@@ -169,12 +236,23 @@ impl Host {
         for (container, member) in names_secrets(service) {
             let source = directory.member(container)?;
             let name = member.name.clone().try_into().map_err(engine_unavailable)?;
-            let mount = self
-                .runtime
-                .lock()
-                .map_err(engine_unavailable)?
-                .bind_secrets_directory(scope, execution, &name, &source)
-                .map_err(unavailable)?;
+            let launcher = member
+                .secrets
+                .iter()
+                .any(|secret| secret.environment_variable.is_some())
+                .then(|| launcher(private, container))
+                .transpose()?;
+            let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+            let mount = containers::launch::SecretMounts {
+                directory: runtime
+                    .bind_secrets_directory(scope, execution, &name, &source)
+                    .map_err(unavailable)?,
+                launcher: launcher
+                    .map(|source| runtime.bind_launcher_directory(scope, execution, &name, &source))
+                    .transpose()
+                    .map_err(unavailable)?,
+            };
+            drop(runtime);
             mounts.insert(member.name.clone(), mount);
         }
         Ok(Some((directory, mounts)))
@@ -183,11 +261,14 @@ impl Host {
     /// Ask control for the values and write them. Values of different
     /// revisions never end up in one start: when an answer names another
     /// revision than the one before it, this asks for all of them again.
+    /// Only now are the names of the files known, so `replica` learns here
+    /// which one is behind each variable.
     pub(super) fn fill_secrets(
         &self,
         directory: &Directory,
         work: PermanentWork,
         service: &ServiceSpec,
+        replica: &mut containers::ReplicaSpec,
     ) -> Result<(), Failure> {
         crate::service_secrets::keep_out_of_swap()
             .map_err(|_| local("host_executor_secret_memory_unprotected"))?;
@@ -205,16 +286,21 @@ impl Host {
                 else {
                     return Err(crypto_error());
                 };
-                if files.len() != member.secrets.len() {
+                if files.len() != in_file_order(member).len() {
                     return Err(local("host_executor_secrets_incomplete"));
                 }
                 if *agreed.get_or_insert_with(|| revisions.clone()) != revisions {
                     continue 'start;
                 }
-                delivered.push((container, files));
+                delivered.push((container, member, files));
             }
-            for (container, files) in delivered {
+            for (container, member, files) in delivered {
                 directory.write(container, &files)?;
+                replica
+                    .containers
+                    .get_mut(usize::from(container))
+                    .ok_or_else(|| local("host_executor_secrets_incomplete"))?
+                    .secret_variables = variables(member, &files);
             }
             return Ok(());
         }
@@ -252,6 +338,64 @@ mod tests {
         };
         assert!(directory.write(0, &[file]).is_err());
         assert!(!disk.path().join("0/token").exists());
+    }
+
+    /// Control sends the files by the ID of the secret, whatever the order in
+    /// the service. One secret can be behind two variables.
+    #[test]
+    fn a_variable_gets_the_file_of_its_own_secret() {
+        let secret = |id: u128, variable: Option<&str>| ServiceSecretRef {
+            id: Uuid::from_u128(id),
+            environment_variable: variable.map(Into::into),
+        };
+        let member = ServiceContainer {
+            name: "web".into(),
+            image: ImageRef {
+                id: Uuid::from_u128(1),
+            }
+            .into(),
+            resources: Default::default(),
+            ports: Vec::new(),
+            health_check: None,
+            restart_policy: RestartPolicy::Never,
+            volumes: Vec::new(),
+            secrets: vec![
+                secret(9, Some("LAST")),
+                secret(7, Some("FIRST")),
+                secret(8, None),
+                secret(9, Some("ALSO_LAST")),
+            ],
+            command: None,
+            args: None,
+            temporary_folders: None,
+            environment: None,
+        };
+        let files = ["seven", "eight", "nine"].map(|name| SecretFile {
+            name: name.into(),
+            value: serde_json::from_str(r#""c3ludGhldGlj""#).unwrap(),
+        });
+        assert_eq!(in_file_order(&member).len(), files.len());
+        assert_eq!(
+            variables(&member, &files),
+            [("ALSO_LAST", "nine"), ("FIRST", "seven"), ("LAST", "nine")]
+                .map(|(name, file)| (name.into(), file.into()))
+                .into()
+        );
+    }
+
+    #[test]
+    fn the_launcher_is_removed_with_the_start() {
+        let private = tempfile::tempdir().unwrap();
+        let first = launcher(private.path(), 0).unwrap();
+        assert_ne!(first, launcher(private.path(), 1).unwrap());
+        let program = first.join(containers::LAUNCHER_NAME);
+        assert_eq!(fs::read(&program).unwrap(), containers::LAUNCHER);
+        for path in [&first, &program] {
+            let mode = fs::metadata(path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o555, "{}", path.display());
+        }
+        remove(private.path()).unwrap();
+        assert!(!private.path().join(LAUNCHERS).exists());
     }
 
     #[test]

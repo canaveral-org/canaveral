@@ -88,6 +88,10 @@ pub enum ErrorCode {
     EphemeralClockUnavailable,
     /// `ephemeral_intent_conflict`
     EphemeralIntentConflict,
+    /// `ephemeral_pause_unsupported`
+    EphemeralPauseUnsupported,
+    /// `ephemeral_paused_disk_full`
+    EphemeralPausedDiskFull,
     /// `ephemeral_policy_denied`
     EphemeralPolicyDenied,
     /// `ephemeral_quota`
@@ -286,6 +290,8 @@ pub enum ErrorCode {
     PreconditionRequired,
     /// `preemption_required`
     PreemptionRequired,
+    /// `priority_level_not_allowed`
+    PriorityLevelNotAllowed,
     /// `project_host_addresses_exhausted`
     ProjectHostAddressesExhausted,
     /// `project_host_slices_exhausted`
@@ -320,6 +326,16 @@ pub enum ErrorCode {
     SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `setting_level`
+    SettingLevel,
+    /// `setting_out_of_range`
+    SettingOutOfRange,
+    /// `setting_outside_limits`
+    SettingOutsideLimits,
+    /// `setting_type`
+    SettingType,
+    /// `setting_unknown`
+    SettingUnknown,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -328,6 +344,10 @@ pub enum ErrorCode {
     SshHostKeyChanged,
     /// `stale_incarnation`
     StaleIncarnation,
+    /// `system_image_in_use`
+    SystemImageInUse,
+    /// `system_image_quota`
+    SystemImageQuota,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -420,6 +440,8 @@ impl ErrorCode {
         Self::EphemeralAdmissionChanged,
         Self::EphemeralClockUnavailable,
         Self::EphemeralIntentConflict,
+        Self::EphemeralPauseUnsupported,
+        Self::EphemeralPausedDiskFull,
         Self::EphemeralPolicyDenied,
         Self::EphemeralQuota,
         Self::EphemeralTransition,
@@ -519,6 +541,7 @@ impl ErrorCode {
         Self::PlatformMismatch,
         Self::PreconditionRequired,
         Self::PreemptionRequired,
+        Self::PriorityLevelNotAllowed,
         Self::ProjectHostAddressesExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectNetworkCleanupPending,
@@ -536,10 +559,17 @@ impl ErrorCode {
         Self::SecretsKeyUnavailable,
         Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
+        Self::SettingLevel,
+        Self::SettingOutOfRange,
+        Self::SettingOutsideLimits,
+        Self::SettingType,
+        Self::SettingUnknown,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
         Self::StaleIncarnation,
+        Self::SystemImageInUse,
+        Self::SystemImageQuota,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -607,6 +637,8 @@ impl ErrorCode {
             Self::EphemeralAdmissionChanged => "ephemeral_admission_changed",
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
+            Self::EphemeralPauseUnsupported => "ephemeral_pause_unsupported",
+            Self::EphemeralPausedDiskFull => "ephemeral_paused_disk_full",
             Self::EphemeralPolicyDenied => "ephemeral_policy_denied",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::EphemeralTransition => "ephemeral_transition",
@@ -706,6 +738,7 @@ impl ErrorCode {
             Self::PlatformMismatch => "platform_mismatch",
             Self::PreconditionRequired => "precondition_required",
             Self::PreemptionRequired => "preemption_required",
+            Self::PriorityLevelNotAllowed => "priority_level_not_allowed",
             Self::ProjectHostAddressesExhausted => "project_host_addresses_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
             Self::ProjectNetworkCleanupPending => "project_network_cleanup_pending",
@@ -723,10 +756,17 @@ impl ErrorCode {
             Self::SecretsKeyUnavailable => "secrets_key_unavailable",
             Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::SettingLevel => "setting_level",
+            Self::SettingOutOfRange => "setting_out_of_range",
+            Self::SettingOutsideLimits => "setting_outside_limits",
+            Self::SettingType => "setting_type",
+            Self::SettingUnknown => "setting_unknown",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
             Self::StaleIncarnation => "stale_incarnation",
+            Self::SystemImageInUse => "system_image_in_use",
+            Self::SystemImageQuota => "system_image_quota",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -797,6 +837,8 @@ impl From<&str> for ErrorCode {
             "ephemeral_admission_changed" => Self::EphemeralAdmissionChanged,
             "ephemeral_clock_unavailable" => Self::EphemeralClockUnavailable,
             "ephemeral_intent_conflict" => Self::EphemeralIntentConflict,
+            "ephemeral_pause_unsupported" => Self::EphemeralPauseUnsupported,
+            "ephemeral_paused_disk_full" => Self::EphemeralPausedDiskFull,
             "ephemeral_policy_denied" => Self::EphemeralPolicyDenied,
             "ephemeral_quota" => Self::EphemeralQuota,
             "ephemeral_transition" => Self::EphemeralTransition,
@@ -896,6 +938,7 @@ impl From<&str> for ErrorCode {
             "platform_mismatch" => Self::PlatformMismatch,
             "precondition_required" => Self::PreconditionRequired,
             "preemption_required" => Self::PreemptionRequired,
+            "priority_level_not_allowed" => Self::PriorityLevelNotAllowed,
             "project_host_addresses_exhausted" => Self::ProjectHostAddressesExhausted,
             "project_host_slices_exhausted" => Self::ProjectHostSlicesExhausted,
             "project_network_cleanup_pending" => Self::ProjectNetworkCleanupPending,
@@ -913,10 +956,17 @@ impl From<&str> for ErrorCode {
             "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
             "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "setting_level" => Self::SettingLevel,
+            "setting_out_of_range" => Self::SettingOutOfRange,
+            "setting_outside_limits" => Self::SettingOutsideLimits,
+            "setting_type" => Self::SettingType,
+            "setting_unknown" => Self::SettingUnknown,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
             "stale_incarnation" => Self::StaleIncarnation,
+            "system_image_in_use" => Self::SystemImageInUse,
+            "system_image_quota" => Self::SystemImageQuota,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,

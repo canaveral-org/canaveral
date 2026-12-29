@@ -251,11 +251,16 @@ mod linux {
             namespace: Arc<File>,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
-            let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-                return Err(local("host_executor_workload_unsupported"));
+            let (members, engine) = match &intent.dispatch.spec.workload {
+                PermanentConfig::Service(service) => {
+                    (service.containers.as_slice(), service.engine)
+                }
+                // A machine has no checks. It answers while it runs.
+                PermanentConfig::Vm(_) => (&[][..], None),
+                _ => return Err(local("host_executor_workload_unsupported")),
             };
             let mut checks = Vec::new();
-            for (index, member) in service.containers.iter().enumerate() {
+            for (index, member) in members.iter().enumerate() {
                 let Some(check) = &member.health_check else {
                     continue;
                 };
@@ -267,7 +272,7 @@ mod linux {
                 checks.push(Check {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
-                    engine: service.engine,
+                    engine,
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
                     next: Instant(0),
@@ -524,6 +529,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -641,6 +647,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -733,6 +740,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             });
         }
         let path = crate::node_enrolment::private_scratch();

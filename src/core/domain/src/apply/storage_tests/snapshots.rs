@@ -11,7 +11,7 @@ const NONE: VolumeSnapshotResult = VolumeSnapshotResult {
 };
 
 impl Volumes {
-    fn with_snapshots() -> (Self, Object, PermanentWork) {
+    pub(super) fn with_snapshots() -> (Self, Object, PermanentWork) {
         let mut f = Self::new();
         for actor in [HOST, SECOND] {
             let mut node = fixture_node(&f.tx, actor);
@@ -26,11 +26,11 @@ impl Volumes {
         (f, volume, work)
     }
 
-    fn snapshot_object(&self, number: u128) -> Object {
+    pub(super) fn snapshot_object(&self, number: u128) -> Object {
         volume_snapshot_object(self.project, id(number))
     }
 
-    fn take(&mut self, number: u128, volume: Object) -> (Object, Applied) {
+    pub(super) fn take(&mut self, number: u128, volume: Object) -> (Object, Applied) {
         let object = self.snapshot_object(number);
         let volume_id = volume.id;
         let create = Mutation::CreateVolumeSnapshot { object, volume_id };
@@ -38,7 +38,7 @@ impl Volumes {
         (object, result)
     }
 
-    fn snapshot(&self, object: Object) -> VolumeSnapshot {
+    pub(super) fn snapshot(&self, object: Object) -> VolumeSnapshot {
         let kind = QueryKind::Get(Subject::Object(object));
         match read_as(&self.tx, self.owner, kind).unwrap() {
             View::Resource(Resource::VolumeSnapshot(value)) => *value,
@@ -46,12 +46,17 @@ impl Volumes {
         }
     }
 
-    fn tell(&mut self, object: Object, node: NodeActor, report: VolumeSnapshotReport) -> Applied {
+    pub(super) fn tell(
+        &mut self,
+        object: Object,
+        node: NodeActor,
+        report: VolumeSnapshotReport,
+    ) -> Applied {
         let report = Mutation::ReportVolumeSnapshot { object, report };
         self.send(Actor::Node(node), None, report)
     }
 
-    fn drop_snapshot(&mut self, object: Object) -> Applied {
+    pub(super) fn drop_snapshot(&mut self, object: Object) -> Applied {
         let version = self.snapshot(object).version;
         let delete = Mutation::DeleteVolumeSnapshot { object };
         self.send(self.owner, Some(version), delete)
@@ -73,7 +78,12 @@ impl Volumes {
         }
     }
 
-    fn restore(&mut self, number: u128, snapshot: Object, size_bytes: u64) -> (Object, Applied) {
+    pub(super) fn restore(
+        &mut self,
+        number: u128,
+        snapshot: Object,
+        size_bytes: u64,
+    ) -> (Object, Applied) {
         let object = volume_object(self.project, id(number));
         let create = Mutation::CreateVolume {
             object,
@@ -89,7 +99,7 @@ impl Volumes {
         (object, result)
     }
 
-    fn charged(&self, snapshot: Object) -> Option<u64> {
+    pub(super) fn charged(&self, snapshot: Object) -> Option<u64> {
         let engine_id = volume_snapshot_engine_id(snapshot);
         self.ledger(HOST).volume_copies.get(&engine_id).copied()
     }
@@ -102,11 +112,11 @@ impl Volumes {
     }
 }
 
-fn refused(code: ErrorCode) -> Applied {
+pub(super) fn refused(code: ErrorCode) -> Applied {
     Applied::Rejected(code)
 }
 
-fn done() -> VolumeSnapshotReport {
+pub(super) fn done() -> VolumeSnapshotReport {
     VolumeSnapshotReport::Created { result: NONE }
 }
 

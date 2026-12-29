@@ -468,6 +468,7 @@ impl Fixture {
         );
         self.api
             .reply("getNodeUsage", FakeResponse::new(200, node_usage()));
+        self.answer_settings("listNodeSettings", None);
         self.answer_unmeasured();
     }
 
@@ -612,6 +613,16 @@ impl Fixture {
         let places = json!({ "places": [] });
         self.api
             .reply("getProjectCanvas", FakeResponse::new(200, places));
+        self.answer_settings("listProjectSettings", Some("listProjectSettingChanges"));
+    }
+
+    /// The settings that `list` reads and who changed them, once each.
+    pub fn answer_settings(&self, list: &'static str, changes: Option<&'static str>) {
+        self.api.reply(list, FakeResponse::new(200, settings()));
+        if let Some(changes) = changes {
+            self.api
+                .reply(changes, FakeResponse::new(200, setting_changes()));
+        }
     }
 }
 
@@ -1034,6 +1045,12 @@ pub fn services() -> Value {
 }
 
 impl Fixture {
+    /// The secrets of Example Website, once: there are none.
+    pub fn answer_secrets(&self) {
+        let none = json!({ "items": [], "nextCursor": null, "watchCursor": "s1" });
+        self.api.reply("listSecrets", FakeResponse::new(200, none));
+    }
+
     /// The volumes of Example Website, once.
     pub fn answer_volumes(&self) {
         self.api
@@ -1206,6 +1223,34 @@ pub fn filling_volumes(free: u64, version: u64) -> Value {
     filling["usage"] = json!({ "totalBytes": total, "usedBytes": total - 536_870_912 - free,
                                "availableBytes": free });
     volumes
+}
+
+/// Secrets of Example Website: the one that example-api reads, and one that
+/// Example Worker reads.
+pub const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";
+pub const MAIL_KEY: &str = "5e000000-0000-4000-8000-000000000002";
+
+/// One secret as the API answers it, which is never with its value.
+pub fn secret(id: &str, name: &str, version: u64) -> Value {
+    json!({ "id": id, "name": name, "version": version, "project": scope() })
+}
+
+/// The secrets of Example Website, as `listSecrets` answers.
+pub fn secrets(version: u64) -> Value {
+    json!({
+        "items": [
+            secret(DATABASE_PASSWORD, "database-password", version),
+            secret(MAIL_KEY, "mail-key", 1),
+        ],
+        "nextCursor": null, "watchCursor": "s1",
+    })
+}
+
+/// The service with these secrets in its first container.
+pub fn with_secrets(mut service: Value, secrets: &[&str]) -> Value {
+    let secrets = secrets.iter().map(|id| json!({ "id": id }));
+    service["spec"]["workload"]["config"]["containers"][0]["secrets"] = secrets.collect();
+    service
 }
 
 fn with_volumes(mut service: Value) -> Value {
@@ -1706,6 +1751,7 @@ impl Fixture {
                     .reply("getService", FakeResponse::new(200, service));
             }
             self.answer_project();
+            self.answer_settings("listSettings", Some("listSettingChanges"));
             self.answer_vms();
             self.answer_queue(true);
             // The dashboard reads four projects, and the panel of a service one.
@@ -1732,6 +1778,7 @@ impl Fixture {
                 ("getServiceMetrics", healthy_use()),
                 ("listVms", vms()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("listSecrets", secrets(3)),
                 ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
                 ("getRoute", web()),
@@ -1754,6 +1801,48 @@ impl Fixture {
             }
         }
     }
+}
+
+/// Two made-up settings, as the API lists them: a number that was chosen,
+/// with limits, and addresses that follow our default. The Console knows
+/// neither.
+pub fn settings() -> Value {
+    json!({
+        "version": 7,
+        "items": [
+            {
+                "key": "example.days", "name": "Example time",
+                "explanation": "How long an example is kept.",
+                "type": "integer", "unit": "days", "levels": ["cluster", "project"],
+                "takesEffect": "not_used_yet", "default": 14, "allowed": "1 to 365 days",
+                "minimum": 1, "maximum": 365, "value": 30, "source": "cluster",
+                "limited": false, "chosen": 30, "limits": { "minimum": null, "maximum": 60 },
+            },
+            {
+                "key": "example.servers", "name": "Example servers",
+                "explanation": "The servers of an example.",
+                "type": "public_addresses", "unit": "none", "levels": ["cluster"],
+                "takesEffect": "new_joins", "default": ["1.1.1.1", "9.9.9.9"],
+                "allowed": "1 to 3 different public IPv4 addresses",
+                "minimum": null, "maximum": null, "value": ["1.1.1.1", "9.9.9.9"],
+                "source": "default", "limited": false, "chosen": null, "limits": null,
+            },
+        ],
+    })
+}
+
+/// Ada Example chose 30 days.
+pub fn setting_changes() -> Value {
+    json!({
+        "items": [{
+            "id": "5e000000-0000-4000-8000-000000000001", "key": "example.days",
+            "level": "cluster", "nodeId": null,
+            "changedBy": { "accountId": ADA, "displayName": "Ada Example" },
+            "from": { "value": null, "limits": null },
+            "to": { "value": 30, "limits": null }, "changedAt": 1_765_756_800,
+        }],
+        "nextCursor": null, "watchCursor": null,
+    })
 }
 
 /// What `getServiceMetrics` answers about a service with no copy that was

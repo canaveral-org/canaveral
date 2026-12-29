@@ -261,36 +261,11 @@ impl Transport for Endpoint {
     }
 
     fn open<'a>(&'a self, peer: &'a Peer) -> Task<'a, io::Result<Channel>> {
-        Box::pin(async move {
-            let from = self.identity.node_id;
-            let to = peer.identity.node_id;
-            let network = self.network.0.network.lock().unwrap();
-            let (identity, listener) = network.nodes.get(&to).ok_or_else(unavailable)?;
-            if *identity != peer.identity {
-                return Err(refused());
-            }
-            let vm_dispatch = !network.legacy.contains(&from) && !network.legacy.contains(&to);
-            let (ct, sr) = mpsc::channel(MAX_IN_FLIGHT);
-            let (st, cr) = mpsc::channel(MAX_IN_FLIGHT);
-            let channel = |peer, from, to, sender, receiver| Channel {
-                peer,
-                send: Box::new(SendMemory {
-                    network: self.network.clone(),
-                    direction: (from, to),
-                    sender,
-                    ordinal: 0,
-                    held: None,
-                    vm_dispatch,
-                    #[cfg(test)]
-                    delayed: None,
-                }),
-                receive: Box::new(ReceiveMemory(receiver)),
-            };
-            listener
-                .try_send(channel(self.identity, to, from, st, sr))
-                .map_err(|_| unavailable())?;
-            Ok(channel(*identity, from, to, ct, cr))
-        })
+        self.connect(peer, false)
+    }
+
+    fn open_question<'a>(&'a self, peer: &'a Peer) -> Task<'a, io::Result<Channel>> {
+        self.connect(peer, true)
     }
 
     fn accept(&self) -> Task<'_, io::Result<Channel>> {
@@ -305,6 +280,45 @@ impl Transport for Endpoint {
     }
 }
 
+impl Endpoint {
+    fn connect<'a>(&'a self, peer: &'a Peer, question: bool) -> Task<'a, io::Result<Channel>> {
+        Box::pin(async move {
+            let from = self.identity.node_id;
+            let to = peer.identity.node_id;
+            let network = self.network.0.network.lock().unwrap();
+            let (identity, listener) = network.nodes.get(&to).ok_or_else(unavailable)?;
+            if *identity != peer.identity {
+                return Err(refused());
+            }
+            let vm_dispatch = !network.legacy.contains(&from) && !network.legacy.contains(&to);
+            if question && (!vm_dispatch || network.cuts.contains(&(from, to))) {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            let (ct, sr) = mpsc::channel(MAX_IN_FLIGHT);
+            let (st, cr) = mpsc::channel(MAX_IN_FLIGHT);
+            let channel = |peer, from, to, sender, receiver| Channel {
+                peer,
+                send: Box::new(SendMemory {
+                    network: self.network.clone(),
+                    direction: (from, to),
+                    sender,
+                    ordinal: 0,
+                    held: None,
+                    vm_dispatch,
+                    question,
+                    #[cfg(test)]
+                    delayed: None,
+                }),
+                receive: Box::new(ReceiveMemory(receiver)),
+            };
+            listener
+                .try_send(channel(self.identity, to, from, st, sr))
+                .map_err(|_| unavailable())?;
+            Ok(channel(*identity, from, to, ct, cr))
+        })
+    }
+}
+
 #[cfg(test)]
 fn carries_entries(frame: &[u8]) -> bool {
     let request = wire::Envelope::parse(frame).and_then(|it| it.request(frame.to_vec()));
@@ -313,6 +327,7 @@ fn carries_entries(frame: &[u8]) -> bool {
 
 struct SendMemory {
     vm_dispatch: bool,
+    question: bool,
     network: MemoryNetwork,
     direction: Direction,
     sender: mpsc::Sender<Vec<u8>>,
@@ -474,6 +489,10 @@ impl SendFrames for SendMemory {
         self.vm_dispatch
     }
 
+    fn carries_question(&self) -> bool {
+        self.question
+    }
+
     fn send(&mut self, frame: Vec<u8>) -> Task<'_, io::Result<()>> {
         Box::pin(async move {
             #[cfg(test)]
@@ -605,6 +624,7 @@ mod tests {
                 network,
                 direction: (from, to),
                 vm_dispatch: true,
+                question: false,
                 ordinal: 0,
                 held: None,
                 sender: mpsc::channel(1).0,

@@ -1,6 +1,8 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceEngine, ServiceSpec};
+use crate::{
+    RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec, SERVICE_FOLDERS_FEATURE,
+};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -31,6 +33,9 @@ pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 pub const INTERNET_READY_FEATURE: &str = "internet_ready";
 /// A host with this feature gives a container the secrets it names, as files.
 pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
+/// A host with this feature also sets the environment variables that secrets
+/// are named for.
+pub const SERVICE_SECRET_ENVIRONMENT_FEATURE: &str = "service_secret_environment";
 /// A host executor with this feature keeps its containers through a change of
 /// the control nodes and starts them under several. No spec asks for it.
 pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
@@ -39,12 +44,14 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 6] = [
+pub const SERVICE_FEATURES: [&str; 8] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
     POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FOLDERS_FEATURE,
     SERVICE_IMAGE_FEATURE,
     SERVICE_INTERNET_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE,
     SERVICE_SECRETS_FEATURE,
 ];
 
@@ -316,6 +323,22 @@ pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
             <= MAX_ENVIRONMENT_BYTES
 }
 
+/// The variables a container takes from secrets. Each one has a value from one
+/// place, so none is also in its plain settings.
+pub(crate) fn secret_variables_valid(container: &ServiceContainer) -> bool {
+    let mut names: BTreeSet<_> = container
+        .environment
+        .iter()
+        .flatten()
+        .map(|variable| &variable.name)
+        .collect();
+    container
+        .secrets
+        .iter()
+        .filter_map(|secret| secret.environment_variable.as_ref())
+        .all(|name| environment_name_valid(name) && names.insert(name))
+}
+
 impl ServiceSpec {
     /// Whether this service uses what schema 61 added. Log entries from before
     /// it are replayed against exactly this, so it never grows.
@@ -339,6 +362,12 @@ impl ServiceSpec {
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
                     (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
+                    container
+                        .secrets
+                        .iter()
+                        .any(|secret| secret.environment_variable.is_some())
+                        .then_some(SERVICE_SECRET_ENVIRONMENT_FEATURE),
+                    container.needs_folders().then_some(SERVICE_FOLDERS_FEATURE),
                 ]
             })
             .flatten()
@@ -368,6 +397,7 @@ impl ServiceSpec {
             }
             .into();
             container.environment = None;
+            container.without_folders();
         }
         service
     }

@@ -153,6 +153,7 @@ impl DatabaseLaunch {
                     destination: Some(self.data.clone()),
                 }],
                 secrets: Vec::new(),
+                temporary_folders: None,
                 command: Some(command),
                 args: None,
                 environment: None,

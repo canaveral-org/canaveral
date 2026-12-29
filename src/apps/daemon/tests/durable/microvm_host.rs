@@ -460,6 +460,24 @@ impl Agent {
         }
     }
 
+    /// The output of the first script since this microVM started.
+    async fn shell(&mut self, shown: &Value, script: &str) -> String {
+        let mut call = json!({"requestId": shown["id"], "leaseId": shown["lease"]["id"]});
+        let found = self.call("capabilities_list", call.clone()).await.unwrap();
+        let arguments = json!({
+            "channel": found["channel"], "operationId": Uuid::new_v4(), "mutation": 1,
+            "program": "/bin/sh", "args": ["-c", script], "env": {}, "cwd": "",
+            "stdin": "", "timeout_ms": 60_000, "waitMs": 20_000,
+        });
+        let Value::Object(arguments) = arguments else {
+            unreachable!()
+        };
+        call.as_object_mut().unwrap().extend(arguments);
+        let ran = self.call("commands_run", call).await.unwrap();
+        assert_eq!(ran["result"]["code"], 0, "{ran}");
+        ran["result"]["stdout"]["data"].as_str().unwrap().into()
+    }
+
     /// The value of a tool, or the code of its problem.
     async fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
         let request = json!({
@@ -668,6 +686,83 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
         "generation": ready["generation"]});
     agent.call("environment_release", release).await.unwrap();
     cluster.until(&id.to_string(), "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart() {
+    let cluster = Cluster::new().await;
+    let host = cluster.host();
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    let request = json!({
+        "requestId": id, "operationId": Uuid::new_v4(),
+        "kind": "linux_sandbox", "workloadKind": "general",
+        "image": IMAGE, "imageSource": "installation",
+        "architecture": std::env::consts::ARCH,
+        "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+            "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+        "durationSeconds": 300, "access": [], "priority": 1, "preemptible": false,
+    });
+    agent.call("environment_request", request).await.unwrap();
+    let id = id.to_string();
+    let ready = cluster.until(&id, "ready").await;
+    // Nothing here writes the disk by itself. One program outlives its command
+    // in a session of its own, and saves its work only when it is asked to end.
+    let script = "echo kept > notes.txt; \
+        setsid sh -c 'trap \"echo saved > work.txt; exit\" TERM; touch listens; \
+            while :; do sleep 1; done' < /dev/null > /dev/null 2>&1 & \
+        until [ -e listens ]; do sleep 1; done; \
+        cat /proc/sys/kernel/random/boot_id";
+    let first = agent.shell(&ready, script).await;
+    assert_eq!(cluster.engines().len(), 1);
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_pause", change).await.unwrap();
+    let paused = cluster.until(&id, "paused").await;
+    assert!(paused["lease"]["keptUntil"].is_u64(), "{paused}");
+    assert!(cluster.engines().is_empty(), "a paused microVM still runs");
+    let closed = json!({"requestId": id, "leaseId": ready["lease"]["id"]});
+    agent.call("capabilities_list", closed).await.unwrap_err();
+
+    // The node process starts anew before anybody comes back.
+    drop(host);
+    let _host = cluster.host();
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_resume", change).await.unwrap();
+    let resumed = cluster.until(&id, "ready").await;
+    assert_eq!(resumed["lease"]["id"], ready["lease"]["id"]);
+    let script = "cat notes.txt work.txt /proc/sys/kernel/random/boot_id";
+    let second = agent.shell(&resumed, script).await;
+    let boot = second.strip_prefix("kept\nsaved\n");
+    assert!(boot.is_some_and(|boot| boot != first), "{second}");
+
+    // Its disk is lost in the second round. It says so and waits for a release.
+    cluster.environment(&["pause", &id]).await;
+    let paused = cluster.until(&id, "paused").await;
+    assert!(paused["lease"].get("pauseProblem").is_none(), "{paused}");
+    let lease = paused["lease"]["id"].as_str().unwrap();
+    let files = cluster.root.join("machines").join(lease);
+    std::fs::remove_file(files.join("sandbox-disk")).unwrap();
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_resume", change).await.unwrap();
+    let paused = timeout(Duration::from_secs(30), async {
+        loop {
+            let shown = cluster.until(&id, "paused").await;
+            if shown["lease"].get("pauseProblem").is_some() {
+                break shown;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(paused["lease"]["pauseProblem"], "files_missing");
+    cluster.release(&paused).await;
+    cluster.until(&id, "destroyed").await;
     cluster.assert_nothing_left().await;
 }
 

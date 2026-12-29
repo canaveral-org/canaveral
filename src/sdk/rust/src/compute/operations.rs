@@ -82,6 +82,12 @@ crate::operations::operations! {
     cancel_ephemeral: CANCEL_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
+    /// Pause an ephemeral environment.
+    ///
+    /// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+    pause_ephemeral: PAUSE_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
+        -> crate::types::EphemeralRequest;
     /// Explain placement for an ephemeral request.
     ///
     /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
@@ -99,6 +105,12 @@ crate::operations::operations! {
     /// `renewEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew`
     renew_ephemeral: RENEW_EPHEMERAL
         (organisation_id, project_id, request_id) json [body: crate::types::EphemeralRenew]
+        -> crate::types::EphemeralRequest;
+    /// Resume a paused ephemeral environment.
+    ///
+    /// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+    resume_ephemeral: RESUME_EPHEMERAL
+        (organisation_id, project_id, request_id) json [body: crate::types::EphemeralGeneration]
         -> crate::types::EphemeralRequest;
     /// Look up a public image by name.
     ///
@@ -166,6 +178,18 @@ crate::operations::operations! {
     list_system_images: LIST_SYSTEM_IMAGES
         (organisation_id, project_id)
         -> crate::types::SystemImageList;
+    /// Add a system image of your own.
+    ///
+    /// `addSystemImage`: `PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    add_system_image: ADD_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) json [body: crate::types::OwnSystemImageSpec]
+        -> crate::types::OwnSystemImageResource;
+    /// Remove a system image of your own.
+    ///
+    /// `removeSystemImage`: `DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+    remove_system_image: REMOVE_SYSTEM_IMAGE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

@@ -21,6 +21,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::CancelEphemeral, Endpoint::CancelEphemeral),
     (OperationId::RenewEphemeral, Endpoint::RenewEphemeral),
     (OperationId::ReleaseEphemeral, Endpoint::ReleaseEphemeral),
+    (OperationId::PauseEphemeral, Endpoint::PauseEphemeral),
+    (OperationId::ResumeEphemeral, Endpoint::ResumeEphemeral),
     (OperationId::ExplainEphemeral, Endpoint::ExplainEphemeral),
     (
         OperationId::ListEphemeralChoices,
@@ -71,7 +73,8 @@ input!(EphemeralSubmit {
     resources: Resources,
     duration_seconds: u32,
     access: std::collections::BTreeSet<NetworkAccess>,
-    priority: u8,
+    priority: Option<u8>,
+    level: Option<u16>,
     preemptible: bool,
     queue_ttl_seconds: Option<u32>,
 });
@@ -91,12 +94,16 @@ pub(super) fn times_list(endpoint: Endpoint) -> bool {
     matches!(endpoint, Endpoint::EphemeralRequests)
 }
 
-/// Whether a command on the endpoint answers 200 and not 201: cancel, renew
-/// and release act on a request that exists.
+/// Whether a command on the endpoint answers 200 and not 201: these act on a
+/// request that exists.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
     matches!(
         endpoint,
-        Endpoint::CancelEphemeral | Endpoint::RenewEphemeral | Endpoint::ReleaseEphemeral
+        Endpoint::CancelEphemeral
+            | Endpoint::RenewEphemeral
+            | Endpoint::ReleaseEphemeral
+            | Endpoint::PauseEphemeral
+            | Endpoint::ResumeEphemeral
     )
 }
 
@@ -165,6 +172,8 @@ pub(super) async fn mutation(
             | CancelEphemeral
             | RenewEphemeral
             | ReleaseEphemeral
+            | PauseEphemeral
+            | ResumeEphemeral
             | OrganisationEphemeralCeiling
             | OrganisationEphemeralPolicy
             | ProjectEphemeralPolicy,
@@ -179,6 +188,9 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
     Ok(match endpoint {
         EphemeralRequest => {
             let input: EphemeralSubmit = body(request).await?;
+            if input.level == Some(0) || (input.level.is_some() && input.priority.is_some()) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             timed(
                 input.queue_ttl_seconds,
                 Mutation::SubmitEphemeral {
@@ -193,7 +205,9 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         resources: input.resources,
                         duration_seconds: input.duration_seconds,
                         access: input.access,
-                        priority: input.priority,
+                        priority: input.priority.unwrap_or_default(),
+                        // Without a number or a level: the default of its kind.
+                        level: input.priority.is_none().then(|| input.level.unwrap_or(0)),
                         preemptible: input.preemptible,
                         queue_deadline: 0,
                     },
@@ -218,6 +232,16 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
             )
         }
         ReleaseEphemeral => Mutation::ReleaseEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
+        PauseEphemeral => Mutation::PauseEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
+        ResumeEphemeral => Mutation::ResumeEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
             generation: body::<EphemeralGeneration>(request).await?.generation,

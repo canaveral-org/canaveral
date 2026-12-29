@@ -134,9 +134,11 @@ mod tests {
             | "report_volume"
             | "report_volume_usage"
             | "report_volume_snapshot"
+            | "run_volume_snapshot_schedule"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
+            | "paused_ephemeral"
             | "fail_ephemeral"
             | "destroy_ephemeral"
             | "update_permanent_run"
@@ -151,6 +153,7 @@ mod tests {
             "allocate_volume"
             | "admit_ephemeral"
             | "admit_offered_ephemeral"
+            | "admit_resumed_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -161,6 +164,7 @@ mod tests {
             | "replace_node_enrolment_key"
             | "set_placement_hold"
             | "assign_permanent"
+            | "note_waiting"
             | "set_permanent_protection"
             | "permit_permanent_report"
             | "fence_permanent_execution"
@@ -183,14 +187,20 @@ mod tests {
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
+            | "add_own_image"
+            | "remove_own_image"
             | "create_volume"
             | "create_volume_snapshot"
             | "delete_volume_snapshot"
+            | "set_volume_snapshot_schedule"
             | "grow_volume"
             | "edit_volume"
             | "manage_volume"
             | "delete_volume"
             | "clear_volume_hold"
+            | "set_priority_levels"
+            | "set_project_priority_maximum"
+            | "set_work_priority"
             | "set_hostname_limits"
             | "set_shared_web_listeners"
             | "claim_hostname"
@@ -207,6 +217,8 @@ mod tests {
             | "cancel_ephemeral"
             | "configure_node"
             | "create_join_token"
+            | "change_join_defaults"
+            | "change_setting"
             | "create_organisation"
             | "create_organisation_member"
             | "create_permanent"
@@ -229,6 +241,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "pause_ephemeral"
             | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
@@ -236,6 +249,7 @@ mod tests {
             | "remove_node"
             | "remove_operator"
             | "renew_ephemeral"
+            | "resume_ephemeral"
             | "revoke_join_token"
             | "rotate_recovery_key"
             | "set_ephemeral_ceiling"
@@ -479,6 +493,7 @@ mod tests {
             | Mutation::ReplaceNodeEnrolmentKey { node, .. }
             | Mutation::RotateNodeIdentity { node, .. }
             | Mutation::AssignPermanent { node, .. }
+            | Mutation::NoteWaiting { node, .. }
             | Mutation::AllocateVolume { node, .. }
             | Mutation::Assign { node, .. }
             | Mutation::SetPlacementHold { node, .. }
@@ -522,7 +537,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 135, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 149, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

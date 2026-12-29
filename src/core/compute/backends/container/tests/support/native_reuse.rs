@@ -53,6 +53,7 @@ impl Fixture<'_> {
                 command: vec!["/hello".into()],
                 working_directory: None,
                 environment: Default::default(),
+                secret_variables: Default::default(),
                 limits: Limits {
                     cpu_millis: 500,
                     memory_bytes: 32 << 20,
@@ -60,6 +61,7 @@ impl Fixture<'_> {
                 },
                 ports: Vec::new(),
                 volumes: Vec::new(),
+                temporary_folders: Vec::new(),
                 secrets: Vec::new(),
                 profile: canaveral_container::Profile::Standard,
             }],

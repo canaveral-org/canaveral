@@ -128,6 +128,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
     let route = permanent(project, PermanentKind::Route, 701);
     let volume = volume_object(project, id(702));
     let database = database_object(project, id(703));
+    let image = own_image_object(project, id(706));
     vec![
         (None, create_service(project, 700)),
         (
@@ -205,6 +206,21 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         ),
         (
             None,
+            Mutation::AddOwnImage {
+                object: image,
+                spec: Box::new(OwnImageSpec {
+                    name: "Own system".into(),
+                    source: "https://images.example/own.qcow2".into(),
+                    checksum: format!("sha256:{}", "a".repeat(64)),
+                    architecture: "aarch64".into(),
+                    format: OwnImageFormat::Qcow2,
+                    download_bytes: None,
+                }),
+            },
+        ),
+        (Some(1), Mutation::RemoveOwnImage { object: image }),
+        (
+            None,
             Mutation::CreateProjectKey {
                 project,
                 key_id: id(705),
@@ -233,6 +249,7 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
             duration_seconds: 100,
             access: BTreeSet::new(),
             priority: 1,
+            level: None,
             preemptible: true,
             queue_deadline: AT + 100_000,
         },
@@ -260,6 +277,7 @@ fn a_role_builds_in_its_own_project_only() {
                 Mutation::CreatePermanent { .. }
                     | Mutation::CreateVolume { .. }
                     | Mutation::CreateDatabase { .. }
+                    | Mutation::AddOwnImage { .. }
             )
         });
         for (version, build) in creates.chain([(None, route)]).collect::<Vec<_>>() {

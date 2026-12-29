@@ -1,5 +1,9 @@
 use super::*;
 use crate::apply::mutation::PlacementHolds;
+use canaveral_domain_cluster::KEEP_ROOM_AFTER_SECONDS;
+
+#[path = "ephemeral_tests/pause.rs"]
+mod pause;
 
 const PROJECT: ProjectScope = ProjectScope {
     organisation_id: Uuid::from_u128(10_001),
@@ -23,6 +27,7 @@ fn spec(cpu_count: u64) -> EphemeralSpec {
         duration_seconds: 100,
         access: BTreeSet::new(),
         priority: 1,
+        level: None,
         preemptible: false,
         queue_deadline: 500,
     }
@@ -177,6 +182,27 @@ fn bind_live(tx: &impl Reader, mutation: &mut Mutation) {
             ..
         }
         | Mutation::FailEphemeral {
+            project,
+            request_id,
+            generation,
+            ..
+        }
+        | Mutation::PauseEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::ResumeEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::AdmitResumedEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::PausedEphemeral {
             project,
             request_id,
             generation,
@@ -862,7 +888,7 @@ fn admit_and_clear(tx: &mut MemoryTransaction, owner: Actor, op: u64) -> Ephemer
 }
 
 #[test]
-fn ephemeral_fairness_bounds_and_priority_age() {
+fn ephemeral_fairness_bounds_and_priority_order() {
     // One organisation shards its backlog into four projects. It still gets
     // one of every two equal-cost turns. Each of its projects gets one of eight.
     let (mut tx, _, owner, account) = world();
@@ -982,7 +1008,8 @@ fn ephemeral_fairness_bounds_and_priority_age() {
             EphemeralState::Waiting,
         );
     }
-    for turn in 0..56 {
+    // A number waits as a level now: 0 is Low and 7 is High.
+    for turn in 0..57 {
         assert_ne!(
             admit_and_clear(&mut tx, owner, 100 + 3 * turn).request_id,
             id(1)
@@ -1097,6 +1124,7 @@ fn run_generated(seed: u64, turns: u64) {
                         EphemeralSpec {
                             duration_seconds: 4 + rng.next(9) as u32,
                             priority: rng.next(8) as u8,
+                            level: None,
                             preemptible: rng.next(2) == 1,
                             queue_deadline: at + 3 + rng.next(25),
                             ..spec(100 + rng.next(601))
@@ -1444,11 +1472,17 @@ fn measure_admission_at_scale(distinct: bool) {
             (100, 1)
         }
     };
+    // All of them waited too long, so a machine is kept free for one.
+    let now = 10 + KEEP_ROOM_AFTER_SECONDS;
     tx.put(
         RecordKey::EphemeralQueue,
         Record::EphemeralQueue({
             let mut queue = environment::Queue::default();
-            queue.seed(size, size);
+            let mut classes = BTreeMap::new();
+            for index in 0..size {
+                *classes.entry(shape(index).1.into()).or_insert(0) += 1;
+            }
+            queue.seed(size, size, classes);
             queue
         }),
     )
@@ -1500,6 +1534,7 @@ fn measure_admission_at_scale(distinct: bool) {
             id: request_id,
             spec: EphemeralSpec {
                 priority,
+                queue_deadline: now + 1_000,
                 ..spec(size)
             },
             created_at: 10,
@@ -1517,7 +1552,15 @@ fn measure_admission_at_scale(distinct: bool) {
             resource.clone(),
         );
         tx.put(
-            environment::priority_key(scope, priority, index),
+            environment::priority_key(scope, priority.into(), index),
+            Record::Resource(resource.clone()),
+        )
+        .unwrap();
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(
+                Collection::EphemeralWaiting,
+                id(index.into()),
+            ))),
             Record::Resource(resource.clone()),
         )
         .unwrap();
@@ -1532,15 +1575,30 @@ fn measure_admission_at_scale(distinct: bool) {
             100
         );
     }
+    // The sweep decides which one, a few rows at a time, so neither it nor an
+    // admission looks through the whole queue.
+    let started = std::time::Instant::now();
+    advance_fixture_clock(&mut tx, now).unwrap();
+    let sweep = started.elapsed();
+    let queue = environment::queue(&tx).unwrap();
+    assert_eq!(queue.kept_for().first(), Some(&0));
+    let reader = AdmissionReads {
+        inner: &tx,
+        requests: std::cell::Cell::new(0),
+        shapes: std::cell::Cell::new(0),
+    };
+    choose(&reader, now).unwrap();
+    let read = reader.requests.get() + reader.shapes.get();
+    assert!(read <= 300, "{read} rows for one admission");
     let started = std::time::Instant::now();
     let first = admit_and_confirm_failure(&mut tx, 1);
     let single = started.elapsed();
-    // The first project in rank order serves its oldest request of the
-    // highest priority.
+    // The first project in rank order serves its oldest request on the
+    // highest level.
     assert_eq!(first.project, project(1, 10_000));
     assert_eq!(
         first.request_id,
-        id(if distinct { 75 * 1_000 + 1 } else { 1 })
+        id(if distinct { 50 * 1_000 + 1 } else { 1 })
     );
     // Distinct shapes make each admission walk up to 100 fit groups, so that
     // run drains half as many under the same bound.
@@ -1552,8 +1610,9 @@ fn measure_admission_at_scale(distinct: bool) {
     let elapsed = drain.elapsed();
     let shapes = if distinct { "distinct" } else { "repeated" };
     eprintln!(
-        "100,000 waiting across 1,000 projects, {shapes} shapes: {single:?} single, {elapsed:?} for {turns}"
+        "100,000 waiting across 1,000 projects, {shapes} shapes: {sweep:?} sweep, {single:?} single, {elapsed:?} for {turns}"
     );
+    assert!(sweep < std::time::Duration::from_millis(100), "{sweep:?}");
     assert!(single < std::time::Duration::from_millis(100), "{single:?}");
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
 }
@@ -1914,6 +1973,7 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
     for (n, size) in [(1, 200), (2, 200), (3, 600)] {
         let value = EphemeralSpec {
             priority: n as u8,
+            level: None,
             preemptible: true,
             ..spec(size)
         };
@@ -2285,7 +2345,8 @@ fn ephemeral_equal_charge_bounds_hold_for_generated_arrivals() {
                         // the failover reserve (1,000 - 150 millicores).
                         101 + rng.next(max_cpu - 100)
                     };
-                    jobs.push((scope, cpu, rng.next(8) as u8));
+                    // Numbers of one level: a higher level would go first.
+                    jobs.push((scope, cpu, 2 + rng.next(4) as u8));
                 }
             }
         }
@@ -2540,9 +2601,9 @@ impl Reader for AdmissionReads<'_> {
         let rows = self.inner.objects(collection, after, limit)?;
         let counter = match collection {
             Collection::EphemeralShapes { .. } => &self.shapes,
-            Collection::EphemeralShapeQueue { .. } | Collection::EphemeralPriority { .. } => {
-                &self.requests
-            }
+            Collection::EphemeralShapeQueue { .. }
+            | Collection::EphemeralPriority { .. }
+            | Collection::EphemeralWaiting => &self.requests,
             _ => return Ok(rows),
         };
         counter.set(counter.get() + rows.len());
@@ -2643,7 +2704,11 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
             .unwrap();
         }
         let mut queue = environment::queue(&tx).unwrap();
-        queue.seed(u64::from(waiting) + 1, u64::from(waiting) + 2);
+        queue.seed(
+            u64::from(waiting) + 1,
+            u64::from(waiting) + 2,
+            [(1, u64::from(waiting) + 1)].into(),
+        );
         tx.put(RecordKey::EphemeralQueue, Record::EphemeralQueue(queue))
             .unwrap();
         for scope in EphemeralScope::for_project(PROJECT) {
@@ -2666,7 +2731,8 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
         let planning = start.elapsed();
         assert_eq!(next.project, other);
         assert_eq!(reader.shapes.get(), 2);
-        assert_eq!(reader.requests.get(), 1);
+        // One for each project to see that it takes part, and the chosen one.
+        assert_eq!(reader.requests.get(), 3);
         let start = std::time::Instant::now();
         let applied = send(
             &mut tx,
@@ -3451,12 +3517,9 @@ fn ephemeral_fairness_holds_after_service_counters_saturate() {
     for pair in served.windows(2) {
         assert_ne!(pair[0], pair[1], "{served:?}");
     }
-    // The priority-0 request ages across the turn counter's wrap and is
-    // admitted once it reaches priority 1 and is the oldest there: after
-    // at most eight of its project's admissions, plus the three older
-    // priority-1 requests queued ahead of it.
-    let aged = aged.expect("aged request was never admitted");
-    assert!(aged <= 8 + 1, "admitted at project turn {aged}");
+    // Priorities 0 and 1 are one level, so the oldest goes first, also across
+    // the turn counter's wrap.
+    assert_eq!(aged, Some(1));
 }
 
 #[test]
@@ -5915,9 +5978,14 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
     let first = id(10_401);
     let mut submitted = command(actor, 1, None, submit(PROJECT, first, spec(10)));
     submitted.at = 10;
-    let plan = environment::prepare(&tx, identify(&tx, actor, 10).unwrap(), &submitted)
-        .ok()
-        .unwrap();
+    let plan = environment::prepare(
+        &tx,
+        identify(&tx, actor, 10).unwrap(),
+        &submitted,
+        CommandRules::CURRENT,
+    )
+    .ok()
+    .unwrap();
     assert_eq!(
         plan.lease_generations,
         [LeaseGeneration::Started {
@@ -6030,10 +6098,11 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
         seen,
         [issued(1), None, issued(2), None, issued(3), None, issued(4)]
     );
-    // Every stored domain row, as the commit before the handoff left them.
+    // Every stored domain row, as the commit before the handoff left them,
+    // with the queue counting what waits for each level.
     assert_eq!(
         digest,
-        "272fd9b7a89ba419968bce728508b2545178db75e14f72d4afbfe866d5f0cb00"
+        "f6319e4cdd22706edac776abc73b19f03cf9c5b7cf1a2f989a285d4c25117feb"
     );
 }
 
@@ -6543,3 +6612,6 @@ fn a_restored_lease_ends_although_its_node_saw_it_renewed() {
     send(&mut tx, HOST_ACTOR, 7, deadline, removed);
     assert_eq!(choose(&tx, deadline).unwrap().request_id, waiting);
 }
+
+#[path = "ephemeral_tests/levels.rs"]
+mod levels;

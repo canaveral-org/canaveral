@@ -30,6 +30,8 @@ mod departing_signers;
 mod learner_staging;
 #[path = "renewal_replication_tests/promise.rs"]
 mod promise;
+#[path = "renewal_replication_tests/secrets_key.rs"]
+mod secrets_key;
 #[path = "renewal_replication_tests/slow_voter.rs"]
 mod slow_voter;
 

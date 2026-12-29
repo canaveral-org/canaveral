@@ -42,6 +42,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             engine: None,
             stopped: false,
@@ -769,7 +770,7 @@ async fn vote_without_address(
         change,
     };
     let id = Uuid::from_u128(sequence);
-    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()))
+    control_membership::execute(store, id, request, None, async |_| Ok(BTreeMap::new()))
         .await
         .unwrap_err()
         .services
@@ -1023,7 +1024,7 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
     let PermanentConfig::Service(service) = &mut spec.workload else {
         panic!("not a service");
     };
-    service.containers[0].secrets = vec![SecretRef { id: secret.id }];
+    service.containers[0].secrets = vec![SecretRef { id: secret.id }.into()];
     let work = offer_spec(
         &store,
         operator,
