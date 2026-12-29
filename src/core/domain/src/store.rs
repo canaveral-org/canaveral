@@ -201,6 +201,10 @@ pub enum QueryKind {
     /// ever used. Internal callers only.
     SecretsKey,
     Get(Subject),
+    /// The apps a project shows, as the caller may see them.
+    ShownApps {
+        project: ProjectScope,
+    },
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
     ServiceArchitectures {
@@ -488,6 +492,7 @@ pub enum View {
         copy: Option<Box<crate::VolumeCopy>>,
     },
     Resource(Resource),
+    ShownApps(crate::ShownApps),
     Me(Me),
     SetupUsable,
     PermanentReconcile {
