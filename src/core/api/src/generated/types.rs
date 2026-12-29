@@ -5092,6 +5092,8 @@ pub struct EphemeralLease {
     pub resumed_until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_since: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_millis: Option<u64>,
 }
 
 impl Validate for EphemeralLease {
@@ -5110,6 +5112,8 @@ impl Validate for EphemeralLease {
         self.resumed_until.validate().map_err(|e| e.within("resumedUntil"))?;
         validate::field(&self.silent_since, "silentSince", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
         self.silent_since.validate().map_err(|e| e.within("silentSince"))?;
+        validate::field(&self.startup_millis, "startupMillis", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.startup_millis.validate().map_err(|e| e.within("startupMillis"))?;
         Ok(())
     }
 }

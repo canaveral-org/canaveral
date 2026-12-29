@@ -4200,6 +4200,12 @@
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
+          },
+          "startupMillis": {
+            "description": "How many milliseconds the last start took, from when its machine first saw the request for that start until the agent answered. A start after a pause replaces it.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [

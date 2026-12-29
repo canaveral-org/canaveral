@@ -147,7 +147,9 @@ canaveral environment --organisation ID --project ID resume REQUEST
 ```
 
 Only its own node can start it again, when that node has room. If that fails, it
-stays paused and `show` names the problem.
+stays paused and `show` names the problem. The lease's `startupMillis` says how
+many milliseconds the last start took, from when its machine saw the request
+until the agent answered.
 
 With `"pauseAtEnd": true` in the request, it pauses by itself when its time runs
 out, instead of being wiped. The list shows when paused files are wiped.

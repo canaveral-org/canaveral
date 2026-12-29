@@ -5,8 +5,8 @@
 use super::{
     member::MemberState,
     microvm::{
-        exchange, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME,
-        MAX_REPORTS,
+        exchange, poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Report, StartupRetry,
+        MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
     },
     microvm_agents::AgentRequest,
     *,
@@ -285,11 +285,31 @@ async fn wait_for_news(
     Ok(())
 }
 
+fn still_needs_startup(report: &Report, leases: &[EphemeralRequest]) -> bool {
+    report.startup_millis.is_some()
+        && leases.iter().any(|request| {
+            request.id == report.request_id
+                && request.generation == report.generation
+                && matches!(
+                    request.state,
+                    EphemeralState::Admitted | EphemeralState::Ready
+                )
+                && request.lease.is_some_and(|lease| {
+                    lease.id == report.lease_id
+                        && Some(lease.admitted_at) == report.admitted_at
+                        && (request.state == EphemeralState::Admitted
+                            || lease.startup_millis.is_none())
+                })
+        })
+}
+
 impl Worker {
     async fn run(mut self) -> Result<(), Failure> {
         let mut steps = tokio::task::JoinSet::<Step>::new();
         let mut busy = BTreeSet::new();
         let mut reports = BTreeMap::<Uuid, Report>::new();
+        let mut measurements = BTreeMap::<Uuid, Report>::new();
+        let mut startup_retry = StartupRetry::default();
         let mut held = 0;
         loop {
             let full = held >= self.settings.max_microvms as usize;
@@ -302,11 +322,17 @@ impl Worker {
                     None
                 }
             };
+            let sent: Vec<_> = reports.values().take(MAX_REPORTS).copied().collect();
+            let pending: Vec<_> = measurements
+                .values()
+                .filter(|report| !reports.contains_key(&report.lease_id))
+                .take(MAX_REPORTS - sent.len())
+                .copied()
+                .collect();
             let poll = Poll {
                 capacity,
-                reports: reports.values().take(MAX_REPORTS).copied().collect(),
+                reports: sent.clone(),
             };
-            let sent = poll.reports.clone();
             let member = enrolled(&self.state_dir);
             // Everything here belongs to the node this process started for.
             if matches!(&member, Ok((_, subject)) if *subject != self.subject) {
@@ -316,18 +342,33 @@ impl Worker {
             let sampled = self.runtime.clock_sample().map_err(engine_unavailable)?;
             let mut pause = IDLE;
             let mut answered = Vec::new();
-            let request = Request::MicroVmV1 { poll };
-            match tokio::time::timeout(DEADLINE, exchange(member, request))
-                .await
-                .unwrap_or(Err(Failure::Network))
-            {
-                Ok(mut answer) => {
+            let answer = match member {
+                Ok(member) => {
+                    poll_with_startup(poll, &pending, &mut startup_retry, async |poll| {
+                        tokio::time::timeout(
+                            DEADLINE,
+                            exchange(Ok(member.clone()), Request::MicroVmV1 { poll }),
+                        )
+                        .await
+                        .unwrap_or(Err(Failure::Network))
+                    })
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            match answer {
+                Ok((mut answer, took_measurements)) => {
                     self.join_agents(std::mem::take(&mut answer.agents));
                     if self.runtime.probe().is_ok() {
                         self.condition.working();
                     }
-                    for report in &sent {
+                    measurements.retain(|_, report| still_needs_startup(report, &answer.leases));
+                    for report in sent.iter().chain(&pending) {
                         reports.remove(&report.lease_id);
+                        measurements.remove(&report.lease_id);
+                        if !took_measurements && still_needs_startup(report, &answer.leases) {
+                            measurements.insert(report.lease_id, *report);
+                        }
                     }
                     answered = sent;
                     held = answer.leases.len();
@@ -427,14 +468,7 @@ impl Worker {
             if busy.insert(lease.id) {
                 let runtime = Arc::clone(&self.runtime);
                 steps.spawn_blocking(move || {
-                    let outcome = step(&runtime, &request, at, sampled);
-                    let report = outcome.map(|outcome| Report {
-                        project: request.project,
-                        request_id: request.id,
-                        generation: request.generation,
-                        lease_id: lease.id,
-                        outcome,
-                    });
+                    let report = step(&runtime, &request, at, sampled);
                     (lease.id, report)
                 });
             }
@@ -447,10 +481,16 @@ fn step(
     request: &EphemeralRequest,
     at: canaveral_domain::Timestamp,
     sampled: ContinuousInstant,
-) -> Option<LeaseOutcome> {
+) -> Option<Report> {
+    let lease = request.lease?;
     let admitted = request.state == EphemeralState::Admitted;
-    match runtime.reconcile(request, at, sampled) {
-        Ok(LeaseProgress::Ready { .. }) => admitted.then_some(LeaseOutcome::Ready),
+    let mut startup_millis = None;
+    let outcome = match runtime.reconcile(request, at, sampled) {
+        Ok(LeaseProgress::Ready { startup }) if admitted => {
+            startup_millis = u64::try_from(startup.as_millis()).ok();
+            Some(LeaseOutcome::Ready)
+        }
+        Ok(LeaseProgress::Ready { .. }) => None,
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
         Ok(LeaseProgress::Kept) => (!request.state.paused()).then_some(LeaseOutcome::Paused),
@@ -475,7 +515,16 @@ fn step(
             tracing::warn!(condition = "microvm_host_step_failed", request = %request.id, ?error, "a microVM step failed and is retried");
             None
         }
-    }
+    }?;
+    Some(Report {
+        project: request.project,
+        request_id: request.id,
+        generation: request.generation,
+        lease_id: lease.id,
+        outcome,
+        startup_millis,
+        admitted_at: startup_millis.map(|_| lease.admitted_at),
+    })
 }
 
 async fn open_agent_channel(
@@ -520,6 +569,8 @@ mod tests {
             generation: 1,
             lease_id: Uuid::from_u128(4),
             outcome,
+            startup_millis: None,
+            admitted_at: None,
         };
         let paused = report(LeaseOutcome::Paused);
         for (answered, wait) in [

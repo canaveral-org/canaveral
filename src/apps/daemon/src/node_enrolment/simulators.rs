@@ -363,6 +363,8 @@ impl<'a> Worker<'a> {
                         generation: request.generation,
                         lease_id: lease.id,
                         outcome,
+                        startup_millis: None,
+                        admitted_at: None,
                     });
                     (lease.id, report)
                 });

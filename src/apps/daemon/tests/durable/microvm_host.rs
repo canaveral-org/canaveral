@@ -11,6 +11,7 @@ struct Cluster {
     control: WorkingDirectory,
     member: WorkingDirectory,
     daemon: Daemon,
+    node: String,
     project: (String, String),
     config: PathBuf,
     root: PathBuf,
@@ -169,6 +170,7 @@ impl Cluster {
             control,
             member,
             daemon,
+            node,
             project: (organisation, project),
             config,
             root,
@@ -252,11 +254,15 @@ impl Cluster {
     }
 
     async fn until(&self, id: &str, state: &str) -> Value {
+        self.until_where(id, state, |_| true).await
+    }
+
+    async fn until_where(&self, id: &str, state: &str, matches: impl Fn(&Value) -> bool) -> Value {
         let mut last = Value::Null;
         let reached = timeout(Duration::from_secs(90), async {
             loop {
                 last = self.environment(&["show", id]).await;
-                if last["state"] == state {
+                if last["state"] == state && matches(&last) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -387,6 +393,39 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
     cluster.release(&ready).await;
     cluster.until(&first, "destroyed").await;
     // Nobody gives the second one back. It ends when its time is up.
+    cluster.until(&second, "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_worker_reports_the_time_of_each_microvm_start() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let has_measurement = |shown: &Value| shown["lease"]["startupMillis"].is_u64();
+    let measured = |shown: &Value| {
+        let millis = shown["lease"]["startupMillis"]
+            .as_u64()
+            .expect("start time");
+        assert!(millis < 60_000, "{shown}");
+        millis
+    };
+    let first = cluster.request(300).await;
+    let ready = cluster.until_where(&first, "ready", has_measurement).await;
+    let first_ms = measured(&ready);
+    cluster.release(&ready).await;
+    cluster.until(&first, "destroyed").await;
+
+    let second = cluster.request(300).await;
+    let ready = cluster.until_where(&second, "ready", has_measurement).await;
+    let second_ms = measured(&ready);
+    cluster.environment(&["pause", &second]).await;
+    cluster.until(&second, "paused").await;
+    cluster.environment(&["resume", &second]).await;
+    let ready = cluster.until_where(&second, "ready", has_measurement).await;
+    let resumed_ms = measured(&ready);
+    println!("microvm-start: first={first_ms} second={second_ms} resumed={resumed_ms}");
+    cluster.release(&ready).await;
     cluster.until(&second, "destroyed").await;
     cluster.assert_nothing_left().await;
 }
@@ -568,6 +607,84 @@ async fn an_agent_is_told_when_its_microvm_worker_stops_polling() {
     assert_eq!(gone["lease"]["endedAs"], "failed", "{gone}");
     assert!(gone["lease"].get("silentSince").is_none(), "{gone}");
     cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn removing_a_lost_worker_tells_its_agent_and_returns_quota() {
+    let cluster = Cluster::new().await;
+    let host = cluster.host();
+    let mut policy = cluster.environment(&["policy"]).await;
+    policy["held"]["count"] = json!(1);
+    let path = cluster.control.path().join("ephemeral-policy.json");
+    private_file(&path, policy.to_string().as_bytes());
+    cluster
+        .environment(&["set-policy", "--spec", path.to_str().unwrap()])
+        .await;
+
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    agent
+        .call(
+            "environment_request",
+            json!({
+                "requestId": id, "operationId": Uuid::new_v4(),
+                "kind": "linux_sandbox", "workloadKind": "general",
+                "image": IMAGE, "imageSource": "installation",
+                "architecture": std::env::consts::ARCH,
+                "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+                    "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+                "durationSeconds": 300, "access": [], "priority": 1, "preemptible": false,
+            }),
+        )
+        .await
+        .unwrap();
+    cluster.until(&id.to_string(), "ready").await;
+    let waiting = cluster.request(300).await;
+    assert_eq!(
+        cluster.environment(&["explain", &waiting]).await["reason"],
+        "ephemeral_quota"
+    );
+
+    drop(host);
+    std::fs::write(cluster.cgroup.join("cgroup.kill"), "1").unwrap();
+    let node = &cluster.node;
+    let version = cluster
+        .daemon
+        .cli(&cluster.control, &["node", "show", node])
+        .await["version"]
+        .to_string();
+    cluster
+        .daemon
+        .cli(
+            &cluster.control,
+            &["node", "remove", node, "--force", "--version", &version],
+        )
+        .await;
+
+    let shown = agent
+        .call("environment_status", json!({"requestId": id}))
+        .await
+        .unwrap();
+    assert_eq!(shown["state"], "destroyed", "{shown}");
+    assert_eq!(shown["lease"]["fenced"], true, "{shown}");
+    assert!(
+        shown["warning"]
+            .as_str()
+            .unwrap()
+            .contains("environment and its files are gone"),
+        "{shown}"
+    );
+    // No machine is left that could ever run the other one.
+    let refused = cluster.until(&waiting, "refused").await;
+    assert_eq!(refused["refusal"], "ephemeral_unsatisfiable", "{refused}");
+    // Nothing is held any more: even a limit of zero is not exceeded.
+    policy["held"]["count"] = json!(0);
+    private_file(&path, policy.to_string().as_bytes());
+    let over = cluster
+        .environment(&["set-policy", "--spec", path.to_str().unwrap()])
+        .await;
+    assert_eq!(over["heldOverLimit"], 0, "{over}");
 }
 
 #[tokio::test]

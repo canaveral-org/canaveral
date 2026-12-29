@@ -3516,6 +3516,8 @@ pub struct EphemeralLease {
     pub resumed_until: Option<u64>,
     #[serde(rename = "silentSince", default, skip_serializing_if = "Option::is_none")]
     pub silent_since: Option<u64>,
+    #[serde(rename = "startupMillis", default, skip_serializing_if = "Option::is_none")]
+    pub startup_millis: Option<u64>,
 }
 
 impl Fits for EphemeralLease {
@@ -3532,6 +3534,7 @@ impl Fits for EphemeralLease {
             && self.pause_problem.fits()
             && self.resumed_until.fits()
             && self.silent_since.fits()
+            && self.startup_millis.fits()
     }
 }
 

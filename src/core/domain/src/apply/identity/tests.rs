@@ -449,6 +449,8 @@ impl World {
                 request_id: scope.request_id,
                 generation,
                 lease_id: scope.lease_id,
+                startup_millis: None,
+                admitted_at: None,
             },
         );
         generation

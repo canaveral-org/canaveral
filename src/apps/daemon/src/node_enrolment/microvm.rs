@@ -43,6 +43,10 @@ pub(super) struct Report {
     pub(super) generation: u64,
     pub(super) lease_id: Uuid,
     pub(super) outcome: LeaseOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) startup_millis: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) admitted_at: Option<canaveral_domain::Timestamp>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,8 @@ impl Report {
             generation,
             lease_id,
             outcome,
+            startup_millis,
+            admitted_at,
         } = self;
         match outcome {
             LeaseOutcome::Ready => Mutation::ReadyEphemeral {
@@ -86,6 +92,8 @@ impl Report {
                 request_id,
                 generation,
                 lease_id,
+                startup_millis,
+                admitted_at,
             },
             LeaseOutcome::Failed => Mutation::FailEphemeral {
                 project,
@@ -223,6 +231,67 @@ pub(super) async fn exchange(
     }
 }
 
+/// When a worker offers its measured start times again after a failed poll. An
+/// older control and a short network failure look the same, so the wait starts
+/// at a second and doubles up to a minute.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub(super) struct StartupRetry(Option<(tokio::time::Instant, Duration)>);
+
+#[cfg(any(target_os = "linux", test))]
+impl StartupRetry {
+    fn due(&self) -> bool {
+        self.0
+            .is_none_or(|(at, _)| tokio::time::Instant::now() >= at)
+    }
+
+    fn later(&mut self) {
+        let wait = self.0.map_or(Duration::from_secs(1), |(_, last)| {
+            (last * 2).min(Duration::from_secs(60))
+        });
+        self.0 = Some((tokio::time::Instant::now() + wait, wait));
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(super) async fn poll_with_startup(
+    poll: Poll,
+    measurements: &[Report],
+    retry: &mut StartupRetry,
+    mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
+) -> Result<(Leases, bool), Failure> {
+    let has_measurements = !measurements.is_empty()
+        || poll
+            .reports
+            .iter()
+            .any(|report| report.startup_millis.is_some());
+    if !has_measurements {
+        return send(poll).await.map(|answer| (answer, true));
+    }
+
+    let try_measurements = retry.due();
+    if try_measurements {
+        let mut measured = poll.clone();
+        measured.reports.extend_from_slice(measurements);
+        if let Ok(answer) = send(measured).await {
+            *retry = StartupRetry::default();
+            return Ok((answer, true));
+        }
+    }
+
+    // Earlier control rejects reports with fields it cannot read.
+    let mut plain = poll;
+    for report in &mut plain.reports {
+        report.startup_millis = None;
+        report.admitted_at = None;
+    }
+    let answer = send(plain).await?;
+    if try_measurements {
+        retry.later();
+    }
+    Ok((answer, false))
+}
+
 /// Runs microVMs on this enrolled Linux worker.
 #[derive(clap::Args)]
 pub(crate) struct Host {
@@ -238,5 +307,121 @@ pub(crate) struct Host {
 impl Host {
     pub(crate) async fn run(self) -> Result<(), Failure> {
         Err(local("microvm_host_requires_linux"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {
+        use tokio::time::advance;
+
+        let report = Report {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(1),
+                project_id: Uuid::from_u128(2),
+            },
+            request_id: Uuid::from_u128(3),
+            generation: 1,
+            lease_id: Uuid::from_u128(4),
+            outcome: LeaseOutcome::Ready,
+            startup_millis: Some(412),
+            admitted_at: Some(10),
+        };
+        let pending = Report {
+            request_id: Uuid::from_u128(5),
+            lease_id: Uuid::from_u128(6),
+            ..report
+        };
+        let plain = Report {
+            startup_millis: None,
+            admitted_at: None,
+            ..report
+        };
+        let poll = Poll {
+            capacity: None,
+            reports: vec![report],
+        };
+        let reply = || Leases {
+            at: 11,
+            leases: vec![],
+            agents: vec![],
+        };
+        let mut retry = StartupRetry::default();
+        let mut sent = Vec::new();
+
+        let failed = poll_with_startup(poll.clone(), &[pending], &mut retry, async |poll| {
+            sent.push(poll.reports);
+            Err(Failure::Network)
+        })
+        .await;
+        assert!(matches!(failed, Err(Failure::Network)));
+        assert_eq!(sent, [vec![report, pending], vec![plain]]);
+        assert!(retry.due());
+        sent.clear();
+
+        let (_, accepted) = poll_with_startup(poll.clone(), &[pending], &mut retry, async |poll| {
+            sent.push(poll.reports);
+            if sent.len() == 1 {
+                Err(Failure::Api(ErrorCode::InvalidRequest))
+            } else {
+                Ok(reply())
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!accepted);
+        assert_eq!(sent, [vec![report, pending], vec![plain]]);
+        assert!(!retry.due());
+        let old_wire = serde_json::to_value(plain).unwrap();
+        assert!(old_wire.get("startupMillis").is_none());
+        assert!(old_wire.get("admittedAt").is_none());
+        sent.clear();
+
+        advance(Duration::from_millis(999)).await;
+        let ordinary = Poll {
+            capacity: None,
+            reports: vec![],
+        };
+        let (_, accepted) = poll_with_startup(
+            ordinary.clone(),
+            &[report, pending],
+            &mut retry,
+            async |poll| {
+                sent.push(poll.reports);
+                Ok(reply())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!accepted);
+        assert_eq!(sent, [vec![]]);
+        sent.clear();
+
+        advance(Duration::from_millis(1)).await;
+        let (_, accepted) =
+            poll_with_startup(ordinary, &[report, pending], &mut retry, async |poll| {
+                sent.push(poll.reports);
+                Ok(reply())
+            })
+            .await
+            .unwrap();
+        assert!(accepted);
+        assert_eq!(sent, [vec![report, pending]]);
+        assert!(retry.due());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_start_time_is_offered_less_and_less_often() {
+        let mut retry = StartupRetry::default();
+        for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
+            retry.later();
+            tokio::time::advance(Duration::from_secs(seconds) - Duration::from_millis(1)).await;
+            assert!(!retry.due(), "before {seconds} s");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert!(retry.due(), "after {seconds} s");
+        }
     }
 }

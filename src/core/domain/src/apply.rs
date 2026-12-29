@@ -950,10 +950,16 @@ pub enum CommandRules {
     ServiceModels,
     /// Also keeps the earlier settings of a service.
     ServiceHistory,
+    /// Forced node removal returns that machine's borrowed environments.
+    FenceRemovedEphemerals,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceHistory;
+    pub const CURRENT: Self = Self::FenceRemovedEphemerals;
+
+    fn fence_removed_ephemerals(self) -> bool {
+        self == Self::FenceRemovedEphemerals
+    }
 
     fn service_folders(self) -> bool {
         match self {
@@ -972,7 +978,10 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings => false,
-            Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => true,
+            Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -994,7 +1003,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1014,7 +1024,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1034,9 +1045,11 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder => false,
-            Self::Settings | Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => {
-                true
-            }
+            Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1059,7 +1072,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1082,7 +1096,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1106,7 +1121,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1129,7 +1145,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1152,7 +1169,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1176,7 +1194,7 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels => false,
-            Self::ServiceHistory => true,
+            Self::ServiceHistory | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1199,7 +1217,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1222,7 +1241,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1245,7 +1265,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1268,7 +1289,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => true,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1290,7 +1312,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders => false,
-            Self::ServiceModels | Self::ServiceHistory => true,
+            Self::ServiceModels | Self::ServiceHistory | Self::FenceRemovedEphemerals => true,
         }
     }
 
@@ -1312,7 +1334,8 @@ impl CommandRules {
             | Self::Settings
             | Self::ServiceFolders
             | Self::ServiceModels
-            | Self::ServiceHistory => ProjectRules::AdminsBuild,
+            | Self::ServiceHistory
+            | Self::FenceRemovedEphemerals => ProjectRules::AdminsBuild,
         }
     }
 }

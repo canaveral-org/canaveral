@@ -20063,6 +20063,30 @@ coverage:
           - durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart
           - durable::microvm_host::a_microvm_pauses_by_itself_before_its_time_is_over
   - capabilities:
+      - feature:microvm-start-time
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::microvm::tests::a_ready_poll_retries_without_its_measurement_then_offers_it_again
+          - canaverald-bin::node_enrolment::microvm::tests::a_refused_start_time_is_offered_less_and_less_often
+      - job: core/foundation-store
+        tests:
+          - command_roundtrip::a_measured_ready_report_has_a_stable_encoding
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_new_start_replaces_the_measurement_and_an_old_report_cannot
+      - job: core/console
+        tests: [canaveral_console::model::text::queue::tests::a_lease_shows_how_long_the_last_start_took]
+      - job: core/microvm-native
+        tests: [durable::microvm_host::a_worker_reports_the_time_of_each_microvm_start]
+  - capabilities:
+      - feature:ephemeral-forced-node-removal
+    checks:
+      - job: core/foundation-store
+        tests: [canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::forced_removal_fences_borrowed_environments_once]
+      - job: core/foundation
+        tests: [http::forcing_a_node_removal_fences_its_ephemeral_lease_over_http]
+      - job: core/microvm-native
+        tests: [durable::microvm_host::removing_a_lost_worker_tells_its_agent_and_returns_quota]
+  - capabilities:
       - feature:ephemeral-worker-silence
     checks:
       - job: core/foundation

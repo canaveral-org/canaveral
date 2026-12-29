@@ -864,6 +864,10 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
         lease_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        startup_millis: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admitted_at: Option<Timestamp>,
     },
     RenewEphemeral {
         project: ProjectScope,

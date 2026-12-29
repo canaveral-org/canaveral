@@ -6309,7 +6309,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            9_862_108_045_714_282_234,
+            2_946_897_387_233_041_738,
         )
     );
 }
@@ -6336,7 +6336,7 @@ fn compose_assign_permanent_stages_the_parent_commit_sequence() {
 
 #[test]
 fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
-    let (tx, workload, _) = compose_fenceable();
+    let (tx, workload, lease) = compose_fenceable();
     // The workload holds a project address; Network retires it from the
     // committed reservation, after Cluster prunes the assignment rows.
     let unassign = command(
@@ -6380,13 +6380,37 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
             force: true,
         },
     );
+    let identity = identify(&tx, remove.actor, remove.at).unwrap();
+    let legacy = mutation::prepare_under(
+        &tx,
+        identity,
+        &remove,
+        CommandRules::ServiceHistory,
+        remove.at,
+    )
+    .unwrap_or_else(|_| panic!("legacy removal refused"));
     assert_eq!(
-        plan_golden(&staged(&tx, &remove)),
+        plan_golden(&legacy),
         (
             ["Subject", "CapacityLedger"].map(String::from).to_vec(),
             15_754_045_198_195_798_192,
         )
     );
+    let removal = staged(&tx, &remove);
+    assert!(removal
+        .writes
+        .contains(&(RecordKey::AssignmentNode(lease), Record::Pruned)));
+    for key in [
+        RecordKey::AssignmentNode(workload),
+        RecordKey::AssignmentRevision(workload),
+        RecordKey::PermanentReservation(workload),
+        RecordKey::ProjectNetwork(COMPOSE_PROJECT),
+    ] {
+        assert!(
+            !removal.writes.iter().any(|(changed, _)| *changed == key),
+            "{key:?}"
+        );
+    }
 }
 
 #[test]

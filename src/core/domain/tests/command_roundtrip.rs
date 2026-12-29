@@ -1171,6 +1171,8 @@ fn samples() -> Golden {
                 request_id: id,
                 generation: 7,
                 lease_id: id,
+                startup_millis: None,
+                admitted_at: None,
             },
         ),
         (
@@ -2448,7 +2450,7 @@ fn samples() -> Golden {
                     kept_until: (state == EphemeralState::Paused).then_some(at),
                     resumed_until: None,
                     pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
-                    fenced: false })
+                    fenced: false, startup_millis: None })
             };
             let value = serde_json::from_value(serde_json::json!({ "id": id, "generation": 7, "project": project, "spec": spec, "createdAt": at, "version": version, "state": state, "refusal": (state == EphemeralState::Refused).then_some(ErrorCode::EphemeralQuota), "lease": lease, "sequence": 0, "submittedTurn": 0 })).unwrap();
             Applied::Resource(Resource::Ephemeral(Box::new(value)))
@@ -2642,6 +2644,34 @@ enum PredecessorStep {
 enum PredecessorBinding {
     Vm,
     Container { work: serde_json::Value },
+}
+
+#[test]
+fn a_measured_ready_report_has_a_stable_encoding() {
+    let id = Uuid::from_u128(1);
+    let project = ProjectScope {
+        organisation_id: id,
+        project_id: id,
+    };
+    let ready = Mutation::ReadyEphemeral {
+        project,
+        request_id: id,
+        generation: 1,
+        lease_id: id,
+        startup_millis: Some(412),
+        admitted_at: Some(10),
+    };
+    let encoded = serde_json::json!({
+        "kind": "ready_ephemeral",
+        "project": project,
+        "requestId": id,
+        "generation": 1,
+        "leaseId": id,
+        "startupMillis": 412,
+        "admittedAt": 10,
+    });
+    assert_eq!(serde_json::to_value(&ready).unwrap(), encoded);
+    assert_eq!(serde_json::from_value::<Mutation>(encoded).unwrap(), ready);
 }
 
 #[test]

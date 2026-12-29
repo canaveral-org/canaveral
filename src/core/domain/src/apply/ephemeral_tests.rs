@@ -410,6 +410,8 @@ fn ephemeral_lifecycle_quota_policy_and_deduplication() {
         request_id,
         generation: LIVE,
         lease_id,
+        startup_millis: None,
+        admitted_at: None,
     };
     assert_eq!(
         send(&mut tx, Actor::Node(SECOND), 6, 14, ready.clone()),
@@ -1250,6 +1252,8 @@ fn run_generated(seed: u64, turns: u64) {
                             request_id,
                             generation: LIVE,
                             lease_id,
+                            startup_millis: None,
+                            admitted_at: None,
                         },
                     ),
                     14 => (
@@ -1882,6 +1886,8 @@ fn ephemeral_clock_ignores_actor_and_leader_wall_skew() {
             request_id: id(17),
             generation: generation_of(&tx, PROJECT, id(17)).unwrap(),
             lease_id: id(18),
+            startup_millis: None,
+            admitted_at: None,
         },
     );
     ready.at = 1_000_000;
@@ -2941,6 +2947,8 @@ fn ephemeral_lifecycle_commands_bind_one_generation_and_replay_after_eviction() 
         request_id,
         generation,
         lease_id,
+        startup_millis: None,
+        admitted_at: None,
     };
     let destroy = |project, request_id, generation, lease_id| Mutation::DestroyEphemeral {
         project,
@@ -4920,6 +4928,8 @@ fn lease_verifier_requires_live_parents_node_and_notice() {
             request_id: scope.request_id,
             generation: LIVE,
             lease_id: scope.lease_id,
+            startup_millis: None,
+            admitted_at: None,
         },
     );
     let issue = command(
@@ -5253,6 +5263,8 @@ fn lease_claim_ordering_and_stale_preconditions() {
                 request_id: scope.request_id,
                 generation: LIVE,
                 lease_id: scope.lease_id,
+                startup_millis: None,
+                admitted_at: None,
             },
         );
         let generation = generation_of(&tx, PROJECT, scope.request_id).unwrap();
@@ -5668,6 +5680,8 @@ fn ephemeral_destroy_after_fence_releases_capacity_once() {
                 request_id: leases[0].0.request_id,
                 generation: LIVE,
                 lease_id: leases[0].1,
+                startup_millis: None,
+                admitted_at: None,
             },
         ),
         EphemeralState::Ready,
@@ -6631,6 +6645,8 @@ fn a_restored_lease_ends_although_its_node_saw_it_renewed() {
         request_id: running,
         generation: LIVE,
         lease_id,
+        startup_millis: None,
+        admitted_at: None,
     };
     state(
         send(&mut tx, HOST_ACTOR, 4, 12, ready),

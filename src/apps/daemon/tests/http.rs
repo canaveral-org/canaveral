@@ -1656,6 +1656,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
                 request_id,
                 generation,
                 lease_id,
+                startup_millis: None,
+                admitted_at: None,
             };
             let pause = Mutation::PauseEphemeral {
                 project,
@@ -5799,6 +5801,109 @@ async fn ephemeral_explanations_use_offers_once_control_has_listened() {
         .into(),
     });
     assert_eq!(explain().await, fits);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn forcing_a_node_removal_fences_its_ephemeral_lease_over_http() {
+    let f = Fixture::build().await;
+    let host = seed_vm_host(&f, id(926)).await;
+    let node = NodeActor {
+        node_id: host.id,
+        incarnation: host.cluster.incarnation,
+    };
+    let spec = ephemeral_spec();
+    let configured = proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node,
+            name: None,
+            tenancy: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: spec.resources,
+                ..Default::default()
+            }),
+        },
+        Some(host.version),
+        time(),
+    )
+    .await;
+    let Applied::Resource(Resource::Node(_)) = configured else {
+        panic!("no configured node")
+    };
+    let auth = f.auth("project_admin");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    let owner = Actor::Session(verifier(CredentialKind::Session, token));
+    let request_id = id(930);
+    proposal(
+        &f.s,
+        owner,
+        Mutation::SubmitEphemeral {
+            project: f.project,
+            request_id,
+            spec,
+        },
+        None,
+        time(),
+    )
+    .await;
+    let local = volume_matrix_node(&f, f.node).await;
+    let controller = NodeActor {
+        node_id: local.id,
+        incarnation: local.cluster.incarnation,
+    };
+    let planned =
+        f.s.read(Query {
+            actor: Actor::Node(controller),
+            at: time(),
+            kind: QueryKind::PlanEphemeralAdmission,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    let View::EphemeralAdmission(Some(expected)) = planned else {
+        panic!("no admission")
+    };
+    assert_eq!(expected.node, node);
+    proposal(
+        &f.s,
+        Actor::Node(controller),
+        Mutation::AdmitEphemeral {
+            expected,
+            lease_id: id(931),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let version = volume_matrix_node(&f, host.id).await.version;
+    let server = f.serve().await;
+    let remove = format!("/nodes/{}", host.id);
+    let operator = f.auth("operator");
+    server
+        .send(Method::DELETE, &remove, operator, None, Some(version))
+        .await
+        .code(ErrorCode::NodeHasReservations);
+    server
+        .send(
+            Method::DELETE,
+            &format!("{remove}?force=true"),
+            operator,
+            None,
+            Some(version),
+        )
+        .await
+        .assert_status(204);
+    let path = format!("{}/ephemeral-requests/{request_id}", f.project_path());
+    let shown = server
+        .send(Method::GET, &path, auth, None, None)
+        .await
+        .json();
+    assert_eq!(shown["state"], "destroyed", "{shown}");
+    assert_eq!(shown["lease"]["fenced"], true);
     server.stop().await;
 }
 
