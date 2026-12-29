@@ -152,7 +152,9 @@ fn run(
                         | ErrorCode::VolumeQuota
                         | ErrorCode::BudgetDiskExceeded
                 ) {
-                    make_room(&mut plan, reader, object, &mut schedule)?;
+                    // The quota counts the snapshots on every node.
+                    let full = (code != ErrorCode::VolumeQuota).then_some(node.node_id);
+                    make_room(&mut plan, reader, object, &mut schedule, full)?;
                 }
             }
             Err(error) => return Err(error),
@@ -174,18 +176,21 @@ fn failed(schedule: &mut VolumeSnapshotSchedule, reason: VolumeSnapshotFailure, 
 }
 
 /// Give up one old snapshot, and no other until a new one is ready. A disk
-/// that something else fills would otherwise cost them all. The newest stays.
+/// that something else fills would otherwise cost them all. The newest stays,
+/// and so do those that a moved volume left elsewhere if one node is `full`.
 fn make_room(
     plan: &mut Plan,
     reader: &impl Reader,
     volume: Object,
     schedule: &mut VolumeSnapshotSchedule,
+    full: Option<Uuid>,
 ) -> Decision<()> {
     let Some(problem) = schedule.problem.as_mut().filter(|now| !now.made_room) else {
         return Ok(());
     };
     let mut ready = scheduled(reader, volume)?;
     ready.pop();
+    ready.retain(|value| full.is_none_or(|node_id| value.node_id == node_id));
     problem.made_room = thin(plan, reader, ready, 1)?;
     Ok(())
 }
@@ -262,7 +267,7 @@ pub(super) fn finished(
         Some(reason) => {
             failed(&mut schedule, reason, at);
             if reason == VolumeSnapshotFailure::NoRoom {
-                make_room(plan, reader, volume, &mut schedule)?;
+                make_room(plan, reader, volume, &mut schedule, Some(snapshot.node_id))?;
             }
         }
     }

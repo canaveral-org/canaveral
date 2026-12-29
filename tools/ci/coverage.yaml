@@ -14038,6 +14038,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_does_not_move_while_a_snapshot_of_it_is_made_nor_the_other_way_round
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_restored_volume_moves_without_its_snapshot
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_moved_volume_can_have_a_snapshot_after_another_move_was_cancelled
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_full_node_costs_a_moved_volume_no_snapshot_of_the_node_it_left
   - capabilities:
       - feature:volume-move-snapshot-and-restart
     checks:
