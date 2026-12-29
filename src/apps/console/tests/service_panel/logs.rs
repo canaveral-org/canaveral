@@ -1,6 +1,10 @@
 use super::*;
 use canaveral_console::api::Session;
 use common::{log_copy, log_line, log_page, log_run, NODE_ONE, NODE_TWO};
+use gpui_kit::{
+    div, test::TestQueryExt as _, Context, Entity, IntoElement, ParentElement as _, Pixels, Render,
+    Role, Styled as _, Window,
+};
 
 const AT: u64 = 1_798_500_000_000;
 
@@ -24,7 +28,19 @@ fn requests(fixture: &Fixture) -> Vec<Option<String>> {
         .collect()
 }
 
-fn advance(cx: &mut TestAppContext, seconds: u64) {
+fn draw(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+}
+
+fn open_logs(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    click(cx, window, "Logs");
+    draw(cx, window);
+    settle(cx);
+}
+
+fn advance(cx: &mut TestAppContext, window: AnyWindowHandle, seconds: u64) {
+    draw(cx, window);
     cx.executor().advance_clock(Duration::from_secs(seconds));
     settle(cx);
 }
@@ -88,13 +104,13 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
             vec![copy_with(vec![output(1, "Second page")])],
         ),
     );
-    click(cx, window, "Logs");
+    open_logs(cx, window);
     let tree = said(cx, window);
     let first = tree.find("First page").expect("first page is shown");
     let last = tree.find("Second page").expect("second page is shown");
     assert!(first < last);
     assert_eq!(requests(&fixture), [None, Some("first".into())]);
-    advance(cx, 1);
+    advance(cx, window, 1);
     assert_eq!(requests(&fixture).len(), 2);
 
     reply(
@@ -105,7 +121,7 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
             vec![copy_with(vec![output(2, "Third page")])],
         ),
     );
-    advance(cx, 1);
+    advance(cx, window, 1);
     expect(&said(cx, window), &["Third page"]);
     assert_eq!(
         requests(&fixture),
@@ -113,7 +129,7 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
     );
 
     click(cx, window, "Overview");
-    advance(cx, 2);
+    advance(cx, window, 2);
     assert_eq!(requests(&fixture).len(), 3);
     assert!(!said(cx, window).contains("Third page"));
 }
@@ -122,50 +138,119 @@ async fn logs_drain_pages_and_read_only_in_the_logs_view(cx: &mut TestAppContext
 async fn logs_follow_the_bottom_and_keep_the_anchor_when_scrolled_up(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
-    let lines = (0..100)
-        .map(|i| output(i + 1, &format!("Message {i:03}")))
-        .collect();
-    reply(&fixture, log_page("first", false, vec![copy_with(lines)]));
-    click(cx, window, "Logs");
-    expect(&said(cx, window), &["Message 099"]);
-    assert!(!said(cx, window).contains("Message 000"));
+    reply(
+        &fixture,
+        log_page(
+            "first",
+            false,
+            vec![copy_with(
+                (0..100)
+                    .map(|i| output(i + 1, &format!("Message {i:05}")))
+                    .collect(),
+            )],
+        ),
+    );
+    open_logs(cx, window);
+    expect(&said(cx, window), &["Message 00099"]);
+    assert!(!said(cx, window).contains("Message 00000"));
 
     focus(cx, window, "Log lines");
-    press(cx, window, &["home", "pagedown", "pageup"]);
-    let before = said(cx, window);
-    expect(&before, &["Message 000"]);
-    assert!(!before.contains("Message 099"));
+    press(cx, window, &["home", "pagedown", "pagedown", "pagedown"]);
+    let before = first_visible_line(cx, window);
+    assert!(
+        !before.0.contains("Message 00000") && !before.0.contains("Message 00099"),
+        "{before:?}"
+    );
 
     reply(
         &fixture,
         log_page(
             "second",
             false,
-            vec![copy_with(vec![output(101, "Message 100")])],
+            vec![
+                copy_with(vec![]),
+                log_copy(
+                    1,
+                    NODE_TWO,
+                    "available",
+                    vec![log_run(2, vec![output(10, "Earlier from another copy")])],
+                ),
+            ],
         ),
     );
-    advance(cx, 2);
-    let paused = said(cx, window);
-    expect(&paused, &["Message 000", "New lines (1)"]);
-    assert!(!paused.contains("Message 100"));
+    advance(cx, window, 2);
+    assert_eq!(
+        first_visible_line(cx, window),
+        before,
+        "inserting before the viewport moved the anchor"
+    );
 
-    focus(cx, window, "New lines (1)");
+    for start in (100..20_000).step_by(2_000) {
+        let end = (start + 2_000).min(20_000);
+        let lines = (start..end)
+            .map(|i| output(i + 1, &format!("Message {i:05}")))
+            .collect();
+        reply(
+            &fixture,
+            log_page("third", end < 20_000, vec![copy_with(lines)]),
+        );
+    }
+    advance(cx, window, 2);
+    expect(
+        &said(cx, window),
+        &[
+            "Older lines were removed from this view",
+            "New lines (19901)",
+        ],
+    );
+    assert_eq!(
+        first_visible_line(cx, window),
+        before,
+        "evicting before the viewport moved the anchor"
+    );
+
+    focus(cx, window, "New lines (19901)");
     press(cx, window, &["enter"]);
-    expect(&said(cx, window), &["Message 100"]);
-    assert!(!said(cx, window).contains("New lines (1)"));
+    expect(&said(cx, window), &["Message 19999"]);
 
     reply(
         &fixture,
         log_page(
-            "third",
+            "fourth",
             false,
-            vec![copy_with(vec![output(102, "Message 101")])],
+            vec![copy_with(vec![output(20_002, "Message 20000")])],
         ),
     );
-    advance(cx, 2);
+    advance(cx, window, 2);
     let following = said(cx, window);
-    expect(&following, &["Message 101"]);
+    expect(&following, &["Message 20000"]);
     assert!(!following.contains("New lines"));
+}
+
+fn first_visible_line(cx: &mut TestAppContext, window: AnyWindowHandle) -> (String, Pixels) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let elements = window.elements();
+        let viewport = elements
+            .iter()
+            .find(|it| it.label() == Some("Log lines"))
+            .unwrap()
+            .bounds();
+        let row = elements
+            .iter()
+            .filter(|it| {
+                it.role() == Some(Role::ListItem)
+                    && it.bounds().top() >= viewport.top()
+                    && it.bounds().bottom() <= viewport.bottom()
+            })
+            .min_by_key(|it| it.bounds().top())
+            .expect("a full log row is visible");
+        (
+            row.label().unwrap().to_string(),
+            row.bounds().top() - viewport.top(),
+        )
+    })
+    .unwrap()
 }
 
 #[gpui_kit::test]
@@ -173,7 +258,7 @@ async fn logs_filter_and_copy_the_shown_lines(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, asked) = beside(cx, &fixture, common::healthy_service()).await;
     reply(&fixture, common::sample_logs());
-    click(cx, window, "Logs");
+    open_logs(cx, window);
     expect(
         &said(cx, window),
         &[
@@ -198,6 +283,7 @@ async fn logs_filter_and_copy_the_shown_lines(cx: &mut TestAppContext) {
     focus(cx, window, "Search logs");
     cx.update_window(window, |_, window, cx| window.input("ReTuRnEd", cx))
         .unwrap();
+    settle(cx);
     expect(&said(cx, window), &["1 matching line", "GET /status"]);
     click(cx, window, "copy-logs");
     let clipboard = cx
@@ -214,6 +300,7 @@ async fn logs_filter_and_copy_the_shown_lines(cx: &mut TestAppContext) {
     focus(cx, window, "Search logs");
     cx.update_window(window, |_, window, cx| window.input(" unmatched", cx))
         .unwrap();
+    settle(cx);
     let empty = said(cx, window);
     expect(&empty, &["0 matching lines", "No matching lines."]);
     assert!(!empty.contains("GET /status"));
@@ -236,10 +323,9 @@ async fn logs_explain_each_copy_state_and_keep_lines_from_before(cx: &mut TestAp
             vec![copy_with(vec![output(0, "Previously read")])],
         ),
     );
-    click(cx, window, "Logs");
+    open_logs(cx, window);
 
-    let mut unreachable = log_copy(0, NODE_ONE, "host_unreachable", vec![]);
-    unreachable["dropped"] = true.into();
+    let unreachable = log_copy(0, NODE_ONE, "host_unreachable", vec![]);
     let current = log_copy(
         5,
         NODE_TWO,
@@ -261,13 +347,12 @@ async fn logs_explain_each_copy_state_and_keep_lines_from_before(cx: &mut TestAp
             ],
         ),
     );
-    advance(cx, 2);
+    advance(cx, window, 2);
     expect(
         &said(cx, window),
         &[
             "Node One does not answer",
             "can be read when it is back",
-            "The machine keeps only the last ones.",
             "Copy 2 has no logs.",
             "Copy 3: Node Two is busy reading logs.",
             "Copy 4: Update Canaveral",
@@ -290,9 +375,9 @@ async fn logs_resume_after_a_failed_read_with_the_same_cursor(cx: &mut TestAppCo
             vec![copy_with(vec![output(0, "Already read")])],
         ),
     );
-    click(cx, window, "Logs");
+    open_logs(cx, window);
     fixture.api.disconnect("getServiceLogs");
-    advance(cx, 2);
+    advance(cx, window, 2);
     expect(
         &said(cx, window),
         &["Already read", "Logs may be out of date since"],
@@ -305,7 +390,7 @@ async fn logs_resume_after_a_failed_read_with_the_same_cursor(cx: &mut TestAppCo
             vec![copy_with(vec![output(1, "Read after recovery")])],
         ),
     );
-    advance(cx, 2);
+    advance(cx, window, 2);
     let recovered = said(cx, window);
     expect(&recovered, &["Already read", "Read after recovery"]);
     assert!(!recovered.contains("Logs may be out of date since"));
@@ -335,7 +420,7 @@ async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppCo
                 vec![copy_with(vec![output(0, "Previously read")])],
             ),
         );
-        click(cx, window, "Logs");
+        open_logs(cx, window);
         expect(&said(cx, window), &["Previously read"]);
         fixture
             .api
@@ -346,12 +431,12 @@ async fn logs_forget_the_lines_on_refusal_and_missing_service(cx: &mut TestAppCo
                 FakeResponse::new(200, common::healthy_service()),
             );
         }
-        advance(cx, 2);
+        advance(cx, window, 2);
         let failed = said(cx, window);
         expect(&failed, &[message]);
         assert!(!failed.contains("Previously read"));
         let count = requests(&fixture).len();
-        advance(cx, 2);
+        advance(cx, window, 2);
         assert_eq!(requests(&fixture).len(), count);
         click(cx, window, "Overview");
     }
@@ -369,7 +454,7 @@ async fn logs_forget_the_lines_when_the_account_changes(cx: &mut TestAppContext)
             vec![copy_with(vec![output(0, "Previous account output")])],
         ),
     );
-    click(cx, window, "Logs");
+    open_logs(cx, window);
     expect(&said(cx, window), &["Previous account output"]);
 
     let mut other = common::operator();
@@ -378,7 +463,7 @@ async fn logs_forget_the_lines_when_the_account_changes(cx: &mut TestAppContext)
     cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.refresh_me(cx)));
     settle(cx);
     assert!(!said(cx, window).contains("Previous account output"));
-    advance(cx, 2);
+    advance(cx, window, 2);
     assert_eq!(requests(&fixture), [None]);
 }
 
@@ -394,14 +479,245 @@ async fn logs_disappear_before_sign_out_finishes(cx: &mut TestAppContext) {
             vec![copy_with(vec![output(0, "Session output")])],
         ),
     );
-    click(cx, window, "Logs");
+    open_logs(cx, window);
     expect(&said(cx, window), &["Session output"]);
 
+    let late = fixture.api.reply_later("getServiceLogs");
+    draw(cx, window);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
     let pending = fixture.api.reply_later("signOut");
     cx.update(|cx| Session::global(cx).update(cx, |session, cx| session.sign_out(cx)));
     assert!(!said(cx, window).contains("Session output"));
+    late.send(FakeResponse::new(
+        200,
+        log_page(
+            "late",
+            false,
+            vec![copy_with(vec![output(1, "Late output")])],
+        ),
+    ));
     pending.send(FakeResponse::new(204, Value::Null));
     settle(cx);
-    advance(cx, 2);
+    advance(cx, window, 2);
+    assert!(!said(cx, window).contains("Late output"));
+    assert!(requests(&fixture).len() <= 2);
+}
+
+struct PanelHost {
+    panel: Entity<service_panel::ServicePanel>,
+    shown: bool,
+}
+
+impl Render for PanelHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .children(self.shown.then(|| self.panel.clone()))
+    }
+}
+
+#[gpui_kit::test]
+async fn logs_wait_for_a_frame_before_following_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let first = fixture.api.reply_later("getServiceLogs");
+    reply(
+        &fixture,
+        log_page(
+            "second",
+            false,
+            vec![copy_with(vec![output(1, "Caught up")])],
+        ),
+    );
+    fixture.answer_every_read(10);
+    open(cx, fixture.connection()).await;
+    settle(cx);
+    let (window, host) = cx
+        .update(|cx| {
+            gpui_kit::open_window(window_options(), cx, |_, cx| {
+                let place = (id(LAB), id(PROJECT), id(SERVICE));
+                let panel =
+                    service_panel::open(place, Rc::new(|_, _, _| {}), Rc::new(|_, _| {}), cx);
+                cx.new(|_| PanelHost { panel, shown: true })
+            })
+        })
+        .await
+        .unwrap();
+    settle(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("Logs", cx);
+        window.render_frame(cx);
+        host.update(cx, |host, cx| {
+            host.shown = false;
+            cx.notify();
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    first.send(FakeResponse::new(
+        200,
+        log_page(
+            "first",
+            false,
+            vec![copy_with(vec![output(0, "First page")])],
+        ),
+    ));
+    settle(cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    settle(cx);
     assert_eq!(requests(&fixture), [None]);
+    cx.update(|cx| {
+        host.update(cx, |host, cx| {
+            host.shown = true;
+            cx.notify();
+        })
+    });
+    draw(cx, window);
+    settle(cx);
+    assert_eq!(requests(&fixture), [None, Some("first".into())]);
+    expect(&said(cx, window), &["First page", "Caught up"]);
+}
+
+#[gpui_kit::test]
+async fn logs_only_say_they_are_empty_after_a_readable_copy_answers(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    fixture.api.disconnect("getServiceLogs");
+    open_logs(cx, window);
+    let failed = said(cx, window);
+    expect(&failed, &["Reading logs failed"]);
+    assert!(!failed.contains("There are no logs yet"));
+    for (state, reason) in [
+        ("host_unreachable", "does not answer"),
+        ("output_busy", "is busy reading logs"),
+        ("host_outdated", "Update Canaveral"),
+        ("no_output", "Copy 1 has no logs"),
+    ] {
+        reply(
+            &fixture,
+            log_page("same", false, vec![log_copy(0, NODE_ONE, state, vec![])]),
+        );
+        advance(cx, window, 2);
+        let text = said(cx, window);
+        expect(&text, &[reason]);
+        assert!(!text.contains("There are no logs yet"));
+    }
+    reply(
+        &fixture,
+        log_page("current", false, vec![copy_with(vec![])]),
+    );
+    advance(cx, window, 2);
+    expect(
+        &said(cx, window),
+        &["There are no logs yet", "A machine loses its logs"],
+    );
+}
+
+#[gpui_kit::test]
+async fn logs_recover_once_from_a_rejected_cursor_and_keep_other_errors(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    reply(
+        &fixture,
+        log_page(
+            "stale",
+            false,
+            vec![copy_with(vec![output(0, "Before reset")])],
+        ),
+    );
+    open_logs(cx, window);
+    fixture.api.reply(
+        "getServiceLogs",
+        FakeResponse::problem(400, "invalid_request"),
+    );
+    fixture
+        .api
+        .reply("getServiceLogs", FakeResponse::problem(410, "gone"));
+    advance(cx, window, 2);
+    let failed = said(cx, window);
+    expect(&failed, &["Before reset", "Reading logs failed"]);
+    assert!(!failed.contains("did not allow"));
+    assert_eq!(requests(&fixture), [None, Some("stale".into()), None]);
+    reply(
+        &fixture,
+        log_page(
+            "reset",
+            false,
+            vec![copy_with(vec![output(1, "After reset")])],
+        ),
+    );
+    advance(cx, window, 9);
+    assert_eq!(requests(&fixture).len(), 3);
+    advance(cx, window, 1);
+    assert_eq!(requests(&fixture), [None, Some("stale".into()), None, None]);
+    let current = said(cx, window);
+    let positions = [
+        "Before reset",
+        "Some lines are missing here.",
+        "After reset",
+    ]
+    .map(|text| {
+        current
+            .find(text)
+            .unwrap_or_else(|| panic!("missing {text}: {current}"))
+    });
+    assert!(positions[0] < positions[1] && positions[1] < positions[2]);
+}
+
+#[gpui_kit::test]
+async fn another_service_starts_in_overview_and_cannot_show_a_late_answer(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let first = fixture.api.reply_later("getServiceLogs");
+    fixture.answer_every_read(10);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    common::visit(
+        cx,
+        window,
+        &shell,
+        Route::Service(id(LAB), id(PROJECT), id(SERVICE)),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.click("Logs", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    common::visit(
+        cx,
+        window,
+        &shell,
+        Route::Service(id(LAB), id(PROJECT), id(NODE_TWO)),
+    );
+    first.send(FakeResponse::new(
+        200,
+        log_page(
+            "late",
+            false,
+            vec![copy_with(vec![output(
+                0,
+                "Late answer from another service",
+            )])],
+        ),
+    ));
+    settle(cx);
+    let overview = said(cx, window);
+    expect(&overview, &["Overview, shown now"]);
+    assert!(!overview.contains("Log lines"));
+    open_logs(cx, window);
+    assert!(!said(cx, window).contains("Late answer from another service"));
+    assert!(fixture
+        .api
+        .requests()
+        .iter()
+        .any(|it| it.path.ends_with(&format!("/{NODE_TWO}/logs"))));
 }

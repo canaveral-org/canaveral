@@ -96,8 +96,21 @@ pub fn icon_button(
     focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    icon_button_sized(id, icon, name, enabled, focus, false, on_click)
+}
+
+pub fn icon_button_sized(
+    id: &'static str,
+    icon: Icon,
+    name: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    compact: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     Button::new(id)
         .ghost()
+        .when(compact, |button| button.xsmall())
         .icon(icon)
         .tooltip(name)
         .disabled(!enabled)
@@ -730,7 +743,7 @@ pub fn views_sized<const N: usize>(
         let button = Button::new(label).label(label);
         let button = button
             .ghost()
-            .when(compact, |button| button.small())
+            .when(compact, |button| button.xsmall())
             .on_click(move |_, window, cx| on_change(&index, window, cx));
         if index == chosen {
             let name = format!("{label}, shown now");

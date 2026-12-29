@@ -8,8 +8,7 @@ pub const OVERVIEW: &str = "Overview";
 pub const LOGS: &str = "Logs";
 pub const SEARCH: &str = "Search logs";
 pub const LINES: &str = "Log lines";
-pub const NOTICES: &str = "Log status";
-pub const COPY: &str = "Copy";
+pub const COPY: &str = "Copy lines";
 pub const COPY_LINES: &str = "Copy shown log lines";
 pub const COPIED: &str = "Log lines copied.";
 pub const COPIES: &str = "Copies";
@@ -18,9 +17,11 @@ pub const ALL_COPIES: &str = "All copies";
 pub const ALL_CONTAINERS: &str = "All containers";
 pub const NEW: &str = "New lines";
 pub const LOADING: &str = "Reading logs…";
+pub const SEARCHING: &str = "Searching logs…";
 pub const EMPTY: &str =
     "There are no logs yet. A machine loses its logs when Canaveral restarts on it.";
 pub const NONE_SHOWN: &str = "There are no logs for this choice.";
+pub const NONE_REPORTED: &str = "No copy has reported logs.";
 pub const NO_MATCH: &str = "No matching lines.";
 pub const TRIMMED: &str = "Older lines were removed from this view to make room for new ones.";
 pub const REFUSED: &str = "The cluster did not allow these logs to be read.";
@@ -60,16 +61,18 @@ pub fn state(copy_number: u64, state: &ServiceReplicaLogsState, name: Option<&st
     }
 }
 
-pub fn dropped(number: u64) -> String {
-    format!(
-        "{}: Some lines are missing. The machine keeps only the last ones.",
-        copy(number)
-    )
+pub fn gap(number: u64, oldest: bool) -> String {
+    let copy = copy(number);
+    if oldest {
+        format!("{copy}: The machine keeps only the latest lines.")
+    } else {
+        format!("{copy}: Some lines are missing here.")
+    }
 }
 
 pub fn behind(since: u64, zone: &TimeZone) -> String {
     format!(
-        "The cluster could not be reached. Logs may be out of date since {}. Trying again.",
+        "Reading logs failed. Logs may be out of date since {}. Trying again.",
         local(since.saturating_mul(1000), zone, false)
     )
 }

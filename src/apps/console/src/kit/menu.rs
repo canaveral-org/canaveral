@@ -187,7 +187,7 @@ pub fn pick_compact(
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     pick_with(
-        Button::new(id).ghost().small(),
+        Button::new(id).ghost().xsmall(),
         id,
         name,
         options,

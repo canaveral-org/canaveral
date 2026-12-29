@@ -148,6 +148,7 @@ pub struct Snapshot {
     /// Draw only the panel of the service, as it is beside a canvas.
     pub panel: bool,
     pub logs: bool,
+    pub offline_logs: bool,
     pub text_size: u16,
     /// Width and height of the window's content, in points.
     pub size: (u16, u16),
@@ -256,10 +257,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         _ => Fixture::signed_in(),
     };
     if snapshot.logs {
-        fixture.api.reply(
-            "getServiceLogs",
-            FakeResponse::new(200, fixture::sample_logs()),
-        );
+        let pages = if snapshot.offline_logs {
+            vec![fixture::offline_logs()]
+        } else {
+            fixture::sample_log_pages().to_vec()
+        };
+        for page in pages {
+            fixture
+                .api
+                .reply("getServiceLogs", FakeResponse::new(200, page));
+        }
     }
     match snapshot.session {
         // Two made-up profiles, one of them signed in.
@@ -484,7 +491,25 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 step(&mut cx, window, &action)?;
             }
         }
-        step(&mut cx, window, &Step::Click("Logs".into()))?;
+        // The small Overview panel may have to scroll to the switch.
+        cx.update_window(window, |_, window, cx| {
+            for _ in 0..100 {
+                window.render_frame(cx);
+                let ready = window
+                    .elements()
+                    .into_iter()
+                    .filter(|it| it.label() == Some("Logs"))
+                    .any(|it| it.focused() == Some(true));
+                if ready {
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                    return;
+                }
+                window.press("tab", cx);
+            }
+            panic!("Tab did not reach Logs");
+        })?;
+        settle(&mut cx);
     }
     // A step acts on what is on screen, such as a button that a read brought.
     for step in &snapshot.steps {

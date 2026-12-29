@@ -2107,8 +2107,7 @@ pub fn sample_logs() -> Value {
         "GET /status returned 200. Request details include {}.",
         "abcdefghijklmnopqrstuvwxyz0123456789".repeat(4)
     );
-    let mut second = log_copy(1, NODE_TWO, "host_unreachable", vec![]);
-    second["dropped"] = true.into();
+    let second = log_copy(1, NODE_TWO, "host_unreachable", vec![]);
     log_page(
         "sample",
         false,
@@ -2154,6 +2153,42 @@ pub fn sample_logs() -> Value {
                     )],
                 )],
             ),
+        ],
+    )
+}
+
+pub fn sample_log_pages() -> [Value; 2] {
+    let mut first = sample_logs();
+    let long = first["replicas"][0]["runs"][1]["lines"]
+        .as_array_mut()
+        .unwrap()
+        .pop()
+        .unwrap();
+    first["replicas"][1] = log_copy(1, NODE_TWO, "available", vec![]);
+    let mut next = first.clone();
+    first["more"] = true.into();
+    next["cursor"] = "next".into();
+    next["replicas"][0]["runs"] = json!([log_run(
+        2,
+        vec![
+            long,
+            log_line(1_798_500_012_000, "web", "stdout", "Request complete"),
+            log_line(1_798_500_013_000, "web", "stdout", "Connection released"),
+        ],
+    )]);
+    next["replicas"][0]["dropped"] = true.into();
+    next["replicas"][2]["runs"] = json!([]);
+    [first, next]
+}
+
+pub fn offline_logs() -> Value {
+    log_page(
+        "offline",
+        false,
+        vec![
+            log_copy(0, NODE_ONE, "no_output", vec![]),
+            log_copy(1, NODE_TWO, "host_unreachable", vec![]),
+            log_copy(2, NODE_ONE, "output_busy", vec![]),
         ],
     )
 }

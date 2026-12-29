@@ -1,6 +1,6 @@
 //! Merge and retain the output of one service.
 
-use std::{collections::BTreeMap, mem::size_of, ops::Range};
+use std::{collections::BTreeMap, mem::size_of, ops::Range, sync::Arc};
 
 use canaveral_sdk::types::{
     Id, Node, ServiceLogLineStream, ServiceLogs, ServiceReplicaLogsState, ServiceResource,
@@ -47,6 +47,7 @@ pub struct Line {
 
 pub enum Entry {
     Restart,
+    Gap { oldest: bool },
     Line(Line),
 }
 
@@ -58,9 +59,12 @@ pub struct Row {
 
 impl Row {
     fn bytes(&self) -> usize {
-        size_of::<(Key, Self)>()
+        // Include the index entry and the shared row's two reference counts.
+        size_of::<(Key, Arc<Self>)>()
+            + size_of::<Self>()
+            + 2 * size_of::<usize>()
             + match &self.entry {
-                Entry::Restart => 0,
+                Entry::Restart | Entry::Gap { .. } => 0,
                 Entry::Line(line) => line.container.len() + line.text.len(),
             }
     }
@@ -70,7 +74,8 @@ impl Row {
 pub struct CopyLog {
     pub state: Option<ServiceReplicaLogsState>,
     pub machine: Option<Id>,
-    pub dropped: bool,
+    gap: Option<bool>,
+    has_position: bool,
     run: Option<Id>,
     restart: Option<Key>,
     time: u64,
@@ -78,14 +83,15 @@ pub struct CopyLog {
 
 impl CopyLog {
     pub fn from_before(&self, row: &Row) -> bool {
-        row.machine != self.machine
+        self.state.is_none()
+            || row.machine != self.machine
             || matches!(self.state, Some(ServiceReplicaLogsState::HostUnreachable))
     }
 }
 
 #[derive(Default)]
 pub struct History {
-    pub rows: BTreeMap<Key, Row>,
+    pub rows: BTreeMap<Key, Arc<Row>>,
     pub copies: BTreeMap<u64, CopyLog>,
     pub trimmed: bool,
     pub serial: u64,
@@ -93,73 +99,132 @@ pub struct History {
     bytes: usize,
 }
 
+#[derive(Default)]
+pub struct PageChanges {
+    pub added: Vec<Key>,
+    pub moved: Vec<Key>,
+    pub evicted: Vec<(Key, bool)>,
+    pub availability: Vec<u64>,
+    pub provenance_changed: bool,
+}
+
 impl History {
-    /// Returns the copies whose availability changed. Lines are not announcements.
-    pub fn add(&mut self, answer: ServiceLogs) -> Vec<u64> {
-        let mut changed = Vec::new();
+    /// Mark the boundary when the server could not resume from our position.
+    pub fn interrupted(&mut self) {
+        for log in self.copies.values_mut().filter(|log| log.has_position) {
+            log.gap = Some(false);
+        }
+    }
+
+    pub fn add(&mut self, answer: ServiceLogs) -> PageChanges {
+        let mut changes = PageChanges::default();
+        let mut seen = 0u32;
         for replica in answer.replicas {
             if replica.replica >= 32 {
                 continue;
             }
             let copy = replica.replica;
+            seen |= 1 << copy;
             let mut log = self.copies.remove(&copy).unwrap_or_default();
             if log.state.as_ref() != Some(&replica.state)
                 && (log.state.is_some() || replica.state != ServiceReplicaLogsState::Available)
             {
-                changed.push(copy);
+                changes.availability.push(copy);
+            }
+            changes.provenance_changed |= log.has_position
+                && (log.machine != replica.node_id
+                    || log.state.is_none()
+                    || (log.state == Some(ServiceReplicaLogsState::HostUnreachable))
+                        != (replica.state == ServiceReplicaLogsState::HostUnreachable));
+            if replica.state == ServiceReplicaLogsState::Available {
+                if replica.dropped {
+                    log.gap.get_or_insert(!log.has_position);
+                }
+                log.has_position = true;
             }
             log.state = Some(replica.state);
             log.machine = replica.node_id;
-            log.dropped |= replica.dropped;
             for run in replica.runs {
                 let first = run.lines.first().map(|line| line.at_millis);
+                if let Some((oldest, millis)) = log.gap.zip(first) {
+                    log.gap = None;
+                    self.insert(
+                        copy,
+                        &mut log,
+                        millis.into(),
+                        Entry::Gap { oldest },
+                        &mut changes,
+                    );
+                }
                 if log.run.replace(run.id).is_some_and(|id| id != run.id) {
-                    let row = Row {
-                        millis: first,
-                        machine: log.machine,
-                        entry: Entry::Restart,
-                    };
-                    let key = self.insert(copy, &mut log, row);
+                    let key = self.insert(copy, &mut log, first, Entry::Restart, &mut changes);
                     log.restart = first.is_none().then_some(key);
                 } else if let Some((key, millis)) = log.restart.zip(first) {
                     log.restart = None;
-                    if let Some(mut row) = self.rows.remove(&key) {
-                        row.millis = Some(millis);
+                    if let Some(row) = self.rows.remove(&key) {
                         log.time = log.time.max(millis);
-                        self.rows.insert((log.time, copy, key.2), row);
+                        let next = (log.time, copy, key.2);
+                        self.rows.insert(
+                            next,
+                            Arc::new(Row {
+                                millis: Some(millis),
+                                machine: row.machine,
+                                entry: Entry::Restart,
+                            }),
+                        );
+                        changes.moved.push(key);
+                        changes.added.push(next);
                     }
                 }
                 for line in run.lines {
-                    let row = Row {
-                        millis: Some(line.at_millis),
-                        machine: log.machine,
-                        entry: Entry::Line(Line {
-                            text: readable(&line.text).into_boxed_str(),
-                            container: line.container.into_boxed_str(),
-                            error: line.stream == ServiceLogLineStream::Stderr,
-                        }),
-                    };
-                    self.insert(copy, &mut log, row);
+                    let entry = Entry::Line(Line {
+                        text: readable(&line.text).into_boxed_str(),
+                        container: line.container.into_boxed_str(),
+                        error: line.stream == ServiceLogLineStream::Stderr,
+                    });
+                    self.insert(copy, &mut log, Some(line.at_millis), entry, &mut changes);
                 }
             }
             self.copies.insert(copy, log);
         }
-        changed
+        for (&copy, log) in &mut self.copies {
+            if seen & (1 << copy) == 0 && log.state.take().is_some() {
+                changes.provenance_changed = true;
+            }
+        }
+        changes.added.retain(|key| self.rows.contains_key(key));
+        changes.added.sort_unstable();
+        changes.added.dedup();
+        changes
     }
 
-    fn insert(&mut self, copy: u64, log: &mut CopyLog, row: Row) -> Key {
-        log.time = log.time.max(row.millis.unwrap_or_default());
+    fn insert(
+        &mut self,
+        copy: u64,
+        log: &mut CopyLog,
+        millis: Option<u64>,
+        entry: Entry,
+        changes: &mut PageChanges,
+    ) -> Key {
+        log.time = log.time.max(millis.unwrap_or_default());
         self.serial += 1;
         let key = (log.time, copy, self.serial);
+        let row = Row {
+            millis,
+            machine: log.machine,
+            entry,
+        };
         self.bytes += row.bytes();
         if let Entry::Line(line) = &row.entry {
             *self.containers.entry(line.container.clone()).or_default() += 1;
         }
-        self.rows.insert(key, row);
+        self.rows.insert(key, Arc::new(row));
+        changes.added.push(key);
         while self.rows.len() > MAX_ROWS || self.bytes > MAX_BYTES {
-            let (_, row) = self.rows.pop_first().expect("over the retention limit");
+            let (key, row) = self.rows.pop_first().expect("over the retention limit");
             self.bytes -= row.bytes();
-            if let Entry::Line(line) = row.entry {
+            let is_line = matches!(row.entry, Entry::Line(_));
+            if let Entry::Line(line) = &row.entry {
                 let count = self
                     .containers
                     .get_mut(&line.container)
@@ -169,6 +234,7 @@ impl History {
                     self.containers.remove(&line.container);
                 }
             }
+            changes.evicted.push((key, is_line));
             self.trimmed = true;
         }
         key
@@ -195,7 +261,7 @@ fn readable(text: &str) -> String {
     out
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     pub copy: Option<u64>,
     pub container: Option<String>,
@@ -216,7 +282,7 @@ impl Filter {
             return false;
         }
         match &row.entry {
-            Entry::Restart => !self.searching(),
+            Entry::Restart | Entry::Gap { .. } => !self.searching(),
             Entry::Line(line) => {
                 self.container
                     .as_deref()
@@ -317,7 +383,7 @@ mod tests {
             .values()
             .filter_map(|row| match &row.entry {
                 Entry::Line(line) => Some(line.text.as_ref()),
-                Entry::Restart => None,
+                Entry::Restart | Entry::Gap { .. } => None,
             })
             .collect();
         assert_eq!(ordered, ["c", "a", "b", "d"]);
@@ -329,18 +395,49 @@ mod tests {
         let mut first = copy(0, vec![run(1, vec![line(10, "first")]), run(2, vec![])]);
         first.dropped = true;
         history.add(page(vec![first]));
-        assert!(history.copies[&0].dropped);
+        assert!(matches!(
+            history.rows.first_key_value().unwrap().1.entry,
+            Entry::Gap { oldest: true }
+        ));
         assert!(matches!(
             history.rows.last_key_value().unwrap().1.entry,
             Entry::Restart
         ));
+
+        let mut empty = copy(0, vec![run(2, vec![])]);
+        empty.dropped = true;
+        history.add(page(vec![empty]));
+        assert_eq!(history.rows.len(), 3);
+
         history.add(page(vec![copy(0, vec![run(2, vec![line(20, "again")])])]));
-        history.add(page(vec![copy(0, vec![run(2, vec![])])]));
+        let mut later = copy(0, vec![run(2, vec![line(30, "last")])]);
+        later.dropped = true;
+        history.add(page(vec![later]));
+        history.add(page(vec![copy(0, vec![run(2, vec![line(40, "next")])])]));
         let rows: Vec<_> = history.rows.values().collect();
-        assert_eq!(rows.len(), 3);
-        assert!(matches!(rows[1].entry, Entry::Restart));
-        assert_eq!(rows[1].millis, Some(20));
-        assert!(history.copies[&0].dropped);
+        assert_eq!(rows.len(), 8);
+        assert!(matches!(rows[2].entry, Entry::Restart));
+        assert_eq!(rows[2].millis, Some(20));
+        for (index, time) in [(3, 20), (5, 30)] {
+            assert!(matches!(rows[index].entry, Entry::Gap { oldest: false }));
+            assert_eq!(rows[index].millis, Some(time));
+            assert_eq!(rows[index + 1].millis, Some(time));
+            assert!(matches!(rows[index + 1].entry, Entry::Line(_)));
+        }
+    }
+
+    #[test]
+    fn a_copy_that_disappears_leaves_its_lines_from_before() {
+        let mut history = History::default();
+        history.add(page(vec![copy(0, vec![run(1, vec![line(10, "first")])])]));
+        let mut offline = copy(0, vec![]);
+        offline.state = ServiceReplicaLogsState::HostUnreachable;
+        history.add(page(vec![offline]));
+        assert!(history.copies[&0].state.is_some());
+        let changes = history.add(page(vec![copy(1, vec![])]));
+        assert!(changes.provenance_changed);
+        assert!(history.copies[&0].state.is_none());
+        assert!(history.copies[&0].from_before(history.rows.first_key_value().unwrap().1));
     }
 
     #[test]

@@ -1,14 +1,11 @@
 //! The same virtual log list in the canvas panel and on a service's own screen.
 
-use std::cmp::Ordering;
-
 use canaveral_sdk::types::ServiceReplicaLogsState;
 use gpui_kit::{
     div, list, px, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FollowMode,
-    HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, TestSupportExt as _, UnderlineStyle,
-    Window,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment,
+    ListOffset, ListState, ParentElement, Render, Role, SharedString, StatefulInteractiveElement,
+    Styled, StyledText, TestSupportExt as _, UnderlineStyle, Window,
 };
 use jiff::tz::TimeZone;
 
@@ -27,7 +24,7 @@ use crate::{
 use super::{
     model::{
         log_words as words,
-        logs::{Entry, Filter, Key, Sources},
+        logs::{Entry, Filter, History, Key, PageChanges, Sources},
     },
     view::said,
     Close, ServicePanel,
@@ -38,10 +35,12 @@ pub(super) struct LogView {
     sources: Sources,
     search: SearchField,
     filter: Filter,
+    applied: Filter,
+    filtering: bool,
     list: ListState,
     shown: Vec<Key>,
     seen: u64,
-    projected: u64,
+    revision: u64,
     shown_lines: usize,
     new_lines: usize,
     last: ReadState,
@@ -49,8 +48,8 @@ pub(super) struct LogView {
     size: u16,
     layout_sources: (bool, bool),
     focus: gpui_kit::FocusHandle,
-    notice_focus: gpui_kit::FocusHandle,
-    notice_scroll: ScrollHandle,
+    notice_rows: Vec<String>,
+    compact: bool,
     close: Option<Close>,
     _read: gpui_kit::Subscription,
 }
@@ -87,10 +86,12 @@ impl LogView {
             )
             .compact(),
             filter: Filter::default(),
+            applied: Filter::default(),
+            filtering: false,
             list,
             shown: Vec::new(),
             seen: 0,
-            projected: 0,
+            revision: 0,
             shown_lines: 0,
             new_lines: 0,
             last: ReadState::Loading,
@@ -98,8 +99,8 @@ impl LogView {
             size: kit::text_size::percent(cx),
             layout_sources: (false, false),
             focus: cx.focus_handle().tab_stop(true),
-            notice_focus: cx.focus_handle().tab_stop(true),
-            notice_scroll: ScrollHandle::new(),
+            notice_rows: Vec::new(),
+            compact: kit::is_low(window, cx),
             close,
         }
     }
@@ -111,7 +112,6 @@ impl LogView {
     pub(super) fn sources(&mut self, sources: Sources, cx: &mut Context<Self>) {
         if self.sources != sources {
             self.sources = sources;
-            self.project(true, cx);
             cx.notify();
         }
     }
@@ -179,6 +179,7 @@ impl LogView {
         say.extend(
             reader
                 .changes
+                .availability
                 .iter()
                 .filter_map(|&copy| self.state_text(copy, cx)),
         );
@@ -189,73 +190,143 @@ impl LogView {
             kit::announce(&say.join(" "), cx);
         }
         self.last = state;
-        if self.projected != self.reader.read(cx).history.serial {
-            self.project(false, cx);
+        let reader = self.reader.read(cx);
+        if matches!(state, ReadState::Refused | ReadState::Missing) {
+            self.replace(Vec::new(), 0, cx);
+        } else if reader.revision == self.revision + 1 {
+            self.apply_page(&reader.history, &reader.changes);
+        } else if reader.revision != self.revision {
+            // A coalesced notification can skip a page's changes.
+            let (shown, lines) = self.project_all(&reader.history);
+            self.replace(shown, lines, cx);
         }
-        if !self.reader.read(cx).changes.is_empty() {
+        let reader = self.reader.read(cx);
+        self.revision = reader.revision;
+        if reader.changes.provenance_changed {
             self.list.remeasure();
         }
         cx.notify();
     }
 
-    fn project(&mut self, filtering: bool, cx: &App) {
-        let reader = self.reader.read(cx);
-        let history = &reader.history;
+    fn apply_page(&mut self, history: &History, page: &PageChanges) {
         if self.list.is_following_tail() {
             self.seen = history.serial;
+            self.new_lines = 0;
         }
-        let mut previous = self.shown.iter().copied().peekable();
-        let (mut shown, mut shown_lines, mut newer) = (Vec::new(), 0, 0);
-        for (&key, row) in &history.rows {
-            while previous.peek().is_some_and(|&old| old < key) {
-                previous.next();
-            }
-            let matches =
-                if filtering || key.2 > self.projected || matches!(row.entry, Entry::Restart) {
-                    self.filter.shows(key, row)
-                } else {
-                    previous.peek() == Some(&key)
-                };
-            if matches {
-                shown.push(key);
-                if matches!(row.entry, Entry::Line(_)) {
-                    shown_lines += 1;
-                    newer += usize::from(key.2 > self.seen);
+        let mut removed = Vec::new();
+        for &(key, line) in &page.evicted {
+            if let Ok(index) = self.shown.binary_search(&key) {
+                removed.push(index);
+                if line {
+                    self.shown_lines -= 1;
+                    self.new_lines = self
+                        .new_lines
+                        .saturating_sub(usize::from(key.2 > self.seen));
                 }
             }
         }
-        (self.projected, self.shown_lines, self.new_lines) = (history.serial, shown_lines, newer);
+        for key in &page.moved {
+            if let Ok(index) = self.shown.binary_search(key) {
+                removed.push(index);
+            }
+        }
+        removed.sort_unstable();
+        removed.dedup();
+        while let Some(last) = removed.pop() {
+            let mut first = last;
+            while removed.last().is_some_and(|&it| it + 1 == first) {
+                first = removed.pop().expect("adjacent removed row");
+            }
+            self.shown.drain(first..=last);
+            let prefix = self.notice_rows.len();
+            self.list.splice(prefix + first..prefix + last + 1, 0);
+        }
 
-        // Splice just changed ranges so measurements and the scroll anchor
-        // of a row already on screen survive pages and interleaved arrivals.
-        let (mut old, mut new) = (0, 0);
-        let mut changes = Vec::new();
-        while old < self.shown.len() || new < shown.len() {
-            if self.shown.get(old) == shown.get(new) {
-                old += 1;
-                new += 1;
+        // Merge only the keys introduced in this page. Adjacent arrivals
+        // share a splice and keep the list's measured rows and scroll anchor.
+        let mut inserts: Vec<(usize, Vec<Key>)> = Vec::new();
+        for &key in &page.added {
+            let row = &history.rows[&key];
+            if !self.applied.shows(key, row) {
                 continue;
             }
-            let (start, inserted) = (old, new);
-            while self.shown.get(old) != shown.get(new) {
-                match (self.shown.get(old), shown.get(new)) {
-                    (Some(a), Some(b)) if a.cmp(b) == Ordering::Less => old += 1,
-                    (_, Some(_)) => new += 1,
-                    (Some(_), None) => old += 1,
-                    (None, None) => unreachable!(),
-                }
+            if matches!(row.entry, Entry::Line(_)) {
+                self.shown_lines += 1;
+                self.new_lines += usize::from(key.2 > self.seen);
             }
-            changes.push((start..old, new - inserted));
+            let at = self.shown.partition_point(|old| *old < key);
+            if let Some((_, keys)) = inserts.last_mut().filter(|(index, _)| *index == at) {
+                keys.push(key);
+            } else {
+                inserts.push((at, vec![key]));
+            }
         }
-        for (range, count) in changes.into_iter().rev() {
-            self.list.splice(range, count);
+        for (index, keys) in inserts.into_iter().rev() {
+            let at = self.notice_rows.len() + index;
+            self.list.splice(at..at, keys.len());
+            self.shown.splice(index..index, keys);
         }
-        self.shown = shown;
+    }
+
+    fn project_all(&self, history: &History) -> (Vec<Key>, usize) {
+        collect_keys(
+            &self.applied,
+            history.rows.iter().map(|(&key, row)| (key, &**row)),
+        )
+    }
+
+    fn replace(&mut self, keys: Vec<Key>, lines: usize, cx: &mut Context<Self>) {
+        self.list.reset_with_uniform_height(
+            self.notice_rows.len() + keys.len(),
+            px(38. * kit::text_size::scale(cx)),
+        );
+        self.shown = keys;
+        self.shown_lines = lines;
+        self.bottom(cx);
     }
 
     fn refilter(&mut self, cx: &mut Context<Self>) {
-        self.project(true, cx);
-        self.bottom(cx);
+        if self.filtering || self.filter == self.applied {
+            return;
+        }
+        let reader = self.reader.read(cx);
+        let revision = reader.revision;
+        let filter = self.filter.clone();
+        let rows: Vec<_> = reader
+            .history
+            .rows
+            .iter()
+            .map(|(&key, row)| (key, row.clone()))
+            .collect();
+        self.filtering = true;
+        cx.spawn(async move |this, cx| {
+            let (filter, keys, lines) = cx
+                .background_executor()
+                .spawn(async move {
+                    let (keys, lines) =
+                        collect_keys(&filter, rows.iter().map(|(key, row)| (*key, &**row)));
+                    (filter, keys, lines)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.filtering = false;
+                let reader = this.reader.read(cx);
+                if !reader.authorized(cx)
+                    || matches!(reader.state, ReadState::Refused | ReadState::Missing)
+                {
+                    return;
+                }
+                if this.filter != filter || reader.revision != revision {
+                    this.refilter(cx);
+                    cx.notify();
+                } else {
+                    this.applied = filter;
+                    this.replace(keys, lines, cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn bottom(&mut self, cx: &mut Context<Self>) {
@@ -309,31 +380,41 @@ impl LogView {
     }
 
     fn row(&self, index: usize, cx: &App) -> AnyElement {
+        if let Some(note) = self.notice_rows.get(index) {
+            return said(("log-note", index), note.clone())
+                .w_full()
+                .py(px(4.))
+                .pr(px(14.))
+                .text_color(kit::colors(cx).quiet)
+                .into_any_element();
+        }
         let reader = self.reader.read(cx);
         let Some((key, row)) = self
             .shown
-            .get(index)
+            .get(index - self.notice_rows.len())
             .and_then(|key| Some((key, reader.history.rows.get(key)?)))
         else {
             return div().into_any_element();
         };
         let row_element = div()
             .id(("log-row", key.2 as usize))
+            .test_support()
             .role(Role::ListItem)
             .flex()
             .flex_col()
             .min_w_0()
-            .pl(kit::points(8.))
-            .pr(px(14.))
-            .py(kit::points(4.));
+            .w_full();
         match &row.entry {
-            Entry::Restart => row_element
-                .aria_label(words::restart(key.1, row.millis, &self.zone, true))
-                .border_t_1()
-                .border_color(gpui_kit::rgb(kit::palette(cx).edge.0))
-                .text_color(kit::colors(cx).quiet)
-                .child(words::restart(key.1, row.millis, &self.zone, false))
-                .into_any_element(),
+            Entry::Restart => divider(
+                row_element,
+                words::restart(key.1, row.millis, &self.zone, false),
+                words::restart(key.1, row.millis, &self.zone, true),
+                cx,
+            ),
+            Entry::Gap { oldest } => {
+                let text = words::gap(key.1, *oldest);
+                divider(row_element, text.clone(), text, cx)
+            }
             Entry::Line(line) => {
                 let (copies, containers) = self.layout_sources;
                 let before = reader
@@ -356,22 +437,28 @@ impl LogView {
                     line.text,
                 );
                 let header = header.into_iter().map(|part| div().min_w_0().child(part));
-                let marks = self.filter.highlights(&line.text).into_iter().map(|range| {
-                    (
-                        range,
-                        HighlightStyle {
-                            underline: Some(UnderlineStyle {
-                                thickness: px(1.5),
+                let marks = self
+                    .applied
+                    .highlights(&line.text)
+                    .into_iter()
+                    .map(|range| {
+                        (
+                            range,
+                            HighlightStyle {
+                                underline: Some(UnderlineStyle {
+                                    thickness: px(1.5),
+                                    ..Default::default()
+                                }),
                                 ..Default::default()
-                            }),
-                            ..Default::default()
-                        },
-                    )
-                });
+                            },
+                        )
+                    });
                 let text =
                     StyledText::new(SharedString::from(line.text.as_ref())).with_highlights(marks);
                 row_element
                     .aria_label(label)
+                    .pr(px(14.))
+                    .py(px(if self.compact { 2. } else { 4. }))
                     .child(
                         div()
                             .flex()
@@ -410,9 +497,6 @@ impl LogView {
             {
                 notices.extend(self.state_text(copy, cx));
             }
-            if read.dropped {
-                notices.push(words::dropped(copy));
-            }
         }
         if reader.history.trimmed {
             notices.push(words::TRIMMED.into());
@@ -420,62 +504,57 @@ impl LogView {
         notices
     }
 
-    fn notice_area(
-        &self,
-        notice: Vec<String>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let area = div()
-            .id("log-notices")
-            .test_support()
-            .role(Role::ScrollView)
-            .aria_label(words::NOTICES)
-            .track_focus(&self.notice_focus)
-            .track_scroll(&self.notice_scroll)
-            .overflow_y_scroll()
-            .max_h(px(if kit::is_low(window, cx) { 64. } else { 92. }))
-            .pr(px(14.))
-            .text_color(kit::colors(cx).quiet)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                let handle = &this.notice_scroll;
-                let mut offset = handle.offset();
-                let step = px(kit::text_size::scale(cx) * 18.);
-                let end = -handle.max_offset().y;
-                offset.y = match event.keystroke.key.as_str() {
-                    "up" => offset.y + step,
-                    "down" => offset.y - step,
-                    "pageup" => offset.y + handle.bounds().size.height,
-                    "pagedown" => offset.y - handle.bounds().size.height,
-                    "home" => px(0.),
-                    "end" => end,
-                    _ => return,
-                }
-                .clamp(end, px(0.));
-                handle.set_offset(offset);
-                cx.stop_propagation();
-                window.refresh();
-            }))
-            .children(
-                notice
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, note)| said(("log-note", i), note).min_w_0()),
-            );
-        div().flex_none().overflow_hidden().child(
-            div()
-                .border_1()
-                .border_color(
-                    if self.notice_focus.is_focused(window) && window.last_input_was_keyboard() {
-                        gpui_kit::rgb(kit::palette(cx).ink.0).into()
-                    } else {
-                        gpui_kit::transparent_black()
-                    },
-                )
-                .child(area)
-                .child(kit::scrollbar("log-status-scrollbar", &self.notice_scroll)),
-        )
+    fn sync_notice_rows(&mut self, notes: Vec<String>) {
+        if self.notice_rows == notes {
+            return;
+        }
+        let length = self.notice_rows.len();
+        if length == notes.len() {
+            self.list.remeasure_items(0..length);
+        } else {
+            self.list.splice(0..length, notes.len());
+        }
+        self.notice_rows = notes;
     }
+}
+
+fn divider(
+    row: impl StatefulInteractiveElement + ParentElement + Styled + IntoElement,
+    text: String,
+    label: String,
+    cx: &App,
+) -> AnyElement {
+    let edge = gpui_kit::rgb(kit::palette(cx).edge.0);
+    row.aria_label(label)
+        .pr(px(14.))
+        .py(px(4.))
+        .text_color(kit::colors(cx).quiet)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().w(px(10.)).h(px(1.)).bg(edge).flex_none())
+                .child(div().min_w_0().child(text))
+                .child(div().flex_1().min_w(px(12.)).h(px(1.)).bg(edge)),
+        )
+        .into_any_element()
+}
+
+fn collect_keys<'a>(
+    filter: &Filter,
+    rows: impl Iterator<Item = (Key, &'a super::model::logs::Row)>,
+) -> (Vec<Key>, usize) {
+    let mut keys = Vec::new();
+    let mut lines = 0;
+    for (key, row) in rows {
+        if filter.shows(key, row) {
+            keys.push(key);
+            lines += usize::from(matches!(row.entry, Entry::Line(_)));
+        }
+    }
+    (keys, lines)
 }
 
 fn pick<T: Clone + PartialEq + 'static>(
@@ -523,6 +602,7 @@ fn pick<T: Clone + PartialEq + 'static>(
 
 impl Render for LogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.compact = kit::is_low(window, cx);
         let frame = div()
             .id("logs")
             .test_support()
@@ -531,12 +611,13 @@ impl Render for LogView {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .gap(px(5.))
+            .gap(px(if self.compact { 4. } else { 10. }))
             .text_size(kit::points(13.))
-            .line_height(kit::points(17.));
+            .line_height(kit::points(if self.compact { 14. } else { 17. }));
         if !self.authorized(cx) {
             return frame;
         }
+        self.reader.update(cx, |reader, cx| reader.seen(cx));
         let copies = self.copies(cx);
         let containers = self.containers(cx);
         // A selected source is itself still a choice if the service changed.
@@ -555,16 +636,32 @@ impl Render for LogView {
             self.seen = reader.history.serial;
             self.new_lines = 0;
         }
-        let notice = self.notices(cx);
+        let mut notice = self.notices(cx);
+        let has_notice = !notice.is_empty();
+        let inline = self.compact || notice.len() > 3;
+        self.sync_notice_rows(if inline {
+            std::mem::take(&mut notice)
+        } else {
+            Vec::new()
+        });
+        let reader = self.reader.read(cx);
         let (shown, newer) = (self.shown_lines, self.new_lines);
+        let readable_copy = reader.history.copies.iter().any(|(&number, copy)| {
+            self.applied.copy.is_none_or(|selected| selected == number)
+                && copy.state == Some(ServiceReplicaLogsState::Available)
+        });
+        let has_lines = !reader.history.containers.is_empty();
         let empty = match reader.state {
             ReadState::Loading => Some(words::LOADING),
             ReadState::Missing => Some(words::MISSING),
             ReadState::Refused => Some(words::REFUSED),
             _ if shown > 0 => None,
-            _ if self.filter.searching() => Some(words::NO_MATCH),
-            _ if !reader.history.containers.is_empty() => Some(words::NONE_SHOWN),
-            _ => Some(words::EMPTY),
+            _ if self.filtering => None,
+            _ if self.applied.searching() && (has_lines || readable_copy) => Some(words::NO_MATCH),
+            _ if has_lines => Some(words::NONE_SHOWN),
+            ReadState::Current if readable_copy && !reader.history.trimmed => Some(words::EMPTY),
+            ReadState::Current if !has_notice => Some(words::NONE_REPORTED),
+            _ => None,
         };
         let search = self.search.render(
             |this, key, window, cx| {
@@ -591,7 +688,7 @@ impl Render for LogView {
                 div()
                     .flex()
                     .flex_1()
-                    .min_w(px(160.))
+                    .min_w(kit::points(if self.compact { 190. } else { 160. }))
                     .items_center()
                     .gap(px(4.))
                     .child(div().flex_1().min_w_0().child(search))
@@ -655,11 +752,16 @@ impl Render for LogView {
             .items_center()
             .justify_between()
             .gap(kit::points(4.))
-            .children(
-                self.filter
-                    .searching()
-                    .then(|| said("log-matches", words::matches(shown))),
-            )
+            .children(self.filter.searching().then(|| {
+                said(
+                    "log-matches",
+                    if self.filtering {
+                        words::SEARCHING.to_owned()
+                    } else {
+                        words::matches(shown)
+                    },
+                )
+            }))
             .children((newer > 0).then(|| {
                 let label = words::new_lines(newer);
                 let face = div()
@@ -678,7 +780,14 @@ impl Render for LogView {
             }));
         frame
             .child(tools)
-            .children((!notice.is_empty()).then(|| self.notice_area(notice, window, cx)))
+            .children((!notice.is_empty()).then(|| {
+                div().text_color(kit::colors(cx).quiet).children(
+                    notice
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, note)| said(("log-note", i), note)),
+                )
+            }))
             .children((self.filter.searching() || newer > 0).then_some(bar))
             .children(empty.map(|text| said("empty-logs", text).text_color(kit::colors(cx).quiet)))
             .child(body)
@@ -688,35 +797,54 @@ impl Render for LogView {
 impl ServicePanel {
     pub(super) fn logs_frame(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let (logs, _) = self.logs.as_ref().expect("showing logs");
-        let service = self.service.read(cx);
-        let known = service.known(cx);
+        let known = self.service.read(cx).known(cx);
         let compact = kit::is_low(window, cx);
+        let status = known.as_ref().map(|(service, copies)| {
+            let (tone, text, _) =
+                crate::model::text::services::standing_with(service, copies.clone());
+            kit::status("log-health", tone, text, cx)
+                .wraps()
+                .text_size(kit::points(13.))
+        });
+        let name = known.as_ref().map_or_else(
+            || SharedString::from(crate::model::text::services::PANEL),
+            |(service, _)| service.spec.name.clone().into(),
+        );
         let body = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .px(px(12.))
+            .px(px(16.))
             .pb(px(8.))
             .child(logs.clone());
+        let switch = |status| {
+            div()
+                .px(px(16.))
+                .pb(px(4.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(self.log_switch(cx))
+                .children(status)
+        };
         if self.beside.is_some() {
-            let name = known.as_ref().map_or_else(
-                || SharedString::from(crate::model::text::services::PANEL),
-                |(service, _)| service.spec.name.clone().into(),
-            );
+            let head = if compact {
+                self.compact_log_head(name.clone(), status.map(IntoElement::into_any_element), cx)
+            } else {
+                self.head(
+                    known
+                        .as_ref()
+                        .map(|(service, copies)| (service, copies.as_slice())),
+                    cx,
+                )
+            };
             return self
                 .beside_frame(name, cx)
-                .child(
-                    self.head(
-                        known
-                            .as_ref()
-                            .map(|(service, copies)| (service, copies.as_slice())),
-                        compact,
-                        !compact,
-                        cx,
-                    ),
-                )
-                .child(self.switch_row(cx))
+                .child(head)
+                .child(switch(None))
                 .child(body)
                 .into_any_element();
         }
@@ -728,9 +856,70 @@ impl ServicePanel {
             .flex()
             .flex_col()
             .pt(px(4.))
-            .px(px(8.))
-            .child(self.switch_row(cx))
+            .child(switch(status.map(IntoElement::into_any_element)))
             .child(body)
+            .into_any_element()
+    }
+
+    fn compact_log_head(
+        &self,
+        name: SharedString,
+        status: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use super::model::text as panel_words;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .px(px(16.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id("name")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(name.clone())
+                            .truncate()
+                            .text_size(kit::points(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .children(status),
+            )
+            .child(kit::icon_button_sized(
+                "own-screen",
+                kit::Icon::Maximize,
+                panel_words::OWN_SCREEN,
+                true,
+                &self.buttons[0],
+                true,
+                cx.listener(|this, _, window, cx| {
+                    let (org, project, id) = this.place;
+                    (this.navigate.clone())(
+                        crate::model::route::Route::Service(org, project, id),
+                        window,
+                        cx,
+                    );
+                }),
+            ))
+            .child(kit::icon_button_sized(
+                "close",
+                kit::Icon::Close,
+                panel_words::CLOSE,
+                true,
+                &self.buttons[1],
+                true,
+                cx.listener(|this, _, window, cx| this.close(window, cx)),
+            ))
             .into_any_element()
     }
 

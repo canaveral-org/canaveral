@@ -9253,7 +9253,12 @@ coverage:
           - service_panel::logs::logs_forget_the_lines_on_refusal_and_missing_service
           - service_panel::logs::logs_forget_the_lines_when_the_account_changes
           - service_panel::logs::logs_disappear_before_sign_out_finishes
+          - service_panel::logs::logs_wait_for_a_frame_before_following_again
+          - service_panel::logs::logs_only_say_they_are_empty_after_a_readable_copy_answers
+          - service_panel::logs::logs_recover_once_from_a_rejected_cursor_and_keep_other_errors
+          - service_panel::logs::another_service_starts_in_overview_and_cannot_show_a_late_answer
           - canaveral_console::service_panel::model::logs::tests::logs_merge_across_pages_without_reordering_a_copy
+          - canaveral_console::service_panel::model::logs::tests::a_copy_that_disappears_leaves_its_lines_from_before
           - canaveral_console::service_panel::model::logs::tests::runs_and_missing_lines_survive_empty_reads
           - canaveral_console::service_panel::model::logs::tests::both_retention_limits_evict_the_oldest_rows
           - canaveral_console::service_panel::model::logs::tests::searches_ignore_case_and_highlight_original_characters

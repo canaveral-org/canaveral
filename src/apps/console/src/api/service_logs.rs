@@ -5,11 +5,16 @@ use std::time::Duration;
 use canaveral_sdk::{types::ServiceLogs, Error, GetServiceLogsOptions};
 use gpui_kit::{App, Context, Entity, Subscription, Task};
 
-use crate::{bridge, model::format, service_panel::model::logs::History};
+use crate::{
+    bridge,
+    model::format,
+    service_panel::model::logs::{History, PageChanges},
+};
 
-use super::{expired, Place, Session};
+use super::{Place, Session};
 
 const FOLLOW: Duration = Duration::from_secs(2);
+const RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReadState {
@@ -28,7 +33,10 @@ pub(crate) struct LogReader {
     reading: Option<Task<()>>,
     pub(crate) history: History,
     pub(crate) state: ReadState,
-    pub(crate) changes: Vec<u64>,
+    pub(crate) changes: PageChanges,
+    pub(crate) revision: u64,
+    drawn: bool,
+    held: bool,
     _session: Subscription,
 }
 
@@ -36,7 +44,7 @@ impl LogReader {
     pub(crate) fn new(place: Place, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let sign_in = session.read(cx).confirmed_sign_in();
-        let mut this = Self {
+        Self {
             _session: cx.observe(&session, |this, _, cx| {
                 if !this.authorized(cx) {
                     this.clear(cx);
@@ -49,10 +57,11 @@ impl LogReader {
             reading: None,
             history: History::default(),
             state: ReadState::Loading,
-            changes: Vec::new(),
-        };
-        this.read(cx);
-        this
+            changes: PageChanges::default(),
+            revision: 0,
+            drawn: false,
+            held: true,
+        }
     }
 
     pub(crate) fn authorized(&self, cx: &App) -> bool {
@@ -61,11 +70,19 @@ impl LogReader {
 
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.history = History::default();
-        self.changes.clear();
+        self.changes = PageChanges::default();
+        self.revision += 1;
         self.cursor = None;
         self.reading = None;
         self.state = ReadState::Refused;
         cx.notify();
+    }
+
+    pub(crate) fn seen(&mut self, cx: &mut Context<Self>) {
+        self.drawn = true;
+        if std::mem::take(&mut self.held) {
+            self.read(cx);
+        }
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
@@ -93,7 +110,13 @@ impl LogReader {
                 if !delay.is_zero() {
                     cx.background_executor().timer(delay).await;
                 }
-                let _ = this.update(cx, |this, cx| this.read(cx));
+                let _ = this.update(cx, |this, cx| {
+                    if this.drawn {
+                        this.read(cx);
+                    } else {
+                        this.held = true;
+                    }
+                });
             }
         }));
     }
@@ -107,7 +130,8 @@ impl LogReader {
             self.clear(cx);
             return None;
         }
-        self.changes.clear();
+        self.changes = PageChanges::default();
+        self.revision += 1;
         let delay = match answer {
             Ok(mut answer) => {
                 let delay = if answer.more { Duration::ZERO } else { FOLLOW };
@@ -116,29 +140,36 @@ impl LogReader {
                 self.state = ReadState::Current;
                 Some(delay)
             }
-            Err(error) if expired(&error) => {
+            Err(error) if error.status() == Some(401) => {
                 self.clear(cx);
                 self.session
                     .update(cx, |session, cx| session.report(&error, cx));
                 None
             }
-            Err(error)
-                if error.is_transient()
-                    || error.status().is_some_and(|s| (200..300).contains(&s)) =>
-            {
-                if !matches!(self.state, ReadState::Behind(_)) {
-                    self.state = ReadState::Behind(format::now());
-                }
-                Some(FOLLOW.max(error.retry_after().unwrap_or_default()))
-            }
-            Err(error) => {
+            Err(error) if matches!(error.status(), Some(403 | 404)) => {
                 self.clear(cx);
                 if error.status() == Some(404) {
                     self.state = ReadState::Missing;
                 }
                 None
             }
+            Err(error)
+                if matches!(error.status(), Some(400 | 410)) && self.cursor.take().is_some() =>
+            {
+                self.history.interrupted();
+                Some(Duration::ZERO)
+            }
+            Err(error) => {
+                if !matches!(self.state, ReadState::Behind(_)) {
+                    self.state = ReadState::Behind(format::now());
+                }
+                let interval = if error.is_transient() { FOLLOW } else { RETRY };
+                Some(interval.max(error.retry_after().unwrap_or_default()))
+            }
         };
+        // A visible view draws the answer and immediately resumes a held
+        // read when more is ready. A hidden view waits for its next frame.
+        self.drawn = false;
         cx.notify();
         delay
     }

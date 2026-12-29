@@ -32,7 +32,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          up is ready to run with healthy, and is not found with
                          broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
-  --view logs            Show sample logs on the service screen or panel
+  --view <name>          logs or logs-offline on the service screen or panel
   --text-size <percent>  Text size from 100 to 200 [100]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
@@ -75,6 +75,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         service: FakeService::Mixed,
         panel: false,
         logs: false,
+        offline_logs: false,
         text_size: 100,
         size: (1280, 800),
         scale: 1.,
@@ -164,6 +165,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--view" if value == "logs" => snapshot.logs = true,
+            "--view" if value == "logs-offline" => {
+                snapshot.logs = true;
+                snapshot.offline_logs = true;
+            }
             "--text-size" => {
                 snapshot.text_size = value.parse().map_err(|_| unknown())?;
                 if !canaveral_console::kit::text_size::STEPS.contains(&snapshot.text_size) {

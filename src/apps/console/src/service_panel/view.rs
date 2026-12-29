@@ -967,26 +967,18 @@ impl ServicePanel {
     pub(super) fn head(
         &self,
         known: Option<(&ServiceResource, &[Copy])>,
-        compact: bool,
-        show_status: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let name = known.map(|(service, _)| service.spec.name.clone());
-        let status = known
-            .filter(|_| show_status)
-            .map(|(service, copies)| self.glance(service, copies, false, cx));
-        let (inside, below) = if compact {
-            (None, status)
-        } else {
-            (status, None)
-        };
-        let title = div()
+        div()
+            .flex_none()
             .flex()
             .items_start()
-            .gap(kit::points(if compact { 4. } else { 12. }))
-            .when(!compact, |row| {
-                row.child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
-            })
+            .gap(kit::points(12.))
+            .px(kit::points(16.))
+            .pt(kit::points(16.))
+            .pb(kit::points(16.))
+            .child(kit::symbol_tile(Symbol::Kind(Kind::Service), cx))
             .child(
                 div()
                     .flex_1()
@@ -1002,11 +994,13 @@ impl ServicePanel {
                             .aria_level(2)
                             .aria_label(name.clone())
                             .truncate()
-                            .text_size(kit::points(if compact { 16. } else { 20. }))
+                            .text_size(kit::points(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(name)
                     }))
-                    .children(inside),
+                    .children(
+                        known.map(|(service, copies)| self.glance(service, copies, false, cx)),
+                    ),
             )
             .child(
                 div()
@@ -1032,15 +1026,7 @@ impl ServicePanel {
                         &self.buttons[1],
                         cx.listener(|this, _, window, cx| this.close(window, cx)),
                     )),
-            );
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .px(kit::points(if compact { 8. } else { 16. }))
-            .py(kit::points(if compact { 4. } else { 16. }))
-            .child(title)
-            .children(below)
+            )
             .into_any_element()
     }
 
@@ -1053,7 +1039,7 @@ impl ServicePanel {
     ) -> AnyElement {
         let mut name = SharedString::from(list_words::PANEL);
         let (head, body, foot) = match content {
-            Loaded::Not(state) => (self.head(None, low, true, cx), vec![state], None),
+            Loaded::Not(state) => (self.head(None, cx), vec![state], None),
             Loaded::Service(service, copies) => {
                 name = service.spec.name.clone().into();
                 let mut body = vec![];
@@ -1089,11 +1075,7 @@ impl ServicePanel {
                     .border_color(hsla(kit::palette(cx).edge))
                     .children(self.changes(&service, cx))
                     .child(self.actions(&service, cx));
-                (
-                    self.head(Some((&service, &copies)), low, true, cx),
-                    body,
-                    Some(foot),
-                )
+                (self.head(Some((&service, &copies)), cx), body, Some(foot))
             }
         };
         let switch = foot.as_ref().map(|_| self.switch_row(cx));
