@@ -578,6 +578,32 @@ async fn closing_a_view_after_sending_keeps_the_outcome(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn a_change_that_is_let_go_still_arrives_and_leaves_nothing(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    open(cx, fixture.connection()).await;
+    settle(cx);
+    let answer = fixture.api.reply_later("editMe");
+    let body = Body::raw(json!({ "displayName": "Ada" }));
+    let call = fixture.api.client().edit_me(4, body);
+    let settled = Rc::new(Cell::new(false));
+    let slot = settled.clone();
+    let mutations = cx.update(|cx| Mutations::global(cx));
+    let id = mutations.update(cx, |store, cx| {
+        let done = move |state: &MutationState, _: &mut _| {
+            slot.set(matches!(state, MutationState::Done(_)));
+        };
+        let id = store.send_then(call, done, cx);
+        store.let_go(id);
+        id
+    });
+    assert!(cx.update(|cx| mutations.read(cx).state(id).is_some()));
+    answer.send(FakeResponse::new(200, json!({ "displayName": "Ada" })));
+    settle(cx);
+    assert!(settled.get(), "what follows a change still happens");
+    assert!(cx.update(|cx| mutations.read(cx).state(id).is_none()));
+}
+
+#[gpui_kit::test]
 async fn a_change_with_an_unknown_outcome_is_sent_again_as_itself(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     open(cx, fixture.connection()).await;
