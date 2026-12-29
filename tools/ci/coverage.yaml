@@ -5191,6 +5191,18 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::work_queue::room_goes_to_the_highest_level_and_then_to_what_waited_longest
   - capabilities:
+      - cli:priority
+      - cli:priority show
+      - cli:priority update
+      - cli:priority project
+      - cli:priority maximum
+      - cli:priority set
+    checks:
+      - job: core/foundation
+        tests:
+          - http::priority_levels_are_set_and_followed_over_http
+          - canaveral-bin::cli::priority::tests::a_level_is_found_by_its_name_or_id_and_never_guessed
+  - capabilities:
       - feature:priority-level-order-without-starvation
       - feature:priority-numbers-become-levels
       - feature:priority-admission-replay
