@@ -843,9 +843,17 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
     Ok(())
 }
 
-/// Whether `work` got its permit before the last drain of its node. That stays
-/// so after the drain is over.
+/// Whether `work` is the run of a VM that got its permit before the last drain
+/// of its node, which has to end it. That stays so after the drain is over: the
+/// VM comes back under a new permit.
 pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let Collection::Permanent {
+        resource_kind: PermanentKind::Vm,
+        ..
+    } = work.object.collection
+    else {
+        return Ok(false);
+    };
     let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
     Ok(through >= work.permit.id)
 }
@@ -2341,6 +2349,17 @@ pub(super) fn execution(
         retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
+        drained: match permit {
+            Some(permit) => drained(
+                reader,
+                PermanentWork {
+                    object,
+                    replica,
+                    permit,
+                },
+            )?,
+            None => false,
+        },
         resource,
         permit,
         runnable,
