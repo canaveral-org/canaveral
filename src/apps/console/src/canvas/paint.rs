@@ -1043,7 +1043,7 @@ impl Pen<'_> {
             }
         }
         let hovered = view.hovered_port == Some(tip);
-        let color = if dot.start_disabled && !dot.connected {
+        let color = if dot.start_disabled {
             colors.quiet
         } else if hovered {
             colors.ink
