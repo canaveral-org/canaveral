@@ -24,7 +24,7 @@ pub fn operator_only() -> Vec<String> {
 /// The diagnostics come from one control node, not from the installation as
 /// a whole.
 pub const DIAGNOSTICS_INTRO: &str =
-    "These come from the control machine that answered. Another control machine may report different values.";
+    "This is the status of the machine that answered. Other machines may report different values.";
 
 fn role(role: &InstallationDiagnosticsRolesItem) -> &str {
     match role {
@@ -35,12 +35,49 @@ fn role(role: &InstallationDiagnosticsRolesItem) -> &str {
     }
 }
 
-/// Every field of the diagnostics, with a plain label, in the order shown.
-pub fn diagnostics(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, String)> {
+/// What an operator needs to check at a glance.
+pub fn status(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, String)> {
+    let duties: Vec<_> = diagnostics
+        .roles
+        .iter()
+        .filter_map(|role| match role {
+            InstallationDiagnosticsRolesItem::Control => Some("Manages the installation"),
+            InstallationDiagnosticsRolesItem::Host => Some("Runs apps and other workloads"),
+            _ => None,
+        })
+        .collect();
+    let recovery = match &diagnostics.loss_retention {
+        None => "No extra history is being kept for recovery.",
+        Some(retention) if retention.warning => {
+            "The history kept for recovery is close to its limit. At that limit, the installation refuses most new changes until the machines that confirm changes catch up. If the warning persists, check that those machines are online and can reach one another."
+        }
+        Some(_) => "The machine is keeping extra history for recovery.",
+    };
+    vec![
+        (
+            "What this machine does",
+            if duties.is_empty() {
+                "See Technical details.".into()
+            } else {
+                duties.join(". ")
+            },
+        ),
+        ("Canaveral version", diagnostics.daemon_version.clone()),
+        ("Running for", format::duration(diagnostics.uptime_seconds)),
+        (
+            "Space used by installation records",
+            format::bytes(diagnostics.store.size_bytes),
+        ),
+        ("Recovery history", recovery.into()),
+    ]
+}
+
+/// Values used to identify the machine and investigate its records.
+pub fn technical(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, String)> {
     let roles: Vec<_> = diagnostics.roles.iter().map(role).collect();
     let store = &diagnostics.store;
     let mut fields = vec![
-        ("Node ID", diagnostics.node_id.to_string()),
+        ("Machine ID", diagnostics.node_id.to_string()),
         (
             "Roles",
             if roles.is_empty() {
@@ -49,10 +86,7 @@ pub fn diagnostics(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, 
                 roles.join(", ")
             },
         ),
-        ("Daemon version", diagnostics.daemon_version.clone()),
-        ("Running for", format::duration(diagnostics.uptime_seconds)),
         ("Store schema", store.schema_version.to_string()),
-        ("Store size", format::bytes(store.size_bytes)),
         (
             "Last applied entry",
             store
@@ -70,6 +104,7 @@ pub fn diagnostics(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, 
                 .collect();
             fields.extend([
                 ("Loss retention", "Held".into()),
+                ("Condition", retention.condition.as_str().into()),
                 (
                     "Retained",
                     format!(
@@ -117,10 +152,11 @@ mod tests {
             "store": { "lastApplied": null, "schemaVersion": 3, "sizeBytes": 2_097_152 },
         });
         let without: InstallationDiagnostics = serde_json::from_value(value.clone()).unwrap();
-        let fields = diagnostics(&without);
+        let fields = technical(&without);
         assert!(fields.contains(&("Roles", "Control, Host, witness".into())));
-        assert!(fields.contains(&("Running for", "1 day 2 hours".into())));
-        assert!(fields.contains(&("Store size", "2.0 MiB".into())));
+        let summary = status(&without);
+        assert!(summary.contains(&("Running for", "1 day 2 hours".into())));
+        assert!(summary.contains(&("Space used by installation records", "2 MB".into())));
         assert!(fields.contains(&("Last applied entry", "None yet".into())));
         assert!(fields.contains(&("Loss retention", "Not held".into())));
 
@@ -130,9 +166,26 @@ mod tests {
             "votersWithoutProof": [], "warning": false, "warningBytes": 786_432,
         });
         let with: InstallationDiagnostics = serde_json::from_value(value).unwrap();
-        let fields = diagnostics(&with);
-        assert!(fields.contains(&("Retained", "512 bytes of 1.0 MiB, in 4 entries".into())));
+        let fields = technical(&with);
+        assert!(status(&with).contains(&(
+            "Recovery history",
+            "The machine is keeping extra history for recovery.".into()
+        )));
+        assert!(fields.contains(&("Condition", "loss_retention_held".into())));
+        assert!(fields.contains(&("Retained", "512 bytes of 1 MB, in 4 entries".into())));
         assert!(fields.contains(&("Voters without proof", "None".into())));
+        let mut warned = with;
+        warned.loss_retention.as_mut().unwrap().warning = true;
+        let summary = status(&warned);
+        let recovery = &summary
+            .iter()
+            .find(|(label, _)| *label == "Recovery history")
+            .unwrap()
+            .1;
+        assert!(recovery.contains("history kept for recovery is close to its limit"));
+        assert!(recovery.contains("refuses most new changes"));
+        assert!(recovery.contains("until the machines that confirm changes catch up"));
+        assert!(recovery.contains("check that those machines are online and can reach one another"));
         let mut labels: Vec<_> = fields.iter().map(|(label, _)| *label).collect();
         labels.sort_unstable();
         labels.dedup();

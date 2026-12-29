@@ -91,7 +91,7 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     let follower = (leader + 1) % voters.len();
     let store = &stores[leader];
     let controller = voters[leader].subject.actor();
-    let checkpoint = control_proof::current(store).await.unwrap();
+    let checkpoint = settled_checkpoint(store).await;
     assert!(checkpoint.voter_sets.iter().all(|set| set.len() == 4));
     let mut inventory = canaverald::inventory(voters[leader].directory.path(), false)
         .await
@@ -129,14 +129,14 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     assert!(!unchanged.cluster.placement.draining);
 
     // The leader certifies the four voters; the follower applies the gate.
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while !store.enable_vm_dispatch().await.unwrap_or(false) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("the four voters did not certify cluster VM dispatch");
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while !stores[follower]
             .vm_dispatch_enabled()
             .await
@@ -313,7 +313,7 @@ async fn operator_drain_on_a_follower_moves_a_protected_vm_through_the_leader_re
     // revocation or replacement receipt, and h1 stays drained, not fenced.
     let through = store.leader_barrier().await.unwrap().through.index;
     for replica in &stores {
-        tokio::time::timeout(DEADLINE, async {
+        tokio::time::timeout(SETTLE_LIMIT, async {
             while replica.health().await.unwrap().last_applied.unwrap() < through {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }

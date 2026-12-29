@@ -398,6 +398,46 @@ fn status(
     Ok(status_with(&claim, reason))
 }
 
+pub(in crate::apply::network) fn public_address(
+    reader: &impl Reader,
+    route: Object,
+    value: &PermanentResource,
+    grants: &impl EndpointGrants,
+) -> Decision<Option<PublicAddress>> {
+    let Some(claim) = claim(reader, route)?.filter(|claim| claim.withdrawal_reason.is_none())
+    else {
+        return Ok(None);
+    };
+    let now = maintenance::clock(reader)?.at;
+    let mut chosen = None;
+    let mut listening = false;
+    for binding in &claim.attachments {
+        let Some(address) = binding.addresses.first() else {
+            continue;
+        };
+        if binding.withdrawn || binding.withdrawal_requested {
+            continue;
+        }
+        // One node that listens is enough, and its address is the one to open.
+        listening = projection::reported_state(reader, route, claim.generation, binding.node, now)?
+            == Some(IngressRuntimeState::Listening);
+        if listening || chosen.is_none() {
+            chosen = Some(*address);
+        }
+        if listening {
+            break;
+        }
+    }
+    let Some(address) = chosen else {
+        return Ok(None);
+    };
+    Ok(Some(PublicAddress {
+        url: format!("http://{}", SocketAddr::new(address, claim.port)),
+        serving: listening
+            || status(reader, route, value, None, grants)?.state == IngressState::Serving,
+    }))
+}
+
 fn status_with(claim: &IngressClaim, reason: IngressReason) -> IngressStatus {
     IngressStatus {
         route_id: claim.route.id,

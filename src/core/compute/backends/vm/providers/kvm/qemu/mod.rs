@@ -107,6 +107,10 @@ pub struct Config {
     pub root: PathBuf,
     pub qemu_system: PathBuf,
     pub qemu_img: PathBuf,
+    /// The folder of a `qemu_system` that brings what it needs instead of
+    /// using the host's: the dynamic `loader`, its libraries in `lib`, QEMU's
+    /// modules in `modules` and its other files in `share`.
+    pub qemu_bundle: Option<PathBuf>,
     /// Trusted executable with early dispatch to [run_helper].
     pub helper: PathBuf,
     /// Dedicated, writable cgroup v2 subtree. The driver creates one cgroup per launch.
@@ -248,6 +252,8 @@ struct Run {
     boot: Uuid,
     helper: PathBuf,
     qemu: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    qemu_bundle: Option<PathBuf>,
     software: bool,
     cgroup_subtree: Option<PathBuf>,
     identity: Option<Identity>,
@@ -271,6 +277,22 @@ struct Run {
 }
 
 impl Run {
+    /// The program to start for QEMU, and what comes before QEMU's own
+    /// arguments.
+    fn program(&self) -> (PathBuf, Vec<std::ffi::OsString>) {
+        let Some(bundle) = &self.qemu_bundle else {
+            return (self.qemu.clone(), Vec::new());
+        };
+        let before = vec![
+            "--library-path".into(),
+            bundle.join("lib").into(),
+            self.qemu.clone().into(),
+            "-L".into(),
+            bundle.join("share").into(),
+        ];
+        (bundle.join("loader"), before)
+    }
+
     fn cgroup(&self, id: Uuid) -> Option<PathBuf> {
         self.cgroup_subtree
             .as_ref()
@@ -564,6 +586,7 @@ impl QemuDriver {
         ]
         .into_iter()
         .chain(config.cgroup_subtree.iter())
+        .chain(config.qemu_bundle.iter())
         .chain(
             config
                 .firmware
@@ -1044,6 +1067,7 @@ impl QemuDriver {
             boot: self.boot,
             helper: self.config.helper.clone(),
             qemu: self.config.qemu_system.clone(),
+            qemu_bundle: self.config.qemu_bundle.clone(),
             software: self.software,
             cgroup_subtree: self.config.cgroup_subtree.clone(),
             identity: None,
@@ -1296,12 +1320,19 @@ impl QemuDriver {
                 };
                 lasting::verify(&record.spec)
                     .map_err(|_| DriverError::Refused(ErrorCode::BaseImageVerificationFailed))?;
-                let (base, stamp) = disk::open_base(
-                    &record.spec.disk.base,
-                    &record.spec.disk.sha256,
-                    record.base_stamp,
-                    &dir,
-                )
+                let sandbox = matches!(mode, StartMode::Sandbox { .. });
+                let (base, stamp) = if sandbox {
+                    // Its disk is a whole copy of the image, checked when it
+                    // was made. The image itself may be gone since then.
+                    disk::open_private(&dir.join(firecracker_adapter::DISK))
+                } else {
+                    disk::open_base(
+                        &record.spec.disk.base,
+                        &record.spec.disk.sha256,
+                        record.base_stamp,
+                        &dir,
+                    )
+                }
                 .map_err(|_| DriverError::Refused(ErrorCode::BaseImageVerificationFailed))?;
                 let (lock, dir, mut current) = self.lock_owned(handle)?;
                 authorize_supervisor(current.supervisor_verifier, self.supervisor)?;
@@ -1317,8 +1348,21 @@ impl QemuDriver {
                     continue;
                 }
                 base_stamp_check(stamp, &base)?;
-                if current.base_stamp != Some(stamp) {
-                    current.base_stamp = Some(stamp);
+                // The pinned engine can be newer than the one that ran the
+                // sandbox before its pause.
+                let updated = match (&self.firecracker, &mut current.firecracker) {
+                    (Some(pool), Some(runtime))
+                        if sandbox && runtime.engine_directory != pool.engine_directory =>
+                    {
+                        runtime.engine_directory = pool.engine_directory.clone();
+                        true
+                    }
+                    _ => false,
+                };
+                if updated || (!sandbox && current.base_stamp != Some(stamp)) {
+                    if !sandbox {
+                        current.base_stamp = Some(stamp);
+                    }
                     write_owner(&dir.join(RECORD), &current).map_err(|_| {
                         DriverError::OutcomeUnknown(
                             ErrorCode::CannotConfirmDurableInstanceDirectory,
@@ -1729,6 +1773,58 @@ impl QemuDriver {
             .map_err(|_| DriverError::Refused(ErrorCode::DeadlineIsOutOfRange))?;
         self.scoped(owner)
             .start_inner(instance, StartMode::Sandbox { deadline_ns })
+    }
+
+    /// Forget the run of a stopped sandbox and make its disk durable.
+    pub(crate) fn keep_sandbox(
+        &self,
+        instance: &InstanceHandle,
+        owner: &SupervisorToken,
+    ) -> Result<()> {
+        let scoped = self.scoped(owner);
+        let (_lock, dir, record) = scoped.lock_owned(instance)?;
+        authorize_supervisor(record.supervisor_verifier, scoped.supervisor)?;
+        if self.retiring_identity(instance.id)? {
+            return Err(DriverError::Refused(ErrorCode::InstanceStopIsInProgress));
+        }
+        File::open(dir.join(firecracker_adapter::DISK))
+            .and_then(|disk| disk.sync_all())
+            .map_err(|_| {
+                DriverError::OutcomeUnknown(ErrorCode::CannotConfirmDurableInstanceDirectory)
+            })?;
+        let Some(run) = read_run(&dir)? else {
+            return Ok(());
+        };
+        if process_for(&run, self.boot)?.is_some() {
+            return Err(DriverError::Refused(
+                ErrorCode::InstanceStillHasALiveProcess,
+            ));
+        }
+        if absent_state(&dir, instance.id, &run, self.boot)? != VmState::Stopped {
+            return Err(DriverError::OutcomeUnknown(
+                ErrorCode::CannotVerifyWorkloadStop,
+            ));
+        }
+        if run.boot == self.boot {
+            watchdog::remove_cgroup(instance.id, &run)?;
+            watchdog::remove_watch_group(instance.id, &run)?;
+        }
+        clear_run(&dir, &run)
+    }
+
+    pub(crate) fn sandbox_remains(&self, id: Uuid) -> Result<crate::firecracker::SandboxRemains> {
+        let dir = self.instance_directory(id);
+        let processes = match &self.config.cgroup_subtree {
+            Some(subtree) => watchdog::sandbox_runs(subtree, id).map_err(|_| {
+                DriverError::OutcomeUnknown(ErrorCode::CannotVerifyEmptyInstanceCgroup)
+            })?,
+            None => false,
+        };
+        Ok(crate::firecracker::SandboxRemains {
+            record: path_present(&dir.join(RECORD))?,
+            disk: path_present(&dir.join(firecracker_adapter::DISK))?,
+            processes,
+        })
     }
 
     pub(crate) fn recover_sandbox_for_cleanup(
@@ -2195,6 +2291,11 @@ impl Driver for QemuDriver {
         let accelerator_present = kvm_available();
         let available = (accelerator_present || self.software)
             && process::native_available(&self.config.qemu_system)
+            && self
+                .config
+                .qemu_bundle
+                .as_ref()
+                .is_none_or(|bundle| process::native_available(&bundle.join("loader")))
             && self.firecracker.as_ref().is_none_or(|pool| {
                 firecracker_adapter::validate_runtime(&pool.runtime(*pool.ids.start())).is_ok()
             });

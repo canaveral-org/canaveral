@@ -3,7 +3,8 @@ use canaveral_domain_cluster::{NodeActor, PermanentWork};
 use canaveral_domain_container::ServiceImages;
 pub use canaveral_domain_container::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 use canaveral_domain_foundation::{Object, ProjectScope, Timestamp, Version};
-use serde::{Deserialize, Serialize};
+use canaveral_domain_storage::OwnImageSpec;
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -14,6 +15,10 @@ pub struct RemoteDispatch {
     pub assignment_id: Uuid,
     pub spec: PermanentSpec,
     pub images: ServiceImages,
+    /// The project's own system image that a VM starts from. The host knows
+    /// the listed ones itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_image: Option<Box<OwnImageSpec>>,
     pub progress: Option<RemoteProgress>,
 }
 
@@ -63,9 +68,27 @@ pub enum RemoteVolumeWork {
 #[serde(deny_unknown_fields)]
 pub struct ServiceMoves {
     /// Extra copies by their own slot number, above the desired slots.
+    #[serde(deserialize_with = "by_number")]
     pub standins: BTreeMap<u16, StandIn>,
     /// Slots whose copy must stop, with the exact reservation it holds.
+    #[serde(deserialize_with = "by_number")]
     pub withdrawn: BTreeMap<u16, WithdrawnSlot>,
+}
+
+/// Snapshot rows buffer nested fields and hand numeric keys over as
+/// strings, which is also how they are stored.
+fn by_number<'de, D: Deserializer<'de>, K: Ord + std::str::FromStr, T: Deserialize<'de>>(
+    decoder: D,
+) -> Result<BTreeMap<K, T>, D::Error> {
+    BTreeMap::<String, T>::deserialize(decoder)?
+        .into_iter()
+        .map(|(key, value)| {
+            let key = key
+                .parse()
+                .map_err(|_| D::Error::custom("invalid numeric key"))?;
+            Ok((key, value))
+        })
+        .collect()
 }
 
 /// An extra copy that serves next to a desired slot, so that slot can stop.
@@ -77,6 +100,9 @@ pub struct StandIn {
     /// The generation this copy runs.
     pub generation: Version,
     pub reason: MoveReason,
+    /// The extra copy on a draining host that this copy is taking over from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<u16>,
     /// The home slot serves again: stop this copy and forget it.
     pub retiring: bool,
 }
@@ -106,16 +132,25 @@ pub struct WithdrawnSlot {
 pub struct ServiceRollout {
     /// Desired slots that stay on an earlier generation, with that
     /// generation. A slot that is not named runs the current settings.
+    #[serde(deserialize_with = "by_number")]
     pub kept: BTreeMap<u16, Version>,
     /// The settings of those generations. They go when no slot needs them.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "by_number"
+    )]
     pub settings: BTreeMap<Version, EarlierSettings>,
     /// A restart asked for new copies from this generation on. An earlier
     /// copy has to go even when its settings are the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_from: Option<Version>,
     /// New copies without a health check, and since when each keeps running.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "by_number"
+    )]
     pub settling: BTreeMap<u16, SettlingCopy>,
 }
 
@@ -147,6 +182,8 @@ pub struct EarlierSettings {
 pub enum ServiceMove {
     /// Add an extra copy for the slot `home`.
     Cover { home: u16 },
+    /// Start another copy with the settings of this extra copy.
+    Rehome { slot: u16 },
     /// Tell the copy in `replica` to stop and give up its reservation.
     Vacate { replica: u16 },
     /// The home slot serves again: stop the extra copy in `slot`.
@@ -196,12 +233,24 @@ pub enum RemotePlacement {
         progress: RemoteProgress,
         enrolment_key: String,
     },
+    /// Record that this host is about to receive the current value of every
+    /// secret that the service of an accepted, not yet started execution names.
+    DeliverSecrets {
+        work: PermanentWork,
+        enrolment_key: String,
+    },
     /// Release a cleaned remote replica's reservation: an older generation's,
     /// or one the restart policy leaves unused at this generation. For the highest
     /// retiring slot, finish scale-down once it is unbound. For a deleting
     /// service, the last desired slot then confirms removal.
     /// A withdrawn slot's reservation and a retired extra copy go the same way.
     Release { object: Object, replica: u16 },
+    /// Let go of a wanted replica whose node was removed, so that it can start
+    /// on another node. Without a permit nothing runs there, and this gives its
+    /// reservation back. With one, the reservation is released first, which
+    /// asks for proof that the permit can run nothing any more, and this
+    /// forgets the permit.
+    Replace { object: Object, replica: u16 },
     /// Take the next step in moving a service off a draining host. Refused
     /// unless it still is the next step for the committed state.
     Move { object: Object, next: ServiceMove },

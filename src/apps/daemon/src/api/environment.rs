@@ -9,7 +9,7 @@
 //! public path and are not served here.
 
 use super::{body, input::timed, input::Decoded, required, Binding, Endpoint, Ids, Read};
-use crate::ApiResult;
+use crate::{ephemeral_scheduler::Offers, ApiResult};
 use axum::{extract::Request, http::Method, response::IntoResponse, response::Response, Json};
 use canaveral_api::OperationId;
 use canaveral_domain::*;
@@ -21,7 +21,13 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::CancelEphemeral, Endpoint::CancelEphemeral),
     (OperationId::RenewEphemeral, Endpoint::RenewEphemeral),
     (OperationId::ReleaseEphemeral, Endpoint::ReleaseEphemeral),
+    (OperationId::PauseEphemeral, Endpoint::PauseEphemeral),
+    (OperationId::ResumeEphemeral, Endpoint::ResumeEphemeral),
     (OperationId::ExplainEphemeral, Endpoint::ExplainEphemeral),
+    (
+        OperationId::ListEphemeralChoices,
+        Endpoint::EphemeralChoices,
+    ),
     (
         OperationId::GetOrganisationEphemeralPolicy,
         Endpoint::OrganisationEphemeralPolicy,
@@ -70,12 +76,13 @@ input!(EphemeralSubmit {
     priority: Option<u8>,
     level: Option<u16>,
     preemptible: bool,
+    pause_at_end: Option<bool>,
     queue_ttl_seconds: Option<u32>,
 });
 
 /// Whether the endpoint needs the ephemeral clock: renew, explain and a
 /// protected submit. `state.store.ephemeral_clock_available()` is Cluster's
-/// single-voter guard that the caller asks.
+/// guard that the caller asks.
 pub(super) fn requires_clock(endpoint: Endpoint, protected: bool) -> bool {
     matches!(
         endpoint,
@@ -88,17 +95,26 @@ pub(super) fn times_list(endpoint: Endpoint) -> bool {
     matches!(endpoint, Endpoint::EphemeralRequests)
 }
 
-/// Whether a command on the endpoint answers 200 and not 201: cancel, renew
-/// and release act on a request that exists.
+/// Whether a command on the endpoint answers 200 and not 201: these act on a
+/// request that exists.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
     matches!(
         endpoint,
-        Endpoint::CancelEphemeral | Endpoint::RenewEphemeral | Endpoint::ReleaseEphemeral
+        Endpoint::CancelEphemeral
+            | Endpoint::RenewEphemeral
+            | Endpoint::ReleaseEphemeral
+            | Endpoint::PauseEphemeral
+            | Endpoint::ResumeEphemeral
     )
 }
 
 /// Environment's reads. `None` for an endpoint Environment does not read.
-pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
+/// The nodes' offers are not committed, so the caller passes them.
+pub(super) fn query(
+    endpoint: Endpoint,
+    ids: &Ids,
+    offers: Option<&Offers>,
+) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
         Endpoint::EphemeralRequests => Read::List,
         Endpoint::EphemeralRequest => {
@@ -108,9 +124,14 @@ pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {
             organisation_id: ids.organisation()?,
         }),
         Endpoint::EphemeralQueue => Read::Query(QueryKind::EphemeralQueue),
+        Endpoint::EphemeralChoices => Read::Query(QueryKind::EphemeralChoices {
+            project: ids.project()?,
+            offers: offers.map(Offers::current).unwrap_or_default(),
+        }),
         Endpoint::ExplainEphemeral => Read::Query(QueryKind::ExplainEphemeral {
             project: ids.project()?,
             request_id: required(ids.request_id)?,
+            offers: offers.and_then(Offers::for_explanation),
         }),
         Endpoint::OrganisationEphemeralPolicy => {
             Read::Query(QueryKind::EphemeralPolicy(EphemeralScope::Organisation {
@@ -153,6 +174,8 @@ pub(super) async fn mutation(
             | CancelEphemeral
             | RenewEphemeral
             | ReleaseEphemeral
+            | PauseEphemeral
+            | ResumeEphemeral
             | OrganisationEphemeralCeiling
             | OrganisationEphemeralPolicy
             | ProjectEphemeralPolicy,
@@ -188,6 +211,7 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         // Without a number or a level: the default of its kind.
                         level: input.priority.is_none().then(|| input.level.unwrap_or(0)),
                         preemptible: input.preemptible,
+                        pause_at_end: input.pause_at_end.unwrap_or_default(),
                         queue_deadline: 0,
                     },
                 },
@@ -215,6 +239,16 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
             request_id: required(ids.request_id)?,
             generation: body::<EphemeralGeneration>(request).await?.generation,
         },
+        PauseEphemeral => Mutation::PauseEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
+        ResumeEphemeral => Mutation::ResumeEphemeral {
+            project: ids.project()?,
+            request_id: required(ids.request_id)?,
+            generation: body::<EphemeralGeneration>(request).await?.generation,
+        },
         OrganisationEphemeralCeiling => Mutation::SetEphemeralCeiling {
             organisation_id: ids.organisation()?,
             policy: body(request).await?,
@@ -233,4 +267,21 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
         },
         _ => return Err(ErrorCode::Internal.into()),
     })
+}
+
+/// Says on a read that the machine of a request is silent. The time is that of
+/// this machine's own clock: the committed one stands still while control is off.
+pub(super) fn annotate(resource: &Resource, body: &mut serde_json::Value, offers: Option<&Offers>) {
+    let (Resource::Ephemeral(request), Some(offers)) = (resource, offers) else {
+        return;
+    };
+    let Some(lease) = request.lease.filter(|lease| lease.ended_as.is_none()) else {
+        return;
+    };
+    if request.state.running() || request.state.paused() || request.state == EphemeralState::Pausing
+    {
+        if let Some(elapsed) = offers.silence(lease.node, std::time::Instant::now()) {
+            body["lease"]["silentSince"] = crate::now().saturating_sub(elapsed.as_secs()).into();
+        }
+    }
 }

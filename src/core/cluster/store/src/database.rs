@@ -1496,19 +1496,34 @@ fn migrate(
             // Format 66 gates hostname backend access and route redirects.
             // Format 67 gates service ports open to clients.
             // Format 68 gates project secrets.
-            // Format 69 gates databases with a server.
-            // Format 70 gates stopped VMs and their SSH keys.
+            // Format 69 gates stopped VMs and their SSH keys.
+            // Format 70 gates volume names, managers and usage.
             // Format 71 gates moving services off a draining host.
-            // Format 72 gates volume names, managers and usage.
+            // Format 72 gates the internet access of a service.
             // Format 73 gates volume snapshots and restored volumes.
-            // Format 74 gates priority levels.
-            // Format 75 gates nested volume paths, temporary folders and
+            // Format 74 gates the report of a full node.
+            // Format 75 gates the apps a project shows to its members.
+            // Format 76 gates the delivery of secrets.
+            // Format 77 gates the clock and placement with several voters.
+            // Format 78 gates the environment variables of secrets.
+            // Format 79 gates one secrets key for several control nodes.
+            // Format 80 gates the snapshot schedule of a volume.
+            // Format 81 gates priority levels.
+            // Format 82 gates stored settings and the record of their changes.
+            // Format 83 gates nested volume paths, temporary folders and
             // commands given by name.
-            // Format 76 gates moving a volume to another node.
-            // Format 77 gates the earlier settings of a service.
-            // Format 78 gates replacing the copies of a service one by one.
+            // Format 84 gates the system images of a project.
+            // Format 85 gates paused environments.
+            // Format 86 gates starting the copies of a removed host elsewhere.
+            // Format 87 gates moving a volume to another node.
+            // Format 88 gates a service's AI model and HTTP health path.
+            // Format 89 gates databases with a server.
+            // Format 90 gates the earlier settings of a service.
+            // Format 91 gates environments that pause at their end.
+            // Format 92 records microVM start times and gates forced lease return.
+            // Format 93 records which service copies still run earlier settings.
             // None of them changes the SQLite tables.
-            56..=78 => {
+            56..=93 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

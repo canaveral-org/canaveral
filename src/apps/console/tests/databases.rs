@@ -19,8 +19,8 @@ use canaveral_sdk::{
     ErrorCode,
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, INDEX,
-    LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
+    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, LAB,
+    ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
 };
 use gpui_kit::{
     px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -128,12 +128,17 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
         "Change service orders",
         "Disconnect orders",
         "Connect cache",
+        "Delete cache",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     // A database that is not connected has nothing to disconnect.
     assert!(!tree.contains("Disconnect cache"), "{tree}");
-    // Nothing claims that a database runs or is healthy.
+    // A database without a server has nothing to stop, only PostgreSQL can get
+    // one, and nothing claims that it runs or is healthy.
+    for button in ["Stop orders", "Start cache", "Stop cache"] {
+        assert!(!tree.contains(button), "offers {button}: {tree}");
+    }
     for claim in ["Running", "Healthy", "Ready", "password"] {
         assert!(!tree.contains(claim), "claims {claim}: {tree}");
     }
@@ -144,10 +149,9 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     let tree = spoken(cx, window);
-    let unnamed = format!("volume-{}", &INDEX[INDEX.len() - 12..]);
     for expected in [
-        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API".to_owned(),
-        format!("{unnamed}, volume of 2 GiB, Being made, not used by a service"),
+        "uploads, volume of 10 GB, In use, used by Example API".to_owned(),
+        "index, volume of 2 GB, Being made, not used by a service".to_owned(),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
     }
@@ -162,8 +166,8 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
         .reply("listServices", FakeResponse::new(200, common::services()));
     click(cx, window, "refresh-databases");
     let tree = spoken(cx, window);
-    assert!(tree.contains("volume of 10 GiB, Being removed"), "{tree}");
-    assert!(!tree.contains(&unnamed), "{tree}");
+    assert!(tree.contains("volume of 10 GB, Being removed"), "{tree}");
+    assert!(!tree.contains("index, volume"), "{tree}");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find(format!("volume-{UPLOADS}")).visible());
@@ -260,7 +264,7 @@ async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
     .await;
     let tree = spoken(cx, window);
     for expected in [
-        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API (being removed)",
+        "uploads, volume of 10 GB, In use, used by Example API (being removed)",
         "orders, PostgreSQL, Connected to Example API (being removed)",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -284,7 +288,7 @@ async fn a_volume_that_no_service_holds_may_belong_to_a_virtual_machine(cx: &mut
     })
     .await;
     let tree = spoken(cx, window);
-    let held = "volume of 10 GiB, Attached, a virtual machine may use it";
+    let held = "volume of 10 GB, Attached, a virtual machine may use it";
     assert!(tree.contains(held), "{tree}");
     // The service of this database is not in the list either.
     assert!(tree.contains("which this project does not list"), "{tree}");
@@ -309,7 +313,7 @@ async fn volumes_show_without_a_database_and_when_the_services_are_refused(
     })
     .await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("volume of 10 GiB, In use"), "{tree}");
+    assert!(tree.contains("volume of 10 GB, In use"), "{tree}");
     // Who uses it is not known, so nothing says that nobody does.
     assert!(!tree.contains(volume_words::UNUSED), "{tree}");
     assert!(!tree.contains(words::EMPTY), "{tree}");
@@ -560,11 +564,9 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, "new-database");
     let new = dialog(cx, &shell);
-    // Before anything is created, the dialog says what cannot be undone yet.
+    // Before anything is created, the dialog says what it takes.
     let tree = spoken(cx, window);
-    for expected in [words::NEW_INTRO, "This screen cannot delete a database yet"] {
-        assert!(tree.contains(expected), "lacks {expected}: {tree}");
-    }
+    assert!(tree.contains(words::NEW_INTRO), "{tree}");
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());
 
     // A name that is not a DNS label is refused before anything is sent.
@@ -705,6 +707,10 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, format!("disconnect-{ORDERS}"));
     let disconnect = dialog(cx, &shell);
+    cx.update(|cx| {
+        assert!(disconnect.read(cx).is_destructive());
+        assert_eq!(disconnect.read(cx).note(), ["orders"]);
+    });
     assert!(spoken(cx, window).contains(words::DISCONNECT_INTRO));
     fixture.api.reply(
         "bindDatabase",
@@ -739,4 +745,187 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let tree = spoken(cx, window);
     assert!(tree.contains("orders, PostgreSQL, Not connected"), "{tree}");
     assert!(!tree.contains("Disconnect orders"), "{tree}");
+}
+
+/// The databases of the project, when it has only `database`.
+fn only(database: &Value) -> Value {
+    json!({ "items": [database], "nextCursor": null, "watchCursor": null })
+}
+
+/// The Databases screen of a project that has only `database`.
+async fn on_database(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    database: Value,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    on_databases(cx, fixture, |fixture| {
+        fixture.answer_projects();
+        answer_reload(fixture, only(&database));
+        answer_volumes(fixture, &[]);
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+    })
+    .await
+}
+
+#[gpui_kit::test]
+async fn a_database_is_stopped_and_started_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut running = common::served_orders("running", "running", Some(SERVICE));
+    running["status"]["address"] = json!("orders-db.cvl");
+    let (window, shell) = on_database(cx, &fixture, running).await;
+    let tree = spoken(cx, window);
+    let shown = "orders, PostgreSQL 18.7, Running at orders-db.cvl, Connected to Example API";
+    assert!(tree.contains(shown), "{tree}");
+    assert!(!tree.contains("Start orders"), "{tree}");
+
+    let run = format!("run-{ORDERS}");
+    click(cx, window, run.clone());
+    let stop = dialog(cx, &shell);
+    cx.update(|cx| assert_eq!(stop.read(cx).note(), ["orders"]));
+    assert!(spoken(cx, window).contains(words::STOP_INTRO));
+    // Opening the dialog changes nothing, and a refusal keeps it open.
+    assert_eq!(count(&fixture, "setDatabaseRunning"), 0);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(stage(cx, &stop), refused(ErrorCode::PermissionDenied));
+
+    let mut stopping = common::served_orders("stopped", "stopping", Some(SERVICE));
+    stopping["version"] = json!(5);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, stopping.clone()),
+    );
+    answer_reload(&fixture, only(&stopping));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    let path = format!("/databases/{ORDERS}/running");
+    assert!(sent.path.ends_with(&path), "{}", sent.path);
+    assert_eq!(sent.body, json!({ "running": false }));
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("PostgreSQL 18.7, Stopping,"), "{tree}");
+    assert!(!tree.contains("Stop orders"), "{tree}");
+
+    // One that still stops can be started again, on its new version.
+    let mut starting = common::served_orders("running", "starting", Some(SERVICE));
+    starting["version"] = json!(6);
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, starting.clone()),
+    );
+    answer_reload(&fixture, only(&starting));
+    click(cx, window, run);
+    assert!(spoken(cx, window).contains(words::START_INTRO));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    assert_eq!(sent.body, json!({ "running": true }));
+    assert_eq!(sent.expected_version, Some(5));
+    assert!(spoken(cx, window).contains("PostgreSQL 18.7, Starting,"));
+}
+
+/// Only PostgreSQL has a server, so only it can be started.
+#[gpui_kit::test]
+async fn a_database_from_before_servers_is_started_for_the_first_time(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Start orders"), "{tree}");
+    assert!(!tree.contains("Start cache"), "{tree}");
+
+    click(cx, window, format!("run-{ORDERS}"));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::START_FIRST), "{tree}");
+    let starting = common::served_orders("running", "starting", Some(SERVICE));
+    fixture.api.reply(
+        "setDatabaseRunning",
+        FakeResponse::new(200, starting.clone()),
+    );
+    answer_reload(&fixture, only(&starting));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "setDatabaseRunning");
+    assert_eq!(sent.body, json!({ "running": true }));
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(spoken(cx, window).contains("PostgreSQL 18.7, Starting,"));
+}
+
+#[gpui_kit::test]
+async fn a_database_is_deleted_only_after_its_name_is_typed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let running = common::served_orders("running", "running", Some(SERVICE));
+    let (window, shell) = on_database(cx, &fixture, running).await;
+    click(cx, window, format!("delete-{ORDERS}"));
+    let delete = dialog(cx, &shell);
+    cx.update(|cx| {
+        assert!(delete.read(cx).is_destructive());
+        assert_eq!(delete.read(cx).note(), ["orders"]);
+    });
+    assert!(spoken(cx, window).contains(words::DELETE_INTRO));
+    // Nothing is sent without the name, or with another one.
+    let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
+    for typed in ["", "order"] {
+        retype(cx, window, &name, typed);
+        click(cx, window, "submit");
+        assert_eq!(
+            stage(cx, &delete),
+            Stage::Editing(Some(errors::DATABASE_NAME_DIFFERS)),
+            "{typed}"
+        );
+    }
+    assert_eq!(count(&fixture, "deleteDatabase"), 0);
+
+    // While a service uses it, the refusal says what to do first.
+    retype(cx, window, &name, "orders");
+    fixture.api.reply(
+        "deleteDatabase",
+        FakeResponse::problem(409, "parent_not_empty"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &delete),
+        Stage::Editing(Some(errors::DATABASE_CONNECTED))
+    );
+
+    let mut deleting = common::served_orders("deleting", "deleting", None);
+    deleting["version"] = json!(5);
+    fixture
+        .api
+        .reply("deleteDatabase", FakeResponse::new(200, deleting.clone()));
+    answer_reload(&fixture, only(&deleting));
+    click(cx, window, "submit");
+    let sent = last(&fixture, "deleteDatabase");
+    let path = format!("/databases/{ORDERS}");
+    assert!(sent.path.ends_with(&path), "{}", sent.path);
+    assert_eq!(sent.expected_version, Some(4));
+    assert!(!dialog_open(cx, window));
+    // It stays listed until its data is gone, with nothing left to change.
+    let tree = spoken(cx, window);
+    assert!(tree.contains("PostgreSQL 18.7, Being deleted,"), "{tree}");
+    for button in [
+        "Connect orders",
+        "Start orders",
+        "Stop orders",
+        "Delete orders",
+    ] {
+        assert!(!tree.contains(button), "offers {button}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_database_warns_that_its_disk_is_nearly_full(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut running = common::served_orders("running", "running", Some(SERVICE));
+    running["status"]["disk"] =
+        json!({ "usedBytes": 19u64 << 30, "availableBytes": 1u64 << 30, "nearlyFull": true });
+    let (window, _) = on_database(cx, &fixture, running).await;
+    let tree = spoken(cx, window);
+    let shown = "Connected to Example API, 19 GB of disk used, 1 GB free. ";
+    for expected in [shown, words::NEARLY_FULL] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
 }

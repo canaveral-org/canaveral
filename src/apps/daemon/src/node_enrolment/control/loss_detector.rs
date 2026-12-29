@@ -53,6 +53,12 @@ pub(super) trait Control {
         node: NodeActor,
         observation: &mut ReplacementObservation,
     ) -> ReplacementStep;
+    /// Like `advance`, but it answers `Ready` instead of moving a VM.
+    async fn prepare(
+        &self,
+        node: NodeActor,
+        observation: &mut ReplacementObservation,
+    ) -> ReplacementStep;
 }
 
 impl Control for SqliteStore {
@@ -100,6 +106,16 @@ impl Control for SqliteStore {
         observation: &mut ReplacementObservation,
     ) -> ReplacementStep {
         self.advance_stateless_replacement_at(node, observation, super::super::now())
+            .await
+            .unwrap_or(ReplacementStep::Refused(ErrorCode::Unavailable))
+    }
+
+    async fn prepare(
+        &self,
+        node: NodeActor,
+        observation: &mut ReplacementObservation,
+    ) -> ReplacementStep {
+        self.prepare_stateless_replacement_at(node, observation, super::super::now())
             .await
             .unwrap_or(ReplacementStep::Refused(ErrorCode::Unavailable))
     }
@@ -181,6 +197,31 @@ struct Replacement {
     previous: Option<ReplacementStep>,
     /// Unset until the first step, which is due at once.
     due: Option<Due>,
+}
+
+impl Replacement {
+    fn is_due(&self, now: Due) -> bool {
+        self.due.is_none_or(|due| due <= now)
+    }
+
+    fn waits_for_mesh(&self) -> bool {
+        self.previous == Some(ReplacementStep::WaitingForMesh)
+    }
+
+    /// Notes a step. False when the host has to wait before the next one.
+    fn took(&mut self, node: NodeActor, step: ReplacementStep) -> bool {
+        if self.previous.replace(step) != Some(step) {
+            tracing::info!(
+                condition = "protected_vm_replacement",
+                node = %node.node_id, incarnation = node.incarnation, ?step
+            );
+        }
+        let delay = after_step(step);
+        if let Some(delay) = delay {
+            self.due = Some(Due::now() + delay);
+        }
+        delay.is_none()
+    }
 }
 
 #[derive(Default)]
@@ -353,10 +394,25 @@ impl Detector {
             .collect();
         self.replacements.retain(|node, _| closed.contains(node));
         for node in closed {
-            let replacement = self.replacements.entry(node).or_default();
-            if replacement.due.is_none_or(|due| due <= Due::now()) {
-                drive(store, node, replacement).await;
-            }
+            self.replacements.entry(node).or_default();
+        }
+        let now = Due::now();
+        if !self.replacements.values().any(|host| host.is_due(now)) {
+            return;
+        }
+        // Hosts that are lost together wait for the mesh a write apart. When
+        // one is due the others are asked too, or it would move its VMs
+        // before their levels were known.
+        let mut hosts: Vec<_> = self
+            .replacements
+            .iter_mut()
+            .filter(|(_, host)| host.is_due(now) || host.waits_for_mesh())
+            .map(|(node, host)| (*node, host))
+            .collect();
+        if let [(node, replacement)] = &mut hosts[..] {
+            drive(store, *node, replacement).await;
+        } else {
+            drive_by_level(store, hosts).await;
         }
     }
 }
@@ -380,21 +436,79 @@ fn after_step(step: ReplacementStep) -> Option<Duration> {
 async fn drive(store: &impl Control, node: NodeActor, replacement: &mut Replacement) {
     for _ in 0..=PROGRESS_BUDGET {
         let step = store.advance(node, &mut replacement.observation).await;
-        if replacement.previous.replace(step) != Some(step) {
-            tracing::info!(
-                condition = "protected_vm_replacement",
-                node = %node.node_id, incarnation = node.incarnation, ?step
-            );
+        if !replacement.took(node, step) {
+            return;
         }
-        match after_step(step) {
-            Some(delay) => {
-                replacement.due = Some(Due::now() + delay);
-                return;
-            }
-            None => tokio::task::yield_now().await,
-        }
+        tokio::task::yield_now().await;
     }
     replacement.due = Some(Due::now() + MESH_READBACK);
+}
+
+/// Advance several hosts. Each does everything that comes before a move at
+/// once. Then VMs move one at a time, the one on the highest level first
+/// whichever host it was on. No host waits for another one to be ready. One
+/// that still waits for the mesh is asked again after every move, so it takes
+/// its turn as soon as it can.
+async fn drive_by_level(store: &impl Control, mut hosts: Vec<(NodeActor, &mut Replacement)>) {
+    let mut moves = hosts.len() * (PROGRESS_BUDGET + 1);
+    loop {
+        // A move takes room, so every host is asked again after it.
+        let mut asked = Vec::with_capacity(hosts.len());
+        for (node, replacement) in hosts {
+            let level = prepare(store, node, replacement).await;
+            if level.is_some() || replacement.waits_for_mesh() {
+                asked.push((level, node, replacement));
+            }
+        }
+        let highest = asked
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (level, node, _))| level.map(|level| (level, *node, index)))
+            .min();
+        let Some((_, node, index)) = highest else {
+            return;
+        };
+        if moves == 0 {
+            for (level, _, replacement) in asked {
+                if level.is_some() {
+                    replacement.due = Some(Due::now() + MESH_READBACK);
+                }
+            }
+            return;
+        }
+        moves -= 1;
+        let replacement = &mut asked[index].2;
+        let step = store.advance(node, &mut replacement.observation).await;
+        if !replacement.took(node, step) {
+            asked.remove(index);
+        }
+        tokio::task::yield_now().await;
+        hosts = asked
+            .into_iter()
+            .map(|(_, node, replacement)| (node, replacement))
+            .collect();
+    }
+}
+
+/// Advance one host until a VM would move, and return the level of that VM.
+/// `None` when the host has to wait.
+async fn prepare(
+    store: &impl Control,
+    node: NodeActor,
+    replacement: &mut Replacement,
+) -> Option<usize> {
+    for _ in 0..=PROGRESS_BUDGET {
+        let step = store.prepare(node, &mut replacement.observation).await;
+        if let ReplacementStep::Ready(level) = step {
+            return Some(level);
+        }
+        if !replacement.took(node, step) {
+            return None;
+        }
+        tokio::task::yield_now().await;
+    }
+    replacement.due = Some(Due::now() + MESH_READBACK);
+    None
 }
 
 /// A SHA-256 digest of the profile's canonical JSON. It identifies the
@@ -643,6 +757,9 @@ mod tests;
 
 #[cfg(test)]
 mod cadence;
+
+#[cfg(test)]
+mod levels;
 
 #[cfg(test)]
 mod turnover;

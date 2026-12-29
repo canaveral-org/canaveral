@@ -4,6 +4,7 @@
 mod measure;
 mod render;
 mod samples;
+mod window;
 
 use std::{env, error::Error, process::ExitCode};
 
@@ -13,9 +14,10 @@ use render::Moment;
 const USAGE: &str = "\
 Usage: cargo run --example canvas -- <file.png> [options]
        cargo run --release --example canvas -- measure
+       cargo run --release --example canvas -- window
 
   --moment <name>        rest, selected, drag, fits, refused, menu,
-                         groups, map or find [rest]
+                         groups, map, find or arranged [rest]
   --appearance <name>    light or dark [light]
   --size <w>x<h>         Points [1000x720]
   --scale <number>       Pixels for each point [2]
@@ -35,6 +37,9 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let file = arguments.next().ok_or("Name the file to write.")?;
     if file == "measure" {
         return Ok(measure::run()?);
+    }
+    if file == "window" {
+        window::run();
     }
     let mut moment = Moment::Rest;
     let mut appearance = Appearance::Light;

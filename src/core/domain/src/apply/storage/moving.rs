@@ -253,6 +253,7 @@ pub(in crate::apply) fn preview(
     let value = row(reader, object)?;
     let current = copy(reader, object)?;
     let block = start_obstacle(reader, object, &value, current, target)?;
+    let readable = !identity.write_only();
     let mut services = Vec::new();
     for consumer in consumers(reader, value.project, value.id)? {
         if !permanent::row(reader, consumer)?.spec.stopped() {
@@ -261,8 +262,8 @@ pub(in crate::apply) fn preview(
     }
     Ok(View::VolumeMovePreview(VolumeMovePreview {
         block,
-        size_bytes: value.spec.size_bytes,
-        services,
+        size_bytes: readable.then_some(value.spec.size_bytes),
+        services: readable.then_some(services),
         copy_seconds: value.spec.size_bytes.div_ceil(COPY_BYTES_PER_SECOND),
         downtime_seconds: expected_downtime(value.spec.size_bytes),
     }))
@@ -364,6 +365,7 @@ pub(super) fn start(
         epoch: 1,
         attachment: None,
         dispatch: None,
+        no_room: false,
     };
     write_floor(&mut plan, object, copy, false);
     bump_floor_revision(&mut plan, reader, to.node_id)?;
@@ -587,6 +589,9 @@ pub(super) fn engine_step(
             if generation != seen.generation || epoch != copy.epoch {
                 return Err(ErrorCode::VolumeReportStale.into());
             }
+            if gives_way(&copy, operation) {
+                copy.dispatch = None;
+            }
             if let Some(dispatch) = copy.dispatch {
                 if dispatch.operation != operation
                     || other_copy(reader, &record, copy)?.dispatch.is_none()
@@ -607,13 +612,21 @@ pub(super) fn engine_step(
             plan.outcome = Applied::VolumeDispatch(dispatch);
         }
         Mutation::ReportVolume { report, .. } => {
-            let answered = copy.answered_epoch;
+            let before = copy;
             let deleted = apply_report(&mut plan, reader, object, &seen, &mut copy, report)?;
+            if copy == before {
+                return Ok(Some(plan));
+            }
             record.other = Some(copy);
+            if copy.no_room && record.status.phase.is_open() {
+                // The volume is better off where it is than waiting for room.
+                let failure = VolumeMoveFailure::TargetFull;
+                return failed(reader, command.at, object, record, failure, true).map(Some);
+            }
             if deleted {
                 return removed(reader, command.at, object, record).map(Some);
             }
-            if copy.answered_epoch != answered {
+            if copy.answered_epoch != before.answered_epoch {
                 write_floor(&mut plan, object, copy, false);
                 bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
             }

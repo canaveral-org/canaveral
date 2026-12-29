@@ -4,8 +4,8 @@
 
 use canaveral_sdk::types::{Installation, InstallationDiagnostics};
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, prelude::FluentBuilder as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -103,6 +103,7 @@ impl InstallationScreen {
             fields: vec![FieldSpec {
                 id: "installation-name",
                 label: text::installation::NEW_NAME,
+                kind: Default::default(),
                 secret: false,
                 value: current.name.clone(),
             }],
@@ -112,6 +113,7 @@ impl InstallationScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.dialog =
             Some(change_dialog::open_versioned(change, Default::default(), window, cx).downgrade());
@@ -119,7 +121,7 @@ impl InstallationScreen {
 }
 
 impl Render for InstallationScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
             return super::signed_out(&self.session, cx);
         };
@@ -127,6 +129,22 @@ impl Render for InstallationScreen {
             return kit::paragraphs("operator-only", text::installation::operator_only(), cx)
                 .into_any_element();
         };
+        let mut technical = Vec::new();
+        if let Some(installation) = reads.installation.read(cx).state().loaded() {
+            technical.extend([
+                (
+                    text::installation::INSTALLATION_ID,
+                    installation.id.to_string(),
+                ),
+                (
+                    text::installation::REVISION,
+                    installation.version.to_string(),
+                ),
+            ]);
+        }
+        if let Some(diagnostics) = reads.diagnostics.read(cx).state().loaded() {
+            technical.extend(text::installation::technical(diagnostics));
+        }
         let installation = reads.installation.clone();
         let settings = kit::live(
             "settings-data",
@@ -145,15 +163,7 @@ impl Render for InstallationScreen {
                         "settings-fields",
                         vec![
                             (text::NAME, installation.name.clone()),
-                            (
-                                text::installation::INSTALLATION_ID,
-                                installation.id.to_string(),
-                            ),
                             (text::CREATED, format::date(installation.created_at)),
-                            (
-                                text::installation::REVISION,
-                                installation.version.to_string(),
-                            ),
                         ],
                         cx,
                     ))
@@ -180,7 +190,7 @@ impl Render for InstallationScreen {
             |diagnostics| {
                 kit::fields(
                     "diagnostics-fields",
-                    text::installation::diagnostics(diagnostics),
+                    text::installation::status(diagnostics),
                     cx,
                 )
                 .into_any_element()
@@ -212,6 +222,10 @@ impl Render for InstallationScreen {
                     .child(diagnostics),
                 cx,
             ))
+            .when(!technical.is_empty(), |screen| {
+                let fields = kit::fields("technical-fields", technical, cx);
+                screen.child(kit::technical("technical", fields, window, cx))
+            })
             .into_any_element()
     }
 }

@@ -1,4 +1,4 @@
-use crate::{Deadline, Egress, Endpoint, EndpointState, Error, Subnet};
+use crate::{Deadline, Egress, Endpoint, EndpointState, Error, Subnet, SSH_PORT};
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -253,7 +253,9 @@ impl Filter<'_> {
         // drop included, so a source the set does not hold is refused by the
         // rule after each one rather than reaching accept.
         writeln!(rules, " set dns_queries {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connects {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connections {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic; }}").expect("String writes");
-        writeln!(rules, " chain input_guard {{ type filter hook input priority -100; policy accept;\n  iifname != \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} update @dns_queries {{ ip saddr limit rate over {DNS_QUERY_RATE}/second burst {DNS_QUERY_RATE} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} ip saddr != @dns_queries counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new update @dns_connects {{ ip saddr limit rate over {DNS_CONNECT_RATE}/second burst {DNS_CONNECT_BURST} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connects counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new add @dns_connections {{ ip saddr ct count over {DNS_CONNECTIONS} }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connections counter drop\n  iifname \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} accept\n  iifname \"{b}\" drop\n }}").expect("String writes");
+        // The answers of a virtual machine's SSH server to this host. Tracking
+        // admits only connections that the host opened itself.
+        writeln!(rules, " chain input_guard {{ type filter hook input priority -100; policy accept;\n  iifname != \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} update @dns_queries {{ ip saddr limit rate over {DNS_QUERY_RATE}/second burst {DNS_QUERY_RATE} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} ip saddr != @dns_queries counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new update @dns_connects {{ ip saddr limit rate over {DNS_CONNECT_RATE}/second burst {DNS_CONNECT_BURST} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connects counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new add @dns_connections {{ ip saddr ct count over {DNS_CONNECTIONS} }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connections counter drop\n  iifname \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} accept\n  iifname \"{b}\" ip daddr {gateway} tcp sport {SSH_PORT} ct state established accept\n  iifname \"{b}\" drop\n }}").expect("String writes");
         // The host's own processes reach a project only as root: that is the
         // executor and its resolver. Kernel packets without a socket pass.
         writeln!(rules, " chain output_guard {{ type filter hook output priority -100; policy accept;\n  oifname \"{b}\" meta skuid != 0 drop\n }}").expect("String writes");
@@ -457,11 +459,14 @@ mod tests {
                 );
             }
         }
-        // Connection state is read only on the uplink path.
+        // Connection state is read on the uplink path, by the resolver's
+        // limits, and for the answers of a virtual machine to its own host.
         assert!(slice
             .lines()
             .filter(|line| line.contains(" ct "))
-            .all(|line| line.contains("\"wan0\"") || line.contains("dport 53")));
+            .all(|line| line.contains("\"wan0\"")
+                || line.contains("dport 53")
+                || line.ends_with("tcp sport 22 ct state established accept")));
         assert!(!boundary.contains(" ct "));
     }
 
@@ -542,7 +547,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             guard,
-            "{ type filter hook input priority -100; policy accept;\n  iifname != \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 udp dport 5353 update @dns_queries { ip saddr limit rate over 32/second burst 32 packets } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 udp dport 5353 ip saddr != @dns_queries counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new update @dns_connects { ip saddr limit rate over 4/second burst 8 packets } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new ip saddr != @dns_connects counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new add @dns_connections { ip saddr ct count over 2 } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new ip saddr != @dns_connections counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 accept\n  iifname \"cbtest\" drop"
+            "{ type filter hook input priority -100; policy accept;\n  iifname != \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 udp dport 5353 update @dns_queries { ip saddr limit rate over 32/second burst 32 packets } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 udp dport 5353 ip saddr != @dns_queries counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new update @dns_connects { ip saddr limit rate over 4/second burst 8 packets } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new ip saddr != @dns_connects counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new add @dns_connections { ip saddr ct count over 2 } counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp dport 5353 ct state new ip saddr != @dns_connections counter drop\n  iifname \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 accept\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp sport 22 ct state established accept\n  iifname \"cbtest\" drop"
         );
     }
 
@@ -550,7 +555,7 @@ mod tests {
     fn routed_guards_allow_only_dns_and_explicit_public_egress() {
         let text = render(&[port(2, Egress::None, None), port(3, Egress::Outbound, None)]);
         assert!(text.contains("iifname != \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 drop"));
-        assert!(text.contains("iifname \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 accept\n  iifname \"cbtest\" drop"));
+        assert!(text.contains("iifname \"cbtest\" ip daddr 10.161.0.1 meta l4proto { udp, tcp } th dport 5353 accept\n  iifname \"cbtest\" ip daddr 10.161.0.1 tcp sport 22 ct state established accept\n  iifname \"cbtest\" drop"));
         assert!(text.contains("elements = { 10.161.0.3 }; }"));
         assert!(text.contains(", 93.184.216.36 }"));
         assert!(text.contains("iifname \"cbtest\" ip daddr @denied drop"));
@@ -561,6 +566,7 @@ mod tests {
         for address in [
             "10.1.1.1",
             "127.0.1.1",
+            "168.63.129.16",
             "169.254.1.1",
             "100.72.1.1",
             "172.20.1.1",

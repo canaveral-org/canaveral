@@ -1,7 +1,7 @@
 //! The checks of the Databases forms, before anything is sent: a new
 //! database's name and engine, and the service a database is connected to.
 
-use canaveral_sdk::types::{DatabaseEngine, Id};
+use canaveral_sdk::types::{DatabaseEngine, DatabaseResource, DatabaseRuntimeState, Id};
 
 use crate::model::{
     errors::{self, Wording},
@@ -17,6 +17,11 @@ pub struct ServiceName {
     /// It is being removed: it still holds what it uses, and nothing new can be
     /// connected to it.
     pub leaving: bool,
+    /// Someone stopped it and no copy runs any more, so nothing is expected of
+    /// it.
+    pub stopped: bool,
+    /// The names of its ports, unless this version cannot read them all.
+    pub ports: Option<Vec<String>>,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -28,6 +33,12 @@ pub struct UsedVolume {
 }
 
 impl ServiceName {
+    /// Whether it is certain that it has no port of this name.
+    pub fn lacks_port(&self, name: &str) -> bool {
+        let ports = self.ports.as_ref();
+        ports.is_some_and(|ports| !ports.iter().any(|port| port == name))
+    }
+
     /// The same service once it is being removed, which its name says too.
     pub fn leave(self) -> Self {
         Self {
@@ -68,7 +79,7 @@ const NAME_MAX: usize = 63;
 
 /// Whether `name` is a DNS label as the contract asks: 1 to 63 lowercase
 /// letters, digits and hyphens, starting and ending with a letter or digit.
-fn is_label(name: &str) -> bool {
+pub fn is_label(name: &str) -> bool {
     let edge = |character: char| character.is_ascii_lowercase() || character.is_ascii_digit();
     !name.is_empty()
         && name.len() <= NAME_MAX
@@ -90,10 +101,50 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
         .and_then(|index| ENGINES.get(index))
         .cloned()
         .ok_or(errors::ENGINE_MISSING)?;
+    if engine == DatabaseEngine::Postgresql && !can_name_server(name) {
+        return Err(errors::DATABASE_NAME_LONG);
+    }
     Ok(DatabaseEntry {
         name: name.to_owned(),
         engine,
     })
+}
+
+/// Whether a server can have its name after this database: the server is a
+/// service, with "-db" at the end.
+fn can_name_server(name: &str) -> bool {
+    name.len() <= NAME_MAX - "-db".len()
+}
+
+/// Whether the Console offers to start or to stop a database: `Some(true)` to
+/// start it, and nothing for one that cannot have a server or is being
+/// deleted. A PostgreSQL database that was saved before Canaveral ran servers
+/// gets one when it is started, unless its name is too long for a server.
+pub fn can_run(database: &DatabaseResource) -> Option<bool> {
+    let Some(runtime) = &database.runtime else {
+        return (database.spec.engine == DatabaseEngine::Postgresql
+            && can_name_server(&database.spec.name))
+        .then_some(true);
+    };
+    match runtime.state {
+        DatabaseRuntimeState::Running => Some(false),
+        DatabaseRuntimeState::Stopped => Some(true),
+        DatabaseRuntimeState::Deleting | DatabaseRuntimeState::Unknown(_) => None,
+    }
+}
+
+pub fn deleting(database: &DatabaseResource) -> bool {
+    database
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime.state == DatabaseRuntimeState::Deleting)
+}
+
+/// The confirmation of a deletion: the name of the database, typed out.
+pub fn confirmed(typed: &str, name: &str) -> Result<(), Wording> {
+    (typed.trim() == name)
+        .then_some(())
+        .ok_or(errors::DATABASE_NAME_DIFFERS)
 }
 
 /// The service chosen in the connect form, from the services it offered. A
@@ -131,7 +182,12 @@ mod tests {
             database("cache", Some(1)).map(|entry| entry.engine),
             Ok(DatabaseEngine::Sqlite)
         );
-        assert!(database(&"a".repeat(63), Some(0)).is_ok());
+        assert!(database(&"a".repeat(63), Some(1)).is_ok());
+        assert!(database(&"a".repeat(60), Some(0)).is_ok());
+        assert_eq!(
+            database(&"a".repeat(61), Some(0)),
+            Err(errors::DATABASE_NAME_LONG)
+        );
         for name in [
             "",
             "Orders",
@@ -156,6 +212,18 @@ mod tests {
     }
 
     #[test]
+    fn a_deletion_needs_the_name_typed_out() {
+        assert_eq!(confirmed(" orders ", "orders"), Ok(()));
+        for typed in ["", "order", "Orders", "orders-2"] {
+            assert_eq!(
+                confirmed(typed, "orders"),
+                Err(errors::DATABASE_NAME_DIFFERS),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
     fn a_connection_names_one_of_the_services_offered() {
         let api: Id = "2c000000-0000-4000-8000-000000000001".parse().unwrap();
         let worker: Id = "2c000000-0000-4000-8000-000000000002".parse().unwrap();
@@ -164,12 +232,16 @@ mod tests {
                 id: api,
                 name: "Example API".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
         ];
@@ -189,6 +261,8 @@ mod tests {
             id: "2c000000-0000-4000-8000-000000000001".parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: Vec::new(),
         };
         let services = [service("api"), service("worker").leave()];

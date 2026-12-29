@@ -23,7 +23,7 @@ fn main() {
 
     use canaveral_console::model::{
         look::{Kind, Tone},
-        palette::{Appearance, Palette, Rgb},
+        palette::{Appearance, Contrast, Palette, Rgb},
         route::Route,
     };
     use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
@@ -36,21 +36,29 @@ fn main() {
         let image = render(&Snapshot {
             route: Route::Account,
             appearance,
+            contrast: Contrast::Usual,
             session,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (800, 600),
             scale,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
         })
         .unwrap();
         let pixels = scale as u32;
         assert_eq!(image.dimensions(), (800 * pixels, 600 * pixels));
 
         // An empty corner shows the canvas of the palette that was asked for.
-        let Rgb(canvas) = Palette::of(appearance).canvas;
+        let Rgb(canvas) = Palette::of(appearance, Contrast::Usual).canvas;
         let [_, red, green, blue] = canvas.to_be_bytes();
         let corner = image.get_pixel(image.width() - 1, image.height() - 1);
         assert_eq!(corner.0, [red, green, blue, 255], "{appearance:?}");
@@ -66,18 +74,26 @@ fn main() {
         let image = render_pieces(&Snapshot {
             route: Route::Projects,
             appearance,
+            contrast: Contrast::Usual,
             session: FakeSession::SignedOut,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (1300, 860),
             scale: 1.,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, Contrast::Usual);
         let kinds = Kind::ALL.map(|kind| (kind.word(), kind.color(palette)));
         let tones = Tone::ALL.map(|tone| ("a state", tone.mark(palette)));
         for (name, Rgb(color)) in kinds.into_iter().chain(tones) {
@@ -95,20 +111,68 @@ fn main() {
         let image = render(&Snapshot {
             route: render::detail("canvas").unwrap(),
             appearance,
+            contrast: Contrast::Usual,
             session: FakeSession::SignedIn,
             service: FakeService::Mixed,
             panel: false,
+            logs: false,
+            offline_logs: false,
+            text_size: 100,
             size: (1000, 700),
             scale: 1.,
             machines: None,
+            projects: None,
             steps,
             blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
         })
         .unwrap();
         *image.get_pixel(999, 400)
     };
     let focused = edge(vec![Step::Press("tab".into())]);
     assert_ne!(edge(Vec::new()), focused, "the canvas hides the focus");
+    let service = |logs| {
+        render(&Snapshot {
+            route: render::detail("service").unwrap(),
+            appearance: Appearance::Dark,
+            contrast: Contrast::Usual,
+            session: FakeSession::SignedIn,
+            service: FakeService::Mixed,
+            panel: false,
+            logs,
+            offline_logs: false,
+            text_size: 200,
+            size: (720, 480),
+            scale: 1.,
+            machines: None,
+            projects: None,
+            steps: Vec::new(),
+            blocks: 12,
+            reported: false,
+            vms: 0,
+            lone: false,
+        })
+        .unwrap()
+    };
+    let overview = service(false);
+    let logs = service(true);
+    assert_eq!(logs.dimensions(), (720, 480));
+    assert!(
+        overview != logs,
+        "the service still draws Overview after choosing Logs"
+    );
+    assert!(
+        logs.enumerate_pixels()
+            .filter(|(x, y, _)| *x > 180 && *y > 335)
+            .map(|(_, _, rgba)| rgba.0)
+            .collect::<HashSet<_>>()
+            .len()
+            > 25,
+        "the log body at 200% is blank"
+    );
+    images.push(logs);
     println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
 }
@@ -116,7 +180,7 @@ fn main() {
 /// Two kinds of block and their lines, drawn by the canvas itself.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn canvas_pictures() {
-    use canaveral_console::model::palette::{Appearance, Palette, Rgb};
+    use canaveral_console::model::palette::{Appearance, Contrast, Palette, Rgb};
     use canvas::Moment;
 
     let colour = |Rgb(value): Rgb| {
@@ -126,7 +190,7 @@ fn canvas_pictures() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("canvas.png");
     for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, Contrast::Usual);
         let card = colour(palette.raised);
         let readout = match appearance {
             Appearance::Light => Rgb(0x99500f),

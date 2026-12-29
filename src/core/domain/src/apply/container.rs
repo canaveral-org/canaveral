@@ -13,6 +13,7 @@
 
 pub(in crate::apply) mod change;
 pub(in crate::apply) mod history;
+pub(in crate::apply) mod images;
 pub(in crate::apply) mod moves;
 pub(in crate::apply) mod placement;
 pub(in crate::apply) mod readiness;
@@ -361,6 +362,7 @@ mod tests {
             standins: BTreeMap::from([(
                 31,
                 StandIn {
+                    replaces: None,
                     home: 1,
                     generation: 2,
                     reason: MoveReason::Drain,

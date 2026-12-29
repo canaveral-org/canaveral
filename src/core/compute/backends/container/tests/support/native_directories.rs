@@ -42,6 +42,11 @@ pub fn run(
         fs::set_permissions(path, fs::Permissions::from_mode(0o777)).unwrap();
     }
 
+    // Owned by root, so running it would raise the process above its user.
+    let planted = config.join("planted");
+    fs::copy(root.join("registry-hello"), &planted).unwrap();
+    fs::set_permissions(&planted, fs::Permissions::from_mode(0o4755)).unwrap();
+
     let bind = |runtime: &mut Runtime, destination, source: &Path, read_only| {
         runtime.bind_directory(project, execution, &member, destination, source, read_only)
     };
@@ -93,6 +98,7 @@ pub fn run(
             temporary_folders: Vec::new(),
             command: process.command().unwrap(),
             environment: process.environment,
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,
@@ -285,6 +291,7 @@ pub fn recover(
             temporary_folders: Vec::new(),
             command: vec!["/hello".into()],
             environment: Default::default(),
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,

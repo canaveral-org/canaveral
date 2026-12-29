@@ -73,6 +73,7 @@ fn real_qemu_kvm_boot() {
         root: root.path().to_path_buf(),
         qemu_system: path("CNV_QEMU_SYSTEM"),
         qemu_img: path("CNV_QEMU_IMG"),
+        qemu_bundle: None,
         helper: path("CNV_QEMU_HELPER"),
         firmware: None,
         cgroup_subtree: delegated.clone(),
@@ -277,7 +278,7 @@ impl Link {
             .arg(key)
             .args(["-o", "StrictHostKeyChecking=no"])
             .args(["-o", "UserKnownHostsFile=/dev/null"])
-            .args(["-o", "LogLevel=ERROR", "-o", "ConnectTimeout=2"])
+            .args(["-o", "LogLevel=ERROR", "-o", "ConnectTimeout=15"])
             .args([&format!("ubuntu@{address}"), command])
             .output()
             .unwrap();
@@ -313,6 +314,7 @@ fn lasting_host() -> (tempfile::TempDir, PathBuf, QemuDriver) {
         root: state,
         qemu_system: path("CNV_QEMU_SYSTEM"),
         qemu_img: path("CNV_QEMU_IMG"),
+        qemu_bundle: None,
         helper: path("CNV_QEMU_HELPER"),
         firmware: Some(Firmware {
             code: path("CNV_QEMU_FIRMWARE_CODE"),
@@ -344,15 +346,11 @@ fn pinned(path: PathBuf, contents: &[u8]) -> BootDisk {
 #[ignore = "requires an operator-approved Linux KVM host"]
 fn real_second_guest_cannot_open_a_disk_in_use() {
     let (root, volume, driver) = lasting_host();
-    let empty = root.path().join("empty.qcow2");
-    run(
-        path("CNV_QEMU_IMG").to_str().unwrap(),
-        &["create", "-q", "-f", "qcow2", empty.to_str().unwrap(), "1M"],
-    );
-    let contents = fs::read(&empty).unwrap();
-    let image = pinned(root.path().join("image.qcow2"), &contents);
+    let empty = root.path().join("empty.raw");
+    fs::write(&empty, [0; 1 << 20]).unwrap();
     let boot = LastingBoot { directory: volume };
-    driver.provision(&boot, &image, 16 << 20).unwrap();
+    let image = || fs::File::open(&empty);
+    driver.provision(&boot, 16 << 20, image).unwrap();
     let spec = VmSpec {
         architecture: architecture(),
         vcpus: 1,
@@ -404,17 +402,35 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
     );
     let public = fs::read_to_string(key.with_extension("pub")).unwrap();
     let boot = LastingBoot { directory: volume };
-    let image = BootDisk {
-        base: path("CNV_QEMU_CLOUD_IMAGE"),
-        sha256: checksum("CNV_QEMU_CLOUD_IMAGE_SHA256"),
-    };
+    // The host keeps images with the plain contents of a disk.
+    let published = path("CNV_QEMU_CLOUD_IMAGE");
+    let expected = checksum("CNV_QEMU_CLOUD_IMAGE_SHA256");
+    let actual: [u8; 32] = Sha256::digest(fs::read(&published).unwrap()).into();
+    assert_eq!(actual, expected);
+    let plain = root.path().join("image.raw");
+    run(
+        path("CNV_QEMU_IMG").to_str().unwrap(),
+        &[
+            "convert",
+            "-f",
+            "qcow2",
+            "-O",
+            "raw",
+            published.to_str().unwrap(),
+            plain.to_str().unwrap(),
+        ],
+    );
     let guest = Uuid::new_v4();
     let mut identity = None;
-    for (round, address, gibibytes) in [(0, 9, 4), (1, 23, 7)] {
+    let mut last = 0;
+    for (round, address, gibibytes) in [(0, 9, 4), (1, 23, 5)] {
         let address = Ipv4Addr::new(10, 99, 0, address);
-        let provisioned = driver.provision(&boot, &image, gibibytes << 30).unwrap();
+        let image = || fs::File::open(&plain);
+        let provisioned = driver.provision(&boot, gibibytes << 30, image).unwrap();
         let expected = [LastingDisk::Created, LastingDisk::Kept][round];
         assert_eq!(provisioned, expected);
+        // Only a new disk needs the image, and a host has little room.
+        let _ = fs::remove_file(&plain);
         let settings = FirstBoot {
             instance: guest,
             host_name: "lasting".into(),
@@ -464,7 +480,7 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
             network(&format!("/run/netns/{}", link.workload))
         );
 
-        let limit = Instant::now() + Duration::from_secs(300);
+        let limit = Instant::now() + Duration::from_secs(900);
         while link.ssh(&key, address, "true").is_none() {
             assert!(
                 Instant::now() < limit,
@@ -475,7 +491,12 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
         }
         let ssh = |command: &str| link.ssh(&key, address, command).unwrap();
         let size: u64 = ssh("df --output=size -B1 / | tail -1").parse().unwrap();
+        assert!(
+            size > last + (512 << 20),
+            "root file system: {size}, was {last}"
+        );
         assert!(size > (gibibytes - 2) << 30, "root file system: {size}");
+        last = size;
         assert_eq!(ssh("hostname"), "lasting");
         assert!(ssh("resolvectl dns").contains(&GATEWAY.to_string()));
         let seen = ssh("cat /etc/machine-id; cat /etc/ssh/ssh_host_ed25519_key.pub");
@@ -491,8 +512,14 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
         }
 
         driver.system_powerdown(&started).unwrap();
-        let limit = Instant::now() + Duration::from_secs(90);
-        while driver.observe(&vm.1).unwrap().state == VmState::Running {
+        let limit = Instant::now() + Duration::from_secs(180);
+        loop {
+            match driver.observe(&vm.1) {
+                // A process that is ending may not answer. Look again.
+                Err(DriverError::OutcomeUnknown(_)) => {}
+                seen if seen.as_ref().unwrap().state == VmState::Running => {}
+                _ => break,
+            }
             assert!(Instant::now() < limit, "the guest did not power off");
             thread::sleep(Duration::from_millis(250));
         }

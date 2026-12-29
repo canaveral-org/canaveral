@@ -21,6 +21,7 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 controller,
                 time: SAMPLE,
                 action: Box::new(action),
+                secret_files: true,
             },
         }),
     )
@@ -171,6 +172,7 @@ fn placement(tx: &MemoryTransaction, object: Object, replica: u16) -> View {
 
 fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> NodeActor {
     let node = reserve_replica(tx, object, replica);
+    let generation = permanent::row(tx, object).ok().unwrap().generation;
     assert!(matches!(
         remote(
             tx,
@@ -178,7 +180,7 @@ fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> No
             RemotePlacement::Offer {
                 object,
                 replica,
-                generation: 1,
+                generation,
                 node,
             }
         ),
@@ -246,7 +248,7 @@ fn dispatch(
 }
 
 #[test]
-fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
+fn the_controller_must_find_a_local_pin_to_a_member() {
     let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
@@ -357,6 +359,14 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
     let query = scan(HOST, HOST_KEY, tenant, SAMPLE, cursor);
     assert!(read_as(&tx, Actor::Node(HOST), query).is_err());
+
+    // The host becomes a control node and leaves its volumes to its executor.
+    let mut promoted = node.clone();
+    promoted.cluster.roles.control = true;
+    let features = &mut promoted.inventory.features;
+    features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut tx, promoted);
+    assert_eq!(page(&tx, cursor).as_ref(), Ok(&candidate));
     for disable in [
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
@@ -403,11 +413,18 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
 
 #[path = "remote_service_tests/databases.rs"]
 mod databases;
+
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
+
+#[path = "remote_service_tests/restored_control.rs"]
+mod restored_control;
+
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
+#[path = "remote_service_tests/secrets.rs"]
+mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 #[path = "remote_service_tests/volume_move.rs"]
@@ -415,6 +432,12 @@ mod volume_move;
 
 #[path = "remote_service_tests/rollback.rs"]
 mod rollback;
+
+#[path = "remote_service_tests/internet.rs"]
+mod internet;
+
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -3957,6 +3980,78 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     );
     shows(&newer, HostOutdated);
     reached.insert(HostOutdated);
+    let mut closed = host.clone();
+    closed.inventory.features = [SERVICE_INTERNET_FEATURE.into()].into();
+    let mut asking = value.clone();
+    let PermanentConfig::Service(service) = &mut asking.spec.workload else {
+        panic!("not a service")
+    };
+    service.internet_access = true;
+    let clock = maintenance::clock(&tx).unwrap().at;
+    let verdict = host_verdict(
+        &tx,
+        &environment::Holds,
+        &closed,
+        &asking,
+        permanent_assignment(object, 0),
+        None,
+        clock,
+        Gate::Committed,
+        true,
+    );
+    assert_eq!(
+        verdict.ok(),
+        Some(HostVerdict::Refused(InternetAccessUnavailable))
+    );
+    reached.insert(InternetAccessUnavailable);
+
+    // An AI model that the host does not have, still downloads or gives up.
+    let mut modelled = value.clone();
+    if let PermanentConfig::Service(service) = &mut modelled.spec.workload {
+        service.containers[0].model = Some(ServiceModelRef { id: id(4_043) });
+    }
+    let mut waiting = tx.clone();
+    report_features(&mut waiting, HOST, &SERVICE_FEATURES);
+    attest(&mut waiting, HOST);
+    put_resource(
+        &mut waiting,
+        Subject::Object(object),
+        Resource::Permanent(Box::new(modelled)),
+    );
+    shows(&waiting, ModelNotReady);
+    reached.insert(ModelNotReady);
+    for (node, progress, removing, placeable) in [
+        (HOST, ModelProgress::Ready, false, true),
+        (HOST, ModelProgress::Ready, true, false),
+        (HOST, ModelProgress::Waiting, false, false),
+        (SECOND, ModelProgress::Ready, false, false),
+    ] {
+        put_resource(
+            &mut waiting,
+            Subject::Object(obj(Collection::Models, id(4_043))),
+            Resource::Model(Box::new(Model {
+                id: id(4_043),
+                version: 1,
+                spec: ModelSpec {
+                    repository: "example/tiny".into(),
+                    revision: "0".repeat(40),
+                    license: None,
+                    files: Vec::new(),
+                },
+                removing: false,
+                copies: vec![ModelCopy {
+                    progress,
+                    removing,
+                    ..ModelCopy::waiting(node.node_id)
+                }],
+            })),
+        );
+        if placeable {
+            assert_eq!(steps(&waiting, owner, object), [PENDING]);
+        } else {
+            shows(&waiting, ModelNotReady);
+        }
+    }
 
     // A volume on another host: the only qualified host is the wrong one.
     let clock = maintenance::clock(&tx).unwrap().at;
@@ -3970,6 +4065,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
+            true,
         )
         .ok()
         .unwrap()

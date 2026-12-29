@@ -256,7 +256,10 @@ mod tests {
                 client: self.cluster.client_with(options),
                 store,
                 operation_id: None,
+                context: None,
+                led: std::sync::Arc::default(),
                 person: false,
+                direct: false,
             };
             let signing = Signing {
                 profiles: self.profiles.clone(),

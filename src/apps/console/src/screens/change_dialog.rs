@@ -11,13 +11,19 @@
 //! one whose outcome stays unknown, never shows a credential that the API may
 //! not know.
 
-use std::{cell::RefCell, ops::Deref, rc::Rc};
-
-use canaveral_sdk::{Error, ErrorCode, Secret};
-use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
+use std::{
+    cell::{Cell, RefCell},
+    ops::Deref,
+    rc::Rc,
 };
+
+use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
+use gpui_kit::{
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    Entity, FocusHandle, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _,
+    Subscription, WeakEntity, Window,
+};
+use serde_json::Value;
 
 use super::secret_dialog;
 use crate::{
@@ -25,7 +31,7 @@ use crate::{
     kit::{self, Field},
     model::{
         errors::{self, Wording},
-        text,
+        forms, text,
     },
 };
 
@@ -33,10 +39,46 @@ use crate::{
 pub struct FieldSpec {
     pub id: &'static str,
     pub label: &'static str,
+    pub kind: FieldKind,
     /// Hides what is typed, as for a credential.
     pub secret: bool,
     /// What the field holds when the dialog opens, such as the current name.
     pub value: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldKind {
+    #[default]
+    Line,
+    Multiline,
+    Grouped(&'static str),
+}
+
+pub fn amount_fields(group: &'static str, values: [String; 4]) -> impl Iterator<Item = FieldSpec> {
+    forms::AMOUNT_FIELDS
+        .into_iter()
+        .zip(values)
+        .map(move |((id, label), value)| grouped_field(group, id, label, value))
+}
+
+pub fn budget_fields(budgets: &NodeBudgets) -> impl Iterator<Item = FieldSpec> {
+    forms::budget_entries(budgets)
+        .map(|(group, id, label, value)| grouped_field(group, id, label, value))
+}
+
+pub fn grouped_field(
+    group: &'static str,
+    id: &'static str,
+    label: &'static str,
+    value: String,
+) -> FieldSpec {
+    FieldSpec {
+        id,
+        label,
+        value,
+        kind: FieldKind::Grouped(group),
+        secret: false,
+    }
 }
 
 /// One choice of the form, such as a role.
@@ -59,6 +101,18 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
+/// Draws what the change will make of what the form holds now.
+pub type Preview = Box<dyn Fn(&Values, &App) -> AnyElement>;
+/// Draws a part of the form, told whether it can be changed now.
+pub type Draw = Rc<dyn Fn(bool, &mut App) -> AnyElement>;
+
+/// A part of the form that draws itself.
+/// `send` reads what it holds. Enter in one of `fields` sends the form.
+pub struct Content {
+    pub fields: Vec<Field>,
+    pub draw: Draw,
+}
+
 /// What a form has besides its text fields: choices, and boxes to tick under
 /// a name. A note under the introduction says what the change is of, such as a
 /// name, or what is lost with it.
@@ -68,6 +122,9 @@ pub struct Form {
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
+    /// Drawn again each time the form changes.
+    pub preview: Option<Preview>,
+    pub content: Option<Content>,
 }
 
 /// What the form holds when it is sent: what the fields hold, in order, which
@@ -76,6 +133,15 @@ pub struct Values {
     pub text: Vec<String>,
     pub choices: Vec<Option<usize>>,
     pub checks: Vec<bool>,
+}
+
+/// A field may hold a secret, so what was read of it is wiped.
+impl Drop for Values {
+    fn drop(&mut self) {
+        for text in &mut self.text {
+            drop(Secret::new(std::mem::take(text)));
+        }
+    }
 }
 
 impl Deref for Values {
@@ -102,7 +168,13 @@ pub struct Change {
     /// Empties the fields after a refusal, as for a credential that does not
     /// work.
     pub clear_on_refusal: bool,
+    /// What is said of the answer once the change is made, where the answer
+    /// decides what came of it. Otherwise it is said that it was accepted.
+    pub outcome: Option<Outcome>,
 }
+
+/// Words the API's answer to a change.
+pub type Outcome = fn(&Value) -> String;
 
 impl Change {
     /// A change whose failures are worded by [`describe`] and whose fields
@@ -122,6 +194,7 @@ impl Change {
             send,
             describe,
             clear_on_refusal: false,
+            outcome: None,
         }
     }
 }
@@ -141,15 +214,25 @@ pub enum Stage {
 
 pub struct ChangeDialog {
     fixed_version: bool,
+    /// Whether the change takes something away for good.
+    destructive: bool,
+    cancel: FocusHandle,
     title: &'static str,
     intro: &'static str,
     submit: &'static str,
     send: SendChange,
     describe: fn(&Error) -> Wording,
     clear_on_refusal: bool,
+    outcome: Option<Outcome>,
     fields: Vec<Field>,
+    field_kinds: Vec<FieldKind>,
+    problem_field: Option<usize>,
+    reveal_field: Rc<Cell<Option<usize>>>,
+    scroll: ScrollHandle,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
+    preview: Option<Preview>,
+    content: Option<Content>,
     checks: (&'static str, Vec<CheckSpec>),
     note: Vec<String>,
     stage: Stage,
@@ -213,19 +296,38 @@ pub fn open_form(
     let title = change.title;
     let dialog = cx.new(|cx| ChangeDialog::new(change, form, on_done, window, cx));
     let weak = dialog.downgrade();
-    kit::open_dialog_while(
+    let footer = weak.clone();
+    let scroll = dialog.read(cx).scroll.clone();
+    kit::open_dialog_with_footer(
         title,
         dialog.clone().into(),
         move |cx| {
             weak.upgrade()
                 .is_none_or(|dialog| dialog.read(cx).can_close())
         },
+        move |cx| {
+            footer
+                .upgrade()
+                .map(|dialog| dialog.read(cx).footer(&dialog, cx))
+        },
+        Some(scroll),
         window,
         cx,
     );
     // Opening a dialog focuses only the dialog itself.
     if let Some(first) = dialog.read(cx).fields.first().cloned() {
         first.focus(window, cx);
+    } else {
+        // The caller says only after this what the change takes away. Someone
+        // who presses Enter twice on Remove then removes nothing.
+        let dialog = dialog.downgrade();
+        window.defer(cx, move |window, cx| {
+            let dialog = dialog.upgrade().filter(|it| it.read(cx).destructive);
+            if let Some(dialog) = dialog {
+                let cancel = dialog.read(cx).cancel.clone();
+                window.focus(&cancel, cx);
+            }
+        });
     }
     dialog
 }
@@ -242,36 +344,68 @@ impl ChangeDialog {
             .fields
             .iter()
             .map(|spec| {
-                let field = Field::new(spec.id, spec.label, spec.secret, window, cx);
+                let field = if spec.kind == FieldKind::Multiline {
+                    Field::multiline(spec.id, spec.label, window, cx)
+                } else {
+                    Field::new(spec.id, spec.label, spec.secret, window, cx)
+                };
                 if !spec.value.is_empty() {
                     field.set(&spec.value, window, cx);
                 }
                 field
             })
             .collect();
+        let inside = form.content.iter().flat_map(|content| &content.fields);
         let mut subscriptions: Vec<_> = fields
             .iter()
+            .chain(inside)
             .map(|field| field.on_submit(window, cx, |this, window, cx| this.submit(window, cx)))
             .collect();
+        if form.preview.is_some() {
+            let drawn_again = |_: &mut Self, cx: &mut Context<Self>| cx.notify();
+            subscriptions.extend(fields.iter().map(|field| field.on_change(cx, drawn_again)));
+        }
         let mutations = Mutations::global(cx);
         subscriptions.push(cx.observe_in(&mutations, window, |this, _, window, cx| {
             this.mutation_changed(window, cx);
         }));
         // A dialog that closes forgets a change that has settled. One that is
         // on its way, or whose answer was lost and can be tried again, stays
-        // in the store, so its outcome still lands.
-        subscriptions.push(cx.on_release(|this, cx| this.forget_settled(cx)));
+        // in the store, so its outcome still lands. One that holds a secret
+        // goes as soon as it settles, because only this dialog tries it again.
+        let secret = change.fields.iter().any(|field| field.secret);
+        subscriptions.push(cx.on_release(move |this, cx| {
+            this.forget_settled(cx);
+            if let Some(id) = this.mutation.filter(|_| secret) {
+                Mutations::global(cx).update(cx, |mutations, _| mutations.let_go(id));
+            }
+        }));
         Self {
             fixed_version: false,
+            destructive: false,
+            cancel: cx.focus_handle(),
             title: change.title,
             intro: change.intro,
             submit: change.submit,
             send: change.send,
             describe: change.describe,
             clear_on_refusal: change.clear_on_refusal,
+            outcome: change.outcome,
             fields,
+            field_kinds: change.fields.iter().map(|spec| spec.kind).collect(),
+            problem_field: None,
+            reveal_field: Rc::new(Cell::new(
+                change
+                    .fields
+                    .first()
+                    .filter(|field| field.kind == FieldKind::Multiline)
+                    .map(|_| 0),
+            )),
+            scroll: ScrollHandle::new(),
             choices: form.choices,
             choice_help: form.choice_help,
+            preview: form.preview,
+            content: form.content,
             checks: form.checks,
             note: form.note,
             stage: Stage::Editing(None),
@@ -283,6 +417,16 @@ impl ChangeDialog {
 
     pub fn title(&self) -> &'static str {
         self.title
+    }
+
+    /// Whether it is marked as one that takes something away.
+    pub fn is_destructive(&self) -> bool {
+        self.destructive
+    }
+
+    /// What it is about and what the change does to it, below the introduction.
+    pub fn note(&self) -> &[String] {
+        &self.note
     }
 
     pub fn stage(&self) -> &Stage {
@@ -329,17 +473,93 @@ impl ChangeDialog {
         &self.fields
     }
 
+    fn render_fields(&self, cx: &App) -> Vec<AnyElement> {
+        let mut elements = Vec::new();
+        let mut index = 0;
+        for group in self.field_kinds.chunk_by(|a, b| a == b) {
+            let children = (index..index + group.len()).map(|field_index| {
+                let input = self.fields[field_index].render_in(true, cx);
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(self.problem_field == Some(field_index), |field| {
+                        field.col_span_full().children(
+                            self.problem()
+                                .map(|wording| kit::problem("problem", &wording, cx)),
+                        )
+                    })
+                    .when(self.reveal_field.get() == Some(field_index), |field| {
+                        let scroll = self.scroll.clone();
+                        let reveal = self.reveal_field.clone();
+                        let problem = self.problem_field == Some(field_index);
+                        field.on_children_prepainted(move |children, window, cx| {
+                            if reveal.take() != Some(field_index) {
+                                return;
+                            }
+                            kit::scroll_to(&scroll, children, problem, window, cx);
+                        })
+                    })
+                    .child(input)
+                    .into_any_element()
+            });
+            if let FieldKind::Grouped(title) = group[0] {
+                let columns = div()
+                    .grid()
+                    .grid_cols(2)
+                    .items_end()
+                    .gap_4()
+                    .children(children);
+                elements.push(
+                    kit::group(title, title, vec![columns.into_any_element()], cx)
+                        .into_any_element(),
+                );
+            } else {
+                elements.extend(children);
+            }
+            index += group.len();
+        }
+        elements
+    }
+
+    fn values(&self, cx: &App) -> Values {
+        Values {
+            text: self.fields.iter().map(|field| field.value(cx)).collect(),
+            choices: self.choices.iter().map(|choice| choice.selected).collect(),
+            checks: self.checks.1.iter().map(|check| check.checked).collect(),
+        }
+    }
+
+    /// The button that sends the change.
+    fn main_action(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        if self.destructive {
+            kit::danger_action(id, label, enabled, on_click).into_any_element()
+        } else {
+            kit::main_action(id, label, enabled, on_click).into_any_element()
+        }
+    }
+
+    /// The fields of the part that draws itself.
+    pub fn inside(&self) -> &[Field] {
+        let content = self.content.as_ref();
+        content.map_or(&[], |content| content.fields.as_slice())
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.stage, Stage::Editing(_)) {
             return;
         }
         // The change sent before has settled: a new one replaces it.
         self.forget_settled(cx);
-        let values = Values {
-            text: self.fields.iter().map(|field| field.value(cx)).collect(),
-            choices: self.choices.iter().map(|choice| choice.selected).collect(),
-            checks: self.checks.1.iter().map(|check| check.checked).collect(),
-        };
+        self.problem_field = None;
+        let values = self.values(cx);
         match (self.send)(&values, cx) {
             Ok(id) => {
                 self.mutation = Some(id);
@@ -349,6 +569,7 @@ impl ChangeDialog {
                 self.stage = Stage::Stale;
             }
             Err(wording) => {
+                self.problem_field = wording.field;
                 self.stage = Stage::Editing(Some(wording));
                 self.refused(window, cx);
             }
@@ -371,8 +592,13 @@ impl ChangeDialog {
         };
         let state = Mutations::global(cx).read(cx).state(id).cloned();
         match state {
-            Some(MutationState::Done(_)) => {
+            Some(MutationState::Done(answer)) => {
                 kit::close_dialog(window, cx);
+                let said = match self.outcome {
+                    Some(outcome) => outcome(&answer),
+                    None => text::dialogs::accepted(self.title),
+                };
+                kit::announce(&said, cx);
                 if let Some(on_done) = self.on_done.take() {
                     on_done(window, cx);
                 }
@@ -395,6 +621,7 @@ impl ChangeDialog {
                         self.stage = Stage::Editing(Some(wording));
                     }
                     _ => {
+                        self.problem_field = self.refused_field(&error);
                         self.stage = Stage::Editing(Some(wording));
                         self.refused(window, cx);
                     }
@@ -429,62 +656,171 @@ impl ChangeDialog {
     }
 
     /// After a refusal: empty the fields that should not be sent again, and
-    /// put the focus back in the form.
+    /// start at the first one. Otherwise put the focus in the field that it is
+    /// about. When it is about none, the focus stays in its field, or goes to
+    /// the first one. A field that is not drawn, such as a size of one's own
+    /// while another is chosen, never gets it.
     fn refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_on_refusal {
             for field in &self.fields {
                 field.clear(window, cx);
             }
         }
-        if let Some(first) = self.fields.first() {
-            first.focus(window, cx);
+        let drawn: Vec<_> = self
+            .inputs()
+            .enumerate()
+            .filter(|(_, field)| field.is_drawn(window, cx))
+            .collect();
+        let about = |(index, _): &&(usize, &Field)| Some(*index) == self.problem_field;
+        let current = |(_, field): &&(usize, &Field)| field.is_focused(window, cx);
+        let kept = match self.clear_on_refusal {
+            true => None,
+            false => drawn.iter().find(about).or(drawn.iter().find(current)),
+        };
+        let Some(&(index, field)) = kept.or(drawn.first()) else {
+            return;
+        };
+        field.focus(window, cx);
+        if index < self.fields.len() {
+            self.reveal_field.set(Some(index));
+        } else {
+            field.reveal_in(&self.scroll);
         }
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = &Field> {
+        self.fields
+            .iter()
+            .chain(self.content.iter().flat_map(|content| &content.fields))
+    }
+
+    fn refused_field(&self, error: &Error) -> Option<usize> {
+        let pointer = error
+            .api_error()?
+            .problem
+            .field
+            .as_deref()?
+            .strip_prefix('/')?;
+        let group = pointer.split('/').find_map(|part| match part {
+            "permanent" => Some(0),
+            "ephemeral" => Some(1),
+            "headroom" => Some(2),
+            _ => None,
+        });
+        let container = pointer
+            .split_once("containers/")
+            .and_then(|(_, tail)| tail.split('/').next()?.parse().ok());
+        for component in pointer.rsplit('/') {
+            let name = match component {
+                "minimum" => "setting-minimum",
+                "maximum" => "setting-maximum",
+                "sizeBytes" => "volume-size",
+                "valueBase64" => "secret-value",
+                "meshPublicKey" => "mesh-key",
+                "imageId" => "vm-image",
+                "port" if pointer.contains("/listener/") => "route-address",
+                "port" if pointer.contains("/healthCheck/") => "service-check",
+                "cpuMillicores" => "cpu",
+                "memoryBytes" => "memory",
+                "diskBytes" => "disk",
+                "gpuMemoryBytes" => "gpu-memory",
+                "hostname" => "route-address",
+                "serviceId" | "requestId" => "route-target",
+                "ttlSeconds" => "renew-lifetime",
+                "stackId" => "stack-id",
+                "intervalSeconds" => "service-interval",
+                "timeoutSeconds" => "service-timeout",
+                "failureThreshold" => "service-failures",
+                "successThreshold" => "service-successes",
+                field => field,
+            };
+            let mut matching = self.inputs().enumerate().filter(|(_, field)| {
+                let id = field.id();
+                id == name
+                    || id
+                        .strip_suffix(name)
+                        // Memory is not the memory of a GPU.
+                        .is_some_and(|prefix| prefix.ends_with('-') && !prefix.ends_with("gpu-"))
+            });
+            let position = match name {
+                "cpu" | "memory" if self.content.is_some() => container.unwrap_or_default(),
+                "cpu" | "memory" | "disk" | "gpu-memory" => group.unwrap_or_default(),
+                _ => 0,
+            };
+            if let Some((index, _)) = matching.nth(position) {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    fn problem(&self) -> Option<Wording> {
+        match &self.stage {
+            Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => Some(wording.clone()),
+            Stage::Stale => Some(errors::REOPEN_CHANGED),
+            _ => None,
+        }
+    }
+
+    fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
+        let sending = self.stage == Stage::Sending;
+        let dialog = dialog.downgrade();
+        let primary = if matches!(self.stage, Stage::Uncertain(_)) {
+            let retry = dialog.clone();
+            self.main_action("retry", text::TRY_AGAIN, true, move |_, _, cx| {
+                let _ = retry.update(cx, |this, cx| this.retry(cx));
+            })
+        } else {
+            let label = if sending {
+                text::dialogs::SENDING
+            } else {
+                self.submit
+            };
+            let ready = matches!(self.stage, Stage::Editing(_));
+            let submit = dialog.clone();
+            self.main_action("submit", label, ready, move |_, window, cx| {
+                let _ = submit.update(cx, |this, cx| this.submit(window, cx));
+            })
+        };
+        let cancel = kit::focus_action(
+            "cancel",
+            text::CANCEL,
+            self.can_close(),
+            &self.cancel,
+            move |_, window, cx| {
+                if dialog
+                    .upgrade()
+                    .is_some_and(|dialog| dialog.read(cx).can_close())
+                {
+                    kit::close_dialog(window, cx);
+                }
+            },
+        )
+        .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(
+                self.problem_field
+                    .is_none_or(|index| index >= self.fields.len()),
+                |footer| {
+                    footer.children(
+                        self.problem()
+                            .map(|wording| kit::problem("problem", &wording, cx)),
+                    )
+                },
+            )
+            .child(kit::row("actions", vec![primary, cancel]))
+            .into_any_element()
     }
 }
 
 impl Render for ChangeDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = match &self.stage {
-            Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => Some(wording.clone()),
-            Stage::Stale => Some(errors::REOPEN_CHANGED),
-            _ => None,
-        };
-        let sending = self.stage == Stage::Sending;
-        let primary = if matches!(self.stage, Stage::Uncertain(_)) {
-            kit::action(
-                "retry",
-                text::TRY_AGAIN,
-                None,
-                true,
-                cx.listener(|this, _, _, cx| this.retry(cx)),
-            )
-            .into_any_element()
-        } else {
-            kit::action(
-                "submit",
-                if sending {
-                    text::dialogs::SENDING
-                } else {
-                    self.submit
-                },
-                None,
-                matches!(self.stage, Stage::Editing(_)),
-                cx.listener(|this, _, window, cx| this.submit(window, cx)),
-            )
-            .into_any_element()
-        };
-        let cancel = kit::action(
-            "cancel",
-            text::CANCEL,
-            None,
-            self.can_close(),
-            cx.listener(|this, _, window, cx| {
-                if this.can_close() {
-                    kit::close_dialog(window, cx);
-                }
-            }),
-        )
-        .into_any_element();
+        let editing = matches!(self.stage, Stage::Editing(_));
+        let content = self.content.as_ref().map(|content| content.draw.clone());
+        let content = content.map(|draw| draw(editing, cx));
         let entity = cx.entity().downgrade();
         let choices: Vec<_> = self
             .choices
@@ -521,27 +857,59 @@ impl Render for ChangeDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .px_4()
             .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
-            .children(self.fields.iter().map(|field| field.render(cx)))
+            .children(self.render_fields(cx))
+            .children(content)
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))
             .when(!checks.is_empty(), |this| {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
-            .when_some(problem, |this, wording| {
-                this.child(kit::paragraphs(
-                    "problem",
-                    text::wording_paragraphs(&wording),
-                    cx,
-                ))
-                .child(kit::announcement("problem-announcement", wording.what))
-            })
-            .child(kit::row("actions", vec![primary, cancel]))
+            .children(self.preview.as_ref().map(|draw| draw(&self.values(cx), cx)))
     }
+}
+
+/// Puts the focus of the dialog just opened on Cancel, for one that follows
+/// another without being asked for. Enter pressed twice in the first would
+/// otherwise send the second, which nobody has read yet.
+pub fn start_at_cancel(
+    dialog: &Option<WeakEntity<ChangeDialog>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        let cancel = dialog.read(cx).cancel.clone();
+        window.focus(&cancel, cx);
+    }
+}
+
+/// Says in the note of the dialog just opened what it is about.
+pub fn about(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.note.insert(0, name);
+            cx.notify();
+        });
+    }
+}
+
+/// Marks the dialog just opened as one that takes something away for good.
+pub fn destructive(dialog: &Option<WeakEntity<ChangeDialog>>, cx: &mut App) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        dialog.update(cx, |dialog, cx| {
+            dialog.destructive = true;
+            cx.notify();
+        });
+    }
+}
+
+/// [`about`] and [`destructive`]: `name` is what is taken away.
+pub fn takes_away(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
+    about(dialog, name, cx);
+    destructive(dialog, cx);
 }
 
 /// The words for a failed change that needs nothing special.

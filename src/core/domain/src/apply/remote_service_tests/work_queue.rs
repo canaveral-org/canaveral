@@ -377,18 +377,20 @@ fn only_a_project_admin_chooses_a_level_and_only_for_what_exists() {
         })
     };
     assert_eq!(view(&tx, stranger), Err(ErrorCode::NotFound));
-    let before = view(&tx, member).unwrap();
+    // It names apps, which a member does not see.
+    assert_eq!(view(&tx, member), Err(ErrorCode::Forbidden));
+    let before = view(&tx, owner).unwrap();
     assert_eq!((before.maximum, before.work.len()), (HIGH, 0));
     let allowed = before.levels.iter().map(|option| option.allowed);
     assert!(allowed.eq([false, true, true, true]));
 
     let generation = shown(&tx, owner, first).generation;
     assert_eq!(sent(&mut tx, owner, app(Some(LOW))), Applied::Empty);
-    assert_eq!(view(&tx, member).unwrap().work[0].level, LOW);
+    assert_eq!(view(&tx, owner).unwrap().work[0].level, LOW);
     // Nothing about the app itself changed, so nothing restarts.
     assert_eq!(shown(&tx, owner, first).generation, generation);
     assert_eq!(sent(&mut tx, owner, app(None)), Applied::Empty);
-    assert_eq!(view(&tx, member).unwrap().work, []);
+    assert_eq!(view(&tx, owner).unwrap().work, []);
     assert_eq!(tx.get(&RecordKey::ProjectPriority(project)).unwrap(), None);
 }
 
@@ -444,4 +446,99 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         };
         assert_eq!((vm.reason, vm.room), (expected, None));
     }
+}
+
+/// What the scheduler starts before this app takes room.
+fn goes_first(tx: &MemoryTransaction, object: Object, tried: &[Object]) -> Option<Object> {
+    let kind = QueryKind::PlacementTurn {
+        object,
+        replica: 0,
+        time: SAMPLE,
+        observed_at: AT,
+        tried: tried.iter().map(|object| (*object, 0)).collect(),
+    };
+    let View::PlacementTurn(first) = read_as(tx, Actor::Node(CONTROL), kind).unwrap() else {
+        panic!("not a turn");
+    };
+    first.map(|(object, _)| object)
+}
+
+#[test]
+fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
+    let (mut tx, first, owner) = status_fixture(&[HOST], 1);
+    let project = first.collection.project().unwrap();
+    let second = second_app(&mut tx, owner, first, 40);
+    pin(&mut tx, second);
+    budget(&mut tx, 200);
+    let level = |tx: &mut MemoryTransaction, op, app: Object, level| {
+        let chosen = choose(project, LevelKind::App, app.id, level);
+        assert_eq!(run(tx, command(owner, op, None, chosen)), Applied::Empty);
+        // The command moved the clock, and the scheduler gives room only on a
+        // machine it has just heard from.
+        attest(tx, HOST);
+    };
+    level(&mut tx, 60, first, Some(LOW));
+    assert_eq!(goes_first(&tx, first, &[]), Some(second));
+    assert_eq!(goes_first(&tx, second, &[]), None);
+    // One that could not start after all keeps nothing from the rest.
+    assert_eq!(goes_first(&tx, first, &[second]), None);
+    // Nor does one that fits nowhere: the first app needs 32, the second 80.
+    budget(&mut tx, 35);
+    assert_eq!(goes_first(&tx, first, &[]), None);
+
+    // On one level the one that waits longest goes first, also when its ID
+    // sorts last.
+    level(&mut tx, 61, first, None);
+    note(&mut tx, AT + 1);
+    budget(&mut tx, 200);
+    assert_eq!(goes_first(&tx, first, &[]), Some(second));
+    assert_eq!(goes_first(&tx, second, &[]), None);
+    let refused = read_as(
+        &tx,
+        owner,
+        QueryKind::PlacementTurn {
+            object: first,
+            replica: 0,
+            time: SAMPLE,
+            observed_at: AT,
+            tried: Vec::new(),
+        },
+    );
+    assert_eq!(refused.err(), Some(ErrorCode::Unauthenticated));
+}
+
+#[test]
+fn an_extra_copy_of_a_change_waits_for_a_higher_priority_app() {
+    let mut cluster = moves::Cluster::new(&[HOST], 2);
+    let first = cluster.service();
+    let project = first.collection.project().unwrap();
+    let second = second_app(&mut cluster.tx, cluster.owner, first, 16);
+    pin(&mut cluster.tx, second);
+    // Both apps need the last 32 millicores on the host.
+    budget(&mut cluster.tx, 96);
+    let chosen = choose(project, LevelKind::App, first.id, Some(LOW));
+    assert_eq!(cluster.command(cluster.owner, None, chosen), Applied::Empty);
+    let edited = resource_reply(cluster.edit(serde_json::json!({"name": "new-settings"})));
+    cluster.step(RemotePlacement::ResolveImages {
+        object: first,
+        generation: edited.generation,
+        images: Some(images()),
+        failure: None,
+    });
+    let next = cluster.next_move(first).unwrap();
+    assert!(matches!(next, ServiceMove::StartNew { .. }));
+    cluster.step(RemotePlacement::Move {
+        object: first,
+        next,
+    });
+    let replica = *cluster.moves().standins.keys().next().unwrap();
+    let turn = QueryKind::PlacementTurn {
+        object: first,
+        replica,
+        time: SAMPLE,
+        observed_at: AT,
+        tried: Vec::new(),
+    };
+    let next = read_as(&cluster.tx, Actor::Node(CONTROL), turn).unwrap();
+    assert_eq!(next, View::PlacementTurn(Some((second, 0))));
 }

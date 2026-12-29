@@ -25,7 +25,7 @@ use crate::{
 use super::{
     change_dialog::{self, Change, ChangeDialog, Done, Form},
     permanent::{self, field, Reload},
-    routes::{route_choices, route_fields, route_form},
+    routes::{route_choices, route_fields, route_form, service_names, target_id, Services, Shown},
     Navigate,
 };
 
@@ -41,11 +41,12 @@ pub struct RouteScreen {
     id: Id,
     session: Entity<Session>,
     route: Entity<Live<WithSpec<RouteResource>>>,
+    services: Services,
     ingress: Option<Ingress>,
     _ingress_observing: Option<Subscription>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl RouteScreen {
@@ -58,6 +59,7 @@ impl RouteScreen {
     ) -> Self {
         let session = Session::global(cx);
         let route = live::route(organisation, project, id, cx);
+        let services = live::services(organisation, project, cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
@@ -65,12 +67,14 @@ impl RouteScreen {
                     this.follow(cx);
                     cx.notify();
                 }),
+                cx.observe(&services, |_, _, cx| cx.notify()),
             ],
             organisation,
             project,
             id,
             session,
             route,
+            services,
             ingress: None,
             _ingress_observing: None,
             navigate,
@@ -82,6 +86,11 @@ impl RouteScreen {
 
     pub fn route(&self) -> &Entity<Live<WithSpec<RouteResource>>> {
         &self.route
+    }
+
+    /// The services of the project, whose names the route shows.
+    pub fn services(&self) -> &Services {
+        &self.services
     }
 
     /// The hostname claim of an HTTPS route, once the route is read.
@@ -145,6 +154,9 @@ impl RouteScreen {
     ) {
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+        if let Some(read) = self.loaded(cx) {
+            change_dialog::about(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     fn place(&self) -> api::Place {
@@ -177,7 +189,17 @@ impl RouteScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let fill = specs::route_fill(&read.resource.spec);
+        let mut fill = specs::route_fill(&read.resource.spec);
+        let id = fill.target.clone();
+        if let Ok(id) = id.parse() {
+            fill.target = service_names(&self.services, cx).of(id);
+        }
+        let shown = Shown {
+            backend: fill.backend,
+            text: fill.target.clone(),
+            id,
+        };
+        let services = self.services.clone();
         let form = route_choices(&fill);
         let (place, version, reload) = (self.place(), read.resource.version, self.reload());
         let spec = read.spec;
@@ -187,7 +209,8 @@ impl RouteScreen {
             route_fields(fill),
             shared::SAVE,
             Box::new(move |values, cx| {
-                let entry = specs::route(&route_form(values))?;
+                let target = target_id(values, Some(&shown), &services, cx)?;
+                let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::edit_route(place, version, &spec, &entry, move |cx| reload(cx), cx)
             }),
@@ -239,6 +262,7 @@ impl RouteScreen {
             (self.navigate.clone(), Route::Routes),
         );
         self.open(change, Form::default(), Some(done), window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog that claims the route's hostname, on the route's
@@ -254,7 +278,7 @@ impl RouteScreen {
             vec![field("claim-nodes", words::NODES, String::new())],
             words::CLAIM,
             Box::new(move |values, cx| {
-                let nodes = specs::nodes(&values.text[0])?;
+                let nodes = specs::nodes(&values.text[0]).map_err(|error| error.at(0))?;
                 let reload = reload.clone();
                 api::claim_hostname(place, generation, nodes, move |cx| reload(cx), cx)
             }),
@@ -278,16 +302,20 @@ impl RouteScreen {
             return;
         };
         let (place, reload) = (self.place(), self.reload());
-        let change = Change::new(
-            words::VERIFY_TITLE,
-            words::VERIFY_INTRO,
-            Vec::new(),
-            words::VERIFY,
-            Box::new(move |_, cx| {
-                let reload = reload.clone();
-                api::verify_hostname(place, status.generation, move |cx| reload(cx), cx)
-            }),
-        );
+        let change = Change {
+            // The API also accepts a check that finds no proof.
+            outcome: Some(words::checked),
+            ..Change::new(
+                words::VERIFY_TITLE,
+                words::VERIFY_INTRO,
+                Vec::new(),
+                words::VERIFY,
+                Box::new(move |_, cx| {
+                    let reload = reload.clone();
+                    api::verify_hostname(place, status.generation, move |cx| reload(cx), cx)
+                }),
+            )
+        };
         self.open(change, Form::default(), None, window, cx);
     }
 
@@ -308,6 +336,7 @@ impl RouteScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::takes_away(&self.dialog, status.hostname, cx);
     }
 
     /// Opens the dialog that publishes the TCP port, on the route's
@@ -323,7 +352,7 @@ impl RouteScreen {
             vec![field("publish-binds", words::BINDS, String::new())],
             words::PUBLISH,
             Box::new(move |values, cx| {
-                let binds = specs::binds(&values.text[0])?;
+                let binds = specs::binds(&values.text[0]).map_err(|error| error.at(0))?;
                 let reload = reload.clone();
                 api::publish(place, generation, binds, move |cx| reload(cx), cx)
             }),
@@ -353,6 +382,7 @@ impl RouteScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     fn actions(&self, name: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -564,6 +594,7 @@ impl Render for RouteScreen {
             None => None,
         };
         let route = self.route.clone();
+        let services = service_names(&self.services, cx);
         let details = kit::live(
             "route-data",
             self.route.read(cx).state(),
@@ -573,7 +604,12 @@ impl Render for RouteScreen {
             },
             move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
             |read| {
-                kit::fields("route-fields", words::details(&read.resource), cx).into_any_element()
+                kit::fields(
+                    "route-fields",
+                    words::details(&read.resource, &services),
+                    cx,
+                )
+                .into_any_element()
             },
             cx,
         );

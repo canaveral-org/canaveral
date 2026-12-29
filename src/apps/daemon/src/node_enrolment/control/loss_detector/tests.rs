@@ -45,6 +45,14 @@ impl Control for Arc<SqliteStore> {
     ) -> ReplacementStep {
         <SqliteStore as Control>::advance(self, node, observation).await
     }
+
+    async fn prepare(
+        &self,
+        node: NodeActor,
+        observation: &mut ReplacementObservation,
+    ) -> ReplacementStep {
+        <SqliteStore as Control>::prepare(self, node, observation).await
+    }
 }
 
 pub(super) const SECOND: u64 = 1_000_000_000;

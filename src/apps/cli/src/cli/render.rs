@@ -102,6 +102,11 @@ impl Cell {
         Self::new(scalar(value))
     }
 
+    /// The text without its color.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     fn paint(&self, text: &str, style: Style) -> String {
         let code = match self.tone {
             Tone::Good => "32",
@@ -123,7 +128,7 @@ fn paint(text: &str, code: &str, style: Style) -> String {
 
 /// Text that cannot steer the terminal: other people choose names. A
 /// backslash stays, so output that a host escaped is not escaped twice.
-fn safe(text: &str) -> String {
+pub fn safe(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch != '\\' && terminal_control(ch) {
@@ -180,6 +185,49 @@ pub fn when(value: &Value) -> String {
     value
         .as_u64()
         .map_or_else(|| scalar(value), |time| distance(time, now()))
+}
+
+pub fn lost_environment(request: &Value) -> Option<String> {
+    let lease = &request["lease"];
+    if let Some(since) = lease["silentSince"].as_u64() {
+        Some(format!(
+            "Control has not heard from its machine since {}. The environment cannot be reached and may be gone. You can release it and request another.",
+            moment(since)
+        ))
+    } else if request["state"] == "destroyed" && lease["fenced"] == true {
+        Some("Its machine is gone, and the environment and its files are gone with it.".into())
+    } else {
+        None
+    }
+}
+
+pub fn waiting_because(placement: &Value) -> Option<&'static str> {
+    if placement["fits"] != false {
+        return None;
+    }
+    Some(match placement["reason"].as_str() {
+        Some("ephemeral_transition") => "The request stopped waiting or its time is up.",
+        Some("ephemeral_quota") => "The project's or organisation's quota is used up.",
+        Some("unavailable") => "No machine can take the request now.",
+        Some("platform_mismatch") => "No machine has KVM.",
+        _ => "Control gives no reason.",
+    })
+}
+
+/// How long before the files of a paused environment are wiped its owner is
+/// warned.
+const WIPE_WARNING_SECONDS: u64 = 3 * 86_400;
+
+/// When the files of a paused environment are wiped, and whether that is soon.
+pub fn wipe(request: &Value) -> Option<(String, bool)> {
+    // The date stays on the lease when a paused environment has ended.
+    if !matches!(request["state"].as_str(), Some("paused" | "resuming")) {
+        return None;
+    }
+    let until = request["lease"]["keptUntil"].as_u64()?;
+    let now = now();
+    let soon = until < now.saturating_add(WIPE_WARNING_SECONDS);
+    Some((format!("wiped {}", distance(until, now)), soon))
 }
 
 fn distance(time: u64, now: u64) -> String {
@@ -251,6 +299,10 @@ pub enum View {
     /// Every field, aligned.
     Fields,
     Listing(&'static Listing),
+    /// One sentence about the result, when it has the expected shape.
+    Sentence(fn(&Value) -> Option<String>),
+    /// A text of its own, which escapes the names in it.
+    Text(fn(&Value, Style) -> String),
     /// A document that people save or pass on, so it stays JSON.
     Document,
 }
@@ -266,6 +318,8 @@ impl View {
         };
         let listed = match self {
             Self::Listing(listing) => listing.render(value, style),
+            Self::Text(text) => Some(text(value, style)),
+            Self::Sentence(sentence) => sentence(value).map(|text| safe(&text) + "\n"),
             _ => None,
         };
         listed.unwrap_or_else(|| fields(value, style))
@@ -507,6 +561,24 @@ mod tests {
             Cell::new(ID),
         ]);
         table
+    }
+
+    #[test]
+    fn the_files_of_a_paused_environment_come_with_a_warning_near_their_end() {
+        let kept = |state: &str, days: u64| json!({"state": state, "lease": {"keptUntil": now() + days * 86_400 + 60}});
+        let far = Some(("wiped in 10 d".into(), false));
+        assert_eq!(wipe(&kept("paused", 10)), far);
+        assert_eq!(wipe(&kept("resuming", 10)), far);
+        assert_eq!(
+            wipe(&kept("paused", 2)),
+            Some(("wiped in 2 d".into(), true))
+        );
+        assert_eq!(wipe(&kept("released", 2)), None);
+        assert_eq!(
+            wipe(&json!({"state": "ready", "lease": {"deadline": now()}})),
+            None
+        );
+        assert_eq!(wipe(&json!({"state": "waiting"})), None);
     }
 
     fn width(width: usize) -> Style {

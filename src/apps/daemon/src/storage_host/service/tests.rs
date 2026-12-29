@@ -93,6 +93,7 @@ impl Fixture {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         };
         Self {
             work,
@@ -156,6 +157,7 @@ impl Fixture {
                         containers: vec![],
                         engine: None,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 version: 1,
@@ -175,6 +177,7 @@ impl Fixture {
             protection: self.work.permit.protection,
             runs: vec![],
             restart_blocked: false,
+            stranded: false,
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
@@ -189,6 +192,7 @@ impl Fixture {
                 },
             },
             restart_due: false,
+            drained: false,
             granted_volumes: state
                 .copy
                 .attachment
@@ -306,6 +310,7 @@ impl Store for Fixture {
                     drift: None,
                     usage: None,
                     restored_from: None,
+                    snapshot_schedule: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {

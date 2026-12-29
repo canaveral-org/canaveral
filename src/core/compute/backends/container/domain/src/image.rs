@@ -1,6 +1,9 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceEngine, ServiceSpec, SERVICE_FOLDERS_FEATURE};
+use crate::{
+    HealthCheck, RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec,
+    SERVICE_FOLDERS_FEATURE,
+};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -23,12 +26,40 @@ pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
 /// A host with this feature runs the server of a PostgreSQL database.
 pub const POSTGRESQL_FEATURE: &str = "postgresql";
-/// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 4] = [
+/// A host with this feature gives a service internet access when it asks.
+pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
+/// A host reports this only while it has a checked internet connection ready
+/// for a service that asks. It comes and goes, so a host without it is not
+/// outdated.
+pub const INTERNET_READY_FEATURE: &str = "internet_ready";
+/// A host with this feature gives a container the secrets it names, as files.
+pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
+/// A host with this feature asks an HTTP path for a service's health.
+pub const SERVICE_HTTP_CHECK_FEATURE: &str = "service_http_check";
+/// A host with this feature gives a container the files of an AI model.
+pub const SERVICE_MODEL_FEATURE: &str = "service_model";
+/// A host with this feature also sets the environment variables that secrets
+/// are named for.
+pub const SERVICE_SECRET_ENVIRONMENT_FEATURE: &str = "service_secret_environment";
+/// A host executor with this feature keeps its containers through a change of
+/// the control nodes and starts them under several. No spec asks for it.
+pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
+/// A control node with this feature leaves its volumes to its host executor.
+/// The first control node serves its own and never reports it, so that no two
+/// processes serve one volume.
+pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
+/// The features this version's host executor carries out in full.
+pub const SERVICE_FEATURES: [&str; 10] = [
+    EXECUTOR_CONTROL_CHANGE_FEATURE,
     POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_FOLDERS_FEATURE,
+    SERVICE_HTTP_CHECK_FEATURE,
     SERVICE_IMAGE_FEATURE,
+    SERVICE_INTERNET_FEATURE,
+    SERVICE_MODEL_FEATURE,
+    SERVICE_SECRET_ENVIRONMENT_FEATURE,
+    SERVICE_SECRETS_FEATURE,
 ];
 
 /// The image of one service container.
@@ -299,7 +330,31 @@ pub(crate) fn environment_valid(variables: &[EnvironmentVariable]) -> bool {
             <= MAX_ENVIRONMENT_BYTES
 }
 
+/// The variables a container takes from secrets. Each one has a value from one
+/// place, so none is also in its plain settings.
+pub(crate) fn secret_variables_valid(container: &ServiceContainer) -> bool {
+    let mut names: BTreeSet<_> = container
+        .environment
+        .iter()
+        .flatten()
+        .map(|variable| &variable.name)
+        .collect();
+    container
+        .secrets
+        .iter()
+        .filter_map(|secret| secret.environment_variable.as_ref())
+        .all(|name| environment_name_valid(name) && names.insert(name))
+}
+
 impl ServiceSpec {
+    /// Whether this service uses what schema 61 added. Log entries from before
+    /// it are replayed against exactly this, so it never grows.
+    pub fn names_image_or_environment(&self) -> bool {
+        self.containers.iter().any(|container| {
+            matches!(container.image, ServiceImage::Registry(_)) || container.environment.is_some()
+        })
+    }
+
     /// The features a host must have to carry this service out as written.
     /// An earlier host refuses or silently drops what they stand for.
     pub fn required_features(&self) -> BTreeSet<&'static str> {
@@ -307,12 +362,25 @@ impl ServiceSpec {
             .iter()
             .flat_map(|container| {
                 let image = matches!(container.image, ServiceImage::Registry(_));
+                let http = |check: &HealthCheck| check.path.is_some();
                 [
                     image.then_some(SERVICE_IMAGE_FEATURE),
                     container
                         .environment
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                    (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
+                    container
+                        .health_check
+                        .as_ref()
+                        .is_some_and(http)
+                        .then_some(SERVICE_HTTP_CHECK_FEATURE),
+                    container.model.is_some().then_some(SERVICE_MODEL_FEATURE),
+                    container
+                        .secrets
+                        .iter()
+                        .any(|secret| secret.environment_variable.is_some())
+                        .then_some(SERVICE_SECRET_ENVIRONMENT_FEATURE),
                     container.needs_folders().then_some(SERVICE_FOLDERS_FEATURE),
                 ]
             })
@@ -320,6 +388,15 @@ impl ServiceSpec {
             .chain(self.engine.map(|engine| match engine {
                 ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
             }))
+            .chain(self.internet_access.then_some(SERVICE_INTERNET_FEATURE))
+            .collect()
+    }
+
+    /// The AI models that a machine must hold to run this service.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        self.containers
+            .iter()
+            .filter_map(|container| container.model.map(|model| model.id))
             .collect()
     }
 
@@ -335,6 +412,7 @@ impl ServiceSpec {
     pub fn for_earlier_host(&self) -> Self {
         let mut service = self.clone();
         service.engine = None;
+        service.internet_access = false;
         for container in &mut service.containers {
             container.image = ImageRef {
                 id: container.image.key(),
@@ -342,6 +420,10 @@ impl ServiceSpec {
             .into();
             container.environment = None;
             container.without_folders();
+            container.model = None;
+            if let Some(check) = &mut container.health_check {
+                check.path = None;
+            }
         }
         service
     }

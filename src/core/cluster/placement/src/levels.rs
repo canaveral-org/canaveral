@@ -53,8 +53,9 @@ pub struct Level {
     pub gives_way: GivesWay,
 }
 
-/// Kinds of work with a default level of their own. A database runs as the
-/// service it is bound to. Models do not run on the cluster yet.
+/// Kinds of work with a default level of their own. A database runs as its
+/// server, or as the service it is bound to if it has none. Models do not run
+/// on the cluster yet.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LevelKind {

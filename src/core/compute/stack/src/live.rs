@@ -38,7 +38,7 @@ pub enum Manager {
     Other,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resource<T> {
     pub id: Uuid,
     pub name: String,
@@ -48,19 +48,31 @@ pub struct Resource<T> {
     pub drift: Option<Manager>,
     /// It is on its way out and cannot be changed anymore.
     pub deleting: bool,
-    /// A route that holds a public port or hostname. It refuses changes.
+    /// A route that holds a public port or hostname. It refuses changes. The
+    /// API says this only for one route at a time.
     pub published: bool,
+    /// A service that somebody stopped. It is known also when `spec` is not.
+    pub stopped: bool,
     /// What it is set to, or why a file cannot say that.
     pub spec: Result<T, String>,
 }
 
+/// A password or key that the project keeps. No request returns its value.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Secret {
+    pub id: Uuid,
+    pub name: String,
+}
+
 /// Everything in the project, also what other stacks and people manage, so
 /// that a plan can see that a name is taken.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Live {
     pub volumes: Vec<Resource<Volume>>,
     pub services: Vec<Resource<Service>>,
     pub routes: Vec<Resource<Route>>,
+    /// `None` when the caller may not see which ones there are.
+    pub secrets: Option<Vec<Secret>>,
 }
 
 /// The identity of a stack in a project. It follows from the name, so nothing
@@ -69,9 +81,18 @@ pub fn stack_id(project: Uuid, name: &str) -> Uuid {
     Uuid::new_v5(&project, format!("stack/{name}").as_bytes())
 }
 
+/// How many times one name can be deleted and created again in a stack.
+pub const ATTEMPTS: u32 = 1024;
+
 /// The ID for a new resource. It follows from the name, so two runs that
 /// create the same thing at once cannot create it twice. A deleted ID is
 /// never free again: use the next `attempt` when one is refused as taken.
 pub fn resource_id(stack: Uuid, kind: Kind, name: &str, attempt: u32) -> Uuid {
     Uuid::new_v5(&stack, format!("{kind}/{name}/{attempt}").as_bytes())
+}
+
+/// Whether `stack` made the resource `id` under this name. What it adopted
+/// has another ID.
+pub fn made_as(stack: Uuid, kind: Kind, name: &str, id: Uuid) -> bool {
+    (0..ATTEMPTS).any(|attempt| resource_id(stack, kind, name, attempt) == id)
 }

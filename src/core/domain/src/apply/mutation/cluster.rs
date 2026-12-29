@@ -88,14 +88,6 @@ fn current_node(reader: &impl Reader, node: NodeActor) -> Decision<Node> {
     view::node_at(reader, node)
 }
 
-pub(in crate::apply) fn node_defaults(reader: &impl Reader) -> StorageResult<NodeDefaults> {
-    match reader.get(&RecordKey::NodeDefaults)? {
-        None => Ok(NodeDefaults::default()),
-        Some(Record::Resource(Resource::NodeDefaults(value))) => Ok(value),
-        _ => Err(StoreError::Corrupt),
-    }
-}
-
 /// Cluster's handlers read ledgers here; peers read [`view::ledger`].
 fn node_ledger(reader: &impl Reader, id: Uuid) -> StorageResult<CapacityLedger> {
     view::ledger(&crate::apply::scope::OwnerView::reader(reader), id)
@@ -620,11 +612,11 @@ pub(in crate::apply) fn prepare(
         } => levels::choose(reader, *project, *work_kind, *id, *level),
         Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
+            // Only for log entries from before settings were stored. A new
+            // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
-            crate::cluster::settings::JOIN_BUDGETS
-                .allowed
-                .validate(*budgets)?;
+            budgets.validate(crate::settings::LARGEST_BUDGET)?;
             let resource = bumped(Resource::NodeDefaults(NodeDefaults {
                 roles: roles.clone(),
                 budgets: *budgets,
@@ -1394,6 +1386,50 @@ pub(in crate::apply) fn reserve(
     Ok(plan)
 }
 
+/// Keeps only `resources` of a reservation. This never needs room, so it
+/// holds on a draining node too.
+pub(in crate::apply) fn shrink_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let value = view::node_at(reader, node)?;
+    let mut ledger = node_ledger(reader, node.node_id)?;
+    let reservation = ledger
+        .reservations
+        .get_mut(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    reservation.resources = reservation.resources.component_min(resources);
+    reservation.borrowed = reservation.borrowed.component_min(resources);
+    ledger.revision = ledger.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
+    write_ledger(value, ledger, at)
+}
+
+/// Replaces a shrunk reservation with the whole `request`, which the node
+/// admits like a new one.
+pub(in crate::apply) fn grow_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let revision = node_ledger(reader, node.node_id)?.revision;
+    let (value, mut ledger) = assignment_target(reader, node, revision)?;
+    ledger
+        .reservations
+        .remove(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    let facts = AssignmentFacts {
+        slot: Ok(()),
+        hold: Ok(()),
+        reserved: false,
+    };
+    reserve(value, ledger, revision, workload_id, request, &facts, at)
+}
+
 /// The ledger revision at which `node` holds the lease `workload_id`.
 pub(in crate::apply) fn lease_revision(
     reader: &impl Reader,
@@ -1451,16 +1487,23 @@ pub(in crate::apply) fn unassign(
     Ok(Some(plan))
 }
 
-/// Cluster's half of removing a node: marks it removed and bumps the
-/// ledger. Returns `None` when it is already removed, and otherwise the plan
-/// with the volume copies the node held, for Storage to mark stale.
+pub(in crate::apply) struct NodeRemoval {
+    pub(in crate::apply) plan: Plan,
+    pub(in crate::apply) copies: Vec<Uuid>,
+    pub(in crate::apply) leases: Vec<Uuid>,
+}
+
+/// Marks a node removed and releases its ephemeral reservations when the
+/// command's rules call for it. The owners settle the returned IDs.
 pub(in crate::apply) fn remove_node(
     reader: &impl Reader,
+    holds: &impl PlacementHolds,
     node: NodeActor,
     force: bool,
+    fence_leases: bool,
     version: Option<Version>,
     at: Timestamp,
-) -> Decision<Option<(Plan, Vec<Uuid>)>> {
+) -> Decision<Option<NodeRemoval>> {
     let mut value = view::node_at(reader, node)?;
     expect_version(value.version, version)?;
     if value.cluster.state == NodeState::Removed {
@@ -1471,9 +1514,30 @@ pub(in crate::apply) fn remove_node(
     if !force && (!ledger.reservations.is_empty() || ledger.has_volume_copies()) {
         return Err(ErrorCode::NodeHasReservations.into());
     }
+    let mut leases = Vec::new();
+    if force && fence_leases {
+        for (&workload, reservation) in &ledger.reservations {
+            if reservation.bucket == Bucket::Ephemeral && holds.is_lease(reader, workload)? {
+                if reader.get(&RecordKey::AssignmentNode(workload))?
+                    != Some(Record::AssignmentNode(node.node_id))
+                {
+                    return Err(StoreError::Corrupt.into());
+                }
+                leases.push(workload);
+            }
+        }
+        for lease in &leases {
+            ledger.reservations.remove(lease);
+        }
+    }
     value.cluster.state = NodeState::Removed;
     value.cluster.control_ca = None;
     ledger.revision = ledger.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
-    let copies: Vec<_> = ledger.volume_copies.keys().copied().collect();
-    Ok(Some((write_ledger(value, ledger, at)?, copies)))
+    let copies = ledger.volume_copies.keys().copied().collect();
+    let plan = write_ledger(value, ledger, at)?;
+    Ok(Some(NodeRemoval {
+        plan,
+        copies,
+        leases,
+    }))
 }

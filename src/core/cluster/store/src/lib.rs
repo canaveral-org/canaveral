@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![doc = include_str!("../README.md")]
 
+pub mod backup;
 mod database;
 mod format;
 mod raft;
@@ -689,6 +690,13 @@ impl SqliteStore {
         }
     }
 
+    /// Returns once Raft has ended in this process, after a failed read or write
+    /// or a refused change. Every later request then fails. Only a new process
+    /// can go on, from what the store holds after it opened and checked it.
+    pub async fn stopped(&self) {
+        raft::stopped(&self.raft).await;
+    }
+
     /// Reports local persistence state. This is diagnostic and takes no Raft barrier.
     pub async fn health(&self) -> StorageResult<StoreHealth> {
         let (last_applied, schema_version, size_bytes, snapshot_size_bytes, snapshot_last_index) =
@@ -825,8 +833,9 @@ impl SqliteStore {
 }
 
 impl Store for SqliteStore {
-    /// Replicated time advances only with same-term evidence on a stable
-    /// single voter. Ordinary proposals may tick only on a standalone store.
+    /// Replicated time advances only with same-term evidence of a leader in
+    /// one committed configuration. This read confirms both the leader and the
+    /// configuration. Ordinary proposals may tick only on a standalone store.
     async fn ephemeral_clock_available(&self) -> StorageResult<bool> {
         if let Some(lane) = &self.replication {
             if self.database.gate().is_none() {
@@ -840,9 +849,9 @@ impl Store for SqliteStore {
                 .await
                 .map_err(|_| StoreError::Unavailable)?;
             let revision = (*effective.log_id()).map(replication::Revision::from_log_id);
-            return Ok(revision == Some(applied.membership)
-                && effective.log_id() == committed.log_id()
-                && matches!(effective.get_joint_config().as_slice(), [voters] if voters.len() == 1));
+            return Ok(
+                revision == Some(applied.membership) && effective.log_id() == committed.log_id()
+            );
         }
         raft::is_only_voter(&self.raft, self.marker.node_id)
             .await
@@ -898,13 +907,19 @@ impl Store for SqliteStore {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
         if matches!(
             query.kind,
-            QueryKind::ServiceEndpoints { .. } | QueryKind::ClientTarget { .. }
+            QueryKind::ServiceEndpoints { .. }
+                | QueryKind::ClientTarget { .. }
+                | QueryKind::VmTarget { .. }
         ) && !self.ephemeral_clock_available().await?
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }
         // The lookup before a proposal names the same remedy as the proposal.
-        if let (Some(lane), QueryKind::Replay(command)) = (&self.replication, &query.kind) {
+        if let (
+            Some(lane),
+            QueryKind::Replay(command) | QueryKind::ReplayWithRoom { command, .. },
+        ) = (&self.replication, &query.kind)
+        {
             use replication::ProposalRoute;
             let command = Command::V2(command.as_ref().clone());
             let route = replication::timeout(lane, lane.proposal_route(&command)).await?;

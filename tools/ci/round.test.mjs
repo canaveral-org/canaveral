@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { skippedTests } from './check-stack.mjs';
-import { groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { consoleCoverage, consoleDaemonTests, expand, groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -40,6 +43,67 @@ test('the round runs each planned check once and builds started programs first',
     const starts = group.checks.some(({ args }) => args[0] === 'test' && /canaverald|domain-access/.test(args.join()));
     assert.deepEqual(group.prepare, starts ? builds : [], group.id);
   }
+  // The round saves no cache, so each one it asks for is saved by a job of core.
+  const { jobs } = parse(readFileSync(new URL('../../.github/workflows/core.yaml', import.meta.url), 'utf8'));
+  const saved = Object.values(jobs).filter(job => JSON.stringify([job['runs-on'], job.strategy?.matrix]).includes('"ubuntu-24.04"')).flatMap(job => job.steps.map(step => step.with?.build));
+  const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
+  assert.equal(native.length, 2);
+  const daemon = consoleCoverage(['core/console'], parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8')));
+  for (const { id, cache } of [...groups, ...native, ...daemon]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
+});
+
+test('a change of the Console compares the map with its compiled tests', () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual(consoleCoverage(['core/sdk'], suites), []);
+  const [{ prepare: [, , build], checks: [check] }] = consoleCoverage(['core/console'], suites);
+  assert.deepEqual([build.args.at(-1), build.directory], ['cargo test --locked --features daemon-integration --no-run', 'src/apps/console']);
+  assert.deepEqual([check.args.at(-1), check.directory], ['node tools/ci/check-coverage.mjs --job core/console', '.']);
+});
+
+test('a change of the Console runs its tests against a real daemon', async () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  const [{ cache, prepare: [toolchain, daemon], checks: [, ...checks] }] = consoleCoverage(['core/console'], suites);
+  assert.deepEqual([toolchain, daemon].map(({ args, directory }) => [args.at(-1), directory]), [
+    ['tools/ci/retry.sh rustup toolchain install', '.'], ['cargo build --locked -p canaverald --bin canaverald', '.']]);
+  assert.equal(cache, 'daemon-binary');
+  const programs = consoleDaemonTests();
+  assert.ok(programs.length);
+  assert.deepEqual(checks, programs.map(({ target, filters }) => ({ command: 'cargo', args: ['test', '--locked', '--features', 'daemon-integration', '--test=' + target, '--', ...filters],
+    directory: 'src/apps/console', env: { CANAVERAL_CONSOLE_TEST_DAEMON: '$REPO_ROOT/target/debug/canaverald' } })));
+  const [check] = checks;
+  // A program whose filter matches nothing is a failure, not a pass without tests.
+  assert.equal((await quiet(() => runCheck(check, async () => ({ ok: true, output: '' }), () => []))).status, 'failed');
+
+  // The compiler, the tests and their repeats all get the settings of the suite.
+  const settings = [], answers = [{ ok: true, output: '' }, { ok: false, output: failing('installed::a') }, { ok: true, output: passing(1) }];
+  const result = await quiet(() => runCheck(check, async (command, args, directory, silent, env) => { settings.push(env); return answers[Math.min(settings.length, 3) - 1]; },
+    () => [{ args: ['test', '--test', 'start'], names: ['installed::a', 'b', 'c', 'd'] }]));
+  assert.equal(result.status, 'repeated');
+  assert.equal(settings.length, 7);
+  assert.ok(settings.every(env => env === check.env));
+  assert.deepEqual(expand(check.env), { CANAVERAL_CONSOLE_TEST_DAEMON: process.cwd() + '/target/debug/canaverald' });
+});
+
+test('no Console test that starts a daemon is left out without an error', () => {
+  const root = mkdtempSync(join(tmpdir(), 'round-')), directory = join(root, 'tests'), url = pathToFileURL(directory + '/');
+  const gate = '#[cfg(feature = "daemon-integration")]\n';
+  const write = (name, text) => writeFileSync(join(directory, name), text);
+  try {
+    for (const name of ['common', 'one']) mkdirSync(join(directory, name), { recursive: true });
+    write('../Cargo.toml', '[features]\ndaemon-integration = []\n');
+    write('common/mod.rs', gate + 'pub mod daemon;\n');
+    write('plain.rs', 'mod common;\n');
+    write('one.rs', `mod common;\n${gate}#[path = "one/installed.rs"]\nmod installed;\n${gate}mod second;\n`);
+    assert.deepEqual(consoleDaemonTests(url), [{ target: 'one', filters: ['installed::', 'second::'] }]);
+    for (const [name, text] of [['two.rs', gate + '#[gpui::test]\nasync fn alone() {}\n'], ['two.rs', '#[cfg(all(unix, feature = "daemon-integration"))]\nmod installed;\n'], ['one/deeper.rs', gate + 'mod more;\n'],
+      ['two.rs', '#[cfg(feature = /* Starts a daemon. */ "daemon-integration")]\nmod installed;\n'], ['two.rs', '#[cfg(feature="daemon-integration")]\nmod installed;\n']]) {
+      write(name, text);
+      assert.throws(() => consoleDaemonTests(url), new RegExp(name), text);
+      rmSync(join(directory, name));
+    }
+    write('../Cargo.toml', '[[test]]\nname = "network"\npath = "tests/network/main.rs"\nrequired-features = ["daemon-integration"]\n');
+    assert.throws(() => consoleDaemonTests(url), /Cargo\.toml/);
+  } finally { rmSync(root, { recursive: true }); }
 });
 
 test('the parts of a divided suite run every test once', () => {
@@ -93,18 +157,28 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
 test('native suites run the steps of the developer list on a machine of their own', async () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
-  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'host-executor-native', 'linux-mesh-wire', 'container-native',
-    'project-network-native', 'microvm-native', 'storage-native'].map(name => 'native-' + name));
-  for (const { id, checks } of groups) {
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'host-executor-vm', 'linux-https-wire', 'linux-mesh-wire', 'restore-linux', 'container-native',
+    'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-https-wire-arm', 'linux-mesh-wire-arm', 'container-native-arm',
+    'project-network-native-arm', 'storage-native-arm'].map(name => 'native-' + name));
+  for (const { id, name, cache, checks, arm } of groups) {
+    assert.equal(arm === true, id.endsWith('-arm'), id);
+    if (!arm) continue;
+    const other = groups.find(group => group.id === id.replace(/-arm$/, ''));
+    assert.deepEqual([checks, cache], [other.checks, ''], id);
+    assert.notEqual(name, other.name);
+  }
+  for (const { id, checks } of groups.filter(group => !group.arm)) {
     const { platforms, steps } = suites[id.replace('native-', 'core/')];
     assert.ok(platforms.includes('ubuntu-24.04'), id);
     const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' || /_smoke\b/.test(step.run) : !step.platform || step.platform === 'Linux');
-    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), own.map(step => [step.run, step.env ?? {}]), id);
+    const fixture = id === 'native-vm-firecracker' ? [['GITHUB_ENV="$RUNNER_TEMP/fixture.env" bash tools/ci/build-firecracker-fixture.sh', {}]] : [];
+    const before = fixture.length ? 'set -a\n. "$RUNNER_TEMP/fixture.env"\nset +a\n' : '';
+    assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), [...fixture, ...own.map(step => [before + step.run, step.env ?? {}])], id);
   }
   assert.ok(skippedTests.length);
   for (const name of skippedTests) assert.equal(groups.flatMap(group => group.checks).filter(check => check.args.at(-1).includes(name)).length, 1, name);
-  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux']);
-  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux']), ['core/foundation', 'core/sdk']);
+  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux', 'native-vm-linux-arm']);
+  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux', 'core/microvm-native']), ['core/foundation', 'core/sdk', 'core/microvm-native']);
   const [check] = groups[1].checks;
   const program = result => '\nrunning 4 tests\n' + result;
   const run = (ok, output) => runCheck(check, async (command, args, directory, silent, env) => {
@@ -147,7 +221,7 @@ test('the round can cost nothing and reaches no key or shared cache', () => {
   for (const [name, job] of Object.entries(jobs)) {
     // An absent visibility is not 'public', so an event without one runs nothing.
     assert.ok(job.if.split(' && ').includes("github.event.repository.visibility == 'public'") && !job.if.includes('||'), name);
-    assert.equal(job['runs-on'], 'ubuntu-24.04', name);
+    assert.equal(job['runs-on'], name === 'arm' ? 'ubuntu-24.04-arm' : 'ubuntu-24.04', name);
     assert.ok(job['timeout-minutes'] <= 45, name);
     assert.equal(job.permissions, undefined, name);
     for (const step of job.steps) if (step.uses?.startsWith('actions/upload-artifact@')) assert.ok(step.with['retention-days'] <= 3, name);

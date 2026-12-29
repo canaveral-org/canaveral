@@ -9,7 +9,7 @@ use canaveral_sdk::{
         PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack,
         VolumeCreate, VolumePlacement,
     },
-    Body,
+    Body, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions,
 };
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -64,6 +64,44 @@ pub(super) enum Command {
         id: Uuid,
         #[arg(long)]
         version: u64,
+    },
+    /// Show what a move to another node would do: whether it can start,
+    /// which services stop and for how long.
+    MovePreview {
+        id: Uuid,
+        #[arg(long)]
+        node: Uuid,
+    },
+    /// Move the volume to another node. Its services keep running for the
+    /// first copy and stop for the last changes.
+    Move {
+        id: Uuid,
+        #[arg(long)]
+        node: Uuid,
+        #[arg(long)]
+        version: u64,
+        /// How long to keep the previous copy. Seven days by default.
+        #[arg(long)]
+        keep_seconds: Option<u64>,
+        /// The ID of the move, to repeat a request whose answer was lost.
+        #[arg(long)]
+        move_id: Option<Uuid>,
+    },
+    /// Stop a move that has not switched yet. The volume stays where it is.
+    CancelMove {
+        id: Uuid,
+        #[arg(long)]
+        move_id: Uuid,
+    },
+    /// Remove the copy that a move left on the other node.
+    RemovePreviousCopy {
+        id: Uuid,
+        #[arg(long)]
+        move_id: Uuid,
+        /// Remove it even when the node with the volume is away or lost. The
+        /// copy may then hold the only data that is left.
+        #[arg(long)]
+        even_if_last: bool,
     },
     /// Keep what a volume holds now, and see what is kept
     Snapshot {
@@ -125,6 +163,26 @@ pub(super) enum SnapshotCommand {
         #[arg(long)]
         version: u64,
     },
+    /// Make snapshots of a volume by itself. The first comes right away
+    Schedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+        #[arg(long, default_value_t = 24)]
+        every_hours: u16,
+        /// How many of these stay. Older ones are deleted once a new one is
+        /// ready, and snapshots that you made yourself always stay
+        #[arg(long, default_value_t = 7)]
+        keep: u16,
+    },
+    /// Stop the schedule of a volume. The snapshots that exist stay
+    Unschedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+    },
 }
 
 impl SnapshotCommand {
@@ -150,6 +208,20 @@ impl SnapshotCommand {
             Self::Delete { id, version } => {
                 client.delete_volume_snapshot(org, project, id, version)
             }
+            Self::Schedule {
+                volume,
+                version,
+                every_hours,
+                keep,
+            } => {
+                let body = json!({"everyHours": every_hours, "keep": keep});
+                client
+                    .set_volume_snapshot_schedule(org, project, volume, version, Body::raw(body))
+                    .untyped()
+            }
+            Self::Unschedule { volume, version } => client
+                .remove_volume_snapshot_schedule(org, project, volume, version)
+                .untyped(),
         };
         api.send(call).await
     }
@@ -166,6 +238,7 @@ fn cost(preview: &Value) -> Option<String> {
                 "Nothing has used the volume yet, so there is no data to keep.".into()
             }
             "snapshot_in_progress" => "Another snapshot of the volume is being made.".into(),
+            "move_in_progress" => "The volume is on its way to another machine.".into(),
             "node_unavailable" => "The machine that has the volume is not available.".into(),
             "node_outdated" => "The machine that has the volume needs newer software.".into(),
             "node_full" => format!("The machine has no room for {reserved} MiB more."),
@@ -193,8 +266,12 @@ fn cost(preview: &Value) -> Option<String> {
 
 static VOLUMES: Listing = Listing {
     columns: &[
+        ("NAME", |volume| Cell::of(&volume["spec"]["name"])),
         ("SIZE", |volume| {
             Cell::new(render::bytes(&volume["spec"]["sizeBytes"]))
+        }),
+        ("USED", |volume| {
+            Cell::new(render::bytes(&volume["usage"]["usedBytes"]))
         }),
         ("PLACEMENT", |volume| {
             Cell::of(&volume["spec"]["placement"]["kind"])
@@ -287,6 +364,43 @@ impl Command {
                 }),
             ),
             Self::Delete { id, version } => client.delete_volume(org, project, id, version),
+            Self::MovePreview { id, node } => {
+                let options = PreviewVolumeMoveOptions { node_id: node };
+                client
+                    .preview_volume_move(org, project, id, options)
+                    .untyped()
+            }
+            Self::Move {
+                id,
+                node,
+                version,
+                keep_seconds,
+                move_id,
+            } => {
+                let mut body = json!({"nodeId": node});
+                if let Some(seconds) = keep_seconds {
+                    body["keepSeconds"] = json!(seconds);
+                }
+                let move_id = move_id.unwrap_or_else(Uuid::new_v4);
+                client
+                    .start_volume_move(org, project, id, move_id, version, Body::raw(body))
+                    .untyped()
+            }
+            Self::CancelMove { id, move_id } => client
+                .cancel_volume_move(org, project, id, move_id)
+                .untyped(),
+            Self::RemovePreviousCopy {
+                id,
+                move_id,
+                even_if_last,
+            } => {
+                let options = RemoveVolumeMoveCopyOptions {
+                    even_if_last: Some(even_if_last),
+                };
+                client
+                    .remove_volume_move_copy(org, project, id, move_id, options)
+                    .untyped()
+            }
             Self::Snapshot { command } => return command.run(api, org, project).await,
             Self::Restore { id, snapshot, name } => {
                 let source = client.get_volume_snapshot(org, project, snapshot);
@@ -338,6 +452,31 @@ fn placement_known(spec: &VolumeCreate) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use render::{Format, Style, View};
+
+    #[test]
+    fn a_list_of_volumes_shows_names_use_and_a_full_machine() {
+        let volume = |name: &str, usage: Value, conditions: Value| {
+            json!({
+                "id": "00000000-0000-0000-0000-000000000001",
+                "state": "desired", "usage": usage, "conditions": conditions,
+                "spec": {"name": name, "sizeBytes": 2_u64 << 30, "placement": {"kind": "scheduled"}},
+            })
+        };
+        let list = json!({"items": [
+            volume("orders", json!({"usedBytes": 1_u64 << 30}), json!([])),
+            volume("logs", Value::Null, json!(["node_full"])),
+        ]});
+        let text = View::Listing(&VOLUMES).render(&list, Format::Person(Style::default()));
+        let rows: Vec<Vec<_>> = text
+            .lines()
+            .map(|line| line.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows[0][..3], ["NAME", "SIZE", "USED"]);
+        assert_eq!(rows[1][..5], ["orders", "2", "GiB", "1", "GiB"]);
+        assert_eq!(rows[2][..4], ["logs", "2", "GiB", "-"]);
+        assert!(text.contains("node full"));
+    }
 
     #[test]
     fn a_snapshot_says_its_cost_before_it_is_made() {
@@ -362,6 +501,8 @@ mod tests {
         );
         preview["block"] = json!("volume_unused");
         assert!(cost(&preview).unwrap().starts_with("Nothing has used"));
+        preview["block"] = json!("move_in_progress");
+        assert!(cost(&preview).unwrap().contains("another machine"));
         preview["block"] = json!("something_new");
         assert_eq!(cost(&preview), None);
     }

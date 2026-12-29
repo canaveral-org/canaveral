@@ -1,0 +1,822 @@
+//! The dashboard with the apps that projects show to their members, against a
+//! fake API with made-up data.
+
+mod common;
+
+use std::time::Duration;
+
+use canaveral_console::{
+    api::{self, Session},
+    bridge,
+    model::{errors, route::Route, session::Session as State, text, text::apps as words},
+    screens::change_dialog::{ChangeDialog, Stage},
+    shell::Shell,
+};
+use canaveral_sdk::{
+    testing::{FakeRequest, FakeResponse},
+    types::Id,
+};
+use common::{
+    api_service, app, click, dialog_open, member, member_organisations, no_apps, operations,
+    other_apps, press, routes, settle, shown_apps, spoken, type_into, visit, Fixture, BOARD, LAB,
+    PROJECT, SERVICE, STOCK,
+};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Context, Entity, TestAppContext,
+};
+use serde_json::{json, Value};
+
+fn id(text: &str) -> Id {
+    text.parse().unwrap()
+}
+
+fn ok(body: Value) -> FakeResponse {
+    FakeResponse::new(200, body)
+}
+
+fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
+    cx.update(|cx| shell.read(cx).route())
+}
+
+fn expect(tree: &str, texts: &[&str]) {
+    for expected in texts {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+fn lacks(tree: &str, texts: &[&str]) {
+    for unexpected in texts {
+        assert!(!tree.contains(unexpected), "has {unexpected}: {tree}");
+    }
+}
+
+fn request(fixture: &Fixture, operation: &str) -> FakeRequest {
+    let mut sent = fixture.api.requests().into_iter();
+    sent.find(|request| request.operation == operation)
+        .unwrap_or_else(|| panic!("{operation} was not sent"))
+}
+
+/// The window as the application opens it, which follows a sign-in.
+async fn launch(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
+    cx.executor().allow_parking();
+    let connection = fixture.connection();
+    let opened = cx
+        .update(|cx| {
+            canaveral_console::init(connection, cx).unwrap();
+            gpui_kit::open_window(canaveral_console::window_options(), cx, Shell::build)
+        })
+        .await
+        .unwrap();
+    settle(cx);
+    opened
+}
+
+/// Ben Example, a member of two projects that answer with `apps`.
+async fn as_member(
+    cx: &mut TestAppContext,
+    apps: [Value; 2],
+) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_member(apps);
+    let (window, shell) = launch(cx, &fixture).await;
+    (fixture, window, shell)
+}
+
+#[gpui_kit::test]
+async fn a_member_lands_on_the_dashboard_and_gets_no_technical_screen(cx: &mut TestAppContext) {
+    let apps = [shown_apps(false), no_apps(&["Ada Example", "Lin Example"])];
+    let (fixture, window, shell) = as_member(cx, apps).await;
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &[
+            "Example Website",
+            "Lunch list, Example Website, Works",
+            "Holiday photos, Being updated.",
+            "Stock, Has not worked for 15 minutes",
+            // The project without apps names whom to ask.
+            "This project has no apps for you yet.",
+            "Ask Ada Example or Lin Example to show you one.",
+            words::NO_ADDRESS,
+        ],
+    );
+    lacks(
+        &tree,
+        &[
+            "\"Projects\"",
+            "\"Cluster\"",
+            "\"Storage\"",
+            words::CHANGE,
+            words::HIDE,
+            words::AS_MEMBER,
+        ],
+    );
+
+    // Neither a key nor a link gets there, and nothing is behind Back.
+    press(
+        cx,
+        window,
+        &[
+            "secondary-1",
+            "secondary-2",
+            "secondary-3",
+            "secondary-4",
+            "secondary-[",
+        ],
+    );
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    let service = Route::Service(id(LAB), id(PROJECT), id(SERVICE));
+    visit(cx, window, &shell, service);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    visit(cx, window, &shell, Route::Account);
+    assert_eq!(route(cx, &shell), Route::Account);
+}
+
+#[gpui_kit::test]
+async fn an_app_opens_at_its_address_and_becomes_a_favourite(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [shown_apps(false), no_apps(&[])]).await;
+    click(cx, window, format!("open-{SERVICE}"));
+    assert_eq!(cx.opened_url().as_deref(), Some("https://lunch.example"));
+
+    fixture
+        .api
+        .reply("setAppFavourite", FakeResponse::new(204, Value::Null));
+    // The tiles stay on screen while they are read again.
+    let organisations = fixture.api.reply_later("listOrganisations");
+    fixture.answer_projects();
+    for apps in [shown_apps(false), no_apps(&[])] {
+        fixture.api.reply("listShownApps", ok(apps));
+    }
+    hold(cx, &fixture, "listOrganisations", |cx| {
+        press_button(cx, window, format!("favourite-{BOARD}"));
+    });
+    expect(&spoken(cx, window), &["Board games"]);
+    organisations.send(ok(member_organisations()));
+    settle(cx);
+    let sent = request(&fixture, "setAppFavourite");
+    assert_eq!(sent.body, json!({ "favourite": true }));
+    // The dashboard is read again.
+    let reads = operations(&fixture);
+    let reads = reads.iter().filter(|sent| *sent == "listShownApps");
+    assert_eq!(reads.count(), 4);
+}
+
+#[gpui_kit::test]
+async fn a_member_tells_the_admins_that_an_app_does_not_work(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_member(cx, [shown_apps(false), no_apps(&[])]).await;
+    expect(
+        &spoken(cx, window),
+        &["This project has no admin to ask for one."],
+    );
+
+    // A refusal is said in plain words, and it can be sent again.
+    fixture
+        .api
+        .reply("reportApp", FakeResponse::problem(404, "not_found"));
+    click(cx, window, format!("report-{STOCK}"));
+    let wording = errors::describe_change(&canaveral_sdk::Error::Api(Box::new(problem(
+        404,
+        "not_found",
+    ))));
+    expect(&spoken(cx, window), &[&wording.what]);
+
+    let mut told = shown_apps(false);
+    told["items"][2]["reportedAt"] = json!(1_940);
+    fixture
+        .api
+        .reply("reportApp", FakeResponse::new(204, Value::Null));
+    fixture.answer_apps([told, no_apps(&[])]);
+    click(cx, window, format!("report-{STOCK}"));
+    let tree = spoken(cx, window);
+    expect(&tree, &["The admins were told 1 minute ago."]);
+    lacks(&tree, &[&words::on(words::REPORT, "Stock"), &wording.what]);
+}
+
+fn problem(status: u16, code: &str) -> canaveral_sdk::ApiError {
+    canaveral_sdk::ApiError {
+        status,
+        problem: canaveral_sdk::Problem {
+            code: code.into(),
+            title: None,
+            field: None,
+            detail: None,
+        },
+        retry_after: None,
+        version: None,
+        leader: None,
+    }
+}
+
+#[gpui_kit::test]
+async fn someone_in_no_project_is_told_what_to_do(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply("getMe", ok(member()));
+    fixture.api.reply(
+        "listOrganisations",
+        ok(json!({ "items": [], "nextCursor": null, "watchCursor": "o" })),
+    );
+    let (window, shell) = launch(cx, &fixture).await;
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    expect(
+        &spoken(cx, window),
+        &[words::NO_PROJECT, words::NO_PROJECT_THEN],
+    );
+}
+
+/// What Home reads for Ben Example: everything that runs, and the projects.
+fn answer_home(fixture: &Fixture) {
+    for _ in 0..2 {
+        fixture
+            .api
+            .reply("listOrganisations", ok(member_organisations()));
+        fixture.answer_projects();
+        fixture.answer_empty_projects();
+    }
+}
+
+/// Ben Example as an admin of Example Website and a member of Example Docs,
+/// where they start.
+async fn as_project_admin(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_member([shown_apps(true), other_apps()]);
+    answer_home(&fixture);
+    let (window, shell) = launch(cx, &fixture).await;
+    assert_eq!(route(cx, &shell), Route::Home);
+    (fixture, window, shell)
+}
+
+/// Reads the apps of every project again.
+fn read_again(cx: &mut TestAppContext) {
+    let live = cx.update(api::shown_apps);
+    cx.update(|cx| live.update(cx, |live, cx| live.reload(cx)));
+    settle(cx);
+}
+
+/// Does `act`, and waits until only the answer of `operation` is missing, which
+/// the test holds back.
+fn hold(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    operation: &str,
+    act: impl FnOnce(&mut TestAppContext),
+) {
+    let asked = || {
+        let sent = operations(fixture);
+        sent.iter().filter(|sent| *sent == operation).count()
+    };
+    let before = asked();
+    act(cx);
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        if asked() > before && cx.update(|cx| bridge::pending(cx)) == 1 {
+            cx.run_until_parked();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("{operation} was not asked for");
+}
+
+/// Presses a button without waiting for what it sends.
+fn press_button(cx: &mut TestAppContext, window: AnyWindowHandle, id: String) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+}
+
+fn session(cx: &mut TestAppContext, change: fn(&mut Session, &mut Context<Session>)) {
+    cx.update(|cx| Session::global(cx).update(cx, change));
+    settle(cx);
+}
+
+/// Someone else, who is only a member, signs in after Ben Example.
+fn someone_else() -> Value {
+    let mut other = member();
+    let id = "a1000000-0000-4000-8000-0000000000ee";
+    other["account"]["id"] = json!(id);
+    other["memberships"][0]["accountId"] = json!(id);
+    other
+}
+
+#[gpui_kit::test]
+async fn a_lost_connection_moves_nobody(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    let services = |fixture: &Fixture| {
+        let refused = FakeResponse::problem(403, "forbidden");
+        fixture.api.reply("listServices", refused);
+    };
+    services(&fixture);
+    visit(cx, window, &shell, Route::Services);
+
+    fixture.api.disconnect("getMe");
+    session(cx, |session, cx| session.refresh_me(cx));
+    assert!(matches!(common::state(cx), State::ConnectionLost(_)));
+    assert_eq!(route(cx, &shell), Route::Services);
+    expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+
+    // It comes back, and later another program changes the profiles. Until the
+    // projects answer, nothing says what this person may do.
+    for change in [Session::retry_connection, Session::connect] {
+        services(&fixture);
+        fixture.api.reply("getMe", ok(member()));
+        fixture
+            .api
+            .reply("listOrganisations", ok(member_organisations()));
+        fixture.answer_projects();
+        answer_home(&fixture);
+        let role = fixture.api.reply_later("listShownApps");
+        fixture.api.reply("listShownApps", ok(other_apps()));
+        hold(cx, &fixture, "listShownApps", |cx| {
+            cx.update(|cx| Session::global(cx).update(cx, change));
+        });
+        assert_eq!(route(cx, &shell), Route::Services);
+        expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+        role.send(ok(shown_apps(true)));
+        settle(cx);
+        assert_eq!(route(cx, &shell), Route::Services);
+        expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+    }
+    answer_home(&fixture);
+    click(cx, window, "back");
+    assert_eq!(route(cx, &shell), Route::Home);
+}
+
+#[gpui_kit::test]
+async fn a_role_that_ends_leaves_nothing_behind_back(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    click(cx, window, "Apps");
+    click(cx, window, "view-as-member");
+    expect(&spoken(cx, window), &[words::AS_MEMBER_NOTE]);
+
+    fixture.answer_apps([shown_apps(false), other_apps()]);
+    read_again(cx);
+    let tree = spoken(cx, window);
+    lacks(
+        &tree,
+        &["\"Projects\"", words::AS_MEMBER_NOTE, words::AS_ADMIN],
+    );
+    press(cx, window, &["secondary-["]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+
+    // An admin again, with their own view.
+    fixture.answer_apps([shown_apps(true), other_apps()]);
+    read_again(cx);
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &[words::AS_MEMBER, &words::on(words::CHANGE, "Stock")],
+    );
+    lacks(&tree, &[words::AS_MEMBER_NOTE]);
+}
+
+#[gpui_kit::test]
+async fn the_next_person_gets_nothing_of_the_last_one(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    click(cx, window, "Apps");
+    click(cx, window, "view-as-member");
+    let expired = FakeResponse::problem(401, "unauthenticated");
+    fixture.api.reply("getMe", expired);
+    session(cx, |session, cx| session.refresh_me(cx));
+    assert_eq!(common::state(cx), State::Expired);
+
+    fixture.api.reply("getMe", ok(someone_else()));
+    fixture.answer_apps([shown_apps(true), other_apps()]);
+    // The list of projects is still there, and reads for them too.
+    answer_home(&fixture);
+    session(cx, Session::connect);
+    // They manage a project too, and look at it as themselves.
+    let tree = spoken(cx, window);
+    expect(&tree, &[&words::on(words::CHANGE, "Stock")]);
+    lacks(&tree, &[words::AS_MEMBER_NOTE]);
+
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    session(cx, |session, cx| session.refresh_me(cx));
+    fixture.api.reply("getMe", ok(member()));
+    fixture.answer_apps([shown_apps(false), other_apps()]);
+    answer_home(&fixture);
+    session(cx, Session::connect);
+    press(cx, window, &["secondary-["]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+}
+
+/// Nothing says yet what the next person may do, and the installation is busy.
+#[gpui_kit::test]
+async fn the_next_person_does_not_start_where_the_last_one_was(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    let refused = || FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("listServices", refused());
+    visit(cx, window, &shell, Route::Services);
+    let expired = FakeResponse::problem(401, "unauthenticated");
+    fixture.api.reply("getMe", expired);
+    session(cx, |session, cx| session.refresh_me(cx));
+    assert_eq!(route(cx, &shell), Route::Services);
+
+    fixture.api.reply("getMe", ok(someone_else()));
+    for _ in 0..3 {
+        let busy = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("listOrganisations", busy);
+        // The screens that the last person opened read for this one too.
+        fixture.answer_projects();
+        fixture.api.reply("listServices", refused());
+    }
+    fixture.answer_empty_projects();
+    session(cx, Session::connect);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    press(cx, window, &["secondary-["]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+}
+
+#[gpui_kit::test]
+async fn a_member_whose_only_project_goes_stays_a_member(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_member(cx, [shown_apps(false), other_apps()]).await;
+    // It is still in the list, and gone when its apps are read.
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    fixture.answer_projects();
+    for _ in 0..2 {
+        let gone = FakeResponse::problem(404, "not_found");
+        fixture.api.reply("listShownApps", gone);
+    }
+    read_again(cx);
+    lacks(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+
+    // The same when the organisation is gone, which leaves nothing to show.
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    let gone = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("listProjects", gone);
+    read_again(cx);
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::NO_PROJECT]);
+    lacks(&tree, &["\"Projects\"", "\"Storage\""]);
+}
+
+/// The installation is busy just when an admin of a project signs in.
+#[gpui_kit::test]
+async fn a_first_read_that_fails_leads_on_once_it_works(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply("getMe", ok(member()));
+    let busy = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("listOrganisations", busy);
+    let (window, shell) = launch(cx, &fixture).await;
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    expect(&spoken(cx, window), &[text::TRY_AGAIN]);
+
+    fixture.answer_apps([shown_apps(true), other_apps()]);
+    answer_home(&fixture);
+    click(cx, window, "reload");
+    assert_eq!(route(cx, &shell), Route::Home);
+}
+
+/// It cannot say who only uses apps, so nobody loses a screen that they had.
+#[gpui_kit::test]
+async fn a_cluster_from_before_the_dashboard_keeps_every_screen(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.api.reply("getMe", ok(member()));
+    fixture
+        .api
+        .reply("listOrganisations", ok(member_organisations()));
+    fixture.answer_projects();
+    for _ in 0..2 {
+        let unknown = FakeResponse::problem(404, "not_found");
+        fixture.api.reply("listShownApps", unknown);
+    }
+    answer_home(&fixture);
+    let (window, shell) = launch(cx, &fixture).await;
+    assert_eq!(route(cx, &shell), Route::Home);
+    expect(&spoken(cx, window), &["\"Projects\"", "\"Storage\""]);
+}
+
+/// Answers what the dialog of a tile reads, after the service.
+fn answer_targets(fixture: &Fixture) {
+    fixture.api.reply("listRoutes", ok(routes()));
+    fixture.api.reply("listShownApps", ok(shown_apps(true)));
+}
+
+/// The canvas of one project can stay behind the screen of another.
+#[gpui_kit::test]
+async fn a_change_is_read_again_in_every_project_that_is_kept(cx: &mut TestAppContext) {
+    const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    launch(cx, &fixture).await;
+    let read = |cx: &mut TestAppContext, project: &str| {
+        fixture.api.reply("listShownApps", ok(shown_apps(true)));
+        let live = cx.update(|cx| api::project_apps(id(LAB), id(project), cx));
+        settle(cx);
+        live
+    };
+    let _kept = [read(cx, PROJECT), read(cx, DOCS)];
+    let sent = || {
+        let sent = operations(&fixture).into_iter();
+        sent.filter(|sent| sent == "listShownApps").count()
+    };
+    let before = sent();
+    for _ in 0..2 {
+        fixture.api.reply("listShownApps", ok(shown_apps(false)));
+    }
+    let done = FakeResponse::new(204, Value::Null);
+    fixture.api.reply("clearAppReport", done);
+    let place = (id(LAB), id(PROJECT), id(STOCK));
+    cx.update(|cx| api::clear_app_report(place, cx)).unwrap();
+    settle(cx);
+    assert_eq!(sent() - before, 2);
+}
+
+#[gpui_kit::test]
+async fn a_tile_that_cannot_be_changed_now_says_so(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_project_admin(cx).await;
+    click(cx, window, "Apps");
+    let change = format!("change-{SERVICE}");
+    let failure = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("getService", failure);
+    answer_targets(&fixture);
+    click(cx, window, change.clone());
+    let wording = errors::describe_services(&canaveral_sdk::Error::Api(Box::new(problem(
+        503,
+        "unavailable",
+    ))));
+    expect(&spoken(cx, window), &[&wording.what]);
+    assert!(!dialog_open(cx, window));
+    // Nobody waits for it any more, so only the button opens it.
+    fixture.api.reply("getService", ok(api_service()));
+    click(cx, window, change);
+    assert!(dialog_open(cx, window));
+    lacks(&spoken(cx, window), &[&wording.what]);
+}
+
+/// The service is read again after a while, which must not bring up a dialog.
+#[gpui_kit::test]
+async fn a_dialog_that_failed_to_open_does_not_come_up_later(cx: &mut TestAppContext) {
+    let failure = FakeResponse::problem(503, "unavailable");
+    let (fixture, window, _) = on_service(cx, failure).await;
+    click(cx, window, "show-app");
+    let problem = canaveral_sdk::Error::Api(Box::new(problem(503, "unavailable")));
+    let wording = errors::describe_services(&problem);
+    expect(&spoken(cx, window), &[&wording.what]);
+
+    for _ in 0..5 {
+        fixture.answer_me();
+        fixture.answer_home();
+        fixture.api.reply("getService", ok(api_service()));
+        fixture.api.reply("listRoutes", ok(routes()));
+        // Home can be the one that gets this route, and asks for its address.
+        fixture.api.reply("getHostname", ok(common::hostname()));
+        fixture.api.reply("getServiceMetrics", ok(common::no_use()));
+        fixture
+            .api
+            .reply("listServices", ok(common::service_resources()));
+        fixture.api.reply("listShownApps", ok(nothing_shown()));
+        fixture.answer_secrets();
+    }
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
+    assert!(!dialog_open(cx, window));
+    click(cx, window, "show-app");
+    assert!(dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn a_dialog_that_still_waits_does_not_open_on_another_screen(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_project_admin(cx).await;
+    click(cx, window, "Apps");
+    let answer = fixture.api.reply_later("getService");
+    answer_targets(&fixture);
+    hold(cx, &fixture, "getService", |cx| {
+        press_button(cx, window, format!("change-{SERVICE}"));
+    });
+    expect(&spoken(cx, window), &[words::READING_TARGETS]);
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(Route::Connection, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    answer.send(ok(api_service()));
+    settle(cx);
+    assert!(!dialog_open(cx, window));
+    visit(cx, window, &shell, Route::Dashboard);
+    assert!(!dialog_open(cx, window));
+    lacks(&spoken(cx, window), &[words::READING_TARGETS]);
+}
+
+#[gpui_kit::test]
+async fn an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other(
+    cx: &mut TestAppContext,
+) {
+    let mut reported = shown_apps(true);
+    reported["items"][2]["reportedAt"] = json!(1_880);
+    reported["items"][2]["reportedBy"] = json!("Lin Example");
+    let fixture = Fixture::signed_in();
+    fixture.answer_member([reported, other_apps()]);
+    answer_home(&fixture);
+    let (window, shell) = launch(cx, &fixture).await;
+    // Someone who builds starts where they build, once their projects say so.
+    assert_eq!(route(cx, &shell), Route::Home);
+    click(cx, window, "Apps");
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &[
+            "\"Projects\"",
+            "Time sheet, Starting.",
+            "Lin Example said 2 minutes ago that this app does not work.",
+            words::AS_MEMBER,
+            &words::on(words::CHANGE, "Stock"),
+        ],
+    );
+
+    // As a member sees it: without what only an admin gets.
+    click(cx, window, "view-as-member");
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::AS_MEMBER_NOTE, words::AS_ADMIN]);
+    lacks(&tree, &["Lin Example", &words::on(words::CHANGE, "Stock")]);
+    click(cx, window, "view-as-member");
+    lacks(&spoken(cx, window), &[words::AS_MEMBER_NOTE]);
+
+    // They visit a technical screen, and a read that fails takes nothing away.
+    fixture
+        .api
+        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+    visit(cx, window, &shell, Route::Services);
+    assert_eq!(route(cx, &shell), Route::Services);
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::problem(503, "unavailable"),
+    );
+    let live = cx.update(|cx| {
+        let screen = shell.read(cx).screens().dashboard().unwrap().read(cx);
+        screen.projects().clone()
+    });
+    cx.update(|cx| live.update(cx, |live, cx| live.reload(cx)));
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Services);
+
+    // No longer an admin anywhere: the technical screen closes.
+    fixture.answer_apps([shown_apps(false), other_apps()]);
+    cx.update(|cx| live.update(cx, |live, cx| live.reload(cx)));
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Dashboard);
+    lacks(&spoken(cx, window), &["\"Projects\""]);
+}
+
+/// The dialog that makes the tile of the service on screen.
+fn tile_dialog(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Entity<ChangeDialog> {
+    cx.update(|cx| {
+        let screens = shell.read(cx).screens();
+        let screen = screens.service(id(LAB), id(PROJECT), id(SERVICE)).unwrap();
+        let tile = screen.read(cx).tile().clone();
+        tile.read(cx).dialog(cx).expect("the dialog is open")
+    })
+}
+
+fn nothing_shown() -> Value {
+    json!({ "items": [], "manages": true, "admins": ["Ada Example"], "clock": 2_000 })
+}
+
+/// Ada Example on the screen of a service that members do not see yet. The
+/// dialog about its tile gets `service` when it reads the service.
+async fn on_service(
+    cx: &mut TestAppContext,
+    service: FakeResponse,
+) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_home();
+    let (window, shell) = launch(cx, &fixture).await;
+    // The screen, its last exit and the dialog read the service.
+    for _ in 0..2 {
+        fixture.api.reply("getService", ok(api_service()));
+    }
+    fixture.api.reply("getService", service);
+    for _ in 0..3 {
+        fixture.api.reply("listRoutes", ok(routes()));
+        fixture.api.reply("getServiceMetrics", ok(common::no_use()));
+    }
+    fixture
+        .api
+        .reply("listServices", ok(common::service_resources()));
+    fixture.api.reply("listShownApps", ok(nothing_shown()));
+    fixture.answer_secrets();
+    let service = Route::Service(id(LAB), id(PROJECT), id(SERVICE));
+    visit(cx, window, &shell, service);
+    (fixture, window, shell)
+}
+
+#[gpui_kit::test]
+async fn a_tile_whose_address_is_gone_asks_for_another(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_project_admin(cx).await;
+    click(cx, window, "Apps");
+    fixture.api.reply("getService", ok(api_service()));
+    let mut gone = shown_apps(true);
+    gone["items"][0]["opens"] = json!({ "kind": "port", "port": "removed" });
+    fixture.api.reply("listRoutes", ok(routes()));
+    fixture.api.reply("listShownApps", ok(gone));
+    click(cx, window, format!("change-{SERVICE}"));
+    let tree = spoken(cx, window);
+    expect(&tree, &[&errors::NOTHING_CHOSEN.what]);
+    lacks(&tree, &[&errors::NOTHING_TO_OPEN.what]);
+}
+
+#[gpui_kit::test]
+async fn an_admin_shows_a_service_with_a_preview(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = on_service(cx, ok(api_service())).await;
+    expect(&spoken(cx, window), &[words::NOT_SHOWN]);
+    click(cx, window, "show-app");
+    settle(cx);
+    assert!(dialog_open(cx, window));
+    let dialog = tile_dialog(cx, &shell);
+
+    // The public address comes first, with what that means.
+    expect(
+        &spoken(cx, window),
+        &[
+            "example-api, Works",
+            "The public address app.example.com",
+            words::PUBLIC_WARNING,
+        ],
+    );
+    // A tile without a sentence is not sent.
+    press(cx, window, &["enter"]);
+    let stage = cx.update(|cx| dialog.read(cx).stage().clone());
+    assert_eq!(stage, Stage::Editing(Some(errors::TILE_INCOMPLETE)));
+    assert_eq!(common::focused(cx, window), words::DESCRIPTION);
+
+    // The preview follows what is typed and chosen.
+    let fields = cx.update(|cx| dialog.read(cx).fields().to_vec());
+    cx.update_window(window, |_, window, cx| fields[0].clear(window, cx))
+        .unwrap();
+    press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), words::TILE_NAME);
+    type_into(cx, window, &fields[0], "Lunch list");
+    type_into(cx, window, &fields[1], "Who eats what today.");
+    cx.update(|cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.choose(0, 1, cx);
+            dialog.choose(1, 1, cx);
+        });
+    });
+    let tree = spoken(cx, window);
+    expect(&tree, &["Lunch list, Works", words::PORT_NOTE]);
+    lacks(&tree, &[words::PUBLIC_WARNING]);
+
+    fixture
+        .api
+        .reply("showApp", FakeResponse::new(204, Value::Null));
+    let shown = json!({
+        "items": [app(SERVICE, "Lunch list", "works")], "manages": true,
+        "admins": ["Ada Example"], "clock": 2_000,
+    });
+    fixture.api.reply("listShownApps", ok(shown));
+    press(cx, window, &["enter"]);
+    assert_eq!(
+        request(&fixture, "showApp").body,
+        json!({
+            "name": "Lunch list", "description": "Who eats what today.", "icon": "book",
+            "opens": { "kind": "port", "port": "http" },
+        })
+    );
+    assert!(!dialog_open(cx, window));
+    expect(
+        &spoken(cx, window),
+        &[&words::shown_as("Lunch list"), words::HIDE],
+    );
+
+    fixture
+        .api
+        .reply("hideApp", FakeResponse::new(204, Value::Null));
+    fixture.api.reply("listShownApps", ok(nothing_shown()));
+    // It asks first, because everyone's favourite goes with the tile.
+    click(cx, window, "hide-app");
+    expect(&spoken(cx, window), &[words::HIDE_INTRO]);
+    click(cx, window, "submit");
+    assert_eq!(
+        request(&fixture, "hideApp").path,
+        format!("/organisations/{LAB}/projects/{PROJECT}/apps/{SERVICE}")
+    );
+    expect(&spoken(cx, window), &[words::NOT_SHOWN]);
+}
+
+#[gpui_kit::test]
+async fn a_signed_out_window_shows_no_apps(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = launch(cx, &fixture).await;
+    visit(cx, window, &shell, Route::Dashboard);
+    let state = common::state(cx);
+    let expected = text::unavailable(&state);
+    let expected: Vec<_> = expected.iter().map(String::as_str).collect();
+    expect(&spoken(cx, window), &expected);
+    lacks(&spoken(cx, window), &[words::NO_PROJECT]);
+}

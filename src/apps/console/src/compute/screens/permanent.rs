@@ -33,8 +33,16 @@ pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec 
     FieldSpec {
         id,
         label,
+        kind: Default::default(),
         secret: false,
         value,
+    }
+}
+
+fn json_field(value: String) -> FieldSpec {
+    FieldSpec {
+        kind: crate::screens::change_dialog::FieldKind::Multiline,
+        ..field("spec-json", words::SPEC_JSON, value)
     }
 }
 
@@ -57,7 +65,7 @@ pub fn create_from_json(
     Change::new(
         title,
         words::NEW_JSON_INTRO,
-        vec![field("spec-json", words::SPEC_JSON, String::new())],
+        vec![json_field(String::new())],
         words::CREATE,
         Box::new(move |values, cx| {
             let reload = reload.clone();
@@ -86,7 +94,7 @@ pub fn edit_as_json(
     Change::new(
         title,
         words::EDIT_JSON_INTRO,
-        vec![field("spec-json", words::SPEC_JSON, spec)],
+        vec![json_field(spec.clone())],
         words::SAVE,
         Box::new(move |values, cx| {
             let reload = reload.clone();
@@ -95,7 +103,7 @@ pub fn edit_as_json(
                 kind,
                 place,
                 version,
-                &values.text[0],
+                (&spec, &values.text[0]),
                 move |cx| reload(cx),
                 cx,
             )

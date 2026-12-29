@@ -92,6 +92,25 @@ pub enum DatabasePhase {
     Deleting,
 }
 
+/// How full the disk of a database is, as its volume last reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseDisk {
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub nearly_full: bool,
+}
+
+impl From<VolumeUsage> for DatabaseDisk {
+    fn from(usage: VolumeUsage) -> Self {
+        Self {
+            used_bytes: usage.used_bytes,
+            available_bytes: usage.available_bytes,
+            nearly_full: usage.nearly_full(),
+        }
+    }
+}
+
 /// What a database does now, derived from its service when it is read.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,6 +122,8 @@ pub struct DatabaseStatus {
     /// Where services of the same project reach the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DatabaseDisk>,
 }
 
 /// A committed database declaration and its requested service binding.
@@ -202,6 +223,8 @@ pub enum VolumeCondition {
     StaleCopy,
     ManagementDrift,
     NearlyFull,
+    /// The disk of its node has no room for the volume, or for its growth.
+    NodeFull,
     RestorePending,
 }
 
@@ -220,6 +243,13 @@ pub struct VolumeUsage {
     pub total_bytes: u64,
     pub used_bytes: u64,
     pub available_bytes: u64,
+}
+
+impl VolumeUsage {
+    /// Less than a tenth free.
+    pub fn nearly_full(&self) -> bool {
+        self.available_bytes < self.total_bytes / 10
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -241,6 +271,8 @@ pub struct Volume {
     /// The snapshot that the volume was filled from when it was made.
     #[serde(default)]
     pub restored_from: Option<Uuid>,
+    #[serde(default)]
+    pub snapshot_schedule: Option<crate::VolumeSnapshotSchedule>,
     pub conditions: Vec<VolumeCondition>,
     /// The last move to another node, and how far it is.
     #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
@@ -328,6 +360,9 @@ pub struct VolumeCopy {
     pub epoch: Version,
     pub attachment: Option<VolumeAttachment>,
     pub dispatch: Option<VolumeDispatch>,
+    /// The node had no room to do `dispatch`. It keeps trying.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_room: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -361,6 +396,9 @@ pub enum VolumeEvent {
     Refused {
         reason: VolumeRefusal,
     },
+    /// The node's disk is full. Nothing changed on it and the operation stays
+    /// open, so this is no answer to it.
+    NoRoom,
     Deleted,
     Observed {
         state: VolumeEngineState,

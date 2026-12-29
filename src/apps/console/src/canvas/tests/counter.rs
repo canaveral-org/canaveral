@@ -19,8 +19,11 @@ type Submission = (SubmissionId, BlockId, &'static str, PortType);
 
 #[derive(Default)]
 pub(super) struct CounterState {
+    pub(super) unsupported: Cell<Option<Action>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) rule_override: RefCell<Option<Answer>>,
+    /// The answer for one port, before that for all of them.
+    pub(super) port_override: RefCell<Option<(&'static str, Answer)>>,
     pub(super) submissions: RefCell<Vec<Submission>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) commands: RefCell<Vec<Command>>,
@@ -80,14 +83,18 @@ impl Provider for Counter {
                 tone: Tone::Active,
                 text: "Counting now".into(),
             }),
-            copies: (0..block.0 % 4)
-                .map(|copy| match copy {
+            indicators: (0..block.0 % 4)
+                .map(|indicator| match indicator {
                     2 => Tone::Busy,
                     _ => Tone::Active,
                 })
                 .collect(),
             draft: false,
         }
+    }
+
+    fn offers(&self, _: BlockId, action: Action) -> bool {
+        self.0.unsupported.get() != Some(action)
     }
 
     fn action(&self, _: BlockId, action: Action) -> Answer {
@@ -102,7 +109,12 @@ impl Provider for Counter {
         self.0.commands.borrow().clone()
     }
 
-    fn connection(&self, _: BlockId, _: &Port, _: PortType) -> Answer {
+    fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Answer {
+        if let Some((name, answer)) = self.0.port_override.borrow().as_ref() {
+            if *name == port.name {
+                return answer.clone();
+            }
+        }
         self.0
             .rule_override
             .borrow()

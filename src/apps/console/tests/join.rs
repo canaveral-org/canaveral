@@ -10,7 +10,7 @@ use canaveral_console::{
 use canaveral_sdk::{compose_join_string, testing::FakeResponse, JoinMaterial};
 use common::{
     click, click_far, dialog_open, open, operations, retype, settle, spoken, visit, Fixture,
-    NODE_TWO, RACK_TOKEN,
+    RACK_TOKEN,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -42,10 +42,7 @@ async fn the_tokens_are_listed_with_what_the_schema_has(cx: &mut TestAppContext)
     for expected in [
         "A join string sends a machine to 192.0.2.10:7443.",
         "Rack two, Available · vm · expires 16 December 2025",
-        &format!(
-            "{}, Used · the default roles · expires 16 December 2025 · used by machine {NODE_TWO}",
-            cluster::UNNAMED
-        ),
+        &format!("{}, the default roles · used by Node Two", cluster::UNNAMED),
         "Revoke join token Rack two",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -210,6 +207,30 @@ async fn a_new_token_checks_its_fields_first(cx: &mut TestAppContext) {
         ),
         "{tree}"
     );
+}
+
+#[gpui_kit::test]
+async fn a_new_token_says_why_no_machine_can_join(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let refusal = FakeResponse::problem(503, "enrolment_unavailable");
+    fixture.api.reply("getJoinMaterial", refusal);
+    let (window, _) = on_nodes(cx, &fixture).await;
+    click_far(cx, window, "new-token");
+    click(cx, window, "submit");
+    assert_eq!(reads(&fixture, "createJoinToken"), 0);
+    // It was read again since, so only the dialog still says it.
+    assert_eq!(reads(&fixture, "getJoinMaterial"), 2);
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("No node offers enrolment right now."),
+        "{tree}"
+    );
+
+    // The next attempt has what it needs.
+    let refusal = FakeResponse::problem(403, "forbidden");
+    fixture.api.reply("createJoinToken", refusal);
+    click(cx, window, "submit");
+    assert_eq!(reads(&fixture, "createJoinToken"), 1);
 }
 
 #[gpui_kit::test]

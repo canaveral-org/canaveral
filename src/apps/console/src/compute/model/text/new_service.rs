@@ -21,9 +21,9 @@ pub const SIZE: &str = "Size";
 pub const COPIES: &str = "Copies";
 pub const FEWER: &str = "One copy less";
 pub const MORE: &str = "One copy more";
-pub const EACH: &str = "Each copy gets";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
+pub const ONE_COPY: &str = "It uses a volume, and only one copy can write to that.";
 pub const OWN_SIZE: &str = "You say how much";
 pub const TOO_LARGE: &str = "Fits on no machine here";
 pub const CPU_FIELD: &str = "CPUs";
@@ -34,8 +34,14 @@ pub const PORT_NAME: &str = "Name, if you want one";
 pub const ADD_PORT: &str = "Add port";
 pub const NO_PORTS: &str = "None. Nothing can reach this service.";
 pub const CHECK_FIELD: &str = "Send traffic only while the first port answers";
+pub const INTERNET: &str = "Internet access";
+pub const INTERNET_FIELD: &str = "Let it open connections to the internet";
+pub const INTERNET_HELP: &str = "For example to send mail or fetch data. It still cannot reach the machines, your local network or other projects, and this lets nobody in from the internet.";
+pub const INTERNET_WAITS: &str =
+    "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
 pub const COMMAND: &str = "Command";
-pub const COMMAND_FIELD: &str = "Program and what it gets, or empty for what the image starts";
+pub const COMMAND_FIELD: &str =
+    "Program name or path and arguments. Leave empty to use the image command.";
 pub const VARIABLES: &str = "Environment variables";
 pub const VARIABLES_WARNING: &str =
     "Everyone who may read this service can read these, so no passwords or keys.";
@@ -44,6 +50,10 @@ pub const VARIABLE_VALUE: &str = "Value";
 pub const ADD_VARIABLE: &str = "Add variable";
 pub const REMOVE_VARIABLE: &str = "Remove";
 pub const CREATE: &str = "Create service";
+/// Beside a canvas, where nothing is made before the changes are applied.
+pub const ADD_TO_CANVAS: &str = "Add to the canvas";
+pub const DONE: &str = "Done";
+pub const NOT_WANTED: &str = "Take back";
 /// The name of the picture of the block, and of a block without a name.
 pub const PREVIEW: &str = "On the canvas";
 pub const NAMELESS: &str = "New service";
@@ -85,6 +95,19 @@ fn cpus(typed: &str) -> String {
     format!("{typed} CPU{}", if several { "s" } else { "" })
 }
 
+/// What the sizes are of: a copy, or one container of it.
+pub fn each(container: Option<&str>) -> String {
+    match container {
+        Some(name) => format!("{} gets in each copy", self::container(name)),
+        None => "Each copy gets".into(),
+    }
+}
+
+/// What tells the fields of several containers apart.
+pub fn container(name: &str) -> String {
+    format!("Container {name}")
+}
+
 /// A step of the size to choose.
 pub fn step(size: Size) -> &'static str {
     match size {
@@ -102,7 +125,7 @@ pub fn amounts(size: Size) -> Option<[String; 2]> {
 }
 
 /// A size in bytes, in the units that a machine has on the map of the cluster.
-fn amount(bytes: u64) -> String {
+pub fn amount(bytes: u64) -> String {
     const MIB: f64 = (1_u64 << 20) as f64;
     let mib = (bytes as f64 / MIB).round().max(1.);
     if mib < 1024. {
@@ -112,10 +135,12 @@ fn amount(bytes: u64) -> String {
     format!("{} GB", gib.trim_end_matches(".0"))
 }
 
-/// What the bars of the sizes are held against.
-pub fn largest((cpu, memory): (u64, u64)) -> String {
+/// What the bars of the sizes are held against. They are those of a container
+/// when a copy has `several`.
+pub fn largest((cpu, memory): (u64, u64), several: bool) -> String {
+    let what = if several { "a container" } else { "a copy" };
     format!(
-        "The bars show how much of the largest machine a copy takes: {} and {}.",
+        "The bars show how much of the largest machine {what} takes: {} and {}.",
         format::cpu(cpu),
         amount(memory)
     )
@@ -130,9 +155,17 @@ pub fn variables(count: usize) -> String {
     }
 }
 
+/// Whether a service may open connections to the internet.
+pub fn internet(on: bool) -> &'static str {
+    match on {
+        true => "On",
+        false => "Off. It reaches only its own project.",
+    }
+}
+
 /// The name of a kind of machine.
-pub fn architecture(platform: &ImagePlatform) -> String {
-    match platform.architecture.as_str() {
+pub fn architecture(name: &str) -> String {
+    match name {
         "x86_64" => "Intel or AMD, 64-bit".into(),
         "aarch64" => "ARM, 64-bit".into(),
         other => format!("Other ({other})"),

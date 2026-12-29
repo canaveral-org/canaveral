@@ -81,7 +81,7 @@ fn choose_node(
             }
             let request = server_spec(spec, id, server, launch, architecture);
             // Earlier software would not know that this is a database.
-            if !supported(&node, &request) {
+            if !supported(&node, &request, true) {
                 continue;
             }
             let request = request
@@ -353,6 +353,7 @@ pub(in crate::apply) fn status(
         phase,
         reason: None,
         address: None,
+        disk: None,
     };
     let Some(runtime) = &database.runtime else {
         return Ok(plain(Phase::Declared));
@@ -408,7 +409,11 @@ pub(in crate::apply) fn status(
         let out_of_reach = |condition: &PermanentCondition| {
             condition.kind == PermanentConditionType::VolumeNotReady
         };
-        if service.conditions.iter().any(out_of_reach) {
+        // Reading the service also calls a node silent that stopped reporting.
+        let silent = service.observed.iter().any(|report| {
+            report.generation == service.generation && report.state != ReplicaState::Ready
+        });
+        if silent || service.conditions.iter().any(out_of_reach) {
             phase = Phase::NotReady;
         }
     }
@@ -426,5 +431,6 @@ pub(in crate::apply) fn status(
         reason,
         address: (runtime.state == DatabaseState::Running)
             .then(|| format!("{}.cvl", service_name(&database.spec.name))),
+        disk: storage::reported_usage(reader, volume_object(project, object.id))?.map(Into::into),
     })
 }

@@ -13,6 +13,7 @@ use canaveral_sdk::types::{
 use super::{
     errors::{self, Wording},
     forms,
+    service_forms::label,
 };
 
 /// The architectures a virtual machine can have, in the order the form
@@ -63,8 +64,8 @@ pub struct VmForm<'a> {
     /// The index in [`PLATFORMS`].
     pub platform: Option<usize>,
     pub image: &'a str,
-    /// As [`forms::amounts`] reads them.
-    pub resources: &'a str,
+    /// As [`forms::placement_amounts`] reads them.
+    pub resources: [&'a str; 4],
     pub secrets: &'a str,
     pub volumes: &'a str,
 }
@@ -81,9 +82,19 @@ pub struct VmEntry {
     pub volumes: Vec<Id>,
 }
 
+/// A name that the contract takes. It is checked with every edit, also when it
+/// stays as it is, because the API does so too.
+fn name(text: &str) -> Result<String, Wording> {
+    let name = forms::name(text).map_err(|error| error.at(0))?;
+    match label(&name) {
+        true => Ok(name),
+        false => Err(errors::SERVICE_NAME_INVALID.at(0)),
+    }
+}
+
 /// Checks the form of a virtual machine.
 pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
-    let name = forms::name(form.name)?;
+    let name = name(form.name)?;
     let architecture = form
         .architecture
         .and_then(|index| ARCHITECTURES.get(index).cloned())
@@ -92,15 +103,21 @@ pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
         .platform
         .and_then(|index| PLATFORMS.get(index).copied())
         .ok_or(errors::CHOICE_MISSING)?;
-    let image = Id::parse_str(form.image.trim()).map_err(|_| errors::IMAGE_ID_INVALID)?;
+    let image = Id::parse_str(form.image.trim()).map_err(|_| errors::IMAGE_ID_INVALID.at(1))?;
     Ok(VmEntry {
         name,
         architecture,
         platform,
         image,
-        resources: forms::amounts(form.resources)?,
-        secrets: ids(form.secrets)?,
-        volumes: ids(form.volumes)?,
+        resources: forms::placement_amounts(form.resources).map_err(|error| error.after(2))?,
+        secrets: ids(form.secrets).map_err(|mut error| {
+            error.what = "A secret ID is invalid.".into();
+            error.at(6)
+        })?,
+        volumes: ids(form.volumes).map_err(|mut error| {
+            error.what = "A volume ID is invalid.".into();
+            error.at(7)
+        })?,
     })
 }
 
@@ -111,7 +128,7 @@ pub struct VmFill {
     pub architecture: Option<usize>,
     pub platform: Option<usize>,
     pub image: String,
-    pub resources: String,
+    pub resources: [String; 4],
     pub secrets: String,
     pub volumes: String,
 }
@@ -214,27 +231,27 @@ fn port(text: &str, wording: Wording) -> Result<u64, Wording> {
 
 /// Checks the form of a route. The API checks the hostname itself.
 pub fn route(form: &RouteForm<'_>) -> Result<RouteEntry, Wording> {
-    let name = forms::name(form.name)?;
+    let name = name(form.name)?;
     let listener = match form.listener {
         Some(0) => match form.address.trim() {
-            "" => return Err(errors::HOSTNAME_MISSING),
+            "" => return Err(errors::HOSTNAME_MISSING.at(1)),
             hostname => Listener::Https(hostname.to_owned()),
         },
-        Some(1) => Listener::Tcp(port(form.address, errors::PORT_INVALID)?),
+        Some(1) => Listener::Tcp(port(form.address, errors::PORT_INVALID.at(1))?),
         _ => return Err(errors::CHOICE_MISSING),
     };
-    let target = || Id::parse_str(form.target.trim()).map_err(|_| errors::BACKEND_ID_INVALID);
+    let target = |wording| Id::parse_str(form.target.trim()).map_err(|_| wording);
     let backend = match form.backend {
         Some(0) => match form.port.trim() {
-            "" => return Err(errors::BACKEND_PORT_INVALID),
+            "" => return Err(errors::BACKEND_PORT_INVALID.at(3)),
             port => Backend::Service {
-                id: target()?,
+                id: target(errors::SERVICE_UNKNOWN.at(2))?,
                 port: port.to_owned(),
             },
         },
         Some(1) => Backend::Environment {
-            id: target()?,
-            port: port(form.port, errors::BACKEND_PORT_INVALID)?,
+            id: target(errors::REQUEST_ID_INVALID.at(2))?,
+            port: port(form.port, errors::BACKEND_PORT_INVALID.at(3))?,
         },
         _ => return Err(errors::CHOICE_MISSING),
     };
@@ -356,7 +373,7 @@ pub fn manager(choice: Option<usize>, stack: &str) -> Result<Manager, Wording> {
         Some(0) => Ok(Manager::Direct),
         Some(1) => Id::parse_str(stack.trim())
             .map(Manager::Stack)
-            .map_err(|_| errors::STACK_ID_INVALID),
+            .map_err(|_| errors::STACK_ID_INVALID.at(0)),
         _ => Err(errors::CHOICE_MISSING),
     }
 }
@@ -369,7 +386,7 @@ mod tests {
     const NODE: &str = "4d000000-0000-4000-8000-000000000001";
     const OTHER: &str = "4d000000-0000-4000-8000-000000000002";
 
-    fn vm_form<'a>(image: &'a str, resources: &'a str, secrets: &'a str) -> VmForm<'a> {
+    fn vm_form<'a>(image: &'a str, resources: [&'a str; 4], secrets: &'a str) -> VmForm<'a> {
         VmForm {
             name: " build ",
             architecture: Some(1),
@@ -383,7 +400,7 @@ mod tests {
 
     #[test]
     fn a_virtual_machine_form_is_checked_before_it_is_sent() {
-        let entry = vm(&vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", IMAGE)).unwrap();
+        let entry = vm(&vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], IMAGE)).unwrap();
         assert_eq!(entry.name, "build");
         assert_eq!(entry.architecture, PermanentVmConfigArchitecture::Aarch64);
         assert_eq!(entry.platform, Platform::Linux);
@@ -393,15 +410,17 @@ mod tests {
 
         let refused = |form: VmForm<'_>| vm(&form).unwrap_err();
         assert_eq!(
-            refused(vm_form("image", "2000, 4 GiB, 20 GiB, 0", "")),
+            refused(vm_form("image", ["2", "4 GB", "20 GB", "0"], "")),
             errors::IMAGE_ID_INVALID
         );
-        assert_eq!(refused(vm_form(IMAGE, "2000", "")), errors::AMOUNTS_INVALID);
         assert_eq!(
-            refused(vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", "one, two")),
-            errors::IDS_INVALID
+            refused(vm_form(IMAGE, ["2", "1 GB", "x", "0"], "")),
+            errors::invalid_amount(2, None)
         );
-        let mut unchosen = vm_form(IMAGE, "2000, 4 GiB, 20 GiB, 0", "");
+        let error = refused(vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], "one, two"));
+        assert_eq!(error.field, Some(6));
+        assert_eq!(error.what, "A secret ID is invalid.");
+        let mut unchosen = vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], "");
         unchosen.platform = None;
         assert_eq!(refused(unchosen), errors::CHOICE_MISSING);
     }

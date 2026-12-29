@@ -1,16 +1,19 @@
 //! The organisations the account can see, and a new one for an operator.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::OrganisationListItem;
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
         errors,
+        look::Tone,
         route::Route,
         text,
         text::{members, organisations as words},
@@ -55,6 +58,20 @@ impl OrganisationsScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
+    /// "New organisation" for the bar above, for an operator.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let me = this.read(cx).session.read(cx).state().me()?;
+        let this = this.clone();
+        me.account.operator.then(|| MainAction {
+            id: "new-organisation",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
+        })
+    }
+
     /// Opens the dialog that creates an organisation. The API lets only an
     /// operator create one. The setup credential of an owner who is someone
     /// else is shown once, when the organisation is there.
@@ -69,6 +86,7 @@ impl OrganisationsScreen {
             vec![FieldSpec {
                 id: "organisation-name",
                 label: text::NAME,
+                kind: Default::default(),
                 secret: false,
                 value: String::new(),
             }],
@@ -91,12 +109,46 @@ impl OrganisationsScreen {
     }
 }
 
+/// An organisation by its name, with how many people and projects it has.
+fn card(item: &OrganisationListItem, open: OnSelect, cx: &App) -> AnyElement {
+    let id = |part: &str| ElementId::Name(format!("{part}-{}", item.id).into());
+    let counts = div()
+        .flex()
+        .flex_wrap()
+        .gap_3()
+        .child(kit::counted(Symbol::People, words::members(item), cx))
+        .child(kit::counted(Symbol::Projects, words::projects(item), cx));
+    let about = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .min_w_0()
+        .child(kit::card_title(item.name.clone()))
+        .child(counts)
+        // Most are active, so only another state is worth a line.
+        .children(
+            words::unusual(item).map(|state| kit::status(id("state"), Tone::Idle, state, cx)),
+        );
+    let head = div()
+        .flex()
+        .gap_3()
+        .min_w_0()
+        .child(kit::symbol_tile(Symbol::Organisation, cx))
+        .child(about);
+    kit::card(
+        id("open"),
+        words::card_name(item),
+        Some(open),
+        vec![head.into_any_element()],
+    )
+    .into_any_element()
+}
+
 impl Render for OrganisationsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(me) = self.session.read(cx).state().me() else {
+        if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
-        };
-        let operator = me.account.operator;
+        }
         let organisations = self.organisations.clone();
         let navigate = self.navigate.clone();
         let list = kit::live(
@@ -108,46 +160,19 @@ impl Render for OrganisationsScreen {
             },
             move |_, _, cx| organisations.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
-                    .map(|item| {
-                        let navigate = navigate.clone();
-                        let route = Route::Organisation(item.id);
-                        ListRow {
-                            main: item.name.clone(),
-                            beside: words::row_detail(item),
-                            name: words::row_name(item),
-                            current: false,
-                            actions: vec![kit::action(
-                                ElementId::Name(format!("open-{}", item.id).into()),
-                                words::OPEN,
-                                Some(words::open(&item.name)),
-                                true,
-                                move |_, window, cx| navigate(route, window, cx),
-                            )
-                            .into_any_element()],
-                        }
-                    })
-                    .collect();
-                kit::rows("organisations", words::LIST, rows, cx).into_any_element()
+                let cards = items.iter().map(|item| {
+                    let navigate = navigate.clone();
+                    let route = Route::Organisation(item.id);
+                    card(
+                        item,
+                        Rc::new(move |window, cx| navigate(route, window, cx)),
+                        cx,
+                    )
+                });
+                kit::cards("organisations", words::LIST, cards.collect()).into_any_element()
             },
             cx,
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .max_w_128()
-            .when(operator, |this| {
-                this.child(kit::action(
-                    "new-organisation",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                ))
-            })
-            .child(list)
-            .into_any_element()
+        list.into_any_element()
     }
 }

@@ -1,17 +1,40 @@
-use super::{Failure, Options};
-use canaveral_sdk::{
-    ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilitySession, ClientOptions,
-    Credentials, Error,
+use super::{
+    app::App,
+    files::{Arrival, Source},
+    video::Video,
+    Failure, Options,
 };
-use futures_util::{stream, StreamExt};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use canaveral_sdk::{
+    ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
+    CapabilitySession, ClientOptions, Credentials, Error, LocalPort, LocalPortError,
+    LocalPortEvent, TargetPortAddress,
+};
+use futures_util::{stream, FutureExt, StreamExt};
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
-use tokio::sync::Mutex;
+use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
+const MAX_PORTS: usize = 8;
+/// The API accepts twelve connections at a time for a lease. Two stay free for
+/// the check of a port that opens. A browser opens six to one website.
+const PORT_CONNECTIONS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// A simulator can need all of the half minute that a host has for a call.
+const APP_TIMEOUT: Duration = Duration::from_secs(35);
+/// How long to wait before asking again for output of a terminal.
+const OUTPUT_POLL: Duration = Duration::from_millis(100);
+/// How many places `oldest` tries.
+const MAX_SEEKS: usize = 64;
+/// The contract's limit of one part of a file.
+const PART_BYTES: u64 = 32 * 1024;
+/// The contract's limit of a whole file. The target itself says how large its
+/// file is, so without this it could fill the disk of this computer.
+const FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The host decides whether to repeat a tool call, so the client never does.
 pub(in crate::cli) fn limits(options: &mut ClientOptions) {
@@ -119,7 +142,43 @@ type Result<T> = std::result::Result<T, Problem>;
 struct Claim {
     operation_id: Uuid,
     generation: u64,
+    /// The version of the request that it was claimed for.
+    version: u64,
     session: Option<CapabilitySession>,
+    ports: Ports,
+}
+
+/// The ports of a target that are open on this computer. They close with the
+/// claim of its lease.
+struct Ports {
+    open: HashMap<u16, OpenPort>,
+    connections: Arc<Semaphore>,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Self {
+            open: HashMap::new(),
+            connections: Arc::new(Semaphore::new(PORT_CONNECTIONS)),
+        }
+    }
+}
+
+struct OpenPort {
+    channel: Uuid,
+    local: LocalPort,
+    /// No program answered the last connection.
+    waiting: bool,
+}
+
+impl OpenPort {
+    fn describe(&mut self, port: u16) -> Value {
+        while let Some(Some(event)) = self.local.event().now_or_never() {
+            self.waiting = !matches!(event, LocalPortEvent::Connected);
+        }
+        let address = self.local.address().to_string();
+        json!({"port": port, "address": address, "waiting": self.waiting})
+    }
 }
 
 pub(super) struct Client {
@@ -143,6 +202,21 @@ impl Client {
             project: options.project,
             leases: Mutex::new(HashMap::new()),
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(fake: &canaveral_sdk::testing::FakeApi) -> Self {
+        let mut options = ClientOptions::new(
+            canaveral_sdk::ApiOrigin::new("http://localhost".parse().unwrap()).unwrap(),
+            Credentials::anonymous(),
+        );
+        limits(&mut options);
+        Self {
+            api: fake.client_with(options),
+            organisation: Uuid::nil(),
+            project: Uuid::nil(),
+            leases: Mutex::default(),
+        }
     }
 
     /// Read or change an environment. `id` names a change.
@@ -180,20 +254,39 @@ impl Client {
         self.environment(call, None).await
     }
 
-    pub async fn forget(&self, request: Uuid, state: &Value) {
-        if let Some(generation) = state["generation"].as_u64() {
-            self.leases
-                .lock()
-                .await
-                .retain(|(id, _), claim| *id != request || claim.generation > generation);
+    /// Drop the lease key of a request when `state` says that it ended. The API
+    /// issues a key once, so an answer from before a claim must not drop it.
+    pub async fn forget_ended(&self, request: Uuid, state: &Value) {
+        if !key_ended(state) {
+            return;
+        }
+        let seen = (state["generation"].as_u64(), state["version"].as_u64());
+        if let (Some(generation), Some(version)) = seen {
+            self.leases.lock().await.retain(|(id, _), claim| {
+                *id != request || (claim.generation, claim.version) > (generation, version)
+            });
+        }
+    }
+
+    /// Says whether it was open.
+    pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
+        let open = {
+            let mut leases = self.leases.lock().await;
+            let claim = leases.get_mut(&(request, lease));
+            claim.and_then(|claim| claim.ports.open.remove(&port))
+        };
+        match open {
+            Some(open) => {
+                open.local.close().await;
+                true
+            }
+            None => false,
         }
     }
 
     pub async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
-        if request_ended(&state) {
-            self.forget(request, &state).await;
-        }
+        self.forget_ended(request, &state).await;
         Ok(state)
     }
 
@@ -244,10 +337,15 @@ impl Client {
                 let generation = resource["generation"]
                     .as_u64()
                     .ok_or_else(Problem::transport)?;
+                let version = resource["version"]
+                    .as_u64()
+                    .ok_or_else(Problem::transport)?;
                 entry.insert(Claim {
                     operation_id: Uuid::new_v4(),
                     generation,
+                    version,
                     session: None,
+                    ports: Ports::default(),
                 })
             }
         };
@@ -317,14 +415,16 @@ fn lease_ended(state: &Value, lease: Uuid, generation: u64) -> bool {
     if current_generation != generation {
         return current_generation > generation;
     }
-    request_ended(state)
+    key_ended(state)
         || state["lease"]["id"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .is_some_and(|id| id != lease)
 }
 
-fn request_ended(state: &Value) -> bool {
+/// Whether the lease key of a request no longer works. A pause ends it too, and
+/// the owner gets another one after the resume.
+fn key_ended(state: &Value) -> bool {
     matches!(
         state["state"].as_str(),
         Some(
@@ -336,6 +436,9 @@ fn request_ended(state: &Value) -> bool {
                 | "cancelled"
                 | "deadline_passed"
                 | "refused"
+                | "pausing"
+                | "paused"
+                | "resuming"
         )
     ) || state["lease"]["endedAs"].is_string()
         || (state["lease"].is_object() && state["remainingSeconds"].as_u64() == Some(0))
@@ -414,6 +517,65 @@ impl Target<'_> {
         result
     }
 
+    /// Work with the open ports, unless the lease ended in the meantime.
+    async fn ports<T>(&self, work: impl FnOnce(&mut Ports) -> T) -> Result<T> {
+        let mut leases = self.client.leases.lock().await;
+        let claim = leases.get_mut(&self.scope);
+        let claim = claim.filter(|claim| claim.operation_id == self.claim_id);
+        let claim = claim.ok_or_else(|| Problem::local("not_found"))?;
+        Ok(work(&mut claim.ports))
+    }
+
+    /// Open a port of the target on this computer. One that is open already
+    /// stays as it is.
+    pub async fn open_port(&self, channel: Uuid, port: u16, wanted: Option<u16>) -> Result<Value> {
+        let known = self.ports(|ports| {
+            ports.open.retain(|_, open| !open.local.ended());
+            let same = ports.open.get_mut(&port).filter(|open| {
+                let local = open.local.address().port();
+                open.channel == channel && wanted.is_none_or(|wanted| wanted == local)
+            });
+            if let Some(open) = same {
+                return Ok(Err(open.describe(port)));
+            }
+            let old = ports.open.remove(&port);
+            if ports.open.len() >= MAX_PORTS {
+                return Err(Problem::local("port_limit"));
+            }
+            Ok(Ok((Arc::clone(&ports.connections), old)))
+        });
+        let (connections, old) = match known.await?? {
+            Ok(new) => new,
+            Err(open) => return Ok(open),
+        };
+        // The new one can ask for the same port here.
+        if let Some(old) = old {
+            old.local.close().await;
+        }
+        let target = TargetPortAddress {
+            session: self.session.clone(),
+            channel,
+            port,
+            connections,
+        };
+        let local = match LocalPort::open_target(target, wanted.unwrap_or(0)).await {
+            Ok(local) => local,
+            Err(LocalPortError::Listen(_)) => return Err(Problem::local("local_port_taken")),
+            Err(LocalPortError::Refused(error)) => {
+                let refused = Err(Problem::from_error(error, None));
+                return self.evict_if_ended(refused, false).await;
+            }
+        };
+        let mut open = OpenPort {
+            channel,
+            local,
+            waiting: false,
+        };
+        let shown = open.describe(port);
+        self.ports(|ports| ports.open.insert(port, open)).await?;
+        Ok(shown)
+    }
+
     pub async fn advertisement(&self) -> Result<Value> {
         let result = self.session.get_capabilities().await;
         let result = result
@@ -450,6 +612,159 @@ impl Target<'_> {
             .await
     }
 
+    /// Make calls on one connection that a simulator may take its time for.
+    /// `id` names a change.
+    async fn calls(&self, channel: Uuid, id: Option<Uuid>) -> Result<Calls> {
+        let connection = self.session.connect().await;
+        let connection = connection.map_err(|error| Problem::from_error(error, None))?;
+        Ok(Calls {
+            connection: connection.with_timeout(APP_TIMEOUT),
+            channel,
+            id,
+        })
+    }
+
+    /// Like [`Self::invoke`], for what takes a device longer.
+    pub async fn invoke_slowly(
+        &self,
+        channel: Uuid,
+        operation: &str,
+        mutation: Option<u64>,
+        arguments: Value,
+        id: Option<Uuid>,
+    ) -> Result<Value> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            calls.make(operation, mutation, arguments).await
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Bring an app to a simulator and install it.
+    pub async fn install(&self, channel: Uuid, first: u64, app: App, id: Uuid) -> Result<Value> {
+        let to = json!({"path": app.name, "replace": true, "mode": 0o600});
+        self.send(channel, first, app.source, to, true, id).await
+    }
+
+    /// Bring a file to the target.
+    pub async fn upload(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        id: Uuid,
+    ) -> Result<Value> {
+        self.send(channel, first, source, to, false, id).await
+    }
+
+    /// The parts of the file and the steps around them are changes with the
+    /// numbers from `first` up to [`after_upload`].
+    async fn send(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        install: bool,
+        id: Uuid,
+    ) -> Result<Value> {
+        let last = after_upload(first, source.bytes, install) - 1;
+        let result = async {
+            let mut calls = self.calls(channel, Some(id)).await?;
+            let mut begin = to.clone();
+            begin["step"] = json!("begin");
+            begin["manifest"] = json!({"bytes": source.bytes, "sha256": source.sha256});
+            let begun = calls.make("files.upload", Some(first), begin).await?;
+            let transfer = &begun["transfer"];
+            let sent = async {
+                let mut mutation = first;
+                let mut parts = Parts::new(source);
+                while let Some((offset, data)) = parts.next().await? {
+                    mutation += 1;
+                    let part = json!({"step": "chunk", "transfer": transfer, "offset": offset,
+                        "data": STANDARD.encode(data)});
+                    calls.make("files.upload", Some(mutation), part).await?;
+                }
+                let finish = json!({"step": "finish", "transfer": transfer});
+                let finished = calls
+                    .make("files.upload", Some(mutation + 1), finish)
+                    .await?;
+                if !install {
+                    return Ok(finished);
+                }
+                let install = json!({"path": to["path"]});
+                calls
+                    .make("apps.install", Some(mutation + 2), install)
+                    .await
+            }
+            .await;
+            if sent.is_err() && calls.connection.is_usable() {
+                let abort = json!({"step": "abort", "transfer": transfer});
+                let _ = calls.make("files.upload", Some(last), abort).await;
+            }
+            sent
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Bring a file from the target to this computer. This takes the numbers
+    /// `first` and the one after it.
+    pub async fn download(
+        &self,
+        channel: Uuid,
+        first: u64,
+        path: &str,
+        arrival: Arrival,
+        id: Uuid,
+    ) -> Result<Manifest> {
+        let result = async {
+            let mut calls = self.calls(channel, Some(id)).await?;
+            let open = json!({"step": "open", "path": path});
+            let opened = calls.make("files.download", Some(first), open).await?;
+            let transfer = &opened["transfer"];
+            let saved = save(&mut calls, &opened, arrival).await;
+            if calls.connection.is_usable() {
+                let close = json!({"step": "close", "transfer": transfer});
+                let _ = calls.make("files.download", Some(first + 1), close).await;
+            }
+            saved
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Stop a recording and bring it here.
+    pub async fn recording(
+        &self,
+        channel: Uuid,
+        mutation: u64,
+        id: Option<Uuid>,
+        recording: u64,
+        mut video: Video,
+    ) -> Result<u64> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            let stop = json!({"step": "stop", "recording": recording});
+            let ready = calls.make("display.record", Some(mutation), stop).await?;
+            let invalid = || Problem::local("invalid_api_response");
+            let bytes = ready["manifest"]["bytes"].as_u64().ok_or_else(invalid)?;
+            while video.bytes < bytes {
+                let read = json!({"step": "read", "recording": recording,
+                    "offset": video.bytes, "limit": PART_BYTES});
+                let part = calls.make("display.record", None, read).await?;
+                let data = part["data"].as_str().ok_or_else(invalid)?;
+                let data = STANDARD.decode(data).map_err(|_| invalid())?;
+                if data.is_empty() || part["offset"] != video.bytes {
+                    return Err(invalid());
+                }
+                video.append(&data)?;
+            }
+            video.finish(ready["manifest"]["sha256"].as_str().ok_or_else(invalid)?)?;
+            Ok(bytes)
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
     pub async fn inspect(&self, channel: Uuid, arguments: Value) -> Result<Value> {
         let call = CapabilityCall {
             channel,
@@ -462,10 +777,184 @@ impl Target<'_> {
             .await
     }
 
+    /// Output of a terminal from `cursor`, or an empty part when none comes in
+    /// time. When the target no longer has that output, this is the oldest that
+    /// it does have.
+    pub async fn terminal(
+        &self,
+        channel: Uuid,
+        session: u64,
+        cursor: u64,
+        wait: Duration,
+    ) -> Result<Value> {
+        let reading = async {
+            let mut calls = self.calls(channel, None).await?;
+            loop {
+                let read = attach(&mut calls, session, cursor).await;
+                let output = match read {
+                    Err(problem) if problem.code == "cursor_expired" => {
+                        oldest(&mut calls, session, cursor).await?.ok_or(problem)?
+                    }
+                    read => read?,
+                }["output"]
+                    .take();
+                if output["data"] != "" || output["eof"] != false {
+                    return Ok(output);
+                }
+                tokio::time::sleep(OUTPUT_POLL).await;
+            }
+        };
+        let nothing = json!({"offset": cursor, "eof": false, "data": ""});
+        let result = tokio::time::timeout(wait, reading).await;
+        self.evict_if_ended(result.unwrap_or(Ok(nothing)), false)
+            .await
+    }
+
     pub async fn screenshot(&self, channel: Uuid, view: u64) -> Result<Vec<u8>> {
         let result = self.session.capture_display(channel, view).await;
         let result = result.map(|image| image.png).map_err(Problem::from_stream);
         self.evict_if_ended(result, false).await
+    }
+}
+
+struct Calls {
+    connection: CapabilityConnection,
+    channel: Uuid,
+    id: Option<Uuid>,
+}
+
+impl Calls {
+    async fn make(
+        &mut self,
+        operation: &str,
+        mutation: Option<u64>,
+        arguments: Value,
+    ) -> Result<Value> {
+        let call = CapabilityCall {
+            channel: self.channel,
+            operation: operation.into(),
+            mutation,
+            arguments,
+        };
+        let changed = mutation.and(self.id);
+        let answer = self.connection.call(call).await;
+        answer.map_err(|error| Problem::from_error(error, changed))
+    }
+}
+
+async fn attach(calls: &mut Calls, session: u64, cursor: u64) -> Result<Value> {
+    let read = json!({"session": session, "cursor": cursor});
+    calls.make("terminal.attach", None, read).await
+}
+
+/// The target tells where its output starts only to a reader who is at a place
+/// that it has. This looks for one after `expired`.
+async fn oldest(calls: &mut Calls, session: u64, expired: u64) -> Result<Option<Value>> {
+    let (mut before, mut step) = (expired, 64 * 1024);
+    for _ in 0..MAX_SEEKS {
+        match attach(calls, session, before.saturating_add(step)).await {
+            Ok(found) => {
+                let earliest = found["earliest"].as_u64();
+                let earliest = earliest.ok_or_else(|| Problem::local("invalid_api_response"))?;
+                // More output can push it out again in the meantime.
+                let first = attach(calls, session, earliest).await;
+                return Ok(Some(first.unwrap_or(found)));
+            }
+            Err(problem) if problem.code == "cursor_expired" => {
+                before = before.saturating_add(step);
+                step = step.saturating_mul(2);
+            }
+            Err(problem) if problem.code == "invalid_request" && step > 1 => step /= 2,
+            Err(problem) => return Err(problem),
+        }
+    }
+    Ok(None)
+}
+
+/// What the target says about a file before it sends it.
+#[derive(Deserialize)]
+pub(super) struct Manifest {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    offset: u64,
+    data: String,
+}
+
+/// Read an opened file part by part into its place on this computer.
+async fn save(calls: &mut Calls, opened: &Value, mut arrival: Arrival) -> Result<Manifest> {
+    let invalid = || Problem::local("invalid_api_response");
+    let manifest = Manifest::deserialize(&opened["manifest"]).map_err(|_| invalid())?;
+    if manifest.bytes > FILE_BYTES {
+        return Err(Problem::local("limit_exceeded"));
+    }
+    let mut offset = 0;
+    while offset < manifest.bytes {
+        let read = json!({"step": "read", "transfer": opened["transfer"], "offset": offset,
+            "limit": PART_BYTES});
+        let part = calls.make("files.download", None, read).await?;
+        let part = Part::deserialize(&part).map_err(|_| invalid())?;
+        let data = STANDARD.decode(&part.data).map_err(|_| invalid())?;
+        let count = data.len() as u64;
+        if part.offset != offset || count == 0 || count > manifest.bytes - offset {
+            return Err(invalid());
+        }
+        offset += count;
+        arrival = blocking(move || arrival.write(&data).map(|()| arrival)).await?;
+    }
+    blocking(move || arrival.keep(&manifest.sha256).map(|()| manifest)).await
+}
+
+/// Work with a file without holding up other calls.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Problem::transport()))
+}
+
+/// The first number that is free once a file of this size is sent or refused:
+/// one for each part, and one each to begin, finish and give up. An app also
+/// takes one to install it.
+pub(super) fn after_upload(first: u64, bytes: u64, install: bool) -> u64 {
+    first + bytes.div_ceil(PART_BYTES) + 3 + u64::from(install)
+}
+
+/// The parts of a file in their order, read without blocking other calls.
+struct Parts {
+    file: Arc<Mutex<File>>,
+    offset: u64,
+    bytes: u64,
+}
+
+impl Parts {
+    fn new(source: Source) -> Self {
+        Self {
+            file: Arc::new(Mutex::new(source.file)),
+            offset: 0,
+            bytes: source.bytes,
+        }
+    }
+
+    async fn next(&mut self) -> Result<Option<(u64, Vec<u8>)>> {
+        let count = (self.bytes - self.offset).min(PART_BYTES);
+        if count == 0 {
+            return Ok(None);
+        }
+        let file = Arc::clone(&self.file);
+        let read = tokio::task::spawn_blocking(move || {
+            let mut part = vec![0; count as usize];
+            file.blocking_lock().read_exact(&mut part).map(|()| part)
+        });
+        // It has become shorter since it was measured.
+        let changed = |_| Problem::local("file_not_readable");
+        let part = read.await.map_err(|_| Problem::transport())?;
+        let offset = self.offset;
+        self.offset += count;
+        Ok(Some((offset, part.map_err(changed)?)))
     }
 }
 
@@ -475,10 +964,8 @@ mod tests {
     use canaveral_sdk::ErrorCode;
     use canaveral_sdk::{ApiError, ApiOrigin, InvalidResponseError};
 
-    #[tokio::test]
-    async fn mcp_capability_lease_ended_evicts_except_during_lifecycle_notice() {
-        let scope = (Uuid::new_v4(), Uuid::new_v4());
-        let claim_id = Uuid::new_v4();
+    /// A client that holds the key of one lease, claimed at version 5.
+    fn holding(scope: (Uuid, Uuid), claim_id: Uuid) -> (Client, CapabilitySession) {
         let origin = ApiOrigin::new("http://127.0.0.1:1".parse().unwrap()).unwrap();
         let options = ClientOptions::new(origin, Credentials::anonymous());
         let api = CanaveralClient::new(options).unwrap();
@@ -493,10 +980,38 @@ mod tests {
                 Claim {
                     operation_id: claim_id,
                     generation: 1,
+                    version: 5,
                     session: Some(session.clone()),
+                    ports: Ports::default(),
                 },
             )])),
         };
+        (client, session)
+    }
+
+    #[tokio::test]
+    async fn mcp_drops_the_key_of_a_paused_lease_but_never_a_newer_one() {
+        let scope = (Uuid::new_v4(), Uuid::new_v4());
+        let (client, _) = holding(scope, Uuid::new_v4());
+        let holds = |state: &'static str, version: u64| {
+            let state = json!({"state": state, "generation": 1, "version": version});
+            let client = &client;
+            async move {
+                client.forget_ended(scope.0, &state).await;
+                client.leases.lock().await.contains_key(&scope)
+            }
+        };
+        assert!(holds("ready", 7).await);
+        // An answer from before the claim, such as that of a late retry.
+        assert!(holds("resuming", 4).await);
+        assert!(!holds("paused", 6).await);
+    }
+
+    #[tokio::test]
+    async fn mcp_capability_lease_ended_evicts_except_during_lifecycle_notice() {
+        let scope = (Uuid::new_v4(), Uuid::new_v4());
+        let claim_id = Uuid::new_v4();
+        let (client, session) = holding(scope, claim_id);
         let target = Target {
             client: &client,
             scope,

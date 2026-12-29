@@ -46,12 +46,24 @@ impl<T> LiveState<T> {
     }
 }
 
+impl<T> LiveState<Vec<T>> {
+    /// The items of a list that was read, also when there are none.
+    pub fn items(&self) -> Option<&[T]> {
+        match self {
+            Self::Loaded(items) => Some(items),
+            Self::Empty => Some(&[]),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn wording() -> Wording {
         Wording {
+            field: None,
             what: "What.".into(),
             then: "Then.".into(),
         }
@@ -90,5 +102,8 @@ mod tests {
         assert!(LiveState::<u8>::Loading.is_loading());
         assert!(LiveState::<u8>::Empty.has_answered());
         assert_eq!(LiveState::Loaded(3).loaded(), Some(&3));
+        assert_eq!(LiveState::Loaded(vec![3]).items(), Some(&[3][..]));
+        assert_eq!(LiveState::<Vec<u8>>::Empty.items(), Some(&[][..]));
+        assert_eq!(LiveState::<Vec<u8>>::Loading.items(), None);
     }
 }

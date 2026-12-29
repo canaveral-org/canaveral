@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP65` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP80` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -727,6 +727,21 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP63"
             | b"CNVSNP64"
             | b"CNVSNP65"
+            | b"CNVSNP66"
+            | b"CNVSNP67"
+            | b"CNVSNP68"
+            | b"CNVSNP69"
+            | b"CNVSNP70"
+            | b"CNVSNP71"
+            | b"CNVSNP72"
+            | b"CNVSNP73"
+            | b"CNVSNP74"
+            | b"CNVSNP75"
+            | b"CNVSNP76"
+            | b"CNVSNP77"
+            | b"CNVSNP78"
+            | b"CNVSNP79"
+            | b"CNVSNP80"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1114,6 +1129,21 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP63",
         b"CNVSNP64",
         b"CNVSNP65",
+        b"CNVSNP66",
+        b"CNVSNP67",
+        b"CNVSNP68",
+        b"CNVSNP69",
+        b"CNVSNP70",
+        b"CNVSNP71",
+        b"CNVSNP72",
+        b"CNVSNP73",
+        b"CNVSNP74",
+        b"CNVSNP75",
+        b"CNVSNP76",
+        b"CNVSNP77",
+        b"CNVSNP78",
+        b"CNVSNP79",
+        b"CNVSNP80",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1448,6 +1478,21 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP63",
         b"CNVSNP64",
         b"CNVSNP65",
+        b"CNVSNP66",
+        b"CNVSNP67",
+        b"CNVSNP68",
+        b"CNVSNP69",
+        b"CNVSNP70",
+        b"CNVSNP71",
+        b"CNVSNP72",
+        b"CNVSNP73",
+        b"CNVSNP74",
+        b"CNVSNP75",
+        b"CNVSNP76",
+        b"CNVSNP77",
+        b"CNVSNP78",
+        b"CNVSNP79",
+        b"CNVSNP80",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -1543,6 +1588,8 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
                 request_id: scope.request_id,
                 generation: 1,
                 lease_id,
+                startup_millis: Some(412),
+                admitted_at: Some(10),
             },
         ),
         (
@@ -1654,7 +1701,9 @@ async fn populated_ephemeral_snapshot_round_trips_and_refuses_older_format() {
                         Collection::Ephemeral { .. } => match value {
                             Record::Resource(Resource::Ephemeral(request))
                                 if request.state == EphemeralState::PreemptionNotice
-                                    && request.lease.is_some_and(|lease| lease.id == lease_id) =>
+                                    && request.lease.is_some_and(|lease| {
+                                        lease.id == lease_id && lease.startup_millis == Some(412)
+                                    }) =>
                             {
                                 Some("lease")
                             }
@@ -3184,6 +3233,7 @@ async fn a_member_catches_up_while_a_volume_snapshot_exists() {
         created_at: 1,
         result: None,
         failure: None,
+        scheduled: true,
     }));
     let db = Connection::open(&path).unwrap();
     for collection in [
@@ -3292,9 +3342,11 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     };
     let create_service = Mutation::CreatePermanent {
@@ -3357,6 +3409,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         phase: canaveral_domain::DatabasePhase::Declared,
         reason: None,
         address: None,
+        disk: None,
     });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));
@@ -3453,6 +3506,66 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
 }
 
 #[tokio::test]
+async fn a_snapshot_installs_after_a_database_was_deleted() {
+    use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
+    use canaveral_domain::*;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = create(&directory.path().join("store.db")).await;
+    bootstrap(&store).await;
+    let (_, project, _, _) = seed_ephemeral_queue(&store).await;
+    let object = database_object(project, Uuid::from_u128(714));
+    let create_database = Mutation::CreateDatabase {
+        object,
+        spec: DatabaseSpec {
+            name: "orders".into(),
+            engine: DatabaseEngine::Postgresql,
+            server: None,
+        },
+        launch: None,
+    };
+    let created = store.propose(command(operator(), 7000, None, create_database));
+    assert!(matches!(
+        created.await.unwrap(),
+        Outcome::V1(Applied::Resource(Resource::Database(_)))
+    ));
+    let delete = Mutation::DeleteDatabase { object };
+    let deleted = store.propose(command(operator(), 7001, Some(1), delete));
+    assert_eq!(deleted.await.unwrap(), Applied::Empty.into());
+
+    let mut image = build(&store.database).await.unwrap();
+    let receiver_directory = tempfile::tempdir().unwrap();
+    let receiver = crate::SqliteStore::create_empty_member(
+        receiver_directory.path().join("receiver.db"),
+        StoreMarker {
+            node_id: Uuid::new_v4(),
+            ..store.marker()
+        },
+    )
+    .await
+    .unwrap();
+    install(
+        &receiver.database,
+        image.meta.clone(),
+        copy_snapshot(&mut image.snapshot),
+    )
+    .await
+    .unwrap();
+    let query = Query {
+        actor: operator(),
+        at: 0,
+        kind: QueryKind::Get(Subject::Object(object)),
+    };
+    let read = receiver
+        .database
+        .snapshot(move |rows| read_view(rows, query))
+        .await;
+    assert_eq!(read.unwrap().unwrap_err(), ErrorCode::NotFound);
+    receiver.shutdown().await.unwrap();
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
     use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
     use canaveral_domain::{persistence::Reader as _, *};
@@ -3499,23 +3612,37 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
             sealed: sealed(2),
         },
     );
-    let secret = |version| {
+    let secret = |version, left_on| {
         Resource::Secret(Box::new(Secret {
             id: object.id,
             project,
             name: "token".into(),
             version,
+            left_on,
         }))
     };
-    let replaced = Outcome::from(Applied::Resource(secret(2)));
+    let replaced = Outcome::from(Applied::Resource(secret(2, Vec::new())));
     assert_eq!(
         store
             .propose(command(operator(), 7001, None, create_secret))
             .await
             .unwrap(),
-        Applied::Resource(secret(1)).into()
+        Applied::Resource(secret(1, Vec::new())).into()
     );
     assert_eq!(store.propose(replace.clone()).await.unwrap(), replaced);
+    // Written directly: only a service that runs on a host receives one.
+    let holder = Uuid::from_u128(721);
+    let received = Record::SecretDeliveries([(holder, [(3, 2)].into())].into());
+    let row = received.clone();
+    store
+        .database
+        .run(move |handle| {
+            let tx = handle.connection.transaction().map_err(sql_error)?;
+            Rows::new(&tx, None).put(RecordKey::SecretDeliveries(object), row)?;
+            tx.commit().map_err(sql_error)
+        })
+        .await
+        .unwrap();
     store.shutdown().await.unwrap();
 
     let store = crate::SqliteStore::open(&path, marker).await.unwrap();
@@ -3544,7 +3671,7 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
         let queries = [
             (
                 ask(operator(), QueryKind::Get(Subject::Object(object))),
-                View::Resource(secret(2)),
+                View::Resource(secret(2, vec![holder])),
             ),
             (
                 ask(operator(), QueryKind::Replay(Box::new(replace.clone()))),
@@ -3574,6 +3701,126 @@ async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
                 sealed: sealed(2)
             })
         );
+        let stored = database
+            .database
+            .snapshot(move |rows| rows.get(&RecordKey::SecretDeliveries(object)))
+            .await;
+        assert_eq!(stored.unwrap(), Some(received.clone()));
+        database.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_own_image_its_count_and_receipt_survive_restart_and_snapshot() {
+    use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
+    use canaveral_domain::*;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("store.db");
+    let store = create(&path).await;
+    bootstrap(&store).await;
+    let (_, project, _, _) = seed_ephemeral_queue(&store).await;
+    let marker = store.marker();
+    let [kept, removed] = [730, 731].map(|n| own_image_object(project, Uuid::from_u128(n)));
+    let spec = OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    };
+    let add = |object, number| {
+        let spec = Box::new(spec.clone());
+        command(
+            operator(),
+            number,
+            None,
+            Mutation::AddOwnImage { object, spec },
+        )
+    };
+    let resource = |object: Object| {
+        Resource::OwnImage(Box::new(OwnImage {
+            id: object.id,
+            project,
+            version: 1,
+            spec: spec.clone(),
+        }))
+    };
+    for (object, number) in [(kept, 7000), (removed, 7001)] {
+        assert_eq!(
+            store.propose(add(object, number)).await.unwrap(),
+            Applied::Resource(resource(object)).into()
+        );
+    }
+    let remove = Mutation::RemoveOwnImage { object: removed };
+    assert_eq!(
+        store
+            .propose(command(operator(), 7002, Some(1), remove))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+    store.shutdown().await.unwrap();
+
+    let store = crate::SqliteStore::open(&path, marker).await.unwrap();
+    let mut image = build(&store.database).await.unwrap();
+    let receiver_directory = tempfile::tempdir().unwrap();
+    let receiver = crate::SqliteStore::create_empty_member(
+        receiver_directory.path().join("receiver.db"),
+        StoreMarker {
+            node_id: Uuid::new_v4(),
+            ..marker
+        },
+    )
+    .await
+    .unwrap();
+    install(
+        &receiver.database,
+        image.meta.clone(),
+        copy_snapshot(&mut image.snapshot),
+    )
+    .await
+    .unwrap();
+
+    let Command::V2(first) = add(kept, 7000);
+    for database in [store, receiver] {
+        let ask = |kind| Query {
+            actor: operator(),
+            at: 0,
+            kind,
+        };
+        let queries = [
+            (
+                ask(QueryKind::Get(Subject::Object(kept))),
+                Ok(View::Resource(resource(kept))),
+            ),
+            (
+                ask(QueryKind::Get(Subject::Object(removed))),
+                Err(ErrorCode::NotFound),
+            ),
+            (
+                ask(QueryKind::Replay(Box::new(first.clone()))),
+                Ok(View::Replay(Some(Applied::Resource(resource(kept)).into()))),
+            ),
+        ];
+        for (query, expected) in queries {
+            let view = database
+                .database
+                .snapshot(move |rows| read_view(rows, query))
+                .await
+                .unwrap()
+                .map(|view| view.value);
+            assert_eq!(view, expected);
+        }
+        let count = database
+            .database
+            .snapshot(move |rows| {
+                persistence::Reader::get(rows, &persistence::RecordKey::OwnImageCount(project))
+            })
+            .await
+            .unwrap();
+        assert_eq!(count, Some(persistence::Record::OwnImageCount(1)));
         database.shutdown().await.unwrap();
     }
 }

@@ -74,6 +74,7 @@ impl AccountScreen {
             fields: vec![FieldSpec {
                 id: "display-name",
                 label: text::NAME,
+                kind: Default::default(),
                 secret: false,
                 value: me.account.display_name.clone(),
             }],
@@ -81,6 +82,7 @@ impl AccountScreen {
             send: Box::new(move |values, cx| api::edit_me(version, &values[0], cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.dialog =
             Some(change_dialog::open_versioned(change, Default::default(), window, cx).downgrade());
@@ -94,6 +96,7 @@ impl AccountScreen {
             fields: vec![FieldSpec {
                 id: "credential",
                 label: text::SETUP_CREDENTIAL,
+                kind: Default::default(),
                 secret: true,
                 value: String::new(),
             }],
@@ -101,6 +104,7 @@ impl AccountScreen {
             send: Box::new(|values, cx| api::accept_invitation(&values[0], cx)),
             describe: errors::describe_invitation,
             clear_on_refusal: true,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -114,16 +118,8 @@ impl AccountScreen {
 impl Render for AccountScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me().cloned() else {
-            let session = self.session.read(cx);
-            let state = session.state();
-            let retry = self.session.clone();
-            return kit::signed_out(
-                text::account_unavailable(state),
-                state.can_retry(),
-                move |_, _, cx| retry.update(cx, |session, cx| session.retry_connection(cx)),
-                cx,
-            )
-            .into_any_element();
+            let texts = text::account_unavailable(self.session.read(cx).state());
+            return super::signed_out_saying(texts, &self.session, cx);
         };
         let account = &me.account;
         let about = text::account::about(account.operator, &format::date(account.created_at));

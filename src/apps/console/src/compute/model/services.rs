@@ -58,6 +58,8 @@ pub struct Copy {
     pub exits: u64,
     /// How often its node started it again.
     pub restarts: u64,
+    /// When its node last reported it healthy, for one that went silent.
+    pub silent_since: Option<u64>,
 }
 
 fn reported(report: &PermanentReplicaReport) -> CopyState {
@@ -96,6 +98,16 @@ fn lost(service: &ServiceResource, replica: u64, newest: Option<&PermanentReplic
     })
 }
 
+/// Since when the node of a copy says nothing about it any more.
+fn silent_since(service: &ServiceResource, report: &PermanentReplicaReport) -> Option<u64> {
+    service.conditions.iter().find_map(|condition| {
+        let about = subject(condition) == Some((report.replica, report.permit_id));
+        (condition.reason == "execution_unreported" && about)
+            .then_some(condition.since)
+            .flatten()
+    })
+}
+
 /// The newest report of a copy.
 fn newest(service: &ServiceResource, replica: u64) -> Option<&PermanentReplicaReport> {
     service
@@ -129,17 +141,10 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
             };
             (state, None)
         }
-        Some(RemotePlacementStep::Placed(placed)) => {
-            // During a change a copy with the earlier settings goes on running.
-            let running = report.filter(|report| {
-                report.generation == service.generation
-                    || report.state != PermanentReplicaState::Stopped
-            });
-            (
-                running.map_or(CopyState::Starting, reported),
-                Some(placed.node_id),
-            )
-        }
+        Some(RemotePlacementStep::Placed(placed)) => (
+            current.map_or(CopyState::Starting, reported),
+            Some(placed.node_id),
+        ),
         None => (current.map_or(CopyState::Unreported, reported), None),
     };
     let state = if lost(service, replica, report) {
@@ -155,6 +160,7 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
         stopped: exits > 0,
         exits,
         restarts: current.map_or(0, |report| report.restarts),
+        silent_since: report.and_then(|report| silent_since(service, report)),
     }
 }
 
@@ -211,6 +217,7 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
             stopped: report.exits > 0,
             exits: report.exits,
             restarts: report.restarts,
+            silent_since: None,
         })
     });
     (0..wanted)
@@ -255,6 +262,12 @@ pub fn blocks(copies: &[Copy]) -> Vec<(PlacementBlockReason, usize)> {
         }
     }
     blocks
+}
+
+/// Whether a service may open connections to the internet. It is off unless the
+/// service says so.
+pub fn internet(spec: &ServiceSpec) -> bool {
+    spec.workload.config.internet_access == Some(true)
 }
 
 /// What one copy asks for: the resources of all its containers together.
@@ -427,14 +440,9 @@ mod tests {
             copy(&placed, &[report(0, 2, "uncertain", 0)]),
             CopyState::Uncertain
         );
-        // During a change it goes on with the earlier settings until its turn.
+        // A report of the version before says nothing of this one.
         assert_eq!(
             copy(&placed, &[report(0, 1, "ready", 0)]),
-            CopyState::Healthy
-        );
-        // The copy before this one stopped, which says nothing of this one.
-        assert_eq!(
-            copy(&placed, &[report(0, 1, "stopped", 0)]),
             CopyState::Starting
         );
         assert_eq!(
@@ -557,6 +565,7 @@ mod tests {
             stopped: exits > 0,
             exits,
             restarts: exits,
+            silent_since: None,
         };
         let exited = |replica: u64, stdout: &str, stderr: &str| {
             let tail = |text: &str| json!({ "text": text, "truncated": false });

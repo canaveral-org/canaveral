@@ -52,42 +52,29 @@ pub fn roles_entry(roles: &NodeRoles) -> String {
         .join(", ")
 }
 
-/// A whole number of CPU millicores.
-fn millicores(text: &str) -> Option<u64> {
-    let text = text.trim();
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse()
-        .ok()
-        .filter(|millicores| *millicores <= format::MAX_AMOUNT)
-}
+/// The four fields of a resource amount, in their keyboard order.
+pub const AMOUNT_FIELDS: [(&str, &str); 4] = [
+    ("cpu", super::text::cluster::CPU),
+    ("memory", super::text::cluster::MEMORY),
+    ("disk", super::text::cluster::DISK),
+    ("gpu-memory", super::text::cluster::GPU_MEMORY),
+];
 
-/// Resource amounts as a person types them: CPU millicores, memory, disk and
-/// GPU memory, separated by commas, such as "4000, 8 GiB, 100 GiB, 0 bytes".
-pub fn amounts(text: &str) -> Result<ResourceAmounts, Wording> {
-    let parts: Vec<_> = text.split(',').collect();
-    let [cpu, memory, disk, gpu] = parts.as_slice() else {
-        return Err(errors::AMOUNTS_INVALID);
+/// Resource amounts as a person types them, preserving every byte.
+pub fn amounts_entry(amounts: &ResourceAmounts) -> [String; 4] {
+    let size = |bytes| {
+        if bytes == 0 {
+            "0".into()
+        } else {
+            format::exact_bytes(bytes)
+        }
     };
-    let size = |text: &str| format::parse_bytes(text).ok_or(errors::AMOUNTS_INVALID);
-    Ok(ResourceAmounts {
-        cpu_millicores: millicores(cpu).ok_or(errors::AMOUNTS_INVALID)?,
-        memory_bytes: size(memory)?,
-        disk_bytes: size(disk)?,
-        gpu_memory_bytes: size(gpu)?,
-    })
-}
-
-/// Resource amounts as a person types them, which [`amounts`] reads back.
-pub fn amounts_entry(amounts: &ResourceAmounts) -> String {
-    format!(
-        "{}, {}, {}, {}",
-        amounts.cpu_millicores,
-        format::exact_bytes(amounts.memory_bytes),
-        format::exact_bytes(amounts.disk_bytes),
-        format::exact_bytes(amounts.gpu_memory_bytes)
-    )
+    [
+        format::exact_cpus(amounts.cpu_millicores),
+        size(amounts.memory_bytes),
+        size(amounts.disk_bytes),
+        size(amounts.gpu_memory_bytes),
+    ]
 }
 
 /// A node's new mesh public key and endpoints. The command line tool needs
@@ -95,7 +82,7 @@ pub fn amounts_entry(amounts: &ResourceAmounts) -> String {
 pub fn identity(mesh_public_key: &str, endpoints: &str) -> Result<(String, Vec<String>), Wording> {
     let key = mesh_public_key.trim();
     if key.is_empty() {
-        return Err(errors::MESH_KEY_MISSING);
+        return Err(errors::MESH_KEY_MISSING.at(0));
     }
     Ok((
         key.to_owned(),
@@ -123,20 +110,58 @@ pub fn optional_name(text: &str) -> Option<String> {
 }
 
 /// What the budget fields hold: the permanent and ephemeral budgets and the
-/// headroom, as [`amounts`] reads them.
+/// headroom, as [`placement_amounts`] reads them.
 pub struct BudgetForm<'a> {
-    pub permanent: &'a str,
-    pub ephemeral: &'a str,
-    pub headroom: &'a str,
+    permanent: [&'a str; 4],
+    ephemeral: [&'a str; 4],
+    headroom: [&'a str; 4],
+}
+
+impl<'a> BudgetForm<'a> {
+    pub fn from_fields(fields: &'a [String]) -> Result<Self, Wording> {
+        let (groups, remainder) = fields.as_chunks::<4>();
+        let ([permanent, ephemeral, headroom], []) = (groups, remainder) else {
+            return Err(errors::NOT_LOADED);
+        };
+        Ok(Self {
+            permanent: permanent.each_ref().map(String::as_str),
+            ephemeral: ephemeral.each_ref().map(String::as_str),
+            headroom: headroom.each_ref().map(String::as_str),
+        })
+    }
+}
+
+const BUDGET_HEADINGS: [&str; 3] = [
+    super::text::nodes::PERMANENT,
+    super::text::nodes::EPHEMERAL,
+    super::text::nodes::HEADROOM,
+];
+
+pub fn budget_entries(
+    budgets: &NodeBudgets,
+) -> impl Iterator<Item = (&'static str, &'static str, &'static str, String)> {
+    BUDGET_HEADINGS
+        .into_iter()
+        .zip([&budgets.permanent, &budgets.ephemeral, &budgets.headroom].map(amounts_entry))
+        .flat_map(|(group, amounts)| {
+            AMOUNT_FIELDS
+                .into_iter()
+                .zip(amounts)
+                .map(move |((id, label), value)| (group, id, label, value))
+        })
 }
 
 /// The budgets typed into `form`, with the failover reserve and the volume
 /// budget of `current`, which the form does not show.
-fn budgets(current: &NodeBudgets, form: &BudgetForm<'_>) -> Result<NodeBudgets, Wording> {
+pub(super) fn budgets(
+    current: &NodeBudgets,
+    form: &BudgetForm<'_>,
+) -> Result<NodeBudgets, Wording> {
     Ok(NodeBudgets {
-        permanent: amounts(form.permanent)?,
-        ephemeral: amounts(form.ephemeral)?,
-        headroom: amounts(form.headroom)?,
+        permanent: budget_amounts("permanent work", form.permanent)?,
+        ephemeral: budget_amounts("temporary work", form.ephemeral)
+            .map_err(|error| error.after(4))?,
+        headroom: budget_amounts("headroom", form.headroom).map_err(|error| error.after(8))?,
         failover_reserve: current.failover_reserve.clone(),
         volume_bytes: current.volume_bytes,
     })
@@ -150,10 +175,10 @@ pub fn node_edit(
     roles: &str,
     form: &BudgetForm<'_>,
 ) -> Result<NodePatch, Wording> {
-    let name = self::name(name)?;
-    let roles = self::roles(roles)?;
+    let name = self::name(name).map_err(|error| error.at(0))?;
+    let roles = self::roles(roles).map_err(|error| error.at(1))?;
     let current = &node.cluster;
-    let budgets = budgets(&current.budgets, form)?;
+    let budgets = budgets(&current.budgets, form).map_err(|error| error.after(2))?;
     let patch = NodePatch {
         name: (name != node.name).then_some(name),
         roles: (roles != current.roles).then_some(roles),
@@ -166,6 +191,13 @@ pub fn node_edit(
     Ok(patch)
 }
 
+fn budget_amounts(group: &str, values: [&str; 4]) -> Result<ResourceAmounts, Wording> {
+    placement_amounts(values).map_err(|wording| {
+        let index = wording.field.expect("amount field");
+        errors::invalid_amount(index, Some(group))
+    })
+}
+
 /// New defaults for joining nodes. The API takes the roles and budgets
 /// whole.
 pub fn defaults_patch(
@@ -174,8 +206,8 @@ pub fn defaults_patch(
     form: &BudgetForm<'_>,
 ) -> Result<NodeDefaultsPatch, Wording> {
     Ok(NodeDefaultsPatch {
-        roles: self::roles(roles)?,
-        budgets: budgets(&current.budgets, form)?,
+        roles: self::roles(roles).map_err(|error| error.at(0))?,
+        budgets: budgets(&current.budgets, form).map_err(|error| error.after(1))?,
     })
 }
 
@@ -194,21 +226,7 @@ pub enum Bucket {
     Ephemeral,
 }
 
-/// What a person typed into the placement form, field by field.
-pub struct PlacementForm<'a> {
-    pub architecture: &'a str,
-    pub role: &'a str,
-    pub bucket: &'a str,
-    pub cpu_millicores: &'a str,
-    pub memory: &'a str,
-    pub disk: &'a str,
-    pub gpu_memory: &'a str,
-    pub organisation: &'a str,
-    pub failover: &'a str,
-    pub required_node: &'a str,
-}
-
-/// A placement query that checks out, ready to send.
+/// A placement query, ready to send.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementQuery {
     pub architecture: String,
@@ -220,50 +238,25 @@ pub struct PlacementQuery {
     pub required_node: Option<Id>,
 }
 
-/// Checks the placement form against the contract's limits, so nothing that
-/// the API would refuse for its form is sent.
-pub fn placement(form: &PlacementForm<'_>) -> Result<PlacementQuery, Wording> {
-    let architecture = form.architecture.trim();
-    if architecture.is_empty() || architecture.chars().count() > 64 {
-        return Err(errors::ARCHITECTURE_INVALID);
-    }
-    let role = match HostRoleV1::from(form.role.trim().to_ascii_lowercase().as_str()) {
-        HostRoleV1::Unknown(_) => return Err(errors::ROLE_INVALID),
-        role => role,
-    };
-    let bucket = match form.bucket.trim().to_ascii_lowercase().as_str() {
-        "permanent" => Bucket::Permanent,
-        "ephemeral" => Bucket::Ephemeral,
-        _ => return Err(errors::BUCKET_INVALID),
-    };
-    let cpu_millicores = millicores(form.cpu_millicores).ok_or(errors::CPU_INVALID)?;
-    let size = |text: &str| format::parse_bytes(text).ok_or(errors::SIZE_INVALID);
-    let amounts = ResourceAmounts {
-        cpu_millicores,
-        memory_bytes: size(form.memory)?,
-        disk_bytes: size(form.disk)?,
-        gpu_memory_bytes: size(form.gpu_memory)?,
-    };
-    let optional_id = |text: &str, wording: Wording| match text.trim() {
-        "" => Ok(None),
-        text => Id::parse_str(text).map(Some).map_err(|_| wording),
-    };
-    let organisation = optional_id(form.organisation, errors::ORGANISATION_ID_INVALID)?;
-    let failover = match form.failover.trim().to_ascii_lowercase().as_str() {
-        "" | "no" => false,
-        "yes" => true,
-        _ => return Err(errors::YES_NO_INVALID),
-    };
-    let required_node = optional_id(form.required_node, errors::NODE_ID_INVALID)?;
-    Ok(PlacementQuery {
-        architecture: architecture.to_owned(),
-        role,
-        bucket,
-        amounts,
-        organisation,
-        failover,
-        required_node,
+/// The amounts of a placement query as a person types them, one field each:
+/// CPU millicores, memory, disk and GPU memory.
+pub fn placement_amounts(
+    [cpu, memory, disk, gpu_memory]: [&str; 4],
+) -> Result<ResourceAmounts, Wording> {
+    Ok(ResourceAmounts {
+        cpu_millicores: amount_at(0, cpu)?,
+        memory_bytes: amount_at(1, memory)?,
+        disk_bytes: amount_at(2, disk)?,
+        gpu_memory_bytes: amount_at(3, gpu_memory)?,
     })
+}
+
+pub fn amount_at(index: usize, value: &str) -> Result<u64, Wording> {
+    let amount = match index {
+        0 => format::parse_cpus(value),
+        _ => format::parse_bytes(value),
+    };
+    amount.ok_or_else(|| errors::invalid_amount(index, None))
 }
 
 /// The account ID that a person typed, as `canaveral login` reads it.
@@ -342,22 +335,18 @@ mod tests {
     }
 
     #[test]
-    fn amounts_are_millicores_and_three_sizes() {
-        let amounts = amounts("4000, 8 GiB, 100 GiB, 0").unwrap();
-        assert_eq!(amounts.cpu_millicores, 4000);
-        assert_eq!(amounts.memory_bytes, 8 << 30);
-        assert_eq!(amounts.disk_bytes, 100 << 30);
-        assert_eq!(amounts.gpu_memory_bytes, 0);
-        assert_eq!(amounts_entry(&amounts), "4000, 8 GiB, 100 GiB, 0 bytes");
-        assert_eq!(super::amounts(&amounts_entry(&amounts)), Ok(amounts));
-        for text in [
-            "4000, 8 GiB, 100 GiB",
-            "4 CPUs, 8 GiB, 1 GiB, 0",
-            "1, 2, 3, 4, 5",
-            "",
-        ] {
-            assert_eq!(super::amounts(text), Err(errors::AMOUNTS_INVALID), "{text}");
-        }
+    fn each_amount_field_round_trips_exactly() {
+        let amounts = ResourceAmounts {
+            cpu_millicores: 1703,
+            memory_bytes: (8 << 30) + 1,
+            disk_bytes: format::MAX_AMOUNT,
+            gpu_memory_bytes: 4097,
+        };
+        let entry = amounts_entry(&amounts);
+        assert_eq!(
+            placement_amounts(entry.each_ref().map(String::as_str)),
+            Ok(amounts)
+        );
     }
 
     #[test]
@@ -379,111 +368,19 @@ mod tests {
         assert_eq!(optional_name(" Rack 1 "), Some("Rack 1".into()));
     }
 
-    fn form() -> PlacementForm<'static> {
-        PlacementForm {
-            architecture: " aarch64 ",
-            role: "VM",
-            bucket: "ephemeral",
-            cpu_millicores: "2000",
-            memory: "4 GiB",
-            disk: "20 GiB",
-            gpu_memory: "0",
-            organisation: "",
-            failover: "",
-            required_node: "",
-        }
-    }
-
     #[test]
-    fn a_placement_query_is_checked_before_it_is_sent() {
-        let query = placement(&form()).unwrap();
-        assert_eq!(query.architecture, "aarch64");
-        assert_eq!(query.role, HostRoleV1::Vm);
-        assert_eq!(query.bucket, Bucket::Ephemeral);
-        assert_eq!(query.amounts.memory_bytes, 4 << 30);
+    fn the_amounts_of_a_placement_query_are_checked() {
+        let read = placement_amounts(["2", "4 GB", "20 GiB", "0"]).unwrap();
         assert_eq!(
-            (query.organisation, query.failover, query.required_node),
-            (None, false, None)
+            (read.cpu_millicores, read.memory_bytes, read.disk_bytes),
+            (2000, 4 << 30, 20 << 30)
         );
-
-        let id = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5";
-        let full = placement(&PlacementForm {
-            organisation: id,
-            failover: "Yes",
-            required_node: id,
-            ..form()
-        })
-        .unwrap();
-        assert_eq!(full.organisation.unwrap().to_string(), id);
-        assert!(full.failover);
-
-        let long = "a".repeat(65);
         for (wrong, wording) in [
-            (
-                PlacementForm {
-                    architecture: " ",
-                    ..form()
-                },
-                errors::ARCHITECTURE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    architecture: &long,
-                    ..form()
-                },
-                errors::ARCHITECTURE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    role: "control",
-                    ..form()
-                },
-                errors::ROLE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    bucket: "both",
-                    ..form()
-                },
-                errors::BUCKET_INVALID,
-            ),
-            (
-                PlacementForm {
-                    cpu_millicores: "2 CPUs",
-                    ..form()
-                },
-                errors::CPU_INVALID,
-            ),
-            (
-                PlacementForm {
-                    memory: "4 GB",
-                    ..form()
-                },
-                errors::SIZE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    organisation: "lab",
-                    ..form()
-                },
-                errors::ORGANISATION_ID_INVALID,
-            ),
-            (
-                PlacementForm {
-                    failover: "maybe",
-                    ..form()
-                },
-                errors::YES_NO_INVALID,
-            ),
-            (
-                PlacementForm {
-                    required_node: "n1",
-                    ..form()
-                },
-                errors::NODE_ID_INVALID,
-            ),
+            (["2 CPUs", "0", "0", "0"], errors::invalid_amount(0, None)),
+            (["1", "4 G", "0", "0"], errors::invalid_amount(1, None)),
+            (["1", "0", "0", ""], errors::invalid_amount(3, None)),
         ] {
-            assert_eq!(placement(&wrong), Err(wording));
+            assert_eq!(placement_amounts(wrong), Err(wording));
         }
     }
 }

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{
         errors,
@@ -149,18 +151,205 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
-        &format!("Example Web, HTTPS app.example.com, to service {SERVICE}, port http, Desired"),
-        &format!(
-            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Desired"
-        ),
-        "Open route Example Web",
+        "Open route example-web, HTTPS app.example.com, to Example API, port http, \
+         Waiting for its DNS record, Anyone",
+        "Open route Example Database, TCP port 5432, to Something on loan, port 5432, Published",
         words::NEW,
         shared::NEW_JSON,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // The API does not say it in a list, so the list does not guess.
-    assert!(!tree.contains("not published"), "{tree}");
+    // An ID says nothing to a person, and what it is of has no name.
+    assert!(!tree.contains(LEASED), "{tree}");
+}
+
+/// What nobody could read is not called published, nor unpublished.
+#[gpui_kit::test]
+async fn a_route_whose_service_is_gone_says_so_and_one_unread_too(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": null });
+    for (operation, answer) in [
+        ("listRoutes", FakeResponse::new(200, common::routes())),
+        ("listServices", FakeResponse::new(200, nothing)),
+        ("getHostname", FakeResponse::new(200, common::hostname())),
+        (
+            "getIngressPublication",
+            FakeResponse::problem(403, "forbidden"),
+        ),
+    ] {
+        fixture.api.reply(operation, answer);
+    }
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in [
+        "HTTPS app.example.com, No service, Its service no longer exists",
+        "to Something on loan, port 5432, Could not be checked",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+/// The hostname can be in order while what is behind it is not.
+#[gpui_kit::test]
+async fn a_route_to_a_port_that_its_service_lacks_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let mut services = common::services();
+    services["items"][0]["spec"]["workload"]["config"]["containers"][0]["ports"] =
+        json!([{ "name": "metrics" }]);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, services));
+    fixture.answer_published();
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let expected = "HTTPS app.example.com, No such port, Example API has no port http";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+}
+
+/// What is read again on every screen, beside the lists on it.
+fn answer_again(fixture: &Fixture) {
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::me()));
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
+    fixture.answer_projects();
+}
+
+#[gpui_kit::test]
+async fn an_answer_that_cannot_be_read_leaves_the_other_routes_alone(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    for (operation, answer) in [
+        ("listRoutes", common::routes()),
+        ("listServices", common::services()),
+        ("getHostname", json!({ "state": 7 })),
+        ("getIngressPublication", common::publication()),
+    ] {
+        fixture.api.reply(operation, FakeResponse::new(200, answer));
+    }
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in [
+        "to Example API, port http, Could not be checked",
+        "to Something on loan, port 5432, Published",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+
+    // It is asked for again, like the others.
+    answer_again(&fixture);
+    fixture.answer_routes();
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    let tree = spoken(cx, window);
+    let expected = "to Example API, port http, Waiting for its DNS record";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+}
+
+/// The other routes would meet it too, so nothing is asked for a while.
+#[gpui_kit::test]
+async fn an_overloaded_server_is_asked_for_routes_less_often(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let answer = || {
+        for (operation, answer) in [
+            ("listRoutes", common::routes()),
+            ("listServices", common::services()),
+            ("getIngressPublication", common::publication()),
+        ] {
+            fixture.api.reply(operation, FakeResponse::new(200, answer));
+        }
+        let busy = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("getHostname", busy);
+    };
+    fixture.answer_projects();
+    answer();
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let unread = "to Something on loan, port 5432, Could not be checked";
+    assert!(tree.contains(unread), "lacks {unread}: {tree}");
+
+    // After the first failure the wait is as usual, and then twice as long.
+    for asked in [2, 2, 3] {
+        answer_again(&fixture);
+        answer();
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+        assert_eq!(count(&fixture, "getHostname"), asked);
+    }
+}
+
+#[gpui_kit::test]
+async fn another_project_ends_the_questions_about_the_routes_of_the_last(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_routes(cx, &fixture).await;
+    settle(cx);
+    let nothing = || {
+        let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": null });
+        for operation in ["listRoutes", "listServices"] {
+            let answer = FakeResponse::new(200, nothing.clone());
+            fixture.api.reply(operation, answer);
+        }
+    };
+    nothing();
+    common::choose(cx, window, "project-choice", "Example Docs");
+    settle(cx);
+    assert!(spoken(cx, window).contains(words::EMPTY));
+
+    answer_again(&fixture);
+    nothing();
+    let lists = count(&fixture, "listRoutes");
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    assert_eq!(count(&fixture, "listRoutes"), lists + 1);
+    for operation in ["getHostname", "getIngressPublication"] {
+        assert_eq!(count(&fixture, operation), 1, "{operation}");
+    }
+}
+
+/// The next person may not see what this one saw.
+#[gpui_kit::test]
+async fn signing_out_ends_the_questions_about_routes(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_routes(cx, &fixture).await;
+    settle(cx);
+    assert_eq!(count(&fixture, "getHostname"), 1);
+
+    // `canaveral logout` in a terminal, while the routes are on screen.
+    let origin = fixture.api.client().origin().clone();
+    let credentials = fixture.store.load(&origin).unwrap();
+    assert!(fixture.store.forget(&credentials).unwrap());
+    for seconds in [1, 15, 15] {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        settle(cx);
+    }
+    assert!(!spoken(cx, window).contains("app.example.com"));
+    for operation in ["getHostname", "getIngressPublication"] {
+        assert_eq!(count(&fixture, operation), 1, "{operation}");
+    }
 }
 
 #[gpui_kit::test]
@@ -172,7 +361,7 @@ async fn a_route_with_all_its_connections_is_full(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         "Full, new visitors are refused",
-        "the node's connections are used up",
+        "the machine's connections are used up",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -186,8 +375,10 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
+    assert_eq!(common::screen_title(cx, window), "example-web");
     // An HTTPS route has no TCP publication to read.
-    assert_eq!(count(&fixture, "getIngressPublication"), 0);
+    // The cards of the list asked for the one of the other route.
+    assert_eq!(count(&fixture, "getIngressPublication"), 1);
     let tree = spoken(cx, window);
     assert!(!tree.contains("not published"), "{tree}");
     for expected in [
@@ -219,6 +410,7 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
         stage(cx, &claim),
         Stage::Editing(Some(errors::NODES_MISSING))
     );
+    assert_eq!(common::focused(cx, window), words::NODES);
     retype(cx, window, &nodes, NODE_ONE);
     fixture.api.reply(
         "claimHostname",
@@ -258,6 +450,28 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
         stage(cx, &verify),
         refused(ErrorCode::HostnameVerificationLimited)
     );
+    // A check that finds no proof is accepted too. What is said is the result.
+    let mut unproven = common::hostname();
+    unproven["verification"] = json!({
+        "generation": 4, "observedAt": 1_765_756_000, "result": "token_missing",
+        "verifier": { "nodeId": NODE_ONE, "incarnation": 1 },
+    });
+    fixture
+        .api
+        .reply("verifyHostname", FakeResponse::new(200, unproven.clone()));
+    answer_reload(
+        &fixture,
+        common::web(),
+        ("getHostname", FakeResponse::new(200, unproven)),
+    );
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    let said = "Hostname check: the record was not found, or its value differs.";
+    assert!(tree.contains(said), "{tree}");
+    assert!(!tree.contains("Accepted: Verify"), "{tree}");
+    click(cx, window, "verify");
+
     let mut verified = common::hostname();
     verified["state"] = json!("verified");
     verified["verification"] = json!({
@@ -298,7 +512,8 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
 async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
-    assert_eq!(count(&fixture, "getHostname"), 0);
+    // The cards of the list asked for the one of the other route.
+    assert_eq!(count(&fixture, "getHostname"), 1);
     let tree = spoken(cx, window);
     for expected in ["Serving", "it serves", words::WITHDRAW_PUBLICATION] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -334,6 +549,7 @@ async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
         stage(cx, &publish),
         Stage::Editing(Some(errors::BINDS_INVALID))
     );
+    assert_eq!(common::focused(cx, window), words::BINDS);
     retype(
         cx,
         window,
@@ -373,7 +589,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     let (window, shell) = on_routes(cx, &fixture).await;
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shell", "2222", LEASED, "22"]
+    for (index, text) in ["example-shell", "2222", LEASED, "22"]
         .into_iter()
         .enumerate()
     {
@@ -383,6 +599,11 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     click(cx, window, "listener-tcp");
     click(cx, window, "backend-environment");
     click(cx, window, "audience-project_members");
+    let port = field(cx, &dialog, 3);
+    retype(cx, window, &port, "unknown");
+    click(cx, window, "submit");
+    assert_eq!(common::focused(cx, window), words::PORT);
+    retype(cx, window, &port, "22");
     fixture
         .api
         .reply("createRoute", FakeResponse::new(201, common::database()));
@@ -394,7 +615,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     assert_eq!(
         create.body,
         json!({ "spec": {
-            "name": "Example Shell", "schemaVersion": 1,
+            "name": "example-shell", "schemaVersion": 1,
             "workload": { "kind": "route", "config": {
                 "listener": { "kind": "tcp", "port": 2222 },
                 "backend": { "kind": "environment", "requestId": LEASED, "port": 22 },
@@ -408,6 +629,14 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     let dialog = list_dialog(cx, &shell);
     let spec = common::web()["spec"].clone();
     let json_field = field(cx, &dialog, 0);
+    let mut invalid = spec.clone();
+    invalid["name"] = json!("Example Web");
+    retype(cx, window, &json_field, &invalid.to_string());
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
     // A spec of another kind is refused before sending.
     retype(
         cx,
@@ -469,6 +698,17 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
     let fixture = Fixture::signed_in();
     let (window, shell) = on_database(cx, &fixture, common::publication()).await;
     click(cx, window, "manage");
+    let manage = dialog(cx, &shell, DATABASE);
+    cx.update(|cx| {
+        assert!(!manage.read(cx).is_destructive());
+        assert_eq!(manage.read(cx).note()[0], "Example Database");
+    });
+    click(cx, window, "manager-stack");
+    click(cx, window, "submit");
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::permanent::STACK_ID
+    );
     click(cx, window, "manager-direct");
     fixture
         .api
@@ -489,6 +729,10 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
 
     click(cx, window, "delete");
     let delete = dialog(cx, &shell, DATABASE);
+    cx.update(|cx| {
+        assert!(delete.read(cx).is_destructive());
+        assert_eq!(delete.read(cx).note(), ["Example Database"]);
+    });
     fixture.api.reply(
         "deleteRoute",
         FakeResponse::problem(409, "ingress_withdrawal_pending"),
@@ -500,4 +744,151 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
         refused(ErrorCode::IngressWithdrawalPending)
     );
     assert!(spoken(cx, window).contains(&*errors::code(&ErrorCode::IngressWithdrawalPending).what));
+}
+
+/// Edits only the port of the web route, after `services` answered the next
+/// read of the services, and checks that the route keeps its service.
+async fn edit_the_port_after(cx: &mut TestAppContext, services: FakeResponse) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_web(cx, &fixture, FakeResponse::new(200, common::hostname())).await;
+    click(cx, window, "edit");
+    let edit = dialog(cx, &shell, WEB);
+    let target = field(cx, &edit, 2);
+    assert_eq!(cx.update(|cx| target.value(cx)), "Example API");
+
+    fixture.api.reply("listServices", services);
+    let screen = route_screen(cx, &shell, WEB);
+    cx.update(|cx| {
+        let services = screen.read(cx).services().clone();
+        services.update(cx, |services, cx| services.reload(cx));
+    });
+    settle(cx);
+    assert_eq!(count(&fixture, "listServices"), 2);
+
+    let port = field(cx, &edit, 3);
+    retype(cx, window, &port, "https");
+    fixture
+        .api
+        .reply("editRoute", FakeResponse::new(200, common::web()));
+    answer_reload(
+        &fixture,
+        common::web(),
+        ("getHostname", FakeResponse::new(200, common::hostname())),
+    );
+    click(cx, window, "submit");
+    let sent = request(&fixture, "editRoute");
+    assert_eq!(
+        sent.body["spec"]["workload"]["config"]["backend"],
+        json!({ "kind": "service", "serviceId": SERVICE, "port": "https" })
+    );
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn an_edit_keeps_its_service_while_the_services_cannot_be_read(cx: &mut TestAppContext) {
+    edit_the_port_after(cx, FakeResponse::problem(403, "permission_denied")).await;
+}
+
+#[gpui_kit::test]
+async fn an_edit_keeps_its_service_when_another_takes_its_name(cx: &mut TestAppContext) {
+    let mut services = common::services();
+    services["items"][0]["spec"]["name"] = json!("Example API, old");
+    services["items"][1]["spec"]["name"] = json!("Example API");
+    edit_the_port_after(cx, FakeResponse::new(200, services)).await;
+}
+
+#[gpui_kit::test]
+async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture.api.reply(
+        "listServices",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    fixture.answer_published();
+    visit(cx, window, &shell, Route::Routes);
+    click(cx, window, "new-route");
+    let dialog = list_dialog(cx, &shell);
+    for (index, text) in ["example-shop", "shop.example.com", "Example API", "80"]
+        .into_iter()
+        .enumerate()
+    {
+        let field = field(cx, &dialog, index);
+        retype(cx, window, &field, text);
+    }
+    // The services could not be read, so nobody knows whether it is one.
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICES_UNREAD))
+    );
+
+    // A name that two services have says that, not that there is none.
+    let screen = cx.update(|cx| shell.read(cx).screens().routes().unwrap().clone());
+    let mut services = common::services();
+    services["items"][1]["spec"]["name"] = json!("Example API");
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, services));
+    cx.update(|cx| {
+        let services = screen.read(cx).services().unwrap().clone();
+        services.update(cx, |services, cx| services.reload(cx));
+    });
+    settle(cx);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_SHARED))
+    );
+
+    // An ephemeral request has no name, not even one of a service.
+    click(cx, window, "backend-environment");
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::REQUEST_ID_INVALID))
+    );
+    assert_eq!(count(&fixture, "createRoute"), 0);
+}
+
+#[gpui_kit::test]
+async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_routes(cx, &fixture).await;
+    click(cx, window, "new-route");
+    let dialog = list_dialog(cx, &shell);
+    for (index, text) in ["example-route", "shop.example.com", "Example Shop", "http"]
+        .into_iter()
+        .enumerate()
+    {
+        let field = field(cx, &dialog, index);
+        retype(cx, window, &field, text);
+    }
+    // No service has that name, so nothing is sent.
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_UNKNOWN))
+    );
+    let target = field(cx, &dialog, 2);
+    retype(cx, window, &target, "Example API");
+    fixture
+        .api
+        .reply("createRoute", FakeResponse::new(201, common::web()));
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    click(cx, window, "submit");
+    let create = request(&fixture, "createRoute");
+    let backend = &create.body["spec"]["workload"]["config"]["backend"];
+    assert_eq!(
+        *backend,
+        json!({ "kind": "service", "serviceId": SERVICE, "port": "http" })
+    );
 }

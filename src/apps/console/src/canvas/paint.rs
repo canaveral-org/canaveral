@@ -16,26 +16,27 @@ use super::{
     view::{CanvasView, Gesture},
     BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
-use crate::model::palette::{Appearance, Palette, Rgb};
+use crate::{
+    kit::{self, card::RADIUS, mark},
+    model::palette::{Appearance, Contrast, Palette, Rgb},
+};
 
 /// Below this zoom a block shows only its name and state, larger.
 pub(super) const OVERVIEW: f32 = 0.55;
-/// Below this zoom a state has a shape of its own, because its word is small.
-const SHAPES: f32 = 0.75;
 /// Below this zoom a name would be too small to read.
 pub(super) const NAMELESS: f32 = 0.3;
 
-const RADIUS: f32 = 14.;
 const BEND: f32 = 10.;
 const MARGIN: f32 = 14.;
 const TILE: f32 = 32.;
-/// The side of the square for a copy, and the space before the next.
-const COPY: f32 = 8.;
-const COPY_GAP: f32 = 4.;
+/// The side of the square for an indicator, and the space before the next.
+const INDICATOR: f32 = 8.;
+const INDICATOR_GAP: f32 = 4.;
 
 #[derive(Clone)]
 struct Colors {
     appearance: Appearance,
+    contrast: Contrast,
     fade: f32,
     canvas: Rgba,
     card: Hsla,
@@ -65,20 +66,26 @@ fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
 impl Colors {
     /// `fade` moves every colour towards the background, for blocks that do
     /// not take part.
-    fn new(appearance: Appearance, fade: f32) -> Self {
-        let palette = Palette::of(appearance);
+    fn new(appearance: Appearance, contrast: Contrast, fade: f32) -> Self {
+        let palette = Palette::of(appearance, contrast);
+        // With more contrast an edge and a line are as clear as the palette has
+        // them, and what steps back can still be read.
+        let more = contrast == Contrast::More;
+        let softer = |share| if more { 0. } else { share };
+        let fade = if more { fade / 3. } else { fade };
         let base = |Rgb(value)| rgb(value);
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
         Self {
             appearance,
+            contrast,
             fade,
             canvas,
             card: faded(palette.raised),
             tile: faded(palette.tile),
             // The palette's own edge would be lost against the card.
             edge: mix(
-                mix(base(palette.edge), base(palette.control_edge), 0.22),
+                mix(base(palette.control_edge), base(palette.edge), softer(0.78)),
                 canvas,
                 fade,
             )
@@ -87,7 +94,7 @@ impl Colors {
             ink: faded(palette.ink),
             quiet: faded(palette.quiet),
             line: mix(
-                mix(base(palette.control_edge), base(palette.edge), 0.3),
+                mix(base(palette.control_edge), base(palette.edge), softer(0.3)),
                 canvas,
                 fade,
             )
@@ -104,10 +111,7 @@ impl Colors {
         let Some(color) = node.color else {
             return self.quiet;
         };
-        let Rgb(color) = match self.appearance {
-            Appearance::Light => color.light,
-            Appearance::Dark => color.dark,
-        };
+        let Rgb(color) = color.shown(self.appearance, self.contrast);
         mix(rgb(color), self.canvas, self.fade).into()
     }
 
@@ -134,10 +138,12 @@ pub(super) struct Texts {
 const INNER: f32 = WIDTH - MARGIN * 2.;
 const BESIDE_ICON: f32 = MARGIN + TILE + 12.;
 
-/// How wide the squares of the copies are, with the space before them.
-fn copies_width(copies: usize) -> f32 {
-    match copies {
-        1..=BlockVisual::MOST_COPIES => 8. + copies as f32 * (COPY + COPY_GAP) - COPY_GAP,
+/// How wide the squares of the indicators are, with the space before them.
+fn indicators_width(indicators: usize) -> f32 {
+    match indicators {
+        1..=BlockVisual::MOST_INDICATORS => {
+            8. + indicators as f32 * (INDICATOR + INDICATOR_GAP) - INDICATOR_GAP
+        }
         _ => 0.,
     }
 }
@@ -171,7 +177,7 @@ impl Texts {
                 })
                 .collect(),
             state: node.visual.state.as_ref().map(|state| {
-                let room = INNER - 14. - copies_width(node.visual.copies.len());
+                let room = INNER - 14. - indicators_width(node.visual.indicators.len());
                 shape(&state.text, 12., FontWeight::NORMAL, room)
             }),
         }
@@ -206,8 +212,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     let appearance = view.appearance(window);
     let viewport = point(f32::from(bounds.size.width), f32::from(bounds.size.height));
     let shown = camera.shown(viewport);
-    let colors = Colors::new(appearance, 0.);
-    let faded = Colors::new(appearance, 0.6);
+    let contrast = kit::system::contrast(cx);
+    let colors = Colors::new(appearance, contrast, 0.);
+    let faded = Colors::new(appearance, contrast, 0.6);
     let scene = &view.scene;
     let moved = |id| view.moved(id);
     let connecting = match &view.gesture {
@@ -314,7 +321,8 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         pen.layer(|pen| {
             for (dot, port) in node.dots.iter().enumerate() {
                 let tip = Tip { node: index, dot };
-                if wanted || port.connected || view.hovered_port == Some(tip) {
+                let useful = wanted && (port.starts || connecting.is_some());
+                if useful || port.connected || view.hovered_port == Some(tip) {
                     pen.port(view, tip, moved(node.id));
                 }
             }
@@ -360,7 +368,7 @@ pub(super) fn paint_alone(
     window: &mut Window,
     cx: &App,
 ) {
-    let colors = Colors::new(appearance, 0.);
+    let colors = Colors::new(appearance, kit::system::contrast(cx), 0.);
     let mut pen = Pen {
         scale: window.scale_factor(),
         window,
@@ -864,27 +872,27 @@ impl Pen<'_> {
                 _ => colors.quiet,
             };
             self.text(text, place.x, place.y, color);
-            self.copies(node, at(WIDTH - MARGIN, top + FOOT / 2.));
+            self.indicators(node, at(WIDTH - MARGIN, top + FOOT / 2.));
         }
     }
 
-    /// A square for each copy, up to `end`. One that does not run is hollow.
-    fn copies(&mut self, node: &Node, end: Place) {
+    /// A square for each indicator, up to `end`. One that does not run is hollow.
+    fn indicators(&mut self, node: &Node, end: Place) {
         let zoom = self.camera.zoom;
-        let copies = &node.visual.copies;
-        if copies.len() > BlockVisual::MOST_COPIES {
+        let indicators = &node.visual.indicators;
+        if indicators.len() > BlockVisual::MOST_INDICATORS {
             return;
         }
         let color = self.colors.kind(node);
-        for (index, tone) in copies.iter().rev().enumerate() {
-            let side = COPY * zoom;
+        for (index, tone) in indicators.iter().rev().enumerate() {
+            let side = INDICATOR * zoom;
             let area = self.area(Rect {
-                x: end.x - side - index as f32 * (COPY + COPY_GAP) * zoom,
+                x: end.x - side - index as f32 * (INDICATOR + INDICATOR_GAP) * zoom,
                 y: end.y - side / 2.,
                 width: side,
                 height: side,
             });
-            let inside = if matches!(tone, Tone::Active | Tone::Warning) {
+            let inside = if *tone == Tone::Active {
                 color
             } else {
                 self.colors.card
@@ -938,49 +946,9 @@ impl Pen<'_> {
         );
     }
 
-    /// Beside its word, a state is a dot. From far away there is no word, so
-    /// trouble then has a shape of its own and does not depend on its colour.
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
-        let color = self.colors.tone(tone);
-        match tone {
-            Tone::Active => self.circle(at, radius, color, 0., color),
-            Tone::Idle => self.circle(at, radius, self.colors.card, radius * 0.4, color),
-            Tone::Busy => {
-                self.circle(at, radius, self.colors.card, radius * 0.4, color);
-                let half = self.area(Rect {
-                    x: at.x - radius,
-                    y: at.y - radius,
-                    width: radius,
-                    height: radius * 2.,
-                });
-                let whole = self.area(Rect::between(at, at).grown(radius));
-                self.window
-                    .with_content_mask(Some(ContentMask { bounds: half }), |window| {
-                        window.paint_quad(fill(whole, color).corner_radii(px(radius)));
-                    });
-            }
-            _ if self.camera.zoom >= SHAPES => self.circle(at, radius, color, 0., color),
-            Tone::Warning | Tone::Danger => {
-                let mut path = PathBuilder::fill();
-                let place = |x: f32, y: f32| {
-                    self.bounds.origin + point(px(at.x + x * radius), px(at.y + y * radius))
-                };
-                let corners = if tone == Tone::Warning {
-                    vec![place(0., -1.2), place(1.3, 1.), place(-1.3, 1.)]
-                } else {
-                    vec![
-                        place(0., -1.35),
-                        place(1.35, 0.),
-                        place(0., 1.35),
-                        place(-1.35, 0.),
-                    ]
-                };
-                path.add_polygon(&corners, true);
-                if let Ok(path) = path.build() {
-                    self.window.paint_path(path, color);
-                }
-            }
-        }
+        let center = self.bounds.origin + point(px(at.x), px(at.y));
+        mark::draw(tone, center, radius, self.colors.tone(tone), self.window);
     }
 
     fn meter(&mut self, at: Place, share: f32, color: Hsla) {
@@ -1075,7 +1043,13 @@ impl Pen<'_> {
             }
         }
         let hovered = view.hovered_port == Some(tip);
-        let color = if hovered { colors.ink } else { colors.strong };
+        let color = if dot.start_disabled {
+            colors.quiet
+        } else if hovered {
+            colors.ink
+        } else {
+            colors.strong
+        };
         // An output is filled once something is connected; an input keeps an
         // open middle, so the direction of a line can be read at its ends.
         let inside = match dot.port.direction {

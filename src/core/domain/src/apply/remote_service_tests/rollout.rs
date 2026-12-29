@@ -367,7 +367,12 @@ fn rename_before_steps(cluster: &mut Cluster, name: &str) {
         patch_spec(object, json!({ "name": name })),
     );
     edit.at = maintenance::clock(&cluster.tx).unwrap().at;
-    let outcome = apply_under(&mut cluster.tx, Command::V2(edit), CommandRules::HostDrain).unwrap();
+    let outcome = apply_under(
+        &mut cluster.tx,
+        Command::V2(edit),
+        CommandRules::FenceRemovedEphemerals,
+    )
+    .unwrap();
     assert!(
         matches!(outcome, Outcome::V1(Applied::Resource(_))),
         "{outcome:?}"
@@ -613,6 +618,97 @@ fn with_room_for_one_extra_copy_the_drain_goes_before_a_stuck_change() {
     );
 }
 
+#[test]
+fn a_drain_copy_gives_its_room_to_the_new_home_copy() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let serving = cluster.serving(service);
+    for host in HOSTS {
+        cluster.resize(host, 32);
+    }
+
+    let (home, draining) = serving[0];
+    cluster.drain(draining, true);
+    cluster.settle(2);
+    assert_eq!(cluster.reserved(draining), 0);
+    assert!(cluster.view(service, home).reservation.is_none());
+    assert!(matches!(
+        cluster.moves().standins.into_values().collect::<Vec<_>>().as_slice(),
+        [StandIn { home: covered, reason: MoveReason::Drain, .. }] if *covered == home
+    ));
+
+    let new = rename(&mut cluster, "new-settings");
+    // The full cluster can be short one copy while it uses the space again.
+    cluster.settle(1);
+    assert!(
+        cluster.view(service, home).permit.is_some(),
+        "the home copy starts in the room its cover gave back"
+    );
+    assert_eq!(generations(&cluster, 2), [new; 2]);
+    assert_eq!(cluster.serving(service).len(), 2);
+    assert_eq!(cluster.reserved(draining), 0);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn a_healthy_extra_copy_moves_while_a_later_change_is_stuck() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let covering_generation = rename(&mut cluster, "healthy-extra");
+    let (extra, draining) = (0..12)
+        .find_map(|_| {
+            pass(&mut cluster, 2, "starting the extra copy");
+            cluster
+                .serving(service)
+                .into_iter()
+                .find(|(slot, _)| *slot >= 2)
+        })
+        .expect("the extra copy became healthy");
+    assert_eq!(
+        cluster.view(service, extra).resource.generation,
+        covering_generation
+    );
+    assert_eq!(cluster.reserved(draining), 1);
+
+    cluster.broken_from = covering_generation + 1;
+    rename(&mut cluster, "broken-settings");
+    cluster.settle(2);
+    assert!(cluster.serving(service).contains(&(extra, draining)));
+    cluster.drain(draining, true);
+    cluster.settle(2);
+
+    assert_eq!(cluster.reserved(draining), 0);
+    assert!(cluster.serving(service).into_iter().any(|(slot, host)| {
+        host != draining && cluster.view(service, slot).resource.generation == covering_generation
+    }));
+    assert!(changing(&cluster).is_some());
+}
+
+#[test]
+fn a_change_retries_its_extra_copy_after_forced_host_removal() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let before = copies(&cluster, 2);
+    cluster.broken_from = before[0].0 + 1;
+    let desired = rename(&mut cluster, "new-settings");
+    cluster.settle(2);
+    let (slot, copy) = cluster.moves().standins.into_iter().next().unwrap();
+    assert_eq!(copy.reason, MoveReason::Change);
+    let extra = cluster.view(service, slot).permit.unwrap();
+    assert_eq!(extra.generation, desired);
+    assert_eq!(cluster.reserved(extra.node), 1);
+    assert_eq!(copies(&cluster, 2), before);
+
+    cluster.remove(extra.node);
+    cluster.broken_from = Version::MAX;
+    for _ in 0..50 {
+        pass(&mut cluster, 2, "after the extra copy lost its host");
+    }
+    assert_eq!(cluster.reserved(extra.node), 0);
+    assert_eq!(generations(&cluster, 2), [desired; 2]);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
 /// The app never worked and its host drains. Somebody then corrects it.
 #[test]
 fn a_correction_reaches_an_app_that_drains_and_never_worked() {
@@ -677,6 +773,9 @@ fn a_change_at_the_project_limit_still_empties_a_host() {
 #[test]
 fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
     let mut cluster = Cluster::new(&HOSTS, 2);
+    for host in HOSTS {
+        report_features(&mut cluster.tx, host, &SERVICE_FEATURES);
+    }
     let project = cluster.service().collection.project().unwrap();
     let secret = secret_object(project, id(800));
     let key_id = SecretsKeyId([9; 32]);
@@ -696,6 +795,7 @@ fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
     edit_container(&mut cluster, "secrets", json!([{ "id": secret.id }]));
     cluster.settle(2);
     let with = generations(&cluster, 2);
+    assert_eq!(with, [2; 2], "both copies run with the secret");
     cluster.broken_from = with[0] + 1;
     edit_container(&mut cluster, "secrets", json!([]));
     cluster.settle(2);

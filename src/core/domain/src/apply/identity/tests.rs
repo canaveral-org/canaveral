@@ -182,6 +182,7 @@ fn sandbox() -> EphemeralSpec {
         priority: 1,
         level: None,
         preemptible: false,
+        pause_at_end: false,
         queue_deadline: AT + 500,
     }
 }
@@ -448,6 +449,8 @@ impl World {
                 request_id: scope.request_id,
                 generation,
                 lease_id: scope.lease_id,
+                startup_millis: None,
+                admitted_at: None,
             },
         );
         generation

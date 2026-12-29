@@ -2,6 +2,9 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod app_menu;
+mod app_tile;
+mod arrows;
 mod bars;
 pub mod card;
 mod cards;
@@ -14,14 +17,19 @@ pub mod machine;
 pub mod mark;
 pub mod menu;
 pub mod meter;
+mod miniature;
 mod paint;
 pub mod ring;
+mod said;
+pub mod screen;
 pub mod search;
+pub mod system;
+pub mod text_size;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -29,33 +37,45 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         clipboard::Clipboard,
-        input::{Input, InputEvent, InputState},
+        input::{
+            IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+        },
         label::Label,
-        live_region::LiveRegion,
-        menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
-        scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
-        TitleBar, WindowExt as _,
+        scroll::{ScrollableElement as _, Scrollbar, ScrollbarHandle, ScrollbarMode},
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Toggled, Window,
+    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Toggled,
+    Window,
 };
 
-use crate::model::{live::LiveState, text::TRY_AGAIN};
+use canaveral_sdk::Secret;
 
+use crate::model::{
+    live::LiveState,
+    text::{pasted, PASTE_LOST, TRY_AGAIN},
+};
+
+pub use app_tile::{open_button, star, AppTile};
+pub use arrows::between_cards;
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, columns, details, empty, facts, large_cards,
+    most_beside, named_technical, overview, person, person_head, quiet, quiet_name, side_panel,
+    side_panel_of, small_cards, spoken, technical, technical_in, ticks, uneven_cards,
 };
-pub use charts::{chip, copies, joined, meter, ring, sparkline};
+pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
-pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use menu::{more, pick, pick_compact, pick_field, Pick};
+pub use miniature::{miniature, Picture};
+pub use said::{announce, announced, announcement, problem, Announced};
+pub use text_size::{in_points, points};
 
 pub use colors::colors;
 
@@ -65,13 +85,6 @@ pub fn init(cx: &mut App) {
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
-}
-
-/// The top of the window, with its title and buttons, where the desktop leaves
-/// that to the application, as GNOME does on Wayland. It also moves the window.
-pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
-    matches!(window.window_decorations(), Decorations::Client { .. })
-        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -86,8 +99,21 @@ pub fn icon_button(
     focus: &FocusHandle,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    icon_button_sized(id, icon, name, enabled, focus, false, on_click)
+}
+
+pub fn icon_button_sized(
+    id: &'static str,
+    icon: Icon,
+    name: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    compact: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     Button::new(id)
         .ghost()
+        .when(compact, |button| button.xsmall())
         .icon(icon)
         .tooltip(name)
         .disabled(!enabled)
@@ -95,9 +121,26 @@ pub fn icon_button(
         .on_click(on_click)
 }
 
-/// The narrowest window where the bar above a screen has room for the words of
-/// a second button.
-const ROOM_FOR_WORDS: Pixels = px(900.);
+/// The narrowest window, in points of the usual text, where the bar above a
+/// screen has room for the words of a second button.
+const ROOM_FOR_WORDS: f32 = 900.;
+
+/// The lowest window, in points of the usual text, where the bars above a
+/// screen leave enough room for the screen itself. Only larger text gets there.
+const ROOM_FOR_BARS: f32 = 400.;
+
+/// The same for its width, and for a panel beside the work.
+const ROOM_FOR_PANEL: f32 = 640.;
+
+/// Whether a panel takes the place of the work and does not stand beside it.
+pub fn is_narrow(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().width, cx) < ROOM_FOR_PANEL
+}
+
+/// Whether what is around a screen has to scroll with it.
+pub fn is_low(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().height, cx) < ROOM_FOR_BARS
+}
 
 /// A button for the bar above a screen, beside the main one. In a small window
 /// it shows only its icon, and its words on hover, so that the names of the
@@ -111,12 +154,12 @@ pub struct Tool {
 }
 
 impl RenderOnce for Tool {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on_press = self.on_press;
         let button = Button::new(self.id)
             .outline()
             .on_click(move |_, window, cx| on_press(window, cx));
-        let button = if window.viewport_size().width < ROOM_FOR_WORDS {
+        let button = if in_points(window.viewport_size().width, cx) < ROOM_FOR_WORDS {
             button.icon(self.symbol.icon()).tooltip(self.label)
         } else {
             button.label(self.label)
@@ -129,7 +172,25 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
+    div()
+        .id("scroll-area")
+        // The tests compare the place of the focus with this.
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(area)
+}
+
+/// Gives a scrollable surface with its own offset a visible vertical thumb.
+pub fn scrollbar(id: &'static str, handle: &(impl ScrollbarHandle + Clone)) -> impl IntoElement {
+    Scrollbar::vertical(handle)
+        .id(id)
+        .mode(ScrollbarMode::Always)
+        // It lies on surfaces of more than one color.
+        .styles(|styles| styles.track(|track| track.bg(gpui_kit::transparent_black())))
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -205,11 +266,42 @@ pub fn action(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    action_sized(id, label, name, enabled, false, on_click)
+}
+
+pub fn action_sized(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: Option<String>,
+    enabled: bool,
+    compact: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     div().flex().child(
         Button::new(id)
             .outline()
             .label(label)
+            .when(compact, |button| button.small())
             .when_some(name, |button, name| button.accessibility_label(name))
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
+/// The same without a name of its own, for a button that code gives the focus
+/// through `focus`.
+pub fn focus_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .outline()
+            .label(label)
+            .track_focus(focus)
             .disabled(!enabled)
             .on_click(on_click),
     )
@@ -270,42 +362,60 @@ pub fn named_main_action(
     )
 }
 
-/// Three dots that open a menu of what is seldom done, such as removing.
-/// `name` says what the menu is about.
-pub fn more(
+/// The [`main_action`] of a form that takes something away for good.
+pub fn danger_action(
     id: impl Into<ElementId>,
-    name: String,
+    label: &'static str,
     enabled: bool,
-    entries: Vec<(String, OnSelect)>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let title = name.clone();
-    Button::new(id)
-        .ghost()
-        .icon(Icon::Ellipsis)
-        .accessibility_label(name)
-        .disabled(!enabled)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            entries.iter().fold(
-                menu.accessibility_label(title.clone()),
-                |menu, (label, on_select)| {
-                    let on_select = on_select.clone();
-                    menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .on_click(move |_, window, cx| on_select(window, cx)),
-                    )
-                },
-            )
-        })
+    div().flex().child(
+        Button::new(id)
+            .danger()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
 }
 
-/// A one-line text field with a visible label, which is also its name for a
+/// A text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.
 #[derive(Clone)]
 pub struct Field {
     id: &'static str,
     label: &'static str,
-    state: Entity<InputState>,
+    state: FieldState,
+    /// The area to scroll the field into view in, the next time it is drawn.
+    reveal: Rc<RefCell<Option<ScrollHandle>>>,
+}
+
+#[derive(Clone)]
+enum FieldState {
+    Line {
+        input: Entity<InputState>,
+        secret: bool,
+        pasted: Entity<Option<Pasted>>,
+    },
+    Multiline(Entity<TextareaState>),
+}
+
+/// A text with line breaks or tabs for a field of one line. The field leaves
+/// them out, which breaks a private key or a settings file without a word.
+struct Pasted {
+    whole: Secret,
+    /// What the field holds for it.
+    line: Secret,
+}
+
+/// Whether `now` still is `before` for the most part, and not another text that
+/// took its place. An edit leaves what is in front of it and behind it.
+fn is_edited(before: &str, now: &str) -> bool {
+    let front = before.bytes().zip(now.bytes());
+    let front = front.take_while(|(one, other)| one == other).count();
+    let behind = before.bytes().rev().zip(now.bytes().rev());
+    let behind = behind.take_while(|(one, other)| one == other).count();
+    front + behind > before.len() / 2
 }
 
 impl Field {
@@ -317,65 +427,335 @@ impl Field {
         cx: &mut App,
     ) -> Self {
         let state = cx.new(|cx| InputState::new(window, cx).masked(secret));
-        Self { id, label, state }
+        Self {
+            id,
+            label,
+            state: FieldState::Line {
+                input: state,
+                secret,
+                pasted: cx.new(|_| None),
+            },
+            reveal: Rc::default(),
+        }
+    }
+
+    pub fn multiline(
+        id: &'static str,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let rows = |window: &Window, cx: &App| {
+            ((in_points(window.viewport_size().height, cx) / 80.).floor() as usize).clamp(3, 16)
+        };
+        let state = cx.new(|cx| {
+            cx.observe_window_bounds(window, move |state: &mut TextareaState, window, cx| {
+                state.set_rows(rows(window, cx), cx);
+            })
+            .detach();
+            cx.observe_global_in::<text_size::TextSize>(window, move |state, window, cx| {
+                state.set_rows(rows(window, cx), cx);
+            })
+            .detach();
+            TextareaState::new(window, cx).rows(rows(window, cx))
+        });
+        Self {
+            id,
+            label,
+            state: FieldState::Multiline(state),
+            reveal: Rc::default(),
+        }
     }
 
     pub fn value(&self, cx: &App) -> String {
-        self.state.read(cx).value().to_string()
+        match &self.state {
+            FieldState::Line { input, pasted, .. } => Self::whole(input, pasted, cx).map_or_else(
+                || input.read(cx).value().to_string(),
+                |whole| whole.expose().to_owned(),
+            ),
+            FieldState::Multiline(input) => input.read(cx).value().to_string(),
+        }
+    }
+
+    /// The pasted text as it was, while the field holds nothing else.
+    fn whole<'a>(
+        input: &Entity<InputState>,
+        pasted: &Entity<Option<Pasted>>,
+        cx: &'a App,
+    ) -> Option<&'a Secret> {
+        let pasted = pasted.read(cx).as_ref()?;
+        let same = input.read(cx).value() == pasted.line.expose();
+        same.then_some(&pasted.whole)
+    }
+
+    /// What is said of a pasted text: that it is kept as it was, or that an edit
+    /// in the field took its line breaks or tabs away.
+    fn note(&self, cx: &App) -> Option<String> {
+        let FieldState::Line {
+            input,
+            pasted: saved,
+            ..
+        } = &self.state
+        else {
+            return None;
+        };
+        if let Some(whole) = Self::whole(input, saved, cx) {
+            return Some(pasted(whole.expose()));
+        }
+        let pasted = saved.read(cx).as_ref()?;
+        let state = input.read(cx);
+        is_edited(pasted.line.expose(), &state.value()).then(|| PASTE_LOST.into())
+    }
+
+    /// Pastes into a secret field. A line break at the end of a password was
+    /// only copied with it. A text with other line breaks or with tabs takes the
+    /// place of what the field holds, and is kept as it is.
+    fn paste(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let FieldState::Line {
+            input,
+            pasted: saved,
+            ..
+        } = &self.state
+        else {
+            return false;
+        };
+        let line = text.trim_end_matches(['\r', '\n']);
+        if line.contains(['\r', '\n', '\t']) {
+            let several = line.contains(['\r', '\n']);
+            let whole = if several { text } else { line };
+            // Words on two lines stay two words for who edits them here.
+            let shown = whole.replace("\r\n", " ").replace(['\r', '\n'], " ");
+            self.set(&shown, window, cx);
+            // What the field made of it, which is not always what it was given.
+            let held = input.read(cx).value().to_string();
+            let pasted = Pasted {
+                whole: Secret::new(whole.to_owned()),
+                line: Secret::new(held),
+            };
+            saved.update(cx, |held, cx| {
+                *held = Some(pasted);
+                cx.notify();
+            });
+            return true;
+        }
+        if line.len() == text.len() {
+            return false;
+        }
+        let line = line.to_owned();
+        input.update(cx, |state, cx| state.replace(line, window, cx));
+        true
     }
 
     /// Replaces what the field holds, such as a name to edit.
     pub fn set(&self, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
-        self.state
-            .update(cx, |state, cx| state.set_value(text, window, cx));
+        match &self.state {
+            FieldState::Line { input, pasted, .. } => {
+                pasted.update(cx, |pasted, _| *pasted = None);
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            FieldState::Multiline(input) => {
+                input.update(cx, |state, cx| state.set_value(text, window, cx))
+            }
+        }
     }
 
     /// Empties the field, with its undo history.
     pub fn clear(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.set("", window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |state, cx| state.focus(window, cx));
+        match &self.state {
+            FieldState::Line { input, .. } => input.update(cx, |state, cx| state.focus(window, cx)),
+            FieldState::Multiline(input) => input.update(cx, |state, cx| state.focus(window, cx)),
+        }
     }
 
-    /// Calls `submit` when Enter is pressed in the field.
+    fn handle(&self, cx: &App) -> FocusHandle {
+        match &self.state {
+            FieldState::Line { input, .. } => input.focus_handle(cx),
+            FieldState::Multiline(input) => input.focus_handle(cx),
+        }
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_focused(window)
+    }
+
+    /// Whether the window shows the field now, in view or not.
+    pub fn is_drawn(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_rendered(window)
+    }
+
+    /// Scrolls `area` to the field when it is drawn again.
+    pub fn reveal_in(&self, area: &ScrollHandle) {
+        *self.reveal.borrow_mut() = Some(area.clone());
+    }
+
+    /// Calls `submit` on Enter, or on Command/Ctrl+Enter in a multiline field.
     pub fn on_submit<V: 'static>(
         &self,
         window: &mut Window,
         cx: &mut Context<V>,
         submit: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Subscription {
-        cx.subscribe_in(&self.state, window, move |view, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                submit(view, window, cx);
+        match &self.state {
+            FieldState::Line { input, .. } => {
+                cx.subscribe_in(input, window, move |view, _, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        submit(view, window, cx);
+                    }
+                })
             }
-        })
+            FieldState::Multiline(input) => {
+                cx.subscribe_in(input, window, move |view, _, event, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: true,
+                            ..
+                        }
+                    ) {
+                        submit(view, window, cx);
+                    }
+                })
+            }
+        }
+    }
+
+    /// Calls `changed` whenever what the field holds changes.
+    pub fn on_change<V: 'static>(
+        &self,
+        cx: &mut Context<V>,
+        changed: impl Fn(&mut V, &mut Context<V>) + 'static,
+    ) -> Subscription {
+        let on_change = move |view: &mut V, event: &InputEvent, cx: &mut Context<V>| {
+            if matches!(event, InputEvent::Change) {
+                changed(view, cx);
+            }
+        };
+        match &self.state {
+            FieldState::Line { input, .. } => {
+                cx.subscribe(input, move |view, _, event, cx| on_change(view, event, cx))
+            }
+            FieldState::Multiline(input) => {
+                cx.subscribe(input, move |view, _, event, cx| on_change(view, event, cx))
+            }
+        }
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        self.render_in(false, cx)
+    }
+
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    pub fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
+        let note = self.note(cx);
+        let input = match &self.state {
+            FieldState::Line { input, secret, .. } => Input::new(input)
+                .id("input")
+                .aria_label(self.label)
+                .when(*secret, |input| {
+                    let field = self.clone();
+                    input.on_paste(move |pasted, window, cx| {
+                        pasted
+                            .text()
+                            .is_some_and(|text| field.paste(&text, window, cx))
+                    })
+                })
+                .into_any_element(),
+            FieldState::Multiline(input) => Textarea::new(input)
+                .font_family(theme::mono(cx))
+                .aria_label(self.label)
+                .into_any_element(),
+        };
+        let reveal = self.reveal.clone();
         div()
+            .on_children_prepainted(move |children, window, cx| {
+                if let Some(area) = reveal.take() {
+                    scroll_to(&area, children, false, window, cx);
+                }
+            })
             .id(self.id)
             .flex()
             .flex_col()
             .gap_1()
-            .max_w_96()
+            .min_w_0()
+            .when(!full, |field| field.max_w_96())
+            .when(matches!(self.state, FieldState::Multiline(_)), |field| {
+                field
+                    .capture_action(|_: &IndentInline, window, cx| {
+                        window.focus_next(cx);
+                        cx.stop_propagation();
+                    })
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        window.focus_prev(cx);
+                        cx.stop_propagation();
+                    })
+            })
             .child(
                 Label::new(self.label)
                     .id("label")
                     .text_sm()
                     .text_color(cx.theme().muted_foreground),
             )
-            .child(Input::new(&self.state).id("input").aria_label(self.label))
+            .child(input)
+            .children(note.map(|note| {
+                Label::new(note)
+                    .id("lines")
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+            }))
     }
 }
+
+/// Scrolls `area` after this frame so that what was drawn at `parts` is in view,
+/// or at the top of it with `first`.
+pub fn scroll_to(
+    area: &ScrollHandle,
+    parts: Vec<Bounds<Pixels>>,
+    first: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(bounds) = parts.into_iter().reduce(|a, b| a.union(&b)) else {
+        return;
+    };
+    let top = bounds.top() - area.offset().y;
+    let bottom = bounds.bottom() - area.offset().y;
+    let area = area.clone();
+    window.defer(cx, move |window, _| {
+        let seen = area.bounds();
+        let mut offset = area.offset();
+        let y = if first || top + offset.y < seen.top() {
+            seen.top() - top
+        } else {
+            offset.y
+        };
+        // The end counts most where not all of it fits: a field is below its
+        // name and what is wrong with it.
+        let y = y.min(seen.bottom() - bottom);
+        let y = y.clamp(-area.max_offset().y, px(0.));
+        if offset.y != y {
+            offset.y = y;
+            area.set_offset(offset);
+            window.refresh();
+        }
+    });
+}
+
+/// More options than this stand side by side.
+const MANY_OPTIONS: usize = 8;
 
 /// One of a few choices, such as a role, with a visible name that is also
 /// its name for a screen reader. Each option is an id and its words. The
 /// choices are one Tab stop: the arrow keys move between them and choose,
-/// and Space chooses the one with the focus.
+/// and Space chooses the one with the focus. Many short ones stand side by
+/// side, so that they do not push the rest of a form away.
 pub fn choice(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -384,7 +764,12 @@ pub fn choice(
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
-    let group = RadioGroup::vertical("options")
+    let group = if options.len() > MANY_OPTIONS {
+        RadioGroup::horizontal("options")
+    } else {
+        RadioGroup::vertical("options")
+    };
+    let group = group
         .selected_index(selected)
         .on_click(move |index, window, cx| on_change(*index, window, cx))
         .children(
@@ -423,6 +808,7 @@ pub fn pressable(
         surface,
         expanded: None,
         focus: None,
+        on_point: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -437,11 +823,21 @@ pub struct Pressable {
     surface: Div,
     expanded: Option<bool>,
     focus: Option<FocusHandle>,
+    on_point: Option<OnPoint>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
 
+/// Hears whether the pointer or the keyboard is on something.
+type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 impl Pressable {
+    /// Hears when the pointer or the keyboard comes to the button or leaves it.
+    pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(on_point));
+        self
+    }
+
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -467,9 +863,22 @@ impl RenderOnce for Pressable {
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
         let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
+        if let Some(on_point) = self.on_point.clone() {
+            // The window draws again whenever the focus moves.
+            let id = ElementId::NamedChild(Arc::new(self.id.clone()), "pointed".into());
+            let was = window.use_keyed_state(id, cx, |_, _| false);
+            let is = focus.is_focused(window);
+            if *was.read(cx) != is {
+                was.update(cx, |was, _| *was = is);
+                window.defer(cx, move |window, cx| on_point(is, window, cx));
+            }
+        }
         self.surface
             .id(self.id)
             .test_support()
+            .when_some(self.on_point, |this, on_point| {
+                this.on_hover(move |over, window, cx| on_point(*over, window, cx))
+            })
             .role(match self.chosen {
                 Some(_) => Role::RadioButton,
                 None => Role::Button,
@@ -491,6 +900,16 @@ impl RenderOnce for Pressable {
     }
 }
 
+/// A button that is in use, with the surface that a tab in use has.
+#[derive(IntoElement)]
+struct Chosen(Button);
+
+impl RenderOnce for Chosen {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.bg(look::hsla(palette(cx).tile))
+    }
+}
+
 /// Ways to look at the same thing, side by side, of which one is in use.
 pub fn views<const N: usize>(
     id: &'static str,
@@ -499,18 +918,31 @@ pub fn views<const N: usize>(
     chosen: usize,
     on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    views_sized(id, name, labels, chosen, false, on_change)
+}
+
+pub fn views_sized<const N: usize>(
+    id: &'static str,
+    name: &'static str,
+    labels: [&'static str; N],
+    chosen: usize,
+    compact: bool,
+    on_change: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let on_change = Rc::new(on_change);
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
         let button = Button::new(label).label(label);
-        let button = if index == chosen {
-            button
-                .selected(true)
-                .accessibility_label(format!("{label}, shown now"))
+        let button = button
+            .ghost()
+            .when(compact, |button| button.xsmall())
+            .on_click(move |_, window, cx| on_change(&index, window, cx));
+        if index == chosen {
+            let name = format!("{label}, shown now");
+            Chosen(button.accessibility_label(name)).into_any_element()
         } else {
-            button.ghost()
-        };
-        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+            button.into_any_element()
+        }
     });
     div()
         .id(id)
@@ -519,86 +951,6 @@ pub fn views<const N: usize>(
         .flex()
         .gap_1()
         .children(buttons)
-}
-
-/// One thing to choose in a [`pick`].
-pub struct Pick {
-    pub label: String,
-    /// Why it cannot be chosen, if it cannot.
-    pub refused: Option<&'static str>,
-}
-
-/// A small menu that shows what is chosen, such as "Example Lab", and lists the
-/// others when it opens. What cannot be chosen comes last and says why.
-pub fn pick(
-    id: &'static str,
-    name: &'static str,
-    options: Vec<Pick>,
-    selected: Option<usize>,
-    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let shown = selected
-        .and_then(|selected| options.get(selected))
-        .map_or(name.into(), |option| {
-            SharedString::from(option.label.clone())
-        });
-    let options: Rc<Vec<_>> = Rc::new(options);
-    let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
-        .min_w_0()
-        .accessibility_label(format!("{name}, {shown}"))
-        // Not `label`, which does not cut off a name that has no room.
-        .child(div().min_w_0().truncate().child(shown))
-        .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            let (open, refused): (Vec<_>, Vec<_>) = options
-                .iter()
-                .enumerate()
-                .partition(|(_, option)| option.refused.is_none());
-            let mut menu = menu.accessibility_label(name).scrollable(true);
-            for (index, option) in open {
-                let on_change = on_change.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(option.label.clone())
-                        .checked(selected == Some(index))
-                        .on_click(move |_, window, cx| on_change(index, window, cx)),
-                );
-            }
-            if !refused.is_empty() {
-                menu = menu.separator();
-            }
-            for (_, option) in refused {
-                let why = option.refused.unwrap_or_default();
-                let label = SharedString::from(option.label.clone());
-                menu = menu.item(
-                    PopupMenuItem::element({
-                        let label = label.clone();
-                        move |_, _| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .py_1()
-                                .child(label.clone())
-                                .child(div().text_xs().child(why))
-                        }
-                    })
-                    .accessibility_label(format!("{label}. {why}"))
-                    .disabled(true),
-                );
-            }
-            menu
-        });
-    div()
-        .id(SharedString::from(format!("{id}-group")))
-        .role(Role::Group)
-        .test_support()
-        .aria_label(name)
-        // Not a flex box: the library puts a box around the button that would
-        // stay as wide as the whole name in one.
-        .min_w_0()
-        .max_w_64()
-        .child(menu)
 }
 
 /// A box to tick, with its words as its name.
@@ -611,6 +963,8 @@ pub fn check(
     div().flex().child(
         Checkbox::new(id)
             .label(label)
+            // Its words wrap where they do not fit on one line.
+            .min_w_0()
             .checked(checked)
             .on_click(move |checked, window, cx| on_change(*checked, window, cx)),
     )
@@ -639,27 +993,54 @@ pub fn section(
 
 /// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
-    id: &'static str,
+    id: impl Into<ElementId>,
     title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
     let title = title.into();
+    part(id, title.clone())
+        .child(heading(title, cx))
+        .child(content)
+}
+
+/// The same with what can be done to it, such as adding one more, in the line
+/// of its title. It goes on below the title where there is no room.
+pub fn section_with(
+    id: &'static str,
+    title: &'static str,
+    action: impl IntoElement,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let head = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_x_4()
+        .gap_y_2()
+        .child(heading(title, cx))
+        .child(action);
+    part(id, title.into()).child(head).child(content)
+}
+
+fn part(id: impl Into<ElementId>, title: SharedString) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title.clone())
+        .aria_label(title)
         .flex()
         .flex_col()
         .gap_3()
-        .child(
-            Label::new(title)
-                .id("title")
-                .text_sm()
-                .font_semibold()
-                .text_color(cx.theme().muted_foreground),
-        )
-        .child(content)
+}
+
+fn heading(title: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(title)
+        .id("title")
+        .text_sm()
+        .font_semibold()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// The work, with its details at the right of it when there are any.
@@ -756,6 +1137,7 @@ pub fn rows(
     let quiet = cx.theme().muted_foreground;
     let tone = cx.theme().sidebar_accent;
     let dot = cx.theme().sidebar_accent_foreground;
+    let large = text_size::percent(cx) > 100;
     let rows = rows.into_iter().enumerate().map(move |(index, row)| {
         div()
             .id(index)
@@ -769,6 +1151,8 @@ pub fn rows(
             .py_2()
             .rounded_md()
             .when(row.current, |this| this.bg(tone))
+            // Larger text puts the buttons below what they are for.
+            .when(large, |this| this.flex_wrap())
             .child(
                 div()
                     .flex()
@@ -792,7 +1176,15 @@ pub fn rows(
                             ),
                     ),
             )
-            .child(div().flex().flex_none().gap_2().children(row.actions))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .max_w_full()
+                    .when(large, |this| this.flex_wrap())
+                    .gap_2()
+                    .children(row.actions),
+            )
     });
     div()
         .id(id)
@@ -802,14 +1194,6 @@ pub fn rows(
         .flex_col()
         .gap_1()
         .children(rows)
-}
-
-/// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-    LiveRegion::new(id, text)
-        .absolute()
-        .size_0()
-        .overflow_hidden()
 }
 
 /// What a screen shows for data it reads, in every state but
@@ -843,11 +1227,7 @@ pub fn live<T>(
             .flex()
             .flex_col()
             .gap_3()
-            .child(paragraphs(
-                "failed",
-                vec![wording.what.to_string(), wording.then.to_string()],
-                cx,
-            ))
+            .child(problem("failed", wording, cx))
             .child(button("reload", TRY_AGAIN, reload))
             .into_any_element(),
         LiveState::Loaded(value) => loaded(value),
@@ -859,8 +1239,8 @@ pub fn live<T>(
 /// why, and Try again when connecting again could help.
 pub fn signed_out(
     texts: Vec<String>,
-    can_retry: bool,
-    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    action: Option<&'static str>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     div()
@@ -868,10 +1248,13 @@ pub fn signed_out(
         .flex_col()
         .gap_4()
         .child(paragraphs("unavailable", texts, cx))
-        .when(can_retry, move |this| {
-            this.child(button("try-again", TRY_AGAIN, retry))
+        .when_some(action, move |this, label| {
+            this.child(button("try-again", label, on_click))
         })
 }
+
+/// How wide a dialog is, in points of the usual text.
+const DIALOG: f32 = 448.;
 
 /// Opens a dialog over the window, named by `title`, with `content` inside.
 /// Focus stays inside it, and returns to where it was when the dialog closes.
@@ -898,17 +1281,59 @@ pub fn open_dialog_while(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_dialog_with_footer(title, content, dismissable, |_| None, None, window, cx);
+}
+
+pub fn open_dialog_with_footer(
+    title: &'static str,
+    content: gpui_kit::AnyView,
+    dismissable: impl Fn(&App) -> bool + 'static,
+    footer: impl Fn(&App) -> Option<AnyElement> + 'static,
+    scroll: Option<ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let dismissable = dismissable(cx);
         dialog
+            // It is never wider than the window.
+            .w(px(DIALOG * text_size::scale(cx)))
             .title(title)
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
-            // Enter is for what has the focus. From a choice, which does
-            // nothing with it, it would close the dialog without an answer.
-            .on_ok(|_, _, _| false)
-            .child(content.clone())
+            // Enter is for what has the focus, so it goes on to a button.
+            // From a choice, which does nothing with it, it would close the
+            // dialog without an answer.
+            .on_ok(|_, _, cx| {
+                cx.propagate();
+                false
+            })
+            .map(|dialog| match &scroll {
+                Some(scroll) => {
+                    let scroll = scroll.clone();
+                    let view = content.clone();
+                    dialog.content(move |body, _, _| {
+                        body.min_h_0().child(
+                            div()
+                                .id("scroll-area")
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                // The scrollbar overlays the body. Put its track in the
+                                // dialog padding so the form keeps its usual right edge.
+                                .mr(-px(12.))
+                                .track_scroll(&scroll)
+                                .vertical_scrollbar(&scroll)
+                                .child(div().pr(px(12.)).child(view.clone())),
+                        )
+                    })
+                }
+                None => dialog.child(content.clone()),
+            })
+            .when_some(footer(cx), |dialog, footer| dialog.footer(footer))
     });
 }
 
@@ -961,11 +1386,6 @@ pub fn group(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            Label::new(name)
-                .id("label")
-                .text_sm()
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(heading(name, cx))
         .children(children)
 }

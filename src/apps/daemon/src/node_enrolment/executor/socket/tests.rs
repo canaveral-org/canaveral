@@ -41,7 +41,7 @@ impl Host {
         host
     }
 
-    fn bind(&self) -> std::io::Result<UnixListener> {
+    fn door(&self) -> Served {
         Served {
             socket: self.socket.clone(),
             daemon: Daemon {
@@ -49,11 +49,14 @@ impl Host {
                 group: rustix::process::getegid().as_raw(),
             },
         }
-        .bind()
+    }
+
+    fn bind(&self, moves: bool) -> std::io::Result<UnixListener> {
+        self.door().bind(false, moves)
     }
 
     fn serve(&mut self, account: u32) {
-        let listener = self.bind().unwrap();
+        let listener = self.bind(false).unwrap();
         self.served = Some(tokio::spawn(serve(listener, account, self.queue.clone())));
     }
 
@@ -370,19 +373,31 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o7777;
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(mode(&host.socket), 0o660);
 
     std::fs::remove_file(&host.socket).unwrap();
     std::fs::write(&host.socket, b"not a socket").unwrap();
-    assert!(host.bind().is_err());
+    assert!(host.bind(false).is_err());
     assert_eq!(std::fs::read(&host.socket).unwrap(), b"not a socket");
     std::fs::remove_file(&host.socket).unwrap();
 
     let directory = host.socket.parent().unwrap();
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o770)).unwrap();
-    assert!(host.bind().is_err());
+    assert!(host.bind(false).is_err());
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // A directory above it that others can change, and a link on the way.
+    let above = directory.join("above");
+    let below = above.join("own");
+    std::fs::create_dir_all(&below).unwrap();
+    std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(own_directory(&below.join("file")).is_ok());
+    std::os::unix::fs::symlink(&above, directory.join("link")).unwrap();
+    assert!(own_directory(&directory.join("link/own/file")).is_err());
+    std::fs::set_permissions(&above, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(own_directory(&below.join("file")).is_err());
 }
 
 /// A daemon that cannot open the queue still learns what its executor does,
@@ -392,11 +407,16 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let features = |account| canaverald::executor_features_beside(&host.socket, account);
-    let all = SERVICE_FEATURES.map(String::from).into();
+    let all = super::super::features(false, false, false);
     assert!(features(own()).is_empty());
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
+    // It can start to run machines while its socket stays open.
+    host.door().publish_features(false, true, false).unwrap();
+    let with_machines = features(own());
+    assert!(with_machines.is_superset(&all));
+    assert!(with_machines.contains(canaveral_domain::LINUX_VM_FEATURE));
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
     assert!(features(own()).is_empty());
@@ -405,8 +425,14 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let older = UnixListener::bind(&host.socket).unwrap();
     assert!(features(own()).is_empty());
     drop(older);
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(features(own()), all);
+    // A host with volumes on the cluster network can also move them.
+    std::fs::remove_file(&host.socket).unwrap();
+    drop(host.bind(true).unwrap());
+    let mut moving: BTreeSet<String> = all;
+    moving.insert(VOLUME_MOVE_FEATURE.into());
+    assert_eq!(features(own()), moving);
     let file = host
         .socket
         .with_file_name(canaverald::EXECUTOR_FEATURES_FILE);
@@ -414,8 +440,25 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     assert!(features(own()).is_empty());
     // An executor that cannot write the file still answers its daemon.
     std::fs::create_dir(&file).unwrap();
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert!(features(own()).is_empty());
+}
+
+/// The internet comes and goes while the executor runs, and the file that
+/// says so also names the virtual machines and the moving of volumes.
+#[tokio::test]
+async fn a_change_of_the_internet_keeps_the_virtual_machines() {
+    let (subject, _) = fixture();
+    let host = Host::new(subject);
+    let door = host.door();
+    let _listener = door.bind(true, true).unwrap();
+    for internet in [false, true, false] {
+        door.publish_features(internet, true, true).unwrap();
+        let features = canaverald::executor_features_beside(&host.socket, own());
+        assert!(features.contains(LINUX_VM_FEATURE));
+        assert!(features.contains(VOLUME_MOVE_FEATURE));
+        assert_eq!(features.contains(INTERNET_READY_FEATURE), internet);
+    }
 }
 
 /// The kernel's own account checks, with the executor as root and callers
@@ -459,7 +502,11 @@ async fn only_the_daemons_account_gets_through() {
             group: DAEMON,
         },
     };
-    let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
+    let served = tokio::spawn(serve(
+        served.bind(false, false).unwrap(),
+        DAEMON,
+        host.queue.clone(),
+    ));
     let start = |account, group| {
         let client = host.client();
         let call = Call::StartV1 {
@@ -486,7 +533,7 @@ async fn only_the_daemons_account_gets_through() {
     assert!(as_account(OTHER, OTHER, features.clone()).is_empty());
     assert_eq!(
         as_account(DAEMON, DAEMON, features),
-        SERVICE_FEATURES.map(String::from).into()
+        super::super::features(false, false, false)
     );
     // The daemon can ask for a launch but neither read nor replace one, nor
     // change what its executor says it can do.

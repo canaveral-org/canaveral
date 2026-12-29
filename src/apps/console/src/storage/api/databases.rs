@@ -1,10 +1,11 @@
-//! The changes of the Databases screen: create a managed database, and
-//! connect it to a service of its project or disconnect it. A connection is
+//! The changes of the Databases screen: create a managed database, start,
+//! stop and delete it, and connect it to a service of its project or
+//! disconnect it. A connection is
 //! `bindDatabase` on the version that was read, with the service's ID, or an
 //! explicit null to disconnect.
 
 use canaveral_sdk::{
-    types::{DatabaseBinding, DatabaseSpec, Id},
+    types::{DatabaseBinding, DatabaseRunning, DatabaseSpec, Id},
     Uuid,
 };
 use gpui_kit::App;
@@ -59,5 +60,36 @@ pub fn bind_database(
             service_id: service,
         },
     );
+    Ok(send(call, true, reload, cx))
+}
+
+/// Starts or stops the server of a database: `setDatabaseRunning` on
+/// `version`. It reads the list again as [`bind_database`] does.
+pub fn set_database_running(
+    (organisation, project, database): (Id, Id, Id),
+    version: u64,
+    running: bool,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.set_database_running(
+        organisation,
+        project,
+        database,
+        version,
+        DatabaseRunning { running },
+    );
+    Ok(send(call, true, reload, cx))
+}
+
+/// Deletes a database and its data: `deleteDatabase` on `version`. It reads
+/// the list again as [`bind_database`] does.
+pub fn delete_database(
+    (organisation, project, database): (Id, Id, Id),
+    version: u64,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.delete_database(organisation, project, database, version);
     Ok(send(call, true, reload, cx))
 }

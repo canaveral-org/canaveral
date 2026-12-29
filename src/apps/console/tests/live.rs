@@ -6,7 +6,7 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
-    api::{live, Session},
+    api::{live, Live, Session},
     bridge,
     model::{
         errors,
@@ -15,11 +15,12 @@ use canaveral_console::{
         session::{self as model, SignedOut},
     },
 };
-use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use canaveral_sdk::{testing::FakeResponse, types::Id, ErrorCode};
 use common::{
-    click_within, open, operations, organisations_state, settle, spoken, state, visit, Fixture,
+    click_within, open, operations, organisations_state, screen_title, settle, spoken, state,
+    visit, Fixture, BUILDER, LAB, PROJECT, SERVICE, WEB,
 };
-use gpui_kit::{test::TestWindowExt as _, AppContext as _, TestAppContext};
+use gpui_kit::TestAppContext;
 
 fn advance(cx: &mut TestAppContext, seconds: u64) {
     cx.executor().advance_clock(Duration::from_secs(seconds));
@@ -288,31 +289,285 @@ async fn a_profile_switch_drops_the_old_result(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn detail_titles_keep_their_name_only_for_the_same_read_scope(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let work = fixture.save_profile("work", "http://127.0.0.1:9");
+    fixture.sign_in_profile("work", &work);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    fixture.answer_owner_reads();
+    fixture.answer_project();
+    fixture.answer_services();
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture
+        .api
+        .reply("getVm", FakeResponse::new(200, common::builder()));
+    fixture
+        .api
+        .reply("getRoute", FakeResponse::new(200, common::web()));
+    fixture
+        .api
+        .reply("getHostname", FakeResponse::new(200, common::hostname()));
+    let lab = LAB.parse().unwrap();
+    let project = PROJECT.parse().unwrap();
+    let builder = BUILDER.parse().unwrap();
+    let web = WEB.parse().unwrap();
+    let service = SERVICE.parse().unwrap();
+    fixture.api.reply(
+        "getService",
+        FakeResponse::new(200, common::healthy_service()),
+    );
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::new(200, common::no_use()),
+    );
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture.api.reply(
+        "listShownApps",
+        FakeResponse::new(200, common::shown_apps(true)),
+    );
+    fixture.answer_secrets();
+    fixture.answer_volumes();
+    fixture.answer_services();
+    for (route, operation, label, body) in [
+        (
+            Route::Organisation(lab),
+            "getOrganisation",
+            "Example Lab",
+            common::organisation(),
+        ),
+        (
+            Route::Project(lab, project),
+            "getProject",
+            "Example Website",
+            common::project(),
+        ),
+        (
+            Route::Vm(lab, project, builder),
+            "getVm",
+            "example-builder",
+            common::builder(),
+        ),
+        (
+            Route::Service(lab, project, service),
+            "getService",
+            "example-api",
+            common::healthy_service(),
+        ),
+        (
+            Route::RouteDetail(lab, project, web),
+            "getRoute",
+            "example-web",
+            common::web(),
+        ),
+    ] {
+        visit(cx, window, &shell, route);
+        assert_eq!(screen_title(cx, window), label);
+        let response = fixture.api.reply_later(operation);
+        cx.update(|cx| {
+            fn reload<T: Send + 'static>(live: gpui_kit::Entity<Live<T>>, cx: &mut gpui_kit::App) {
+                live.update(cx, |live, cx| {
+                    live.reload(cx);
+                    assert!(live.state().is_loading());
+                });
+            }
+            let screens = shell.read(cx).screens();
+            match route {
+                Route::Organisation(id) => reload(
+                    screens
+                        .organisation(id)
+                        .unwrap()
+                        .read(cx)
+                        .organisation()
+                        .clone(),
+                    cx,
+                ),
+                Route::Project(org, project) => reload(
+                    screens
+                        .project(org, project)
+                        .unwrap()
+                        .read(cx)
+                        .project()
+                        .clone(),
+                    cx,
+                ),
+                Route::Service(org, project, id) => {
+                    assert_eq!(
+                        screens.name(Route::Service(org, project, Id::nil()), cx),
+                        None
+                    );
+                    reload(
+                        screens
+                            .service(org, project, id)
+                            .unwrap()
+                            .read(cx)
+                            .service()
+                            .clone(),
+                        cx,
+                    );
+                }
+                Route::Vm(org, project, vm) => reload(
+                    screens.vm(org, project, vm).unwrap().read(cx).vm().clone(),
+                    cx,
+                ),
+                Route::RouteDetail(org, project, address) => {
+                    let live = screens
+                        .route(org, project, address)
+                        .unwrap()
+                        .read(cx)
+                        .route()
+                        .clone();
+                    assert_eq!(
+                        screens.name(Route::RouteDetail(org, project, Id::nil()), cx),
+                        None
+                    );
+                    reload(live, cx);
+                }
+                _ => unreachable!(),
+            }
+        });
+        assert_eq!(screen_title(cx, window), label);
+        if operation == "getService" {
+            response.send(FakeResponse::problem(503, "unavailable"));
+            settle(cx);
+            assert_eq!(screen_title(cx, window), label);
+            continue;
+        }
+        if operation != "getRoute" {
+            response.send(FakeResponse::new(200, body));
+            settle(cx);
+            continue;
+        }
+        let sign_in = fixture.api.reply_later("getMe");
+        cx.update(|cx| {
+            Session::global(cx).update(cx, |session, cx| session.choose_profile("work", cx))
+        });
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).screens().name(route, cx)),
+            None
+        );
+        response.send(FakeResponse::new(200, body));
+        sign_in.send(FakeResponse::problem(401, "unauthenticated"));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).screens().name(route, cx)),
+            None
+        );
+    }
+}
+
+#[gpui_kit::test]
+async fn detail_titles_survive_temporary_failures_but_clear_on_refusal(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (_window, _shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let place = (
+        LAB.parse().unwrap(),
+        PROJECT.parse().unwrap(),
+        SERVICE.parse().unwrap(),
+    );
+    fixture.api.reply(
+        "getService",
+        FakeResponse::new(200, common::healthy_service()),
+    );
+    let service = cx.update(|cx| live::service(place.0, place.1, place.2, cx));
+    settle(cx);
+    assert_eq!(
+        cx.update(|cx| service.read(cx).detail_name(cx).map(str::to_owned)),
+        Some("example-api".into())
+    );
+    fixture
+        .api
+        .reply("getService", FakeResponse::problem(503, "unavailable"));
+    service.update(cx, |service, cx| service.reload(cx));
+    settle(cx);
+    assert_eq!(
+        cx.update(|cx| service.read(cx).detail_name(cx).map(str::to_owned)),
+        Some("example-api".into())
+    );
+
+    let id = LAB.parse().unwrap();
+    for status in [429, 503, 403, 404, 401] {
+        fixture.api.reply(
+            "getOrganisation",
+            FakeResponse::new(200, common::organisation()),
+        );
+        let read = cx.update(|cx| live::organisation(id, cx));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| read.read(cx).detail_name(cx).unwrap().to_owned()),
+            "Example Lab"
+        );
+
+        fixture.api.reply(
+            "getOrganisation",
+            FakeResponse::problem(
+                status,
+                if status == 401 {
+                    "unauthenticated"
+                } else {
+                    "unavailable"
+                },
+            ),
+        );
+        read.update(cx, |live, cx| live.reload(cx));
+        settle(cx);
+        assert_eq!(
+            cx.update(|cx| read.read(cx).detail_name(cx).map(str::to_owned)),
+            matches!(status, 429 | 503).then(|| "Example Lab".to_owned())
+        );
+        if matches!(status, 429 | 503) {
+            let retry = fixture.api.reply_later("getOrganisation");
+            read.update(cx, |live, cx| live.reload(cx));
+            assert_eq!(
+                cx.update(|cx| read.read(cx).detail_name(cx).map(str::to_owned)),
+                Some("Example Lab".into())
+            );
+            retry.send(FakeResponse::new(200, common::organisation()));
+            settle(cx);
+        }
+    }
+}
+
+#[gpui_kit::test]
 async fn a_newer_read_replaces_an_older_one(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
         .api
         .reply("getMe", FakeResponse::new(200, common::me()));
-    // The first read never answers.
-    fixture.api.hang("listOrganisations");
-    let (window, shell) = open(cx, fixture.connection()).await;
-    cx.run_until_parked();
-    visit_without_waiting(cx, window, &shell);
-    assert_eq!(organisations_state(cx), LiveState::Loading);
-    // The reload aborts it, and one that never got there would leave the
-    // missing answer to the second read.
-    wait_for_request(cx, &fixture, "listOrganisations");
-
-    fixture.api.reply(
-        "listOrganisations",
-        FakeResponse::new(200, common::organisations()),
-    );
-    let organisations = cx.update(live::organisations);
-    organisations.update(cx, |live, cx| live.reload(cx));
-    // `settle` waits for every request: the first one was aborted.
+    let (_window, _shell) = open(cx, fixture.connection()).await;
     settle(cx);
+    // Sign-in is complete before starting the read that we leave pending.
+    fixture.api.hang("listOrganisations");
+    let organisations = cx.update(live::organisations);
+    wait_for_request(cx, &fixture, "listOrganisations");
+    assert_eq!(organisations_state(cx), LiveState::Loading);
+
+    let new = fixture.api.reply_later("listOrganisations");
+    organisations.update(cx, |live, cx| live.reload(cx));
+    new.send(FakeResponse::new(200, common::organisations()));
+    // Wait for this read's notification while the older reply is withheld.
+    cx.condition(&organisations, |live, _| live.state().loaded().is_some())
+        .await;
+    assert_eq!(
+        operations(&fixture),
+        ["getMe", "listOrganisations", "listOrganisations"]
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| bridge::pending(cx)),
+        0,
+        "the older read was cancelled"
+    );
     assert!(matches!(organisations_state(cx), LiveState::Loaded(_)));
-    assert_eq!(cx.update(|cx| bridge::pending(cx)), 0);
 }
 
 /// Waits until the fake API has this request, whether or not it answers.
@@ -325,25 +580,4 @@ fn wait_for_request(cx: &mut TestAppContext, fixture: &Fixture, operation: &str)
         std::thread::sleep(Duration::from_millis(1));
     }
     panic!("{operation} was not requested");
-}
-
-/// Goes to the Account screen without waiting for the SDK.
-fn visit_without_waiting(
-    cx: &mut TestAppContext,
-    window: gpui_kit::AnyWindowHandle,
-    shell: &gpui_kit::Entity<canaveral_console::shell::Shell>,
-) {
-    for _ in 0..100 {
-        if matches!(state(cx), model::Session::SignedIn(_)) {
-            break;
-        }
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    cx.update_window(window, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.go_to(Route::Account, window, cx));
-        window.render_frame(cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
 }

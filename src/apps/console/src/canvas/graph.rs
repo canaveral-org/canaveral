@@ -72,6 +72,12 @@ pub struct Endpoint {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConnectionId(u64);
 
+impl ConnectionId {
+    pub(super) fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// Only the submitting provider is handed the identifier used to resolve
 /// a busy connection. All canvases allocate from the same ID space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -403,17 +409,55 @@ impl Canvas {
     }
 
     pub fn action(&self, id: BlockId, action: Action) -> Result<(), Refusal> {
-        let block = self.block(id)?;
-        let provider = self.provider(block)?;
-        let answer = block.call(|| provider.action(id, action))?;
-        answer.unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
+        self.action_offer(id, action)?
+            .unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
     }
 
-    /// The answer for a menu, where an action without one is left out.
+    /// An unsupported action has no menu entry.
     pub(super) fn offered(&self, id: BlockId, action: Action) -> Option<Result<(), Refusal>> {
+        self.action_offer(id, action).ok().flatten()
+    }
+
+    fn action_offer(
+        &self,
+        id: BlockId,
+        action: Action,
+    ) -> Result<Option<Result<(), Refusal>>, Refusal> {
+        let block = self.block(id)?;
+        let provider = self.provider(block)?;
+        block.call(|| {
+            provider.offers(id, action).then(|| {
+                provider
+                    .action(id, action)
+                    .unwrap_or_else(|| Err(Refusal::new("Not known yet.")))
+            })
+        })
+    }
+
+    /// Whether a line can start at this port of a block, or None without an
+    /// answer. Only ports of one type can be joined, so that is the type its
+    /// provider is asked about.
+    pub(super) fn starts_at(&self, id: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
         let block = self.block(id).ok()?;
         let provider = self.provider(block).ok()?;
-        block.call(|| provider.action(id, action)).ok()?
+        block
+            .call(|| {
+                if !provider.offers(id, Action::ConnectFrom) {
+                    return None;
+                }
+                provider.connection(id, port, port.kind)
+            })
+            .unwrap_or_else(|refusal| Some(Err(refusal)))
+    }
+
+    /// Whether a new line may start at this port now.
+    pub(super) fn may_start(&self, id: BlockId, port: &Port) -> Result<(), Refusal> {
+        self.action(id, Action::ConnectFrom)?;
+        let endpoint = Endpoint {
+            block: id,
+            port: port.name.into(),
+        };
+        self.room(&endpoint, port, None)
     }
 
     /// What its provider adds to the menu of a block.
@@ -986,7 +1030,17 @@ impl Canvas {
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
         answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
-        if let Some(capacity) = local.port.capacity {
+        self.room(endpoint, local.port, except)
+    }
+
+    /// Whether the port can take one more line.
+    fn room(
+        &self,
+        endpoint: &Endpoint,
+        port: &Port,
+        except: Option<ConnectionId>,
+    ) -> Result<(), Refusal> {
+        if let Some(capacity) = port.capacity {
             let count = self
                 .connections
                 .iter()

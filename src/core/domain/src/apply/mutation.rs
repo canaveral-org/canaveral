@@ -1,17 +1,22 @@
 use super::*;
+use crate::settings::SettingsPlace;
 
 mod cluster;
 pub(super) mod levels;
 pub(super) mod recovery_key;
+pub(super) mod settings;
 #[cfg(test)]
 pub(super) use super::compose::cluster::prepare as prepare_cluster;
-pub(super) use super::compose::cluster::{ephemeral_assign, ephemeral_unassign};
+pub(super) use super::compose::cluster::{
+    ephemeral_assign, ephemeral_grow, ephemeral_shrink, ephemeral_unassign,
+};
 use super::identity::setup::put_bootstrap_setup;
 pub(super) use cluster::{
-    assignment_reserved, assignment_target, bump_ledger, cluster_guard, lease_revision,
-    newly_fences, node_defaults, remove_node, reserve, set_placement_hold, unassign,
-    PlacementHolds,
+    assignment_reserved, assignment_target, bump_ledger, cluster_guard, grow_reservation,
+    lease_revision, newly_fences, remove_node, reserve, set_placement_hold, shrink_reservation,
+    unassign, NodeRemoval, PlacementHolds,
 };
+pub(super) use settings::node_defaults;
 // Cluster's typed view: peers read nodes and ledgers through it.
 pub(super) use cluster::view as cluster_view;
 // Cluster's half of a survivor's return after recovery (D32).
@@ -42,7 +47,9 @@ pub(super) struct Access {
 pub(in crate::apply) enum LeaseGeneration {
     /// A waiting request was submitted at `generation`.
     Started { object: Object, generation: u64 },
-    /// The request left the waiting and running states.
+    /// The environment was paused. Its owner can claim a new key later.
+    Suspended { object: Object },
+    /// The request left the waiting, running and paused states.
     Ended { object: Object },
 }
 
@@ -237,6 +244,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             })
         }
+        ShowApp { .. }
+        | HideApp { .. }
+        | SetAppFavourite { .. }
+        | ReportApp { .. }
+        | ClearAppReport { .. } => return apps::access(mutation),
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
         }
@@ -263,6 +275,12 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         ReplaceSecret { object, .. } => {
             return secrets::access(object, route(OperationId::ReplaceSecret), false)
         }
+        AddOwnImage { object, .. } => {
+            return own_images::access(object, route(OperationId::AddSystemImage), true)
+        }
+        RemoveOwnImage { object } => {
+            return own_images::access(object, route(OperationId::RemoveSystemImage), false)
+        }
         DeleteSecret { object } => {
             return secrets::access(object, route(OperationId::DeleteSecret), false)
         }
@@ -287,6 +305,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             return storage::snapshots::access(object, route, false);
         }
         ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
+        SetVolumeSnapshotSchedule { object, times } => {
+            let operation = match times {
+                Some(_) => OperationId::SetVolumeSnapshotSchedule,
+                None => OperationId::RemoveVolumeSnapshotSchedule,
+            };
+            return storage::access(object, route(operation), false);
+        }
+        RunVolumeSnapshotSchedule { object, .. } => {
+            return storage::internal_access(object, "scheduled-snapshot")
+        }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
@@ -446,6 +474,21 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[node.node_id],
         ),
+        ChangeSetting { place, .. } => match place {
+            SettingsPlace::Cluster => {
+                (route(OperationId::ChangeSetting), Target::Installation, &[])
+            }
+            SettingsPlace::Machine { ref node_id } => (
+                route(OperationId::ChangeNodeSetting),
+                Target::Installation,
+                &[*node_id],
+            ),
+            SettingsPlace::Project { project } => (
+                route(OperationId::ChangeProjectSetting),
+                Target::Object(project_object(project)),
+                &[project.organisation_id, project.project_id],
+            ),
+        },
         SetPriorityLevels { .. } => (
             route(OperationId::SetPriorityLevels),
             Target::Installation,
@@ -456,7 +499,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[project.organisation_id, project.project_id],
         ),
-        SetNodeDefaults { .. } => (
+        SetNodeDefaults { .. } | ChangeJoinDefaults { .. } => (
             route(OperationId::SetNodeDefaults),
             Target::Installation,
             &[],
@@ -577,6 +620,24 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Project(project),
             &[project.organisation_id, project.project_id, request_id],
         ),
+        PauseEphemeral {
+            project,
+            request_id,
+            ..
+        } => (
+            route(OperationId::PauseEphemeral),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id, request_id],
+        ),
+        ResumeEphemeral {
+            project,
+            request_id,
+            ..
+        } => (
+            route(OperationId::ResumeEphemeral),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id, request_id],
+        ),
         IssueLeaseKey { scope, .. } => (
             route(OperationId::IssueLeaseKey),
             Target::Project(scope.project),
@@ -588,12 +649,15 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             ],
         ),
         AdmitEphemeral { .. }
+        | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
         | NoticeEphemeralPreemption { .. }
         | CancelEphemeralPreemption { .. }
         | FinishEphemeralPreemption { .. }
         | FailEphemeral { .. }
+        | PausedEphemeral { .. }
+        | AdmitResumedEphemeral { .. }
         | DestroyEphemeral { .. } => return Ok(cluster::internal_access("ephemeral", Uuid::nil())),
         CreateOrganisation {
             organisation_id, ..
@@ -767,12 +831,15 @@ pub(super) fn prepare_under(
             controller,
             time,
             action,
+            secret_files,
         } => container::placement::prepare(
             reader,
             &environment::Quota,
             &environment::Holds,
             identity,
             command,
+            *secret_files,
+            rules,
             *controller,
             *time,
             action,
@@ -786,17 +853,19 @@ pub(super) fn prepare_under(
             compose::database::set_running(reader, *object, version, start.as_deref())
         }
         Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
+        Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. } => {
+            super::compose::apps::prepare(reader, identity, command)
+        }
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
         | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
-        }
-        Mutation::CreateVolumeSnapshot { .. }
-        | Mutation::DeleteVolumeSnapshot { .. }
-        | Mutation::ReportVolumeSnapshot { .. } => {
-            storage::snapshots::prepare(reader, identity, command)
         }
         Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
             reader,
@@ -811,10 +880,21 @@ pub(super) fn prepare_under(
                 proposed_at,
             )?,
         ),
+        Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::ReportVolumeSnapshot { .. } => {
+            storage::snapshots::prepare(reader, identity, command)
+        }
+        Mutation::SetVolumeSnapshotSchedule { .. } | Mutation::RunVolumeSnapshotSchedule { .. } => {
+            storage::schedule::prepare(reader, identity, command)
+        }
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
+        Mutation::AddOwnImage { .. } | Mutation::RemoveOwnImage { .. } => {
+            own_images::prepare(reader, command)
+        }
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
@@ -932,6 +1012,9 @@ pub(super) fn prepare_under(
             nonce,
             signature,
         } => recovery_key::rotate(reader, at, version, public_key, *nonce, signature),
+        mutation @ (Mutation::ChangeSetting { .. } | Mutation::ChangeJoinDefaults { .. }) => {
+            settings::prepare(reader, identity, version, mutation, proposed_at)
+        }
         Mutation::EditInstallation { name: new_name } => {
             name(new_name)?;
             let Some(Resource::Installation(mut value)) = resource(reader, Subject::Installation)?
@@ -1008,6 +1091,8 @@ pub(super) fn prepare_under(
                         | Mutation::CancelEphemeral { .. }
                         | Mutation::RenewEphemeral { .. }
                         | Mutation::ReleaseEphemeral { .. }
+                        | Mutation::PauseEphemeral { .. }
+                        | Mutation::ResumeEphemeral { .. }
                 ) =>
         {
             environment::prepare(reader, identity, command, rules)
@@ -1075,6 +1160,7 @@ fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
             CanvasKind::Route => permanent(PermanentKind::Route),
             CanvasKind::Volume => Collection::Volumes { project },
             CanvasKind::Database => Collection::Databases { project },
+            CanvasKind::Secret => Collection::Secrets { project },
         },
         id: place.id,
     }
@@ -1112,6 +1198,7 @@ fn tenant(
                 || database::project_has_databases(reader, project)?
                 || storage::snapshots::project_has_snapshots(reader, project)?
                 || secrets::count(reader, project)? != 0
+                || own_images::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse
             } else {
@@ -1135,6 +1222,7 @@ fn tenant(
             network::forget_project(&mut plan, project, &removed_members);
             environment::drop_project(&mut plan, reader, project)?;
             levels::drop_project(&mut plan, reader, project)?;
+            settings::forget(&mut plan, reader, SettingsPlace::Project { project })?;
         }
         None => {
             for member in removed_members {

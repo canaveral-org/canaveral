@@ -7,7 +7,7 @@ use canaveral_sdk::{
     compose_join_string, generate_credential,
     types::{
         ControlSetReport, Id, JoinMaterial, JoinToken, Node, NodeDefaults, NodeIdentityPatch,
-        NodeUsage,
+        NodePlacementPut, NodeUsage,
     },
     Body, CredentialKind, ErrorCode, JoinStringError, RemoveNodeOptions, Secret, Uuid,
 };
@@ -21,6 +21,7 @@ use super::{
 use crate::model::{
     errors::{self, Wording},
     forms::{self, BudgetForm},
+    live::LiveState,
 };
 
 /// Reads one entity again.
@@ -117,6 +118,25 @@ pub fn rotate_identity(
     ))
 }
 
+/// Empties a machine, or lets work come to it again: `setNodePlacement`, on
+/// the version that `live` read. Then the node and the list are read again.
+pub fn set_draining(
+    live: &Entity<Live<Node>>,
+    id: Id,
+    version: u64,
+    draining: bool,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let call = client(cx)?.set_node_placement(id, version, NodePlacementPut { draining });
+    Ok(send(
+        call,
+        vec![again(live)],
+        true,
+        Some(ErrorCode::VersionConflict),
+        cx,
+    ))
+}
+
 /// Removes a node: `removeNode`, on the version that `live` read, with
 /// reservations only where `force`. Then the node and the list are read
 /// again.
@@ -171,14 +191,18 @@ pub fn create_join_token(
     cx: &mut App,
 ) -> Result<(MutationId, Secret), Wording> {
     let name = forms::optional_name(name);
-    let roles = forms::optional_roles(roles)?;
-    let lifetime = forms::lifetime(lifetime)?;
-    let material = material
-        .read(cx)
-        .state()
-        .loaded()
-        .cloned()
-        .ok_or(errors::NOT_LOADED)?;
+    let roles = forms::optional_roles(roles).map_err(|error| error.at(0))?;
+    let lifetime = forms::lifetime(lifetime).map_err(|error| error.at(1))?;
+    let state = material.read(cx).state().clone();
+    let material = match state {
+        LiveState::Loaded(material) => material,
+        // It says what went wrong, and reads again for the next attempt.
+        LiveState::Failed(wording) => {
+            material.update(cx, |live, cx| live.reload(cx));
+            return Err(wording);
+        }
+        _ => return Err(errors::NOT_LOADED),
+    };
     // The SDK reads the endpoints as socket addresses; the joining node
     // checks the authorities.
     let material = serde_json::to_value(material)

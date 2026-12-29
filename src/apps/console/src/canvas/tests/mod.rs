@@ -1,3 +1,4 @@
+mod arrange;
 mod counter;
 mod find;
 mod geometry;
@@ -261,7 +262,18 @@ fn every_action_has_its_own_answer_and_missing_answers_disable_it() {
             );
         }
         counter.action_override.replace(Some((denied, None)));
-        assert!(canvas.action(COUNTER, denied).is_err());
+        let unknown = Err(Refusal::new("Not known yet."));
+        assert_eq!(canvas.action(COUNTER, denied), unknown);
+        assert_eq!(canvas.offered(COUNTER, denied), Some(unknown));
+
+        counter.action_override.take();
+        counter.unsupported.set(Some(denied));
+        assert_eq!(canvas.offered(COUNTER, denied), None);
+        assert_eq!(
+            canvas.action(COUNTER, denied),
+            Err(Refusal::new("This cannot be done here."))
+        );
+        counter.unsupported.set(None);
     }
 }
 
@@ -608,34 +620,137 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
     ));
 }
 
-#[test]
-fn engine_sources_do_not_name_application_features() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/canvas");
-    let banned = [
+fn application_feature(source: &str) -> Option<&str> {
+    // A route is the path of a line, a node is a scene or accessibility
+    // item, and project is the camera's coordinate transform.
+    const BANNED: &[&str] = &[
         "api",
         "canaveral",
         "canaveral_sdk",
         "cluster",
         "compute",
+        "container",
+        "dashboard",
         "storage",
         "networking",
         "service",
+        "service_panel",
         "database",
         "simulator",
         "vm",
+        "machine",
+        "hypervisor",
+        "sandbox",
+        "volume",
+        "secret",
+        "ingress",
+        "replica",
+        "project_canvas",
+        "workload",
         "counter",
         "readout",
+        "copies",
+        "address",
+        "domain",
+        "disk",
     ];
-    for entry in fs::read_dir(root).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        let source = fs::read_to_string(&path).unwrap().to_ascii_lowercase();
-        for word in
-            source.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        {
-            assert!(!banned.contains(&word), "{} names {word}", path.display());
+    source
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .filter(|&token| token != "canaveral_console")
+        .find(|token| {
+            let mut normalized = String::new();
+            for component in token.split('_') {
+                if !normalized.is_empty() {
+                    normalized.push('_');
+                }
+                let mut previous = None::<char>;
+                let mut letters = component.chars().peekable();
+                while let Some(letter) = letters.next() {
+                    let mut rest = letters.clone();
+                    let next = rest.next();
+                    // The s in VMs or VMsReady belongs to the acronym.
+                    let plural = next == Some('s')
+                        && rest.next().is_none_or(|after| after.is_ascii_uppercase());
+                    if letter.is_ascii_uppercase()
+                        && previous.is_some_and(|before| {
+                            before.is_ascii_lowercase()
+                                || (before.is_ascii_uppercase()
+                                    && next.is_some_and(|next| next.is_ascii_lowercase())
+                                    && !plural)
+                        })
+                    {
+                        normalized.push('_');
+                    }
+                    normalized.push(letter.to_ascii_lowercase());
+                    previous = Some(letter);
+                }
+            }
+            std::iter::once(normalized.as_str())
+                .chain(normalized.split('_'))
+                .any(|word| {
+                    BANNED.contains(&word)
+                        || word
+                            .strip_suffix('s')
+                            .is_some_and(|singular| BANNED.contains(&singular))
+                        || word
+                            .strip_suffix("es")
+                            .is_some_and(|singular| BANNED.contains(&singular))
+                })
+        })
+}
+
+#[test]
+fn the_feature_scan_checks_words_and_plural_acronyms() {
+    for name in [
+        "VMs",
+        "VMStatus",
+        "VMSafe",
+        "activeVMs",
+        "VMsReady",
+        "ComputeVMs",
+        "ProjectCanvas",
+        "volume_ids",
+        "Disk",
+        "domains",
+        "addresses",
+        "Copies",
+    ] {
+        assert_eq!(application_feature(name), Some(name));
+    }
+    for name in [
+        "Copy",
+        "route_between_nodes",
+        "project_to_view",
+        "canaveral_console::canvas",
+        "domainless",
+    ] {
+        assert_eq!(application_feature(name), None, "{name}");
+    }
+}
+
+#[test]
+fn engine_sources_do_not_name_application_features() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/canvas");
+    let mut directories = vec![root];
+    while let Some(dir) = directories.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                if entry.file_name() != "tests" {
+                    directories.push(path);
+                }
+                continue;
+            }
+            if entry.file_name() == "tests.rs"
+                || path.extension().is_none_or(|extension| extension != "rs")
+            {
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            if let Some(token) = application_feature(&source) {
+                panic!("{} names {token}", path.display());
+            }
         }
     }
 }

@@ -422,6 +422,13 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     assert_eq!(status.address.as_deref(), Some("orders-db.cvl"));
     f.allocate();
     let work = f.launch();
+    // It keeps its room at the level that is meant for databases.
+    let queue = QueryKind::ProjectWorkQueue(f.project);
+    let View::WorkQueue(queue) = read_as(&f.tx, f.owner, queue).unwrap() else {
+        panic!("not a work queue");
+    };
+    let levels: Vec<_> = queue.running.iter().map(|row| row.work.level.id).collect();
+    assert_eq!(levels, [canaveral_domain_cluster::CRITICAL]);
     // The process runs, but no health check has passed yet.
     assert_eq!(f.phase(), DatabasePhase::NotReady);
     let sample = |sequence, passed| RemoteResult::Probe {
@@ -742,6 +749,27 @@ fn a_key_that_may_not_use_a_database_gets_no_copy_of_its_data() {
     assert_eq!(refused, Applied::Rejected(ErrorCode::NotFound));
     assert_eq!(f.by(key, None, take()), refused);
     let preview = QueryKind::VolumeSnapshotPreview { object: volume };
+    // A schedule makes copies too, and gives up earlier ones.
+    let version = |f: &Served| {
+        let View::Resource(value) = read_resource(&f.tx, f.owner, volume).unwrap() else {
+            panic!("no volume");
+        };
+        Some(value.version())
+    };
+    let schedule = |times| Mutation::SetVolumeSnapshotSchedule {
+        object: volume,
+        times,
+    };
+    let daily = Some(VolumeSnapshotTimes {
+        every_hours: 24,
+        keep: 7,
+    });
+    for times in [daily, None] {
+        let now = version(&f);
+        assert_eq!(f.by(key, now, schedule(times)), refused);
+        let set = f.send(now, schedule(times));
+        assert!(matches!(set, Applied::Resource(_)), "{set:?}");
+    }
     let hidden = read_as(&f.tx, key, preview.clone());
     assert_eq!(hidden, Err(ErrorCode::NotFound));
     assert!(read_as(&f.tx, f.owner, preview).is_ok());
@@ -750,6 +778,10 @@ fn a_key_that_may_not_use_a_database_gets_no_copy_of_its_data() {
         panic!("the owner may");
     };
     assert!(made.volume.database);
+    // A snapshot from before databases had servers holds none.
+    let earlier = serde_json::json!({"id": volume.id, "name": "data"});
+    let earlier: VolumeSnapshotSource = serde_json::from_value(earlier).unwrap();
+    assert!(!earlier.database);
     f.snapshot_made(host, object);
     let restore = |number| Mutation::CreateVolume {
         object: volume_object(project, id(number)),
@@ -837,6 +869,13 @@ fn a_running_database_says_that_its_node_is_out_of_reach() {
     let host = f.host();
     attest(&mut f.tx, host);
     assert_eq!(status(&f), (DatabasePhase::Running, None));
+    // In contact, but it has said nothing about the server for a minute.
+    maintenance::advance(&mut f.tx, later + 60).unwrap();
+    attest(&mut f.tx, host);
+    assert_eq!(
+        status(&f),
+        (DatabasePhase::NotReady, Some("execution_unreported".into()))
+    );
     let lost = (DatabasePhase::NotReady, Some("volume_not_ready".into()));
     f.remove_host();
     assert_eq!(status(&f), lost);
@@ -854,6 +893,42 @@ fn a_running_database_says_that_its_node_is_out_of_reach() {
     attest(&mut f.tx, next);
     assert_eq!(status(&f), lost);
     assert_eq!(f.read().status.unwrap().address, None);
+}
+
+#[test]
+fn a_database_says_how_full_its_disk_is_also_after_a_stop() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    assert_eq!(f.read().status.unwrap().disk, None);
+    let measure = |f: &mut Served, available_bytes| {
+        let (object, copy) = (f.volume(), f.copy().unwrap());
+        let report = Mutation::ReportVolumeUsage {
+            object,
+            copy_id: copy.id,
+            epoch: copy.epoch,
+            usage: VolumeUsage {
+                total_bytes: 1000,
+                used_bytes: 1000 - available_bytes,
+                available_bytes,
+            },
+        };
+        assert_eq!(f.by(Actor::Node(copy.node), None, report), Applied::Empty);
+    };
+    for (available_bytes, nearly_full) in [(100, false), (99, true)] {
+        measure(&mut f, available_bytes);
+        let expected = DatabaseDisk {
+            used_bytes: 1000 - available_bytes,
+            available_bytes,
+            nearly_full,
+        };
+        assert_eq!(f.read().status.unwrap().disk, Some(expected));
+    }
+    f.set_running(false);
+    f.leave(work);
+    let stopped = f.read().status.unwrap();
+    assert_eq!(stopped.phase, DatabasePhase::Stopped);
+    assert!(stopped.disk.unwrap().nearly_full);
 }
 
 #[test]
@@ -892,23 +967,21 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         object: volume,
         size_bytes: 2 * GIB,
     };
-    let rename = Mutation::EditVolume {
-        object: volume,
-        name: Some("mine".into()),
-        size_bytes: None,
-        manager: PermanentManager::Direct,
-    };
-    let manage = Mutation::ManageVolume {
-        object: volume,
-        manager: PermanentManager::Direct,
-    };
     let relocate = Mutation::StartVolumeMove {
         object: volume,
         id: id(1_801),
         copy_id: id(1_802),
-        node_id: HOST.node_id,
+        node_id: SECOND.node_id,
         keep_seconds: 60,
     };
+    let preview = QueryKind::VolumeMovePreview {
+        object: volume,
+        node_id: SECOND.node_id,
+    };
+    let View::VolumeMovePreview(preview) = read_as(&f.tx, f.owner, preview).unwrap() else {
+        panic!("no preview");
+    };
+    assert_eq!(preview.block, Some(VolumeMoveBlock::PlacementUnsupported));
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
@@ -921,8 +994,6 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
             Mutation::DeletePermanent { object: service },
         ),
         (1, grow),
-        (1, rename),
-        (1, manage),
         (1, relocate),
         (1, Mutation::DeleteVolume { object: volume }),
         (1, bind),

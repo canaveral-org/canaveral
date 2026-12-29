@@ -109,6 +109,7 @@ impl<const ROUTED: bool> Guest for NativeGuest<ROUTED> {
             root: root.to_path_buf(),
             qemu_system: required_path("CNV_QEMU_SYSTEM"),
             qemu_img: required_path("CNV_QEMU_IMG"),
+            qemu_bundle: None,
             helper: required_path("CNV_QEMU_HELPER"),
             firmware: None,
             cgroup_subtree: env::var_os("CNV_QEMU_CGROUP")

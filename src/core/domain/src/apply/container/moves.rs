@@ -161,6 +161,15 @@ pub(in crate::apply) fn draining(reader: &impl Reader, node: NodeActor) -> Decis
     }
 }
 
+/// Whether `node` was removed from the cluster and never comes back as itself.
+pub(in crate::apply) fn gone(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
+    match mutation::cluster_view::node_at(reader, node) {
+        Ok(node) => Ok(node.cluster.state == NodeState::Removed),
+        Err(Failure::Rejected(_)) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
 /// The slot number the next extra copy takes: the highest one free, counted
 /// down from the last slot every host version accepts, so a small scale-up
 /// does not run into it. `None` when the service leaves no number free.
@@ -203,11 +212,36 @@ pub(in crate::apply) fn cover(
             home,
             generation,
             reason,
+            replaces: None,
             retiring: false,
         },
     );
     save(plan, reader, object, moves)?;
     Ok(slot)
+}
+
+/// Starts a replacement for an extra copy that still serves from its host.
+pub(in crate::apply) fn rehome(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+    source: u16,
+) -> Decision<()> {
+    let slot = free_slot(reader, object, value)?.ok_or(ErrorCode::PermanentBusy)?;
+    let mut moves = moves(reader, object)?;
+    let copy = *moves
+        .standins
+        .get(&source)
+        .ok_or(ErrorCode::PermanentReportStale)?;
+    moves.standins.insert(
+        slot,
+        StandIn {
+            replaces: Some(source),
+            ..copy
+        },
+    );
+    save(plan, reader, object, moves)
 }
 
 /// Tells the copy in the desired slot `replica` to stop and give up the
@@ -291,6 +325,24 @@ fn save(
     object: Object,
     mut moves: ServiceMoves,
 ) -> Decision<()> {
+    // A replacement takes the place of the extra copy once that one is told
+    // to stop. If both are leaving, keep the link until the replacement goes.
+    let replaced: Vec<_> = moves
+        .standins
+        .iter()
+        .filter_map(|(&slot, copy)| {
+            let source = copy.replaces?;
+            (!copy.retiring && moves.standins.get(&source).is_none_or(|copy| copy.retiring))
+                .then_some(slot)
+        })
+        .collect();
+    for slot in replaced {
+        moves
+            .standins
+            .get_mut(&slot)
+            .expect("known stand-in")
+            .replaces = None;
+    }
     let mut gone = Vec::new();
     for (&slot, told) in &moves.withdrawn {
         if held(reader, object, slot)? != Some(*told) {

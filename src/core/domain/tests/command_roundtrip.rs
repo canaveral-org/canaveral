@@ -37,6 +37,13 @@ fn samples() -> Golden {
         gpu_memory_bytes: None,
         reported_at: at,
     };
+    let setting_choice = settings::SettingChoice {
+        value: Some(settings::SettingValue::Integer(30)),
+        limits: Some(settings::SettingLimits {
+            minimum: Some(2),
+            maximum: None,
+        }),
+    };
     let state = OrganisationState::Active;
     let mut bytes = [0; 32];
     for (index, byte) in bytes.iter_mut().enumerate() {
@@ -91,6 +98,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )
@@ -397,11 +406,19 @@ fn samples() -> Golden {
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
+            next: ServiceMove::Rehome { slot: 31 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
             next: ServiceMove::Vacate { replica: 0 },
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::DeliverSecrets {
+            work: remote_work,
+            enrolment_key: "fixture-key".into(),
         }),
         remote(RemotePlacement::Move {
             object: remote_service,
@@ -871,6 +888,29 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::ChangeJoinDefaults {
+                roles: roles.clone(),
+                budgets,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangeSetting {
+                place: settings::SettingsPlace::Project { project },
+                key: "paused_microvm.retention".into(),
+                edit: settings::SettingEdit::Choose(setting_choice.clone()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangeSetting {
+                place: settings::SettingsPlace::Machine { node_id: id },
+                key: "paused_microvm.disk_budget".into(),
+                edit: settings::SettingEdit::Reset,
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::CreateJoinToken {
                 id,
                 verifier,
@@ -1026,6 +1066,7 @@ fn samples() -> Golden {
         priority: 1,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: 500,
     };
     let ephemeral_mutations = [
@@ -1128,11 +1169,26 @@ fn samples() -> Golden {
         ),
         (
             Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
             Mutation::ReadyEphemeral {
                 project,
                 request_id: id,
                 generation: 7,
                 lease_id: id,
+                startup_millis: None,
+                admitted_at: None,
             },
         ),
         (
@@ -1178,6 +1234,40 @@ fn samples() -> Golden {
                 generation: 7,
                 lease_id: id,
                 hold_id: id,
+            },
+        ),
+        (
+            Actor::ProjectKey(verifier),
+            Mutation::PauseEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::ProjectKey(verifier),
+            Mutation::ResumeEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::PausedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
+                lease_id: id,
+                files_missing: true,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::AdmitResumedEphemeral {
+                project,
+                request_id: id,
+                generation: 7,
             },
         ),
         (
@@ -1247,6 +1337,7 @@ fn samples() -> Golden {
                         timeout_seconds: 2,
                         failure_threshold: 3,
                         success_threshold: 2,
+                        path: None,
                     }),
                     restart_policy: RestartPolicy::OnFailure,
                     volumes: vec![],
@@ -1254,6 +1345,7 @@ fn samples() -> Golden {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 },
                 ServiceContainer {
@@ -1275,10 +1367,12 @@ fn samples() -> Golden {
                         "http://svc.cvl:8080/".into(),
                     ]),
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 },
             ],
             stopped: false,
+            internet_access: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1438,6 +1532,63 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::Calendar,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Port {
+                        port: "http".to_owned(),
+                    },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::App,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Address { route_id: id },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetAppFavourite {
+                project,
+                service_id: id,
+                favourite: true,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReportApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ClearAppReport {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::HideApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::ManagePermanent {
                 object: permanent_object,
                 manager: PermanentManager::Stack { id },
@@ -1590,6 +1741,14 @@ fn samples() -> Golden {
         bytes
     })
     .unwrap();
+    let own_image_spec = OwnImageSpec {
+        name: "Fixture image".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/fixture.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    };
     let storage_mutations = [
         (
             Actor::Internal,
@@ -1616,6 +1775,19 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::DeleteSecret { object: secret },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::AddOwnImage {
+                object: own_image_object(project, id),
+                spec: Box::new(own_image_spec.clone()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOwnImage {
+                object: own_image_object(project, id),
+            },
         ),
         (
             Actor::Session(verifier),
@@ -1748,6 +1920,20 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::DeleteVolumeSnapshot { object: snapshot },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetVolumeSnapshotSchedule {
+                object: volume,
+                times: Some(VolumeSnapshotTimes::default()),
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::RunVolumeSnapshotSchedule {
+                object: volume,
+                snapshot_id: id,
+            },
         ),
         (
             Actor::Node(node),
@@ -2024,7 +2210,6 @@ fn samples() -> Golden {
         managed_by: Default::default(),
         drift: None,
         usage: None,
-        restored_from: None,
         id,
         project,
         version,
@@ -2038,6 +2223,8 @@ fn samples() -> Golden {
         }),
         conditions: vec![VolumeCondition::DetachUnconfirmed],
         relocation: None,
+        restored_from: None,
+        snapshot_schedule: None,
     };
     let resources = [
         Resource::Model(Box::new(Model {
@@ -2055,6 +2242,13 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
+        })),
+        Resource::OwnImage(Box::new(OwnImage {
+            id,
+            project,
+            version,
+            spec: own_image_spec,
         })),
         Resource::Database(Box::new(Database {
             id,
@@ -2080,8 +2274,8 @@ fn samples() -> Golden {
             created_at: 100,
             result: Some(snapshot_result),
             failure: None,
+            scheduled: true,
         })),
-        Resource::Volume(Box::new(volume.clone())),
         Resource::Volume(Box::new(Volume {
             relocation: Some(VolumeMoveStatus {
                 id,
@@ -2103,6 +2297,17 @@ fn samples() -> Golden {
         })),
         Resource::Volume(Box::new(Volume {
             restored_from: Some(id),
+            snapshot_schedule: Some(VolumeSnapshotSchedule {
+                every_hours: 24,
+                keep: 7,
+                next_at: 200,
+                last_ready_at: Some(100),
+                problem: Some(VolumeSnapshotProblem {
+                    at: 100,
+                    reason: VolumeSnapshotFailure::NoRoom,
+                    made_room: true,
+                }),
+            }),
             managed_by: PermanentManager::Stack { id },
             drift: Some(PermanentManager::Direct),
             usage: Some(volume_usage),
@@ -2118,6 +2323,18 @@ fn samples() -> Golden {
                 attached: false,
             }),
             ..volume
+        })),
+        Resource::SettingChange(Box::new(settings::SettingChange {
+            id,
+            key: "paused_microvm.retention".into(),
+            place: settings::SettingsPlace::Cluster,
+            changed_by: settings::SettingChangeActor {
+                account_id: id,
+                display_name: name.clone(),
+            },
+            from: settings::SettingChoice::default(),
+            to: setting_choice,
+            changed_at: at,
         })),
         Resource::PriorityLevels(Box::default()),
         Resource::NodeDefaults(NodeDefaults {
@@ -2238,7 +2455,7 @@ fn samples() -> Golden {
         .into_iter()
         .chain(permanent_resources)
         .map(Applied::Resource)
-        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
+        .chain([EphemeralState::Waiting, EphemeralState::Admitted, EphemeralState::Ready, EphemeralState::Released, EphemeralState::Expired, EphemeralState::PreemptionNotice, EphemeralState::Preempted, EphemeralState::Pausing, EphemeralState::Paused, EphemeralState::Resuming, EphemeralState::Destroyed, EphemeralState::Cancelled, EphemeralState::DeadlinePassed, EphemeralState::Refused].into_iter().map(|state| {
             let lease = match state {
                 EphemeralState::Waiting | EphemeralState::Cancelled | EphemeralState::DeadlinePassed | EphemeralState::Refused => None,
                 _ => Some(EphemeralLease { id, node, admitted_at: at, deadline: issuer_deadline(at, 600).unwrap(), max_deadline: issuer_deadline(at, 3600).unwrap(),
@@ -2246,7 +2463,10 @@ fn samples() -> Golden {
                     ended_as: match state { EphemeralState::Released | EphemeralState::Expired | EphemeralState::Preempted => Some(state), EphemeralState::Destroyed => Some(EphemeralState::Released), _ => None },
                     notice_from: None,
                     notice_hold: (state == EphemeralState::PreemptionNotice).then_some(id),
-                    fenced: false })
+                    kept_until: (state == EphemeralState::Paused).then_some(at),
+                    resumed_until: None,
+                    pause_problem: (state == EphemeralState::Paused).then_some(PauseProblem::FilesMissing),
+                    fenced: false, startup_millis: None })
             };
             let value = serde_json::from_value(serde_json::json!({ "id": id, "generation": 7, "project": project, "spec": spec, "createdAt": at, "version": version, "state": state, "refusal": (state == EphemeralState::Refused).then_some(ErrorCode::EphemeralQuota), "lease": lease, "sequence": 0, "submittedTurn": 0 })).unwrap();
             Applied::Resource(Resource::Ephemeral(Box::new(value)))
@@ -2366,6 +2586,7 @@ fn command_roundtrip() {
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"
+                            | "deliver_secrets"
                     )
                 )
             );
@@ -2439,6 +2660,34 @@ enum PredecessorStep {
 enum PredecessorBinding {
     Vm,
     Container { work: serde_json::Value },
+}
+
+#[test]
+fn a_measured_ready_report_has_a_stable_encoding() {
+    let id = Uuid::from_u128(1);
+    let project = ProjectScope {
+        organisation_id: id,
+        project_id: id,
+    };
+    let ready = Mutation::ReadyEphemeral {
+        project,
+        request_id: id,
+        generation: 1,
+        lease_id: id,
+        startup_millis: Some(412),
+        admitted_at: Some(10),
+    };
+    let encoded = serde_json::json!({
+        "kind": "ready_ephemeral",
+        "project": project,
+        "requestId": id,
+        "generation": 1,
+        "leaseId": id,
+        "startupMillis": 412,
+        "admittedAt": 10,
+    });
+    assert_eq!(serde_json::to_value(&ready).unwrap(), encoded);
+    assert_eq!(serde_json::from_value::<Mutation>(encoded).unwrap(), ready);
 }
 
 #[test]

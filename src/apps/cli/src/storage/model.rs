@@ -42,6 +42,9 @@ pub(super) enum Command {
         #[arg(long = "node", required = true)]
         nodes: Vec<Uuid>,
     },
+    /// Give a project an address that answers with the model, for any client of
+    /// the OpenAI API.
+    Serve(super::serve::Serve),
     /// Delete the model from every node.
     Remove {
         id: Uuid,
@@ -75,6 +78,7 @@ impl Command {
             Self::SetNodes { id, version, nodes } => client
                 .set_model_nodes(id, version, Body::raw(json!({"nodes": nodes})))
                 .untyped(),
+            Self::Serve(serve) => return serve.run(api).await,
             Self::Remove { id, version } => client.remove_model(id, version).untyped(),
         };
         api.send(call).await

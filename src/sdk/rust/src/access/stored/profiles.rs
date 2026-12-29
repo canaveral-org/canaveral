@@ -31,6 +31,8 @@ const CA_CERTIFICATE: &str = "ca.pem";
 const SESSION: &str = "session.json";
 // No profile name starts with a dot.
 const GENERATION: &str = ".generation";
+/// The name of the profile that a program with a window used last.
+const LAST_USED: &str = ".last-used";
 /// A CA certificate bundle is public, but it has a limit all the same.
 const MAX_CA_BYTES: u64 = 1024 * 1024;
 const MAX_CLUSTER_NAME_CHARS: usize = 64;
@@ -222,37 +224,68 @@ impl ProfileStore {
             .map_err(|_| StoreError::UnwritableProfile)
     }
 
+    /// The profile that a program with a window, such as the Console, used
+    /// last. `None` when there is none, or it is no longer saved. One that cannot
+    /// be read is still named, so that the program says so instead of using
+    /// another. The command line tool does not look at it: it keeps to
+    /// `default`.
+    pub fn last_used(&self) -> Option<ProfileName> {
+        let text = read_private(&self.root.join(LAST_USED), Checked::Directory).ok()?;
+        let name = ProfileName::new(text.trim()).ok()?;
+        let removed = matches!(self.get(&name), Ok(None));
+        (!removed).then_some(name)
+    }
+
+    /// Record the profile in use for the next start. This is not a change to
+    /// the profiles, so [`Self::generation`] stays the same.
+    pub fn set_last_used(&self, name: &ProfileName) -> Result<(), StoreError> {
+        let _lock = self.lock(true)?;
+        write_private(&self.root.join(LAST_USED), name.as_str().as_bytes())
+            .map_err(|_| StoreError::UnwritableProfile)
+    }
+
     /// Every profile, by name. A directory without a record yet is left out.
     pub fn list(&self) -> Result<Vec<Profile>, StoreError> {
         let _lock = self.lock(false)?;
         self.read_all()
     }
 
+    /// Every profile that can be read, by name. One that is damaged does not
+    /// hide the others, as it does in [`Self::list`]. This is for showing
+    /// them, not for finding out that something is not saved.
+    pub fn readable(&self) -> Vec<Profile> {
+        let Ok(_lock) = self.lock(false) else {
+            return Vec::new();
+        };
+        let names = self.names().unwrap_or_default();
+        let read = |name| self.read(name).ok().flatten();
+        names.iter().filter_map(read).collect()
+    }
+
     fn read_all(&self) -> Result<Vec<Profile>, StoreError> {
+        let names = self.names()?;
+        let read = |name| self.read(name).transpose();
+        names.iter().filter_map(read).collect()
+    }
+
+    /// The names of the directories that can hold a profile, in order.
+    fn names(&self) -> Result<Vec<ProfileName>, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(_) => return Err(StoreError::UnreadableProfile),
         };
-        let mut profiles = Vec::new();
+        let mut names = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|_| StoreError::UnreadableProfile)?;
             if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 continue;
             }
-            let Some(name) = entry
-                .file_name()
-                .to_str()
-                .and_then(|name| ProfileName::new(name).ok())
-            else {
-                continue;
-            };
-            if let Some(profile) = self.read(&name)? {
-                profiles.push(profile);
-            }
+            let name = entry.file_name();
+            names.extend(name.to_str().and_then(|name| ProfileName::new(name).ok()));
         }
-        profiles.sort_by(|a, b| a.name.cmp(&b.name));
-        Ok(profiles)
+        names.sort();
+        Ok(names)
     }
 
     pub fn get(&self, name: &ProfileName) -> Result<Option<Profile>, StoreError> {
@@ -572,8 +605,9 @@ fn of_cluster(mut profiles: Vec<Profile>, link: &ConnectionLink) -> Vec<Profile>
     profiles
 }
 
-/// Where first-party programs keep their state.
-fn state_directory() -> Result<PathBuf, StoreError> {
+/// Where first-party programs keep their state. This only names the directory:
+/// it makes and moves nothing.
+pub fn state_directory() -> Result<PathBuf, StoreError> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or(StoreError::NoHome)?;
@@ -864,6 +898,49 @@ mod tests {
         // wrote it. Each first save also wrote its record.
         assert_eq!(store.generation(), Ok(40));
         assert_eq!(store.list().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn a_damaged_profile_does_not_hide_the_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let [broken, work] = ["broken", "work"].map(|name| ProfileName::new(name).unwrap());
+        for name in [&broken, &work] {
+            store
+                .save(&Profile::new(name.clone(), origin("http://127.0.0.1:9")))
+                .unwrap();
+        }
+        fs::write(directory.path().join("profiles/broken/profile.json"), "{").unwrap();
+        let names: Vec<_> = store.readable().into_iter().map(|it| it.name).collect();
+        assert_eq!(names, [work]);
+        assert!(store.list().is_err());
+        assert!(store.get(&broken).is_err());
+    }
+
+    #[test]
+    fn the_last_used_profile_is_one_that_is_still_saved() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        assert_eq!(store.last_used(), None);
+        let work = ProfileName::new("work").unwrap();
+        store
+            .save(&Profile::new(work.clone(), origin("http://127.0.0.1:9")))
+            .unwrap();
+        let generation = store.generation();
+        store.set_last_used(&work).unwrap();
+        assert_eq!(store.last_used(), Some(work.clone()));
+        // Another program that watches the profiles has nothing to do.
+        assert_eq!(store.generation(), generation);
+        assert_eq!(store.list().unwrap().len(), 1);
+
+        let record = directory.path().join("profiles/work/profile.json");
+        fs::write(record, "{").unwrap();
+        assert_eq!(store.last_used(), Some(work.clone()));
+
+        store.remove(&work).unwrap();
+        assert_eq!(store.last_used(), None);
+        fs::write(directory.path().join("profiles/.last-used"), "../work").unwrap();
+        assert_eq!(store.last_used(), None);
     }
 
     #[test]

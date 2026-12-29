@@ -1,22 +1,25 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations, the service output and metrics reads, the
-//! earlier versions of a service, the image lookup and `connect`, the WebSocket
-//! to a service port. The service operations run on the
+//! The six service operations, a restart, the service output, log and metrics reads, the
+//! earlier versions of a service, the image lookup and `connect`, the WebSocket to a
+//! service port. The service operations run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
-//! for a replica's output. The node-protocol output messages
+//! for a replica's output and `logs` answers getServiceLogs. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
 mod connect;
 mod image;
+mod logs;
 mod metrics;
 mod output;
+mod restart;
 mod unwritable;
 
 pub(super) use connect::upgrade as connect;
 pub(super) use image::Lookups as ImageLookups;
 pub use image::{ImageInspection, ImageRegistry};
+pub(super) use restart::post as restart;
 
 use super::{body, input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
@@ -49,16 +52,18 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageService,
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
+    (OperationId::GetServiceLogs, Endpoint::ServiceLogs),
     (OperationId::ConnectService, Endpoint::ServiceConnection),
     (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
     (OperationId::ListServiceVersions, Endpoint::ServiceVersions),
     (OperationId::RollBackService, Endpoint::ServiceRollback),
+    (OperationId::RestartService, Endpoint::ServiceRestart),
     (OperationId::LookupImage, Endpoint::ImageLookup),
 ];
 
-/// Endpoints served outside `query` and `mutation`.
+/// Endpoints served outside `query` and `mutation`: a restart is two commands.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceConnection];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceConnection, Endpoint::ServiceRestart];
 
 /// Container's reads. `None` for an endpoint Container does not read.
 pub(super) async fn query<S: Store>(
@@ -72,6 +77,9 @@ pub(super) async fn query<S: Store>(
         Endpoint::PermanentList(PermanentKind::Service) => Read::List,
         Endpoint::PermanentItem(PermanentKind::Service) => {
             Read::Response(output::get(state, actor, endpoint.object(ids)?, query).await?)
+        }
+        Endpoint::ServiceLogs => {
+            Read::Response(logs::get(state, actor, endpoint.object(ids)?, query).await?)
         }
         Endpoint::ServiceMetrics => {
             let service = Endpoint::PermanentItem(PermanentKind::Service).object(ids)?;

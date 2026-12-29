@@ -427,8 +427,10 @@ fn ensure_unbound(
     Ok(())
 }
 
-/// Forgets an extra copy that has given its reservation back.
-pub(super) fn forget_standin(
+/// Forgets an extra copy that has given its reservation back. Also forgets
+/// the permit of a wanted copy whose node was removed, so that it can start on
+/// another node.
+pub(super) fn forget_copy(
     reader: &impl Reader,
     object: Object,
     mut value: PermanentResource,
@@ -445,6 +447,14 @@ pub(super) fn forget_standin(
         || runs.values().any(|run| run.work.replica == slot)
     {
         return Err(ErrorCode::PermanentBusy.into());
+    }
+    if let Some(permit) = report_permit(reader, object, slot)? {
+        storage::ensure_detached(reader, permit)?;
+        plan.put(
+            RecordKey::PermanentExecutionFence(permit.id),
+            Record::Pruned,
+        );
+        plan.put(RecordKey::PermanentPermit(object, slot), Record::Pruned);
     }
     plan.stage(container::stage_progress(object, slot, None));
     put_restart(&mut plan, object, slot, None);
@@ -474,7 +484,7 @@ fn validate_spec(
         return Err(ErrorCode::InvalidRequest.into());
     }
     spec.validate()?;
-    // Before schema 75, these values were invalid. Replay that refusal even
+    // Before schema 83, these values were invalid. Replay that refusal even
     // if its original receipt was lost. It comes last, as it did then.
     if !rules.service_folders()
         && matches!(&spec.workload, PermanentConfig::Service(service)
@@ -892,6 +902,21 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
     Ok(())
 }
 
+/// Whether `work` is the run of a VM that got its permit before the last drain
+/// of its node, which has to end it. That stays so after the drain is over: the
+/// VM comes back under a new permit.
+pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let Collection::Permanent {
+        resource_kind: PermanentKind::Vm,
+        ..
+    } = work.object.collection
+    else {
+        return Ok(false);
+    };
+    let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
+    Ok(through >= work.permit.id)
+}
+
 pub(in crate::apply) fn runs(
     reader: &impl Reader,
     object: Object,
@@ -1011,6 +1036,11 @@ pub(super) fn clean_retired_remote_run(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
     );
+    // Control fenced it if it settled the replica of a removed node.
+    plan.put(
+        RecordKey::PermanentExecutionFence(work.permit.id),
+        Record::Pruned,
+    );
     publish(plan, work.object, value)
 }
 
@@ -1065,18 +1095,76 @@ pub(super) fn prune_node_cleanup(
     Ok(())
 }
 
-fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
-    match mutation::cluster_view::node_at(reader, work.node()) {
+fn obsolete_node(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
+    match mutation::cluster_view::node_at(reader, node) {
         Ok(node) => Ok(node.cluster.state == NodeState::Removed),
         Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => Ok(true),
         Err(error) => Err(error),
     }
 }
 
+pub(super) fn is_service(object: Object) -> bool {
+    matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    )
+}
+
+/// Whether a service replica without a permit holds room on a node that was
+/// removed for good. Its container was cleaned up, or never offered, so
+/// nothing runs there. Such a node takes no offer, and gives no room back.
+pub(super) fn stranded(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    reservation: Option<PermanentReservation>,
+) -> Decision<bool> {
+    let Some(held) = reservation.filter(|_| is_service(object)) else {
+        return Ok(false);
+    };
+    Ok(report_permit(reader, object, replica)?.is_none() && obsolete_node(reader, held.node)?)
+}
+
+/// The permit of a service replica, or of a VM that a host's executor runs,
+/// when its node can never report it again. This is no stop proof either: it
+/// runs on until its lease ends.
+pub(super) fn lost_permit(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> Decision<Option<crate::LostPermit>> {
+    let Some(permit) = report_permit(reader, object, replica)? else {
+        return Ok(None);
+    };
+    // A VM that moves between hosts is settled on its own path.
+    if !container::placement::for_executor(reader, object, &row(reader, object)?)? {
+        return Ok(None);
+    }
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if !obsolete_node(reader, permit.node)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::LostPermit {
+        permit,
+        execution: crate::cluster_records::live_container_execution(
+            &OwnerView::reader(reader),
+            work,
+        )?,
+        attached: storage::has_grants(reader, permit)?,
+    }))
+}
+
 // Loss of host authority is enough to discard tracking, but is not stop proof.
 fn obsolete_run(reader: &impl Reader, run: PermanentRun) -> Decision<bool> {
     Ok(execution_fenced(reader, run.work.object, run.work.permit)?
-        || obsolete_node(reader, run.work)?)
+        || obsolete_node(reader, run.work.node())?)
 }
 
 fn prune_runs(
@@ -1092,7 +1180,7 @@ fn prune_runs(
         if !selected(run) {
             continue;
         }
-        let record = if obsolete_node(reader, run.work)? {
+        let record = if obsolete_node(reader, run.work.node())? {
             plan.stage(container::stage_health(run.work.permit.id, None));
             Record::Pruned
         } else if execution_fenced(reader, run.work.object, run.work.permit)? {
@@ -1130,7 +1218,7 @@ fn cleanup_run(reader: &impl Reader, work: PermanentWork) -> Decision<Option<Vie
             revision,
             reported,
         }) => {
-            if run.work != work || obsolete_node(reader, work)? {
+            if run.work != work || obsolete_node(reader, work.node())? {
                 return Err(ErrorCode::PermanentReportAuthority.into());
             }
             Ok(Some(View::PermanentCleanupRun {
@@ -1283,6 +1371,25 @@ fn restart_state(
         }
         _ => Err(StoreError::Corrupt),
     }
+}
+
+/// Let what the restart policy decided at generation `from` hold at `to`.
+pub(super) fn carry_restart(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    from: Version,
+    to: Version,
+) -> StorageResult<()> {
+    if let Some(restart) = restart_state(reader, object, replica, from)? {
+        let restart = PermanentRestart {
+            generation: to,
+            ..restart
+        };
+        put_restart(plan, object, replica, Some(restart));
+    }
+    Ok(())
 }
 
 /// Whether the restart policy declined another execution of this slot at
@@ -2328,9 +2435,21 @@ pub(super) fn execution(
         retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
+        drained: match permit {
+            Some(permit) => drained(
+                reader,
+                PermanentWork {
+                    object,
+                    replica,
+                    permit,
+                },
+            )?,
+            None => false,
+        },
         resource,
         permit,
         runnable,
+        stranded: stranded(reader, object, replica, slot.reservation)?,
         reservation: slot.reservation,
         reservation_revision: slot.revision,
         protection,
@@ -2411,13 +2530,31 @@ fn hold_condition(run: &PermanentRun) -> Option<PermanentCondition> {
     Some(PermanentCondition {
         kind: PermanentConditionType::HostUncertain,
         reason: reason.into(),
-        message: Some(format!(
-            "Replica {}, permit {}",
-            run.work.replica, run.work.permit.id
-        )),
+        message: Some(hold_message(run.work)),
         choices: vec!["observe_again".into(), "clear_hold".into()],
         since: None,
     })
+}
+
+/// How a hold names its run.
+pub(super) fn hold_message(work: PermanentWork) -> String {
+    format!("Replica {}, permit {}", work.replica, work.permit.id)
+}
+
+/// The runs on other hosts that are held at their start, and whether their
+/// launch was never confirmed.
+pub(super) fn held_remote_starts(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Vec<(PermanentWork, bool)>> {
+    Ok(runs(reader, object)?
+        .into_values()
+        .filter(|run| {
+            run.hold == Some(PermanentHold::Start)
+                && run.first_dispatch == Some(remote_operation(run.work))
+        })
+        .map(|run| (run.work, run.sample.is_none()))
+        .collect())
 }
 
 fn is_run_condition(condition: &PermanentCondition) -> bool {
@@ -2651,7 +2788,7 @@ fn edited(
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    // Likewise for temporary folders before schema 75, whatever else the
+    // Likewise for temporary folders before schema 83, whatever else the
     // edit has: nothing after this may answer first.
     if kind == PermanentKind::Service
         && !rules.service_folders()
@@ -2666,7 +2803,7 @@ fn edited(
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    // Likewise for a VM's `stopped` and `sshKeys` before schema 70.
+    // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
     if kind == PermanentKind::Vm
         && !rules.vm_settings()
         && ["stopped", "sshKeys"].iter().any(|field| {
@@ -2674,6 +2811,13 @@ fn edited(
                 .pointer(&format!("/workload/config/{field}"))
                 .is_some()
         })
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for `internetAccess` before schema 72.
+    if kind == PermanentKind::Service
+        && !rules.service_internet()
+        && merged.pointer("/workload/config/internetAccess").is_some()
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -2690,9 +2834,17 @@ fn edited(
     // later versions added is not for this rule to refuse.
     if !rules.service_inputs()
         && matches!(&spec.workload, PermanentConfig::Service(service)
-            if [SERVICE_IMAGE_FEATURE, SERVICE_ENVIRONMENT_FEATURE]
-                .iter()
-                .any(|feature| service.required_features().contains(feature)))
+            if service.names_image_or_environment())
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for an AI model or an HTTP health path before schema 88.
+    if !rules.service_models()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+        if service.containers.iter().any(|member| {
+            member.model.is_some()
+                || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
+        }))
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -2701,6 +2853,14 @@ fn edited(
         && matches!(&spec.workload, PermanentConfig::Service(service)
             if service.containers.iter().flat_map(|member| &member.ports)
                 .any(|port| port.clients.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for the variable of a secret before it had a rule of its own.
+    if !rules.secret_variables()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.secrets)
+                .any(|secret| secret.environment_variable.is_some()))
     {
         return Err(ErrorCode::InvalidRequest.into());
     }
@@ -2751,6 +2911,7 @@ fn create(
     {
         return Err(ErrorCode::AlreadyExists.into());
     }
+    storage::models::require(reader, spec.model_ids())?;
     update_quota(plan, reader, quota, project, None, Some(&spec))?;
     storage::update_references(plan, object, project, &BTreeSet::new(), &spec.volume_ids());
     plan.put(reconcile_key(object), Record::PermanentObject(object));
@@ -2814,7 +2975,7 @@ pub(in crate::apply) fn edit_engine(
         let next = Next {
             spec,
             images: NextImages::Known(images),
-            in_steps: true,
+            in_steps: false,
         };
         respec(&mut plan, reader, quota, object, &mut value, next)?;
         publish(&mut plan, object, value)?;
@@ -2899,6 +3060,9 @@ fn respec(
         images,
         in_steps,
     } = next;
+    // A service whose model is gone can still be stopped or edited.
+    let known = value.spec.model_ids();
+    storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
     let project = value.project;
     let cluster_vm = value.spec.kind() == PermanentKind::Vm
         && protection(reader, object)? == PermanentProtection::FailoverProtected;
@@ -3560,7 +3724,7 @@ pub(super) fn replace_execution(
     if replica_span(reader, object, &value)? != value.spec.replica_count() {
         return Err(ErrorCode::PermanentBusy.into());
     }
-    if rules.service_steps() {
+    if rules.service_history() {
         // Nothing is ready for a while, so note first whether it was.
         container::history::record(plan, reader, object, &value, None)?;
     }
@@ -3683,7 +3847,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
                         if *key != run_key(run.work)
                             || !run.retiring
                             || *revision == 0
-                            || !matches!(obsolete_node(tx, run.work), Ok(false))
+                            || !matches!(obsolete_node(tx, run.work.node()), Ok(false))
                         {
                             return fail(format!("invalid permanent cleanup row {key:?}: {row:?}"));
                         }
@@ -3778,15 +3942,27 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .unwrap_or_else(|| value.spec.replica_count())
     };
     for (object, copies) in &standins {
-        // A change has one extra copy, whichever slot it covers.
-        let homes: BTreeSet<_> = copies
-            .values()
-            .map(|copy| match copy.reason {
-                MoveReason::Drain => Some(copy.home),
-                MoveReason::Change => None,
-            })
-            .collect();
-        if homes.len() != copies.len()
+        // A change has one extra copy, whichever slot it covers. While an
+        // extra copy is moving its replacement must have the same settings.
+        let mut homes = BTreeSet::new();
+        let mut sources = BTreeSet::new();
+        let invalid = copies.values().filter(|copy| !copy.retiring).any(|copy| {
+            if let Some(source) = copy.replaces {
+                !sources.insert(source)
+                    || copies.get(&source).is_none_or(|original| {
+                        original.replaces.is_some()
+                            || original.retiring
+                            || (copy.home, copy.reason, copy.generation)
+                                != (original.home, original.reason, original.generation)
+                    })
+            } else {
+                !homes.insert(match copy.reason {
+                    MoveReason::Drain => Some(copy.home),
+                    MoveReason::Change => None,
+                })
+            }
+        });
+        if invalid
             || !resources.get(object).is_some_and(|value| {
                 copies
                     .keys()
@@ -3911,7 +4087,9 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .map(|progress| progress.work)
             .filter(|work| work.permit.id == permit.id);
         if let Some(work) = remote {
-            if !rows.contains_key(&run_key(work)) && matches!(obsolete_node(tx, work), Ok(false)) {
+            if !rows.contains_key(&run_key(work))
+                && matches!(obsolete_node(tx, work.node()), Ok(false))
+            {
                 return fail(format!("current remote permit {work:?} has no run row"));
             }
         }

@@ -24,6 +24,8 @@ struct Model {
     away: BTreeSet<Uuid>,
     /// Every command that a node or the controller sends arrives twice.
     repeat: bool,
+    /// No node has room for a new copy.
+    full: bool,
 }
 
 impl Model {
@@ -58,6 +60,7 @@ impl Model {
             written: 0,
             away: BTreeSet::new(),
             repeat: false,
+            full: false,
         };
         model.settle();
         assert_eq!(model.writer(), Some(SECOND));
@@ -268,7 +271,8 @@ impl Model {
         )
     }
 
-    /// The node comes back as another one, without what it had.
+    /// The node comes back as another one, without what it had. While the
+    /// service still holds room on it, it can only be removed.
     fn replace(&mut self, node: NodeActor) {
         let copies: Vec<_> = [Some(self.current()), self.other()]
             .into_iter()
@@ -287,7 +291,13 @@ impl Model {
             self.f.tx.put(key, record).unwrap();
         }
         let mut next = fixture_node(&self.f.tx, node);
-        next.cluster.incarnation += 1;
+        let ledger =
+            mutation::cluster_view::ledger(&OwnerView::reader(&self.f.tx), node.node_id).unwrap();
+        if ledger.reservations.is_empty() {
+            next.cluster.incarnation += 1;
+        } else {
+            next.cluster.state = NodeState::Removed;
+        }
         put_node(&mut self.f.tx, next);
         self.away.insert(node.node_id);
         self.check();
@@ -339,8 +349,12 @@ impl Model {
             return false;
         };
         let key = (node.node_id, copy.engine_volume(object));
-        if let Some(dispatch) = copy.dispatch {
+        let waits = copy.no_room && volume.state == VolumeState::Deleting;
+        if let Some(dispatch) = copy.dispatch.filter(|_| !waits) {
             let event = match dispatch.operation {
+                // The node says so once and then only tries again.
+                VolumeOperation::Provision if self.full && copy.no_room => return false,
+                VolumeOperation::Provision if self.full => VolumeEvent::NoRoom,
                 VolumeOperation::Provision => {
                     self.disks.entry(key).or_insert(0);
                     VolumeEvent::Provisioned {
@@ -605,6 +619,7 @@ impl Model {
                 node: permit.node,
             },
             VisitAction::Release { .. } => RemotePlacement::Release { object, replica: 0 },
+            VisitAction::Replace => RemotePlacement::Replace { object, replica: 0 },
             VisitAction::Reserve {
                 node,
                 ledger_revision,
@@ -622,6 +637,11 @@ impl Model {
                 node,
             },
             VisitAction::ResolveImages { .. } => panic!("the move lost the images"),
+            VisitAction::AwaitReport => {
+                let before = self.f.tx.clone();
+                lost_node::settle(&mut self.f.tx, object, 0);
+                return self.f.tx.rows() != before.rows();
+            }
             VisitAction::ReadPlacement | VisitAction::Done => return false,
         };
         let before = self.f.tx.clone();
@@ -1118,6 +1138,54 @@ fn a_full_target_ends_the_move_at_once() {
     model.assert_at(SECOND);
 }
 
+/// The engine of the target finds its disk full when it makes the copy.
+#[test]
+fn a_target_without_room_for_the_copy_ends_the_move() {
+    let mut model = moved();
+    model.full = true;
+    while model.status().phase == VolumeMovePhase::Copying {
+        assert!(model.step(), "the move waits for room");
+    }
+    let failure = Some(VolumeMoveFailure::TargetFull);
+    assert_eq!(model.status().failure, failure);
+    // The node may say it again, and that is no news.
+    let (copy, version) = (model.other().unwrap(), model.volume().version);
+    let dispatch = copy.dispatch.unwrap();
+    let report = VolumeReport {
+        operation_id: dispatch.operation_id,
+        copy_id: copy.id,
+        generation: dispatch.generation,
+        epoch: dispatch.epoch,
+        sequence: copy.observed_sequence + 1,
+        consumer: dispatch.consumer,
+        event: VolumeEvent::NoRoom,
+    };
+    let object = model.f.volume;
+    let again = Mutation::ReportVolume { object, report };
+    assert_eq!(model.send(Actor::Node(HOST), None, again), Applied::Empty);
+    assert_eq!(model.volume().version, version);
+    model.settle();
+    assert!(model.record().is_none(), "the second copy holds the volume");
+    assert_eq!(model.status().phase, VolumeMovePhase::Ended);
+    model.assert_at(SECOND);
+}
+
+#[test]
+fn a_move_that_is_cancelled_while_its_copy_waits_for_room_ends() {
+    let mut model = moved();
+    model.full = true;
+    while model.other().unwrap().dispatch.is_none() {
+        assert!(model.step());
+    }
+    model.cancel();
+    assert_eq!(model.status().phase, VolumeMovePhase::Removing);
+    model.settle();
+    assert!(model.record().is_none(), "the second copy holds the volume");
+    let failure = Some(VolumeMoveFailure::Cancelled);
+    assert_eq!(model.status().failure, failure);
+    model.assert_at(SECOND);
+}
+
 #[test]
 fn the_service_is_not_stopped_while_the_target_cannot_take_it() {
     let mut model = moved();
@@ -1229,7 +1297,7 @@ fn a_preview_says_what_stops_and_what_is_in_the_way() {
     };
     let there = preview(&model, HOST.node_id);
     assert_eq!(there.block, None);
-    assert_eq!(there.services, [model.f.service.id]);
+    assert_eq!(there.services, Some(vec![model.f.service.id]));
     assert_eq!((there.copy_seconds, there.downtime_seconds), (1, 31));
     for (node_id, block) in [
         (SECOND.node_id, VolumeMoveBlock::SameNode),
@@ -1261,7 +1329,7 @@ fn a_preview_says_what_stops_and_what_is_in_the_way() {
     model.stop_service(true);
     model.settle();
     let there = preview(&model, HOST.node_id);
-    assert_eq!((there.block, there.services), (None, vec![]));
+    assert_eq!((there.block, there.services), (None, Some(vec![])));
     model.stop_service(false);
     model.settle();
     // The new node must also be able to run the service as it is written.
@@ -1396,6 +1464,115 @@ fn a_volume_does_not_move_while_a_snapshot_of_it_is_made_nor_the_other_way_round
     }
 }
 
+#[test]
+fn a_moved_volume_can_have_a_snapshot_after_another_move_was_cancelled() {
+    let mut model = Model::with_snapshots();
+    model.stop_service(true);
+    model.settle();
+    let started = model.start(HOST);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    model.settle();
+    model.wait_out();
+    model.settle();
+    assert_eq!((model.current().node, model.current().epoch), (HOST, 1));
+    model.move_id = id(7_300);
+    let version = model.volume().version;
+    let back = Mutation::StartVolumeMove {
+        object: model.f.volume,
+        id: model.move_id,
+        copy_id: id(7_301),
+        node_id: SECOND.node_id,
+        keep_seconds: KEEP,
+    };
+    let started = model.send(model.f.owner, Some(version), back);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    model.cancel();
+    model.settle();
+    assert!(!model.status().moved);
+    assert_eq!(model.snapshot_block(), None);
+}
+
+/// The snapshots of before the move stay on the node that made them. Removing
+/// one there gives the new node no room.
+#[test]
+fn a_full_node_costs_a_moved_volume_no_snapshot_of_the_node_it_left() {
+    const HOUR: u64 = 60 * 60;
+    let mut model = Model::with_snapshots();
+    let object = model.f.volume;
+    // The owner stays signed in for all of it.
+    let Actor::Session(verifier) = model.f.owner else {
+        unreachable!()
+    };
+    let key = RecordKey::Session(verifier);
+    let mut signed_in = model.f.tx.get(&key).unwrap().unwrap();
+    let Record::Session { session, .. } = &mut signed_in else {
+        panic!("no session")
+    };
+    session.expires_at += 24 * HOUR;
+    model.f.tx.put(key, signed_in).unwrap();
+    let times = VolumeSnapshotTimes {
+        every_hours: 1,
+        keep: 7,
+    };
+    let schedule = Mutation::SetVolumeSnapshotSchedule {
+        object,
+        times: Some(times),
+    };
+    let version = model.volume().version;
+    let set = model.send(model.f.owner, Some(version), schedule);
+    assert!(matches!(set, Applied::Resource(_)), "{set:?}");
+    let ask = |model: &mut Model, number, node| {
+        let snapshot_id = id(number);
+        let run = Mutation::RunVolumeSnapshotSchedule {
+            object,
+            snapshot_id,
+        };
+        assert_eq!(model.send(Actor::Node(node), None, run), Applied::Empty);
+        crate::volume_snapshot_object(object.collection.project().unwrap(), snapshot_id)
+    };
+    let made = |model: &mut Model, number, node| {
+        let snapshot = ask(model, number, node);
+        model.snapshot_made(snapshot, node);
+        model.pass(HOUR);
+        snapshot
+    };
+    let fails = |model: &mut Model, number| {
+        let object = ask(model, number, HOST);
+        let failure = VolumeSnapshotFailure::NoRoom;
+        let report = VolumeSnapshotReport::Failed { failure };
+        let report = Mutation::ReportVolumeSnapshot { object, report };
+        assert_eq!(model.send(Actor::Node(HOST), None, report), Applied::Empty);
+        model.pass(HOUR);
+        let schedule = model.volume().snapshot_schedule.unwrap();
+        schedule.problem.unwrap().made_room
+    };
+    let leaving = |model: &Model, object| {
+        let query = QueryKind::Get(Subject::Object(object));
+        match read_as(&model.f.tx, model.f.owner, query).unwrap() {
+            View::Resource(Resource::VolumeSnapshot(value)) => {
+                value.state == VolumeSnapshotState::Deleting
+            }
+            other => panic!("no snapshot: {other:?}"),
+        }
+    };
+    let before = [7_400, 7_401].map(|number| made(&mut model, number, SECOND));
+    for node in [HOST, SECOND] {
+        attest(&mut model.f.tx, node);
+    }
+    let started = model.start(HOST);
+    assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    model.settle();
+    model.wait_out();
+    model.settle();
+    assert_eq!(model.writer(), Some(HOST));
+
+    assert!(!fails(&mut model, 7_402));
+    let after = [7_403, 7_404].map(|number| made(&mut model, number, HOST));
+    assert!(fails(&mut model, 7_405));
+    let gone = [before[0], before[1], after[0], after[1]].map(|one| leaving(&model, one));
+    assert_eq!(gone, [false, false, true, false]);
+}
+
 /// Its new node does not have the snapshot, and gets the data from the copy.
 #[test]
 fn a_restored_volume_moves_without_its_snapshot() {
@@ -1471,6 +1648,11 @@ fn a_restored_volume_moves_without_its_snapshot() {
     assert_eq!(model.move_block(HOST), None);
     let started = model.start(HOST);
     assert!(matches!(started, Applied::Resource(_)), "{started:?}");
+    let found = model.live_scan(HOST);
+    assert!(
+        matches!(found, View::VolumeScan { object: Some(object), .. } if object == restored),
+        "the snapshot is not on the target, which still has work: {found:?}"
+    );
     assert_eq!(provision(&mut model, HOST), None);
     assert!(model.other().unwrap().provisioned);
     assert_eq!(model.volume().restored_from, Some(snapshot.id));

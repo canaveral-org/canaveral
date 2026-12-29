@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use reqwest::{header::HeaderMap, Client, Method};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -66,6 +66,10 @@ where
     }
 }
 
+#[path = "http/access_table.rs"]
+mod access_table;
+#[path = "http/apps.rs"]
+mod apps;
 #[path = "http/capability_routes.rs"]
 mod capability_routes;
 #[path = "http/ephemeral.rs"]
@@ -84,8 +88,18 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/restart.rs"]
+mod restart;
 #[path = "http/secrets.rs"]
 mod secret_cases;
+#[path = "http/settings.rs"]
+mod settings_routes;
+#[path = "http/stack.rs"]
+mod stack_cases;
+#[path = "http/unknown_callers.rs"]
+mod unknown_callers;
+#[path = "http/volume_move.rs"]
+mod volume_move;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -376,10 +390,15 @@ impl Server {
             clients: None,
             secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
+            systems: Arc::default(),
+            offers: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
+                    if let Some(refusal) = refused_changes::held_back(operation) {
+                        return Err(refusal);
+                    }
                     Ok(
                         json!({"operationId": operation, "position": {"term":1,"index":0,"leader":id(1)}}),
                     )
@@ -454,7 +473,8 @@ impl Server {
             base: format!("http://{address}"),
             client: Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(10))
+                // Only ends a request that is never answered.
+                .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap(),
             shutdown: Some(shutdown),
@@ -854,9 +874,9 @@ async fn production_relay_gate_refuses_ephemeral_submission() {
 async fn ephemeral_permit_requires_the_same_membership_at_submission() {
     use canaverald::control_features::{require_ephemeral_clock, ControlFeatureRefusal};
 
-    struct SingleVoterSignIn;
-    impl ConsensusGate for SingleVoterSignIn {
-        fn requires_single_voter(&self, command: &Command) -> bool {
+    struct ClockBoundSignIn;
+    impl ConsensusGate for ClockBoundSignIn {
+        fn clock_bound(&self, command: &Command) -> bool {
             matches!(
                 command,
                 Command::V2(CommandV2 {
@@ -867,7 +887,7 @@ async fn ephemeral_permit_requires_the_same_membership_at_submission() {
         }
     }
 
-    let (path, _, store) = replicated_leader(Arc::new(SingleVoterSignIn)).await;
+    let (path, _, store) = replicated_leader(Arc::new(ClockBoundSignIn)).await;
     let bootstrap =
         canaverald::initialise_durable(&store, path.path(), "Fixture", "First", false, |_| Ok(()))
             .await
@@ -883,7 +903,7 @@ async fn ephemeral_permit_requires_the_same_membership_at_submission() {
             at,
             operation: Some(Operation {
                 id: Uuid::new_v4(),
-                fingerprint: Fingerprint::of(b"single-voter permit fixture"),
+                fingerprint: Fingerprint::of(b"clock permit fixture"),
             }),
             if_match: None,
         })
@@ -1491,6 +1511,7 @@ fn ephemeral_spec() -> EphemeralSpec {
         priority: 1,
         level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: time() + 1800,
     }
 }
@@ -1500,6 +1521,7 @@ fn ephemeral_request_id(actor: &str) -> Uuid {
         "member" => 931,
         "project_key" => 932,
         "multi_org_member" => 933,
+        "ephemeral_key" => 934,
         _ => 930,
     })
 }
@@ -1511,6 +1533,7 @@ fn ephemeral_generation(actor: &str) -> u64 {
         "member" => 2,
         "project_key" => 3,
         "multi_org_member" => 4,
+        "ephemeral_key" => 5,
         _ => 1,
     }
 }
@@ -1528,6 +1551,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             | "cancelEphemeral"
             | "renewEphemeral"
             | "releaseEphemeral"
+            | "pauseEphemeral"
+            | "resumeEphemeral"
     ) {
         return;
     }
@@ -1574,15 +1599,26 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
     if operation == "submitEphemeral" {
         return;
     }
-    let token = f
-        .auth("project_admin")
-        .0
-        .as_deref()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap();
-    let owner = Actor::Session(verifier(CredentialKind::Session, token));
-    for role in ["project_admin", "member", "project_key", "multi_org_member"] {
+    for role in [
+        "project_admin",
+        "member",
+        "project_key",
+        "multi_org_member",
+        "ephemeral_key",
+    ] {
+        // Only who submitted a request may resume it.
+        let submitter = if operation == "resumeEphemeral" {
+            role
+        } else {
+            "project_admin"
+        };
+        let token = f.auth(submitter).0.as_deref().unwrap();
+        let (_, token) = token.split_once(' ').unwrap();
+        let owner = if submitter.ends_with("_key") {
+            Actor::ProjectKey(verifier(CredentialKind::ProjectKey, token))
+        } else {
+            Actor::Session(verifier(CredentialKind::Session, token))
+        };
         proposal(
             &f.s,
             owner,
@@ -1595,7 +1631,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             time(),
         )
         .await;
-        if matches!(operation, "renewEphemeral" | "releaseEphemeral") {
+        let pauses = matches!(operation, "pauseEphemeral" | "resumeEphemeral");
+        if pauses || matches!(operation, "renewEphemeral" | "releaseEphemeral") {
             let View::EphemeralAdmission(Some(expected)) =
                 f.s.read(Query {
                     actor: Actor::Node(node),
@@ -1609,17 +1646,44 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             else {
                 panic!("fixture could not place ephemeral")
             };
-            proposal(
-                &f.s,
-                Actor::Node(node),
-                Mutation::AdmitEphemeral {
-                    expected,
-                    lease_id: Uuid::new_v4(),
-                },
-                None,
-                time(),
-            )
-            .await;
+            let lease_id = Uuid::new_v4();
+            let (project, request_id) = (f.project, ephemeral_request_id(role));
+            let generation = ephemeral_generation(role);
+            let admit = Mutation::AdmitEphemeral { expected, lease_id };
+            proposal(&f.s, Actor::Node(node), admit, None, time()).await;
+            let ready = Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+                startup_millis: None,
+                admitted_at: None,
+            };
+            let pause = Mutation::PauseEphemeral {
+                project,
+                request_id,
+                generation,
+            };
+            let paused = Mutation::PausedEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+                files_missing: false,
+            };
+            let steps = [
+                (Actor::Node(node), ready),
+                (owner, pause),
+                (Actor::Node(node), paused),
+            ];
+            let taken = match operation {
+                "pauseEphemeral" => 1,
+                "resumeEphemeral" => 3,
+                _ => 0,
+            };
+            for (actor, step) in steps.into_iter().take(taken) {
+                proposal(&f.s, actor, step, None, time()).await;
+            }
         }
     }
 }
@@ -1669,10 +1733,12 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             engine: None,
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
@@ -1754,12 +1820,30 @@ async fn seed_service_versions(f: &Fixture) {
     }
 }
 
+fn own_image_spec() -> OwnImageSpec {
+    OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    }
+}
+
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
         "permanent_key" | "secret_key" => 997,
         "multi_org_member" => 998,
         _ => 995,
+    })
+}
+
+fn app_tile() -> Value {
+    json!({
+        "name": "Chat", "icon": "chat", "description": "Talk to each other.",
+        "opens": {"kind": "port", "port": "http"},
     })
 }
 
@@ -1776,6 +1860,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
         ("leaseId", id(2)),
+        ("moveId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
@@ -1823,6 +1908,17 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
+        "restartNode" | "shutDownNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
+        "restartNodeService" => Some(json!({"service": "canaveral-core.service", "startId": "aa"})),
+        "setNodeUpdateSettings" => Some(json!({
+            "bootId": id(1), "track": "stable", "install": "night",
+            "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+        })),
+        "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
+        "setNodeNetwork" => Some(json!({
+            "bootId": id(1), "settings": {"port": "52:54:00:12:34:56"},
+        })),
+        "keepNodeNetwork" => Some(json!({"changeId": id(1)})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -1865,10 +1961,19 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             None
         }
+        "addSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(serde_json::to_value(own_image_spec()).unwrap())
+        }
+        "removeSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
+        }
         "createVolume" => {
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
+        "startVolumeMove" => Some(json!({"nodeId": f.node})),
         "createVolumeSnapshot" => {
             // One volume for each caller: it takes one snapshot at a time.
             let volume = volume_actor_id(actor);
@@ -1877,6 +1982,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "editVolume" => Some(json!({"sizeBytes":8192})),
         "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
+        "setVolumeSnapshotSchedule" => Some(json!({"keep": 3})),
+        "showApp" => Some(app_tile()),
+        "setAppFavourite" => Some(json!({"favourite": true})),
         "clearVolumeHold" | "discardVolumeCopy" => {
             let resource = if actor == "operator_member" { 996 } else { 995 };
             ids.insert("resourceId", id(resource));
@@ -1904,7 +2012,11 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"spec": spec}))
         }
         "rollBackService" => {
-            ids.insert("resourceId", volume_actor_id(actor));
+            // The key goes back too, so it needs a service of its own. All
+            // others ask for one that exists.
+            if actor == "permanent_key" {
+                ids.insert("resourceId", volume_actor_id(actor));
+            }
             Some(json!({"generation": 1}))
         }
         "manageVm" | "manageService" | "manageRoute" => {
@@ -1916,7 +2028,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "budgets": NodeBudgets::default(),
         })),
         "setNodeDefaults" => Some(json!({
-            "roles": NodeDefaults::default().roles, "budgets": NodeBudgets::default(),
+            "roles": NodeRoles::default(), "budgets": NodeBudgets::default(),
         })),
         "setPriorityLevels" => {
             let levels = serde_json::to_value(PriorityLevels::default()).unwrap();
@@ -1927,6 +2039,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "setProjectPriorityMaximum" => Some(json!({"level": 3})),
         "setWorkPriority" => Some(json!({"kind": "app", "id": id(995), "level": 4})),
+        "changeSetting" | "changeProjectSetting" => {
+            Some(json!({"key": "paused_microvm.retention", "value": 30}))
+        }
+        "changeNodeSetting" => Some(json!({"key": "paused_microvm.disk_budget", "value": 30})),
         "rotateNodeIdentity" => Some(json!({"meshPublicKey": "fixture-key", "endpoints": []})),
         "setNodePlacement" => {
             ids.insert("nodeId", vm_host_id(actor));
@@ -2000,7 +2116,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "renewEphemeral" => {
             Some(json!({"ttlSeconds": 4000, "generation": ephemeral_generation(actor)}))
         }
-        "cancelEphemeral" | "releaseEphemeral" => {
+        "cancelEphemeral" | "releaseEphemeral" | "pauseEphemeral" | "resumeEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
         "placeCanvasBlocks" => Some(json!({
@@ -2517,21 +2633,17 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
+    let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
         // These use a lease-key fixture and the live agent in capability_routes.
         // A recovery key registers once and rotates only with a signature from
         // the current key, so recovery_key_routes checks those operations.
-        if matches!(
-            name,
-            "issueLeaseKey"
-                | "getCapabilities"
-                | "invokeCapability"
-                | "streamCapabilities"
-                | "getRecoveryKey"
-                | "registerRecoveryKey"
-                | "rotateRecoveryKey"
-        ) || uncovered_operations().contains(name)
+        // The access table checks who may use either. A volume moves between two
+        // nodes, which volume_move sets up and checks against the table.
+        if access_table::SEPARATE.contains(&name)
+            || volume_move::OPERATIONS.contains(&name)
+            || uncovered_operations().contains(name)
         {
             continue;
         }
@@ -2558,10 +2670,27 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
-        if name == "setWorkPriority" {
-            seed_permanent_matrix(&mut f, PermanentKind::Service).await;
-        } else if name == "rollBackService" {
+        if name == "rollBackService" {
             seed_service_versions(&f).await;
+        }
+        let shown = template.contains("/apps");
+        if shown || name == "setWorkPriority" {
+            seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+        }
+        // A member connects only to a service that they are shown.
+        if (shown || name == "connectService") && name != "showApp" {
+            proposal(
+                &f.s,
+                session_actor(f.auth("project_admin")),
+                Mutation::ShowApp {
+                    project: f.project,
+                    service_id: id(995),
+                    tile: serde_json::from_value(app_tile()).unwrap(),
+                },
+                None,
+                time(),
+            )
+            .await;
         }
         if template.starts_with("/models/") && name != "addModel" {
             for actor in ["operator", "operator_member"] {
@@ -2628,6 +2757,20 @@ async fn tenant_matrix() {
         let secrets = template.contains("/secrets");
         if secrets {
             secret_cases::seed_matrix(&mut f, name == "createSecret").await;
+        }
+        if template.contains("/system-images/") {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+            f.auth.insert("permanent_key", Auth::key(&token));
+            if name == "removeSystemImage" {
+                for number in 995..=998 {
+                    let add = Mutation::AddOwnImage {
+                        object: own_image_object(f.project, id(number)),
+                        spec: Box::new(own_image_spec()),
+                    };
+                    proposal(&f.s, owner, add, None, time()).await;
+                }
+            }
         }
         let volumes = template.contains("/volumes") && !snapshots;
         if volumes {
@@ -2737,7 +2880,14 @@ async fn tenant_matrix() {
                 .await;
             }
         }
+        if name == "resumeEphemeral" {
+            // This key resumes the request that it submitted itself.
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 1471, vec![KeyAction::EphemeralUse]).await;
+            f.auth.insert("ephemeral_key", Auth::key(&token));
+        }
         seed_ephemeral_matrix(&f, name).await;
+        access_table::add_callers(&mut f).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let signup = if name == "redeemSetup" {
@@ -2749,7 +2899,15 @@ async fn tenant_matrix() {
         for policy in operation["x-authorization"].as_array().unwrap() {
             let produces_watch = name == "watchResources";
             let accepted = policy["actors"].as_array().unwrap();
+            let table: HashMap<_, _> = f
+                .auth
+                .keys()
+                .filter_map(|actor| Some((*actor, answers.accepts(operation, policy, actor)?)))
+                .collect();
             let is_allowed = |actor| {
+                if let Some(accepted) = table.get(actor) {
+                    return *accepted;
+                }
                 let role = match actor {
                     "operator_member" => "operator",
                     "multi_org_member" => "member",
@@ -2764,7 +2922,10 @@ async fn tenant_matrix() {
                 // The operator's change ends this session of the same account.
                 actors.retain(|actor| *actor != "operator_member");
             }
-            actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
+            actors.sort_by_key(|actor| {
+                let allowed = is_allowed(*actor);
+                (allowed, allowed && access_table::added(actor), *actor)
+            });
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
                 if name == "explainPlacement" {
@@ -2799,20 +2960,30 @@ async fn tenant_matrix() {
                         );
                     } else {
                         let refusal = match actor {
-                            "unauthenticated" | "revoked_session" | "expired_setup"
-                            | "used_setup" | "usable_setup" => WatchRefusal::Unauthenticated,
+                            "unauthenticated" | "revoked_session" | "removed_key"
+                            | "expired_setup" | "used_setup" | "usable_setup" => {
+                                WatchRefusal::Unauthenticated
+                            }
                             _ => WatchRefusal::NoAccess,
                         };
                         watch_refusal(&mut stream, refusal).await;
                     }
+                    let status = match (is_allowed(actor), actor) {
+                        (true, _) => 200,
+                        (_, "unauthenticated" | "revoked_session" | "removed_key") => 401,
+                        _ => 404,
+                    };
+                    answers.check(operation, policy, actor, status);
                     continue;
                 }
-                if name == "connectService" {
+                if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
                     let reply = server.connect_request(&case.path, f.auth(actor)).await;
                     if is_allowed(actor) {
-                        // The port is open and no copy runs.
+                        // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
+                        answers.check(operation, policy, actor, 200);
                     } else {
+                        answers.check(operation, policy, actor, reply.status);
                         assert!(
                             matches!(reply.status, 401 | 403 | 404),
                             "{actor}: {}",
@@ -2838,10 +3009,13 @@ async fn tenant_matrix() {
                         case.version = current.json()["generation"].as_u64();
                     }
                 }
-                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut")
+                if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
                     || matches!(
                         name,
-                        "setNodePlacement" | "setDatabaseRunning" | "setPriorityLevels"
+                        "setDatabaseRunning"
+                            | "setNodePlacement"
+                            | "setPriorityLevels"
+                            | "setVolumeSnapshotSchedule"
                     )
                 {
                     // Confirm the current version independently using the correct
@@ -2849,18 +3023,21 @@ async fn tenant_matrix() {
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
-                        | "setNodeDefaults" | "setPriorityLevels" | "setModelNodes"
-                        | "removeModel" => f.auth("operator"),
-                        "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_admin")
+                        | "setNodeDefaults" | "setPriorityLevels" | "changeSetting"
+                        | "changeNodeSetting" | "setModelNodes" | "removeModel" => {
+                            f.auth("operator")
                         }
+                        "editProjectMember"
+                        | "deleteProjectMember"
+                        | "deleteProjectKey"
+                        | "changeProjectSetting" => f.auth("project_admin"),
                         "editMe" => f.auth(actor),
                         _ if kind.is_some() || volumes || snapshots || databases || secrets => {
                             f.auth("project_admin")
                         }
                         _ => f.auth("organisation_owner"),
                     };
-                    if name == "revokeJoinToken" {
+                    if matches!(name, "revokeJoinToken" | "removeSystemImage") {
                         case.version = Some(1);
                     } else if is_allowed(actor) {
                         let current_path = case
@@ -2868,6 +3045,7 @@ async fn tenant_matrix() {
                             .strip_suffix("/identity")
                             .or_else(|| case.path.strip_suffix("/placement"))
                             .or_else(|| case.path.strip_suffix("/running"))
+                            .or_else(|| case.path.strip_suffix("/snapshot-schedule"))
                             .unwrap_or(&case.path);
                         let current = server
                             .send(Method::GET, current_path, reader, None, None)
@@ -2930,6 +3108,7 @@ async fn tenant_matrix() {
                         )
                         .await
                 };
+                answers.check(operation, policy, actor, reply.status);
                 assert_eq!(
                     reply.status < 300,
                     is_allowed(actor),
@@ -2944,6 +3123,19 @@ async fn tenant_matrix() {
                         | "getNodeUsage"
                         | "listNodeMetrics"
                         | "getNodeMetrics"
+                        | "getNodeSystem"
+                        | "restartNode"
+                        | "updateNodeSystem"
+                        | "setNodeUpdateSettings"
+                        | "goBackNodeSystem"
+                        | "shutDownNode"
+                        | "listNodeServices"
+                        | "restartNodeService"
+                        | "readNodeLog"
+                        | "getNodeHardware"
+                        | "getNodeNetwork"
+                        | "setNodeNetwork"
+                        | "keepNodeNetwork"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2953,6 +3145,11 @@ async fn tenant_matrix() {
                         | "setNodePlacement"
                         | "getNodeDefaults"
                         | "setNodeDefaults"
+                        | "listSettings"
+                        | "changeSetting"
+                        | "listNodeSettings"
+                        | "changeNodeSetting"
+                        | "listSettingChanges"
                         | "listJoinTokens"
                         | "createJoinToken"
                         | "revokeJoinToken"
@@ -2964,6 +3161,8 @@ async fn tenant_matrix() {
                     && matches!(
                         name,
                         "getNodeDefaults"
+                            | "listSettings"
+                            | "listSettingChanges"
                             | "listJoinTokens"
                             | "getJoinMaterial"
                             | "getControlSet"
@@ -2990,12 +3189,28 @@ async fn tenant_matrix() {
                             | "getNodeUsage"
                             | "listNodeMetrics"
                             | "getNodeMetrics"
+                            | "getNodeSystem"
+                            | "restartNode"
+                            | "updateNodeSystem"
+                            | "setNodeUpdateSettings"
+                            | "goBackNodeSystem"
+                            | "shutDownNode"
+                            | "listNodeServices"
+                            | "restartNodeService"
+                            | "readNodeLog"
+                            | "getNodeHardware"
+                            | "getNodeNetwork"
+                            | "setNodeNetwork"
+                            | "keepNodeNetwork"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
                             | "rotateNodeIdentity"
                             | "setNodePlacement"
                             | "setNodeDefaults"
+                            | "changeSetting"
+                            | "listNodeSettings"
+                            | "changeNodeSetting"
                             | "createJoinToken"
                             | "revokeJoinToken"
                     )
@@ -3005,7 +3220,28 @@ async fn tenant_matrix() {
                         "listNodeMetrics" | "getNodeMetrics" => {
                             format!("/nodes/{}/metrics", id(9999))
                         }
-                        "rotateNodeIdentity" | "setNodeDefaults" => {
+                        "listNodeSettings" | "changeNodeSetting" => {
+                            format!("/nodes/{}/settings", id(9999))
+                        }
+                        "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
+                        "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
+                        "updateNodeSystem" => format!("/nodes/{}/system/update", id(9999)),
+                        "setNodeUpdateSettings" => {
+                            format!("/nodes/{}/system/update-settings", id(9999))
+                        }
+                        "goBackNodeSystem" => format!("/nodes/{}/system/go-back", id(9999)),
+                        "shutDownNode" => format!("/nodes/{}/system/shut-down", id(9999)),
+                        "listNodeServices" => format!("/nodes/{}/system/services", id(9999)),
+                        "restartNodeService" => {
+                            format!("/nodes/{}/system/restart-service", id(9999))
+                        }
+                        "readNodeLog" => format!("/nodes/{}/system/log", id(9999)),
+                        "getNodeHardware" => format!("/nodes/{}/system/hardware", id(9999)),
+                        "getNodeNetwork" | "setNodeNetwork" => {
+                            format!("/nodes/{}/system/network", id(9999))
+                        }
+                        "keepNodeNetwork" => format!("/nodes/{}/system/network/keep", id(9999)),
+                        "rotateNodeIdentity" | "setNodeDefaults" | "changeSetting" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
                         "setNodePlacement" => format!("/nodes/{}/placement", id(9999)),
@@ -3024,7 +3260,7 @@ async fn tenant_matrix() {
                     if let Some(version) = case.version {
                         request = request.header("If-Match", format!("\"{version}\""));
                     }
-                    if name == "setNodeDefaults" {
+                    if matches!(name, "setNodeDefaults" | "changeSetting") {
                         // The singleton has no missing ID. Exercise the
                         // operator-only identity PATCH against a missing node.
                         request =
@@ -3057,6 +3293,7 @@ async fn tenant_matrix() {
                         actor,
                         "unauthenticated"
                             | "revoked_session"
+                            | "removed_key"
                             | "expired_setup"
                             | "used_setup"
                             | "usable_setup"
@@ -3121,6 +3358,7 @@ async fn tenant_matrix() {
         }
         server.stop().await;
     }
+    answers.finish();
     let f = Fixture::build().await;
     let server = f.serve().await;
     let auth = f.auth("organisation_owner");
@@ -5338,6 +5576,338 @@ async fn edit_node_budget_refusal_matches_contract() {
 }
 
 #[tokio::test]
+async fn ephemeral_silence_is_only_on_reads_of_held_leases() {
+    let f = Fixture::build().await;
+    seed_ephemeral_matrix(&f, "releaseEphemeral").await;
+    let diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let offers = Arc::clone(&diagnostics.offers);
+    let listener = BoundListener::bind(ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let auth = f.auth("project_admin");
+    let list = format!("{}/ephemeral-requests", f.project_path());
+    let id = ephemeral_request_id("project_admin");
+    let path = format!("{list}/{id}");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    let query = Query {
+        actor: Actor::Session(verifier(CredentialKind::Session, token)),
+        at: time(),
+        kind: QueryKind::Get(Subject::Object(Object {
+            collection: Collection::Ephemeral { project: f.project },
+            id,
+        })),
+    };
+    let stored = async || {
+        let value = f.s.read(query.clone()).await.unwrap().unwrap().value;
+        let View::Resource(resource) = value else {
+            panic!("no request")
+        };
+        serde_json::to_vec(&resource).unwrap()
+    };
+    let before = stored().await;
+    let get = || server.send(Method::GET, &path, auth, None, None);
+    assert!(get().await.json()["lease"].get("silentSince").is_none());
+
+    for ago in [21, 12, 3] {
+        offers.attend(true, Instant::now() - Duration::from_secs(ago));
+    }
+    let clock = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let reply = get().await;
+    reply.assert_status(200);
+    let since = reply.json()["lease"]["silentSince"].as_u64().unwrap();
+    assert!((20..=22).contains(&(clock - since)), "{clock} {since}");
+    assert_eq!(reply.json()["state"], "admitted");
+    let replies = server
+        .send(Method::GET, &list, auth, None, None)
+        .await
+        .json();
+    let item = replies["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id.to_string())
+        .unwrap();
+    assert!(item["lease"]["silentSince"].is_u64(), "{item}");
+    assert!(replies["watchCursor"].is_null());
+    assert_eq!(stored().await, before);
+
+    let released = server
+        .send(
+            Method::PUT,
+            &format!("{path}/release"),
+            auth,
+            Some(json!({"generation": ephemeral_generation("project_admin")})),
+            None,
+        )
+        .await;
+    released.assert_status(200);
+    assert!(released.json()["lease"].get("silentSince").is_none());
+    let ended = get().await.json();
+    assert_eq!(ended["state"], "released");
+    assert!(ended["lease"].get("silentSince").is_none());
+    let local =
+        f.s.read(Query {
+            actor: Actor::Internal,
+            at: time(),
+            kind: QueryKind::LocalNode { node_id: f.node },
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    let View::Resource(Resource::Node(local)) = local else {
+        panic!("no local node")
+    };
+    let node = NodeActor {
+        node_id: f.node,
+        incarnation: local.cluster.incarnation,
+    };
+    let revision = local.cluster.ledger_revision;
+    let fenced = proposal(
+        &f.s,
+        Actor::Node(node),
+        Mutation::SetPlacementHold {
+            node,
+            expected_revision: revision,
+            hold: PlacementHold {
+                fenced: true,
+                draining: false,
+            },
+        },
+        Some(revision),
+        time(),
+    )
+    .await;
+    assert!(!matches!(fenced, Applied::Rejected(_)), "{fenced:?}");
+    let destroyed = get().await.json();
+    assert_eq!(destroyed["state"], "destroyed", "{destroyed}");
+    assert_eq!(destroyed["lease"]["fenced"], true);
+    assert!(destroyed["lease"].get("silentSince").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ephemeral_explanations_use_offers_once_control_has_listened() {
+    let f = Fixture::build().await;
+    let mut inventory = volume_matrix_node(&f, f.node).await.inventory;
+    inventory.platform = HostPlatform::Linux;
+    inventory.logical_cpus = 2;
+    inventory.memory_bytes = 1 << 30;
+    inventory.virtualisation = None;
+    inventory.disk = Some(DiskInventory {
+        total_bytes: 1 << 30,
+        available_bytes: 1 << 30,
+    });
+    let host = seed_host(&f, id(932), HostRole::Vm, inventory).await;
+    let node = NodeActor {
+        node_id: host.id,
+        incarnation: host.cluster.incarnation,
+    };
+    let spec = EphemeralSpec {
+        resources: Resources {
+            cpu_millicores: 1000,
+            memory_bytes: 1 << 20,
+            disk_bytes: 512,
+            gpu_memory_bytes: 0,
+        },
+        ..ephemeral_spec()
+    };
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node,
+            name: None,
+            tenancy: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: spec.resources,
+                ..Default::default()
+            }),
+        },
+        Some(host.version),
+        time(),
+    )
+    .await;
+    let request_id = ephemeral_request_id("project_admin");
+    let auth = f.auth("project_admin");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    proposal(
+        &f.s,
+        Actor::Session(verifier(CredentialKind::Session, token)),
+        Mutation::SubmitEphemeral {
+            project: f.project,
+            request_id,
+            spec: spec.clone(),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let offers = Arc::clone(&diagnostics.offers);
+    let listener = BoundListener::bind(ListenConfig {
+        bind: ([127, 0, 0, 1], 0).into(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let path = format!(
+        "{}/ephemeral-requests/{}/placement",
+        f.project_path(),
+        request_id
+    );
+    let explain = async || {
+        let reply = server.send(Method::GET, &path, auth, None, None).await;
+        reply.assert_status(200);
+        reply.json()
+    };
+    let now = Instant::now();
+    offers.attend(true, now);
+    let fits = json!({"fits": true, "reason": null});
+    assert_eq!(explain().await, fits);
+    offers.attend(false, now);
+    for ago in [21, 12, 3] {
+        offers.attend(true, now - Duration::from_secs(ago));
+    }
+    assert_eq!(
+        explain().await,
+        json!({"fits": false, "reason": "unavailable"})
+    );
+    offers.record(EphemeralOffer {
+        node,
+        kind: spec.kind,
+        workload_kind: spec.workload_kind,
+        access: spec.access,
+        largest: spec.resources,
+        images: [EphemeralImage {
+            project: Some(f.project),
+            name: spec.image,
+            architecture: spec.architecture,
+        }]
+        .into(),
+    });
+    assert_eq!(explain().await, fits);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn forcing_a_node_removal_fences_its_ephemeral_lease_over_http() {
+    let f = Fixture::build().await;
+    let host = seed_vm_host(&f, id(926)).await;
+    let node = NodeActor {
+        node_id: host.id,
+        incarnation: host.cluster.incarnation,
+    };
+    let spec = ephemeral_spec();
+    let configured = proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node,
+            name: None,
+            tenancy: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                ephemeral: spec.resources,
+                ..Default::default()
+            }),
+        },
+        Some(host.version),
+        time(),
+    )
+    .await;
+    let Applied::Resource(Resource::Node(_)) = configured else {
+        panic!("no configured node")
+    };
+    let auth = f.auth("project_admin");
+    let (_, token) = auth.0.as_deref().unwrap().split_once(' ').unwrap();
+    let owner = Actor::Session(verifier(CredentialKind::Session, token));
+    let request_id = id(930);
+    proposal(
+        &f.s,
+        owner,
+        Mutation::SubmitEphemeral {
+            project: f.project,
+            request_id,
+            spec,
+        },
+        None,
+        time(),
+    )
+    .await;
+    let local = volume_matrix_node(&f, f.node).await;
+    let controller = NodeActor {
+        node_id: local.id,
+        incarnation: local.cluster.incarnation,
+    };
+    let planned =
+        f.s.read(Query {
+            actor: Actor::Node(controller),
+            at: time(),
+            kind: QueryKind::PlanEphemeralAdmission,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    let View::EphemeralAdmission(Some(expected)) = planned else {
+        panic!("no admission")
+    };
+    assert_eq!(expected.node, node);
+    proposal(
+        &f.s,
+        Actor::Node(controller),
+        Mutation::AdmitEphemeral {
+            expected,
+            lease_id: id(931),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let version = volume_matrix_node(&f, host.id).await.version;
+    let server = f.serve().await;
+    let remove = format!("/nodes/{}", host.id);
+    let operator = f.auth("operator");
+    server
+        .send(Method::DELETE, &remove, operator, None, Some(version))
+        .await
+        .code(ErrorCode::NodeHasReservations);
+    server
+        .send(
+            Method::DELETE,
+            &format!("{remove}?force=true"),
+            operator,
+            None,
+            Some(version),
+        )
+        .await
+        .assert_status(204);
+    let path = format!("{}/ephemeral-requests/{request_id}", f.project_path());
+    let shown = server
+        .send(Method::GET, &path, auth, None, None)
+        .await
+        .json();
+    assert_eq!(shown["state"], "destroyed", "{shown}");
+    assert_eq!(shown["lease"]["fenced"], true);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     let f = Fixture::build().await;
     seed_ephemeral_matrix(&f, "releaseEphemeral").await;
@@ -5415,13 +5985,39 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         }
     };
     let own = read(path.clone(), f.auth("project_key").clone()).await;
-    assert_eq!(own.len(), 4);
+    assert_eq!(own.len(), 5);
     assert!(own
         .iter()
         .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    // What stops a machine from going down is for operators only.
+    let maintenance = |auth: Auth| {
+        let server = &server;
+        async move {
+            server
+                .send(Method::GET, "/node-maintenance", &auth, None, None)
+                .await
+        }
+    };
+    let report = maintenance(f.auth("operator").clone()).await;
+    report.assert_status(200);
+    check_schema(
+        "getNodeMaintenance/200".to_owned(),
+        &contract()["components"]["schemas"]["NodeMaintenanceReport"],
+        &report.json(),
+    );
+    let node = &report.json()["items"][0];
+    assert_eq!(node["nodeId"], f.node.to_string());
+    let leaving = node["leaving"].as_array().unwrap();
+    assert_eq!(leaving.len(), 5);
+    assert!(leaving
+        .iter()
+        .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
+    maintenance(f.auth("project_key").clone())
+        .await
+        .assert_status(404);
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
-    assert_eq!(seen.len(), 4);
+    assert_eq!(seen.len(), 5);
     for item in seen {
         assert_eq!(item["nodeId"], f.node.to_string());
         assert_eq!(item["work"]["organisationId"], f.org.to_string());
@@ -6070,6 +6666,44 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
 }
 
 #[tokio::test]
+async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let auth = f.auth("project_admin");
+    let token = auth.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token, "origin": server.base}).to_string(),
+    );
+    let filename = directory.path().join("spec.json");
+    let spec = permanent_spec(PermanentKind::Service);
+    std::fs::write(&filename, json!(spec).to_string()).unwrap();
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let object = Uuid::new_v4().to_string();
+    let file = filename.to_str().unwrap();
+    for (tail, access) in [
+        (vec!["create", &object, "--spec", file], None),
+        (
+            vec!["internet-access", &object, "on", "--version=1"],
+            Some(true),
+        ),
+        // A read omits the setting while it is off.
+        (vec!["internet-access", &object, "off", "--version=2"], None),
+    ] {
+        let scope = ["--organisation", &org, "--project", &project, "service"];
+        let args = [&["permanent"], &scope[..], &tail[..]].concat();
+        let service = cli(&server, &session, &args).await;
+        assert_eq!(
+            service["spec"]["workload"]["config"].get("internetAccess"),
+            access.map(Value::from).as_ref()
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn permanent_partial_writes_require_versions_and_redact_write_only_receipts() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -6342,6 +6976,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             generation: 1,
                             images: None,
                         }),
+                        secret_files: true,
                     },
                     None,
                     time(),
@@ -6353,7 +6988,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         let expected: Vec<_> = (0..replicas)
             .map(|replica| json!({"replica":replica,"remotePlacement":step}))
             .collect();
-        for actor in ["project_admin", "member", "viewer", "project_key"] {
+        for actor in ["project_admin", "project_key"] {
             let shown = server
                 .send(Method::GET, &path, f.auth(actor), None, None)
                 .await
@@ -6460,19 +7095,29 @@ async fn members_use_a_project_and_only_its_admins_build() {
         .assert_status(200);
 
     set_role("member", 2).await;
-    for (method, path, body, version) in [
-        (Method::GET, output, None, None),
-        (Method::PUT, service(&base, 499), body(), None),
-        (Method::DELETE, path.clone(), None, Some(1)),
+    // A member no longer sees what they built, and still may not build.
+    let services = format!("{base}/services");
+    for (method, path, body, version, code) in [
+        (Method::GET, &output, None, None, ErrorCode::NotFound),
+        (Method::GET, &path, None, None, ErrorCode::NotFound),
+        (Method::DELETE, &path, None, Some(1), ErrorCode::NotFound),
+        (Method::GET, &services, None, None, ErrorCode::Forbidden),
+        (
+            Method::PUT,
+            &service(&base, 499),
+            body(),
+            None,
+            ErrorCode::Forbidden,
+        ),
     ] {
         server
-            .send(method, &path, member, body, version)
+            .send(method, path, member, body, version)
             .await
-            .code(ErrorCode::Forbidden);
+            .code(code);
     }
-    // What a member keeps: the apps that are there and borrowed environments.
+    // What a member keeps: the apps shown to them and borrowed environments.
     server
-        .send(Method::GET, &path, member, None, None)
+        .send(Method::GET, &format!("{base}/apps"), member, None, None)
         .await
         .assert_status(200);
     server
@@ -6516,8 +7161,8 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
                     None,
                 )
                 .await;
-            if !query.is_empty() && matches!(name, "member" | "viewer") {
-                reply.code(ErrorCode::Forbidden);
+            if matches!(name, "member" | "viewer") {
+                reply.code(ErrorCode::NotFound);
                 continue;
             }
             let resource = reply.json();
@@ -6542,6 +7187,34 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
             existing.identical_problem(&missing);
             assert_ne!(existing.status, 200);
         }
+    }
+    let logs = format!("{path}/logs");
+    for name in ["project_admin", "project_key"] {
+        let reply = server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .json();
+        let silent: Vec<_> = (0..replicas)
+            .map(|replica| {
+                json!({"replica": replica, "state": "no_output", "dropped": false, "runs": []})
+            })
+            .collect();
+        assert_eq!(reply["replicas"], json!(silent), "{name}");
+        assert_eq!(reply["more"], false);
+    }
+    for name in ["member", "viewer"] {
+        server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .code(ErrorCode::NotFound);
+    }
+    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+        let auth = fixture.auth(name);
+        let missing = format!("{missing}/logs");
+        let existing = server.send(Method::GET, &logs, auth, None, None).await;
+        let missing = server.send(Method::GET, &missing, auth, None, None).await;
+        existing.identical_problem(&missing);
+        assert_ne!(existing.status, 200);
     }
     let page = server
         .send(
@@ -6608,10 +7281,12 @@ async fn metrics_keep_machines_for_operators_and_services_for_their_admins() {
         assert_eq!(copies[1]["replica"], 1);
         assert_eq!(copies[1]["reason"], "not_placed");
     }
-    for name in ["member", "viewer"] {
-        get(&path, name).await.code(ErrorCode::Forbidden);
-    }
-    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+    for name in [
+        "member",
+        "viewer",
+        "foreign_organisation_owner",
+        "foreign_project_key",
+    ] {
         let reply = get(&path, name).await;
         assert_ne!(reply.status, 200, "{name}");
         reply.identical_problem(&get(&missing, name).await);
@@ -6948,18 +7623,20 @@ async fn service_image_and_environment_are_checked_shown_and_edited() {
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
         .await
         .assert_status(201);
-    // Whoever may read the service reads the values too.
-    for reader in ["project_admin", "viewer"] {
-        let shown = server
-            .send(Method::GET, &path, f.auth(reader), None, None)
-            .await
-            .json();
-        let shown = shown["spec"].pointer(container).unwrap().clone();
-        assert_eq!(
-            (&shown["image"], &shown["environment"]),
-            (&image, &greeting)
-        );
-    }
+    // Whoever may read the service reads the values too, and members may not.
+    let shown = server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .json();
+    let shown = shown["spec"].pointer(container).unwrap().clone();
+    assert_eq!(
+        (&shown["image"], &shown["environment"]),
+        (&image, &greeting)
+    );
+    server
+        .send(Method::GET, &path, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::NotFound);
     let mut edited = spec.pointer(container).unwrap().clone();
     edited["image"] = json!({"id": id(990)});
     edited.as_object_mut().unwrap().remove("environment");
@@ -7044,12 +7721,16 @@ async fn database_http_replay_scope_and_binding_versions() {
     assert_eq!(result.headers["etag"], "\"1\"");
     assert_eq!(result.json()["serviceId"], Value::Null);
     let list = server
-        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .send(Method::GET, &base, owner, None, None)
         .await
         .json();
     let mut read = result.json();
     read["status"] = json!({"phase":"declared"});
     assert_eq!(list["items"][0], read);
+    server
+        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::Forbidden);
     for candidate in [&path, &format!("{base}/{}", id(6062))] {
         server
             .send(
@@ -7234,16 +7915,108 @@ async fn model_cli_adds_follows_and_removes_a_model() {
 
     let mut unstated = model_body(f.node);
     unstated.as_object_mut().unwrap().remove("license");
+    let mut runs_code = model_body(f.node);
+    runs_code["files"][0]["path"] = json!("tiny.gguf.bin");
+    for body in [unstated, runs_code] {
+        server
+            .send(
+                Method::PUT,
+                &format!("/models/{}", id(942)),
+                f.auth("operator"),
+                Some(body),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    server.stop().await;
+}
+
+/// An operator gives one project a model with `model serve`. The API accepts
+/// the service that the client writes.
+#[tokio::test]
+async fn model_cli_serves_a_model_to_a_project() {
+    let f = Fixture::build().await;
+    secret_cases::register_key(&f).await;
+    // The operator is a member of this organisation.
+    let project = ProjectScope {
+        organisation_id: f.foreign_org,
+        project_id: id(30),
+    };
+    let owner = session_actor(f.auth("foreign_organisation_owner"));
+    project_member(&f.s, owner, project, 23, ProjectRole::Admin).await;
+    let server = f.serve().await;
+    let model = id(940).to_string();
     server
         .send(
             Method::PUT,
-            &format!("/models/{}", id(942)),
+            &format!("/models/{model}"),
             f.auth("operator"),
-            Some(unstated),
+            Some(model_body(f.node)),
             None,
         )
         .await
-        .code(ErrorCode::InvalidRequest);
+        .assert_status(201);
+
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let value = directory.path().join("value");
+    private_test_file(&value, "synthetic-value");
+    let (organisation, scope) = (
+        project.organisation_id.to_string(),
+        project.project_id.to_string(),
+    );
+    let of_project = ["--organisation", &organisation, "--project", &scope];
+    let (key, service) = (id(941).to_string(), id(942).to_string());
+    let create = ["create", "chat-key", "--id", &key, "--file"];
+    let secret = [
+        &["secret"],
+        &of_project[..],
+        &create,
+        &[value.to_str().unwrap()],
+    ]
+    .concat();
+    cli(&server, &session, &secret).await;
+
+    let serve = |model: &str, key: &str| {
+        let words = ["model", "serve", model, "--name", "chat", "--key", key];
+        [&words[..], &of_project, &["--id", &service]]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let missing = id(999).to_string();
+    for (model, key) in [(&model, &missing), (&missing, &key)] {
+        let words = serve(model, key);
+        let words: Vec<_> = words.iter().map(String::as_str).collect();
+        let refused = cli_output(&server, &session, &words).await;
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("not_found"));
+    }
+    let words = serve(&model, &key);
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    let served = cli(&server, &session, &words).await;
+    assert_eq!(served["id"], service);
+    let config = &served["spec"]["workload"]["config"];
+    // As the machine that keeps the model reported it.
+    assert_eq!(config["architecture"], std::env::consts::ARCH);
+    let engine = &config["containers"][0];
+    assert_eq!(engine["model"], json!({"id": model}));
+    assert_eq!(engine["secrets"], json!([{"id": key}]));
+    assert_eq!(engine["healthCheck"]["path"], "/health");
+
+    let path = format!("/organisations/{organisation}/projects/{scope}/secrets/{key}");
+    server
+        .send(Method::DELETE, &path, f.auth("operator"), None, Some(1))
+        .await
+        .code(ErrorCode::SecretInUse);
     server.stop().await;
 }
 
@@ -7272,6 +8045,243 @@ async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
     });
     tokio::spawn(async move { axum::serve(listener, router).await });
     canaveral_image_cache::models::hub::Hub::loopback(address)
+}
+
+#[tokio::test]
+async fn system_images_show_which_vms_of_the_project_use_them() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let list = [
+        "image",
+        "--organisation",
+        &org,
+        "--project",
+        &project,
+        "list",
+    ];
+    let before = cli(&server, &session, &list).await;
+    let images = before["images"].as_array().unwrap();
+    for system in ["ubuntu", "debian", "fedora"] {
+        for architecture in ["aarch64", "x86_64"] {
+            assert!(images.iter().any(|image| {
+                image["system"] == system
+                    && image["architecture"] == architecture
+                    && image["superseded"] == false
+            }));
+        }
+    }
+    assert!(images.iter().all(|image| image["usedBy"] == json!([])));
+
+    // More Linux machines than one page of the store, then the other platforms.
+    let image = |index: usize| ImageRef {
+        id: images[index]["id"].as_str().unwrap().parse().unwrap(),
+    };
+    let linux = 0..u128::from(canaveral_domain::MAX_PAGE_SIZE) + 1;
+    let mut machines: Vec<_> = linux
+        .map(|index| (10_000 + index, VmBoot::Linux { image: image(0) }))
+        .collect();
+    machines.push((20_001, VmBoot::Macos { image: image(1) }));
+    machines.push((
+        20_002,
+        VmBoot::Windows {
+            install_media: image(2),
+            uefi: true,
+            vtpm: true,
+        },
+    ));
+    let unlisted = ImageRef { id: id(990) };
+    machines.push((20_003, VmBoot::Linux { image: unlisted }));
+    let mut expected = vec![BTreeSet::new(); images.len()];
+    for (index, boot) in machines {
+        let used = match &boot {
+            VmBoot::Linux { image } if *image == unlisted => None,
+            VmBoot::Linux { .. } => Some(0),
+            VmBoot::Macos { .. } => Some(1),
+            VmBoot::Windows { .. } => Some(2),
+        };
+        if let Some(used) = used {
+            expected[used].insert(id(index));
+        }
+        let mut spec = permanent_spec(PermanentKind::Vm);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        if matches!(boot, VmBoot::Windows { .. }) {
+            vm.architecture = "x86_64".into();
+        }
+        vm.boot = boot;
+        proposal(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            Mutation::CreatePermanent {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: f.project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id: id(index),
+                },
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
+    }
+    let after = cli(&server, &session, &list).await;
+    // The answer is also what the contract's own types accept.
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(after.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    let used: Vec<BTreeSet<Uuid>> = after["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
+        .collect();
+    assert_eq!(used, expected);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_project_adds_its_own_image_by_address_and_removes_it() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let image = |rest: &[&str]| -> Vec<String> {
+        ["image", "--organisation", &org, "--project", &project]
+            .iter()
+            .chain(rest)
+            .map(|word| (*word).to_owned())
+            .collect()
+    };
+    let run = async |rest: &[&str]| {
+        let words = image(rest);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        cli(&server, &session, &words).await
+    };
+    let checksum = format!("sha512:{}", "cd".repeat(64));
+    let own = id(800).to_string();
+    let address = "https://images.example.com/base.raw";
+    let added = run(&[
+        "add",
+        "Our base",
+        "--from",
+        address,
+        "--checksum",
+        &checksum,
+        "--architecture",
+        "amd64",
+        "--format",
+        "raw",
+        "--id",
+        &own,
+    ])
+    .await;
+    assert_eq!(added["version"], 1);
+    assert_eq!(added["spec"]["format"], "raw");
+
+    let list = run(&["list"]).await;
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(list.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    assert_eq!(
+        list["images"][0],
+        json!({
+            "id": own, "own": true, "system": "other", "version": null,
+            "name": "Our base", "build": null, "architecture": "x86_64",
+            "downloadBytes": null, "source": address, "checksum": checksum,
+            "superseded": false, "usedBy": [],
+        })
+    );
+    assert_eq!(list["images"][1]["own"], false);
+
+    // An address without a checksum, and the ID of a listed image.
+    let admin = || f.auth("project_admin");
+    let base = format!("/organisations/{org}/projects/{project}/system-images");
+    let spec = serde_json::to_value(own_image_spec()).unwrap();
+    let mut moving = spec.clone();
+    moving.as_object_mut().unwrap().remove("checksum");
+    let listed = list["images"][1]["id"].as_str().unwrap().to_owned();
+    for (target, body, code) in [
+        (id(801).to_string(), moving, ErrorCode::InvalidRequest),
+        (listed, spec, ErrorCode::AlreadyExists),
+    ] {
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/{target}"),
+                admin(),
+                Some(body),
+                None,
+            )
+            .await
+            .code(code);
+    }
+
+    let mut vm = permanent_spec(PermanentKind::Vm);
+    let PermanentConfig::Vm(config) = &mut vm.workload else {
+        unreachable!()
+    };
+    config.boot = VmBoot::Linux {
+        image: ImageRef { id: id(800) },
+    };
+    let create = Mutation::CreatePermanent {
+        object: Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Vm,
+            },
+            id: id(10_000),
+        },
+        spec: Box::new(vm),
+        manager: PermanentManager::Direct,
+    };
+    proposal(&f.s, session_actor(admin()), create, None, time()).await;
+    let list = run(&["list"]).await;
+    assert_eq!(list["images"][0]["usedBy"], json!([id(10_000)]));
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/{own}"),
+            admin(),
+            None,
+            Some(1),
+        )
+        .await
+        .code(ErrorCode::SystemImageInUse);
+
+    let unused = Mutation::AddOwnImage {
+        object: own_image_object(f.project, id(801)),
+        spec: Box::new(own_image_spec()),
+    };
+    proposal(&f.s, session_actor(admin()), unused, None, time()).await;
+    let own_images = async || {
+        let list = run(&["list"]).await;
+        let images = list["images"].as_array().unwrap().clone();
+        let own = images.into_iter().filter(|image| image["own"] == true);
+        own.map(|image| image["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(own_images().await, [json!(id(800)), json!(id(801))]);
+    run(&["remove", &id(801).to_string()]).await;
+    assert_eq!(own_images().await, [json!(id(800))]);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -8097,11 +9107,11 @@ async fn volume_http_replay_watch_and_missing_foreign_match() {
             Some(2),
         )
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     server
         .send(Method::DELETE, &path, viewer, None, Some(2))
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     let replay = server
         .send_id(Method::PATCH, &path, owner, Some(grow), Some(1), grow_id)
         .await;
@@ -8534,10 +9544,12 @@ fn vm_host_id(actor: &str) -> Uuid {
 /// Enrols and activates a host whose only role is the VM host role, through
 /// real commands, as the phase 1 drain target.
 async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
-    seed_host(f, node_id, HostRole::Vm).await
+    let inventory = volume_matrix_node(f, f.node).await.inventory;
+    seed_host(f, node_id, HostRole::Vm, inventory).await
 }
 
-async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
+/// Enrols and activates a host with this one role, through real commands.
+async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole, inventory: NodeInventory) -> Node {
     let local = volume_matrix_node(f, f.node).await;
     let control = NodeActor {
         node_id: f.node,
@@ -8559,7 +9571,7 @@ async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
             name: None,
             roles: Some(NodeRoles {
                 control: false,
-                host: [role].into_iter().collect(),
+                host: [role].into(),
             }),
         },
         None,
@@ -8576,9 +9588,9 @@ async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
         Mutation::EnrolNode {
             node_id,
             previous_incarnation: None,
-            name: "Fixture VM host".into(),
-            inventory: local.inventory.clone(),
-            mesh_public_key: format!("vm-host-{node_id}"),
+            name: "Fixture host".into(),
+            inventory,
+            mesh_public_key: format!("host-{node_id}"),
             enrolment_public_key: None,
             endpoints: vec![],
         },
@@ -8591,7 +9603,7 @@ async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
         Actor::Node(control),
         Mutation::ActivateNode {
             node: host,
-            certificate_fingerprint: format!("vm-host-cert-{node_id}"),
+            certificate_fingerprint: format!("host-cert-{node_id}"),
             certificate_issuer: issuer,
             control_ca: None,
         },
@@ -8600,7 +9612,7 @@ async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole) -> Node {
     )
     .await
     else {
-        panic!("VM host did not activate")
+        panic!("the host did not activate")
     };
     active
 }
@@ -8746,7 +9758,8 @@ async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
 #[tokio::test]
 async fn node_placement_drains_a_container_host() {
     let f = Fixture::build().await;
-    let host = seed_host(&f, id(927), HostRole::Container).await;
+    let inventory = volume_matrix_node(&f, f.node).await.inventory;
+    let host = seed_host(&f, id(927), HostRole::Container, inventory).await;
     let server = f.serve().await;
     for (offset, draining) in [(0, true), (1, false)] {
         let changed = server
@@ -9106,9 +10119,101 @@ async fn volume_snapshot_cli_says_the_cost_and_restores() {
     assert_eq!(created["restoredFrom"], snapshot);
     assert_eq!(created["spec"]["sizeBytes"], 4096);
     assert_eq!(created["spec"]["name"], "orders-restored");
+    let version = async || run(&["show", &volume]).await["version"].to_string();
+    let now = version().await;
+    let set = [
+        "snapshot",
+        "schedule",
+        &volume,
+        "--keep",
+        "3",
+        "--version",
+        &now,
+    ];
+    let set = run(&set).await;
+    assert_eq!(set["snapshotSchedule"]["everyHours"], 24);
+    assert_eq!(set["snapshotSchedule"]["keep"], 3);
+    let now = version().await;
+    let ended = run(&["snapshot", "unschedule", &volume, "--version", &now]).await;
+    assert_eq!(ended["snapshotSchedule"], Value::Null);
     let _ = run(&["delete", &restored, "--version", "1"]).await;
     let gone = run(&["snapshot", "delete", &snapshot, "--version", "2"]).await;
     assert_eq!(gone["state"], "deleting");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn volume_snapshot_schedule_is_set_by_an_owner_and_shows_how_it_goes() {
+    let f = Fixture::build().await;
+    let host = seed_used_volumes(&f, &[6080]).await;
+    let owner = session_actor(f.auth("project_admin"));
+    let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+    let (deploy, owner) = (Auth::key(&token), f.auth("project_admin"));
+    let server = f.serve().await;
+    let volume = format!("{}/volumes/{}", f.project_path(), id(6080));
+    let path = format!("{volume}/snapshot-schedule");
+    let shown = async || {
+        server
+            .send(Method::GET, &volume, owner, None, None)
+            .await
+            .json()
+    };
+    let before = shown().await;
+    assert_eq!(before["snapshotSchedule"], Value::Null);
+    let version = before["version"].as_u64();
+
+    // One that keeps less removes snapshots, so a deploy key cannot set it.
+    server
+        .send(Method::PUT, &path, &deploy, Some(json!({})), version)
+        .await
+        .code(ErrorCode::NotFound);
+    for body in [json!({"everyHours": 0}), json!({"keep": 91})] {
+        server
+            .send(Method::PUT, &path, owner, Some(body), version)
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let set = server
+        .send(Method::PUT, &path, owner, Some(json!({})), version)
+        .await;
+    set.assert_status(200);
+    let set = set.json()["snapshotSchedule"].clone();
+    assert_eq!((&set["everyHours"], &set["keep"]), (&json!(24), &json!(7)));
+    assert_eq!(set["lastReadyAt"], Value::Null);
+
+    // The node asks for its work, and the snapshot is one of the usual ones.
+    let run = Mutation::RunVolumeSnapshotSchedule {
+        object: volume_object(f.project, id(6080)),
+        snapshot_id: id(6081),
+    };
+    let ran = proposal(&f.s, Actor::Node(host), run, None, time()).await;
+    assert_eq!(ran, Applied::Empty);
+    finish_snapshot(&f, host, 6081).await;
+    let list = format!("{}/volume-snapshots", f.project_path());
+    let list = server.send(Method::GET, &list, owner, None, None).await;
+    let made = &list.json()["items"][0];
+    assert_eq!(
+        (&made["scheduled"], &made["state"]),
+        (&json!(true), &json!("ready"))
+    );
+    let after = shown().await;
+    let schedule = &after["snapshotSchedule"];
+    assert_eq!(schedule["lastReadyAt"], made["createdAt"]);
+    let next = set["nextAt"].as_u64().unwrap() + 24 * 3600;
+    assert_eq!(schedule["nextAt"], next);
+    assert_eq!(schedule["problem"], Value::Null);
+
+    let ended = server
+        .send(
+            Method::DELETE,
+            &path,
+            owner,
+            None,
+            after["version"].as_u64(),
+        )
+        .await;
+    ended.assert_status(200);
+    assert_eq!(ended.json()["snapshotSchedule"], Value::Null);
     server.stop().await;
 }
 
@@ -9223,5 +10328,324 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         )
         .await;
     reply.code(ErrorCode::NotFound);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
+    use canaverald::node_system::{
+        Answer, Health, HealthState, Hours, Hub, Install, Request, System, Track,
+    };
+    let f = Fixture::build().await;
+    let listener = BoundListener::bind(ListenConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let hub = Arc::new(Hub::default());
+    diagnostics.systems = Arc::clone(&hub);
+    let node = NodeActor {
+        node_id: diagnostics.node_id,
+        incarnation: diagnostics.incarnation,
+    };
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let path = format!("/nodes/{}/system", node.node_id);
+    let operator = f.auth("operator");
+
+    // Nothing is known yet, so nothing can be asked.
+    let read = || server.send(Method::GET, &path, operator, None, None);
+    let none = read().await;
+    none.assert_status(200);
+    assert_eq!(none.json()["state"], "none");
+    assert!(none.json()["system"].is_null());
+    let boot = json!({"bootId": id(77)});
+    let ask = |what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move {
+            let reply = server
+                .send(Method::POST, &path, operator, Some(body), None)
+                .await;
+            reply.assert_status(200);
+            reply.json()["outcome"].as_str().unwrap().to_owned()
+        }
+    };
+    assert_eq!(ask("restart", boot.clone()).await, "undelivered");
+    for wrong in [json!({}), json!({"bootId": id(77), "force": true})] {
+        server
+            .send(
+                Method::POST,
+                &format!("{path}/restart"),
+                operator,
+                Some(wrong),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+
+    let system = System {
+        name: "Canaveral OS".into(),
+        version: "7".into(),
+        boot_id: id(77),
+        health: Health {
+            state: HealthState::Healthy,
+            message: None,
+        },
+        restarting: false,
+        actions: vec!["restart".into(), "update".into()],
+        updates: Some(serde_json::from_value(json!({"track": "dev", "state": "idle"})).unwrap()),
+    };
+    hub.record(node, system.clone(), time());
+    let current = read().await.json();
+    assert_eq!(current["state"], "current");
+    assert_eq!(current["system"]["version"], "7");
+    assert_eq!(current["system"]["bootId"], json!(id(77)));
+    assert_eq!(current["system"]["updates"]["track"], "dev");
+
+    // Each request reaches the machine once, with the start it names.
+    for (what, answer, outcome) in [
+        ("restart", Some(Answer::Accepted), "accepted"),
+        ("update", Some(Answer::Changed), "changed"),
+        ("update", Some(Answer::Busy), "busy"),
+        ("update", Some(Answer::Unsupported), "unsupported"),
+        ("restart", Some(Answer::Refused), "refused"),
+        ("restart", None, "unknown"),
+    ] {
+        let (heard, ()) = tokio::join!(ask(what, boot.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let (Request::Restart(order) | Request::Update(order)) = job.request else {
+                panic!("a status was asked");
+            };
+            assert_eq!(
+                matches!(job.request, Request::Restart(_)),
+                what == "restart"
+            );
+            assert_eq!(order.boot_id, id(77));
+            if let Some(answer) = answer {
+                job.answer.send(answer).unwrap();
+            }
+        });
+        assert_eq!(heard, outcome);
+    }
+
+    // Settings and the way back are checked before they reach the machine, and
+    // only a machine that knows them gets them.
+    let send = |method: Method, what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(method, &path, operator, Some(body), None).await }
+    };
+    let night = json!({
+        "bootId": id(77), "track": "stable", "install": "night",
+        "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+    });
+    let previous = json!({"bootId": id(77), "version": "6"});
+    let unknown = send(Method::PUT, "update-settings", night.clone()).await;
+    assert_eq!(unknown.json()["outcome"], "unsupported");
+    let mut newer = system.clone();
+    newer
+        .actions
+        .extend(["update-settings".into(), "go-back".into()]);
+    hub.record(node, newer, time());
+    for wrong in [
+        json!({"bootId": id(77)}),
+        json!({"bootId": id(77), "track": "weekly"}),
+        json!({"bootId": id(77), "track": "none", "install": "at-once"}),
+        json!({"bootId": id(77), "track": "dev", "nightHours": {"from": 1, "to": 2}}),
+        json!({"bootId": id(77), "track": "dev", "install": "night", "nightHours": {"from": 1, "to": 1}}),
+    ] {
+        let reply = send(Method::PUT, "update-settings", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    for version in ["", "6\u{1b}[0m"] {
+        let wrong = json!({"bootId": id(77), "version": version});
+        let reply = send(Method::POST, "go-back", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    let (reply, ()) = tokio::join!(send(Method::PUT, "update-settings", night), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::UpdateSettings(settings) = job.request else {
+            panic!("other than settings were asked");
+        };
+        assert_eq!(settings.boot_id, id(77));
+        assert_eq!(settings.track, Track::Stable);
+        assert_eq!(settings.install, Some(Install::Night));
+        assert_eq!(settings.night_hours, Some(Hours { from: 22, to: 4 }));
+        assert!(settings.take_older);
+        job.answer.send(Answer::Accepted).unwrap();
+    });
+    reply.assert_status(200);
+    assert_eq!(reply.json()["outcome"], "accepted");
+    let (reply, ()) = tokio::join!(send(Method::POST, "go-back", previous), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::GoBack(order) = job.request else {
+            panic!("other than the way back was asked");
+        };
+        assert_eq!((order.boot_id, order.version.as_str()), (id(77), "6"));
+        job.answer.send(Answer::Changed).unwrap();
+    });
+    assert_eq!(reply.json()["outcome"], "changed");
+
+    // A look at the machine comes from the machine itself, and only the kind
+    // that was asked.
+    let look = |what: &str| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(Method::GET, &path, operator, None, None).await }
+    };
+    let none = look("services").await;
+    none.assert_status(200);
+    assert_eq!(none.json()["outcome"], "unsupported");
+    let mut open = system.clone();
+    open.actions = [
+        "services",
+        "log",
+        "hardware",
+        "network",
+        "restart-service",
+        "shut-down",
+    ]
+    .map(Into::into)
+    .into();
+    hub.record(node, open, time());
+    for wrong in [
+        "log?lines=0",
+        "log?lines=501",
+        "log?service=*.service",
+        "log?boot=1",
+    ] {
+        look(wrong).await.code(ErrorCode::InvalidRequest);
+    }
+    let service = json!({
+        "name": "canaveral-core.service", "description": "Canaveral", "state": "active",
+        "startedAt": 5, "startId": "aa", "restartable": true,
+    });
+    let line = json!({"at": 5, "from": "canaveral-core.service", "level": 6, "text": "ready"});
+    let hardware = json!({
+        "model": "Example", "threads": 2, "memoryBytes": 1024, "spaceBytes": 100, "freeBytes": 40,
+        "disks": [{"name": "sda", "bytes": 4096, "removable": false}],
+        "networks": [{
+            "name": "end0", "kind": "ether", "state": "routable", "addresses": ["192.0.2.7/24"],
+            "gateways": [], "nameServers": [],
+        }],
+    });
+    let network = json!({
+        "settings": {
+            "port": "52:54:00:12:34:56", "address": "192.0.2.7/24", "nameServers": ["192.0.2.1"],
+        },
+        "change": {"id": id(5), "state": "undone", "message": "It did not work."},
+    });
+    for (what, asked, answer, field, value) in [
+        (
+            "services",
+            json!({"request": "services"}),
+            json!({"answer": "services", "with": [service]}),
+            "services",
+            json!([service]),
+        ),
+        (
+            "log?lines=7&service=canaveral-core.service",
+            json!({"request": "log", "lines": 7, "service": "canaveral-core.service"}),
+            json!({"answer": "log", "with": {"lines": [line]}}),
+            "lines",
+            json!([line]),
+        ),
+        (
+            "hardware",
+            json!({"request": "hardware"}),
+            json!({"answer": "hardware", "with": hardware}),
+            "hardware",
+            hardware,
+        ),
+        (
+            "network",
+            json!({"request": "network"}),
+            json!({"answer": "network", "with": network}),
+            "network",
+            network,
+        ),
+    ] {
+        let (reply, ()) = tokio::join!(look(what), async {
+            let job = hub.collect(node).await.unwrap();
+            assert_eq!(serde_json::to_value(&job.request).unwrap(), asked);
+            let answer: Answer = serde_json::from_value(answer).unwrap();
+            assert!(answer.valid(&job.request));
+            assert!(!answer.valid(&Request::Status {}));
+            job.answer.send(answer).unwrap();
+        });
+        reply.assert_status(200);
+        assert_eq!(reply.json()["outcome"], "answered");
+        assert_eq!(reply.json()[field], value);
+    }
+    for (method, what, body, asked) in [
+        (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77), "settings": {
+                "port": "52:54:00:12:34:56", "address": "192.0.2.8/24", "router": "192.0.2.1",
+                "nameServers": ["192.0.2.1"],
+            }}),
+            "try_network",
+        ),
+        (
+            Method::PUT,
+            "network",
+            json!({"bootId": id(77)}),
+            "try_network",
+        ),
+        (
+            Method::POST,
+            "network/keep",
+            json!({"changeId": id(5)}),
+            "keep_network",
+        ),
+        (
+            Method::POST,
+            "restart-service",
+            json!({"service": "canaveral-core.service", "startId": "aa"}),
+            "restart_service",
+        ),
+        (Method::POST, "shut-down", boot.clone(), "shut_down"),
+    ] {
+        let (reply, ()) = tokio::join!(send(method, what, body.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let mut heard = serde_json::to_value(&job.request).unwrap();
+            assert_eq!(heard["request"], asked);
+            heard
+                .as_object_mut()
+                .unwrap()
+                .retain(|name, _| body.get(name).is_some());
+            assert_eq!(heard, body);
+            job.answer.send(Answer::Accepted).unwrap();
+        });
+        assert_eq!(reply.json()["outcome"], "accepted");
+    }
+    for settings in [
+        json!({"port": "end0"}),
+        json!({"port": "52:54:00:12:34:56", "router": "192.0.2.1"}),
+        json!({"port": "52:54:00:12:34:56", "password": "example"}),
+    ] {
+        let wrong = json!({"bootId": id(77), "settings": settings});
+        let reply = send(Method::PUT, "network", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    let wrong = json!({"service": "canaveral-core.service; reboot"});
+    send(Method::POST, "restart-service", wrong)
+        .await
+        .code(ErrorCode::InvalidRequest);
+
+    // A silent machine keeps its last report, and is not asked.
+    hub.record(node, system, time() - 120);
+    let outdated = read().await.json();
+    assert_eq!(outdated["state"], "outdated");
+    assert_eq!(outdated["system"]["version"], "7");
+    assert_eq!(ask("update", boot).await, "undelivered");
     server.stop().await;
 }

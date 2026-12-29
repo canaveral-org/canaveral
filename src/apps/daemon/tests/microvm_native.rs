@@ -11,7 +11,9 @@ use canaveral_domain::{
     EphemeralKind, EphemeralLease, EphemeralRequest, EphemeralSpec, EphemeralState, ImageSource,
     NodeActor, ProjectScope, Resources, WorkloadKind,
 };
-use canaveral_vm::{firecracker, Architecture, Boot, BootDisk, ContinuousInstant, Limits};
+use canaveral_vm::{
+    firecracker, Architecture, Boot, BootDisk, ContinuousInstant, DriverError, ErrorCode, Limits,
+};
 use canaverald::compute::{
     microvm::{InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm},
     ResolvedBoot,
@@ -234,6 +236,7 @@ fn request(lease: Uuid, seconds: u64) -> EphemeralRequest {
             priority: 1,
             level: None,
             preemptible: true,
+            pause_at_end: false,
             queue_deadline: NOW + 100,
         },
         created_at: NOW,
@@ -253,6 +256,10 @@ fn request(lease: Uuid, seconds: u64) -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            startup_millis: None,
+            kept_until: None,
+            resumed_until: None,
+            pause_problem: None,
         }),
     }
 }
@@ -271,7 +278,15 @@ impl Lease {
         };
         let started = Instant::now();
         loop {
-            match lease.step(runtime).unwrap() {
+            let progress = match lease.step(runtime) {
+                // The hypervisor of a busy host can miss the short time it has to
+                // answer. The node then tries again.
+                Err(LeaseError::Driver(DriverError::OutcomeUnknown(
+                    ErrorCode::CannotObserveHypervisorState,
+                ))) => LeaseProgress::Pending,
+                step => step.unwrap(),
+            };
+            match progress {
                 LeaseProgress::Ready { startup } => {
                     println!("ready after {} ms", startup.as_millis());
                     break;

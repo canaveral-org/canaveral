@@ -23,7 +23,7 @@ pub(super) struct ComposedEndpoints<'r, R: Reader> {
     pub(super) reader: &'r R,
 }
 
-fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
+pub(super) fn service_object(project: ProjectScope, service_id: Uuid) -> Object {
     obj(
         Collection::Permanent {
             project,
@@ -85,7 +85,9 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
 
 /// What the caller may reach on `port` of the service `object` from outside
 /// the cluster. The caller needs the right to connect in the service's
-/// project, and the port must say that it is open to clients.
+/// project, and the port must say that it is open to clients. For a member the
+/// project must also show the service: any other is to them as if it did not
+/// exist.
 pub(super) fn client_target(
     reader: &impl Reader,
     identity: Identity,
@@ -107,11 +109,10 @@ pub(super) fn client_target(
         Action::ConnectClient,
         Target::Object(object),
     )?;
-    let principal = match identity {
-        Identity::Person { account, .. } => ClientPrincipal::Account(account),
-        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
-        _ => return Err(ErrorCode::NotFound.into()),
-    };
+    if matches!(identity, Identity::Person { .. }) && !sees(reader, identity, object)? {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let principal = principal(identity)?;
     let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
         return Err(ErrorCode::NotFound.into());
     };
@@ -136,17 +137,84 @@ pub(super) fn client_target(
         .collect();
     Ok(ClientTarget {
         principal,
-        port,
+        door: ClientDoor::Port(port),
         copies,
     })
+}
+
+fn principal(identity: Identity) -> Decision<ClientPrincipal> {
+    match identity {
+        Identity::Person { account, .. } => Ok(ClientPrincipal::Account(account)),
+        Identity::Key { object, .. } => Ok(ClientPrincipal::ProjectKey(object.id)),
+        _ => Err(ErrorCode::NotFound.into()),
+    }
+}
+
+/// What the caller may reach of the virtual machine `object` from outside
+/// the cluster. A machine that is off, or that has no lasting execution on a
+/// host, has no copy.
+pub(super) fn vm_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    door: VmDoor,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Vm,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(reader, identity, Action::OperateVm, Target::Object(object))?;
+    let principal = principal(identity)?;
+    let Some(Resource::Permanent(vm)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    if vm.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_in(reader, object, 0, &vm, clock)?
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .into_iter()
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        door: door.into(),
+        copies,
+    })
+}
+
+/// Whether a person may know of the service `object`: they read what the
+/// project runs, or the project shows it to its members.
+fn sees(reader: &impl Reader, identity: Identity, object: Object) -> Decision<bool> {
+    match check(
+        reader,
+        identity,
+        Action::ReadPermanent,
+        Target::Object(object),
+    ) {
+        Ok(()) => return Ok(true),
+        Err(Failure::Rejected(_)) => {}
+        Err(error) => return Err(error),
+    }
+    let Some(project) = object.collection.project() else {
+        return Ok(false);
+    };
+    Ok(apps::get(&OwnerView::reader(reader), project, object.id)?.is_some())
 }
 
 /// The project whose endpoints the execution `consumer` may read, with the
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is
-/// `PermanentReportAuthority`; a consumer that is not a service, a host that
-/// may no longer run the project's containers and an execution that is not
-/// runnable under exactly the consumer's permit are `NotFound`.
+/// `PermanentReportAuthority`; a consumer that is neither a service nor a
+/// virtual machine, a host that may no longer run the project's work and an
+/// execution that is not runnable under exactly the consumer's permit are
+/// `NotFound`.
 pub(super) fn consumer_project(
     reader: &impl Reader,
     identity: Identity,
@@ -161,15 +229,16 @@ pub(super) fn consumer_project(
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
     let Collection::Permanent {
-        resource_kind: PermanentKind::Service,
+        resource_kind: kind @ (PermanentKind::Service | PermanentKind::Vm),
         project,
     } = consumer.object.collection
     else {
         return Err(ErrorCode::NotFound.into());
     };
-    if !canaveral_domain_container::serves(
+    if !super::container::placement::keeps_kind(
         &mutation::cluster_view::node_at(reader, actor)?,
         project,
+        kind,
     ) {
         return Err(ErrorCode::NotFound.into());
     }
@@ -180,14 +249,15 @@ pub(super) fn consumer_project(
     Ok(project)
 }
 
-/// The ready service replicas behind `assignments` of `project`'s network,
-/// in assignment order. Each assignment must be a reservation of exactly that
-/// node and assignment in `collection`, or the read is `Corrupt`. A replica
-/// that is not ready at `clock`, runs on another node or generation, or
-/// whose host may no longer serve the project is skipped.
+/// The ready service replicas and virtual machines behind `assignments` of
+/// `project`'s network, in assignment order. Each assignment must be a
+/// reservation of exactly that node and assignment by one of those two kinds
+/// in `project`, or the read is `Corrupt`. A replica that is not ready at
+/// `clock`, runs on another node or generation, or whose host may no longer
+/// serve the project is skipped.
 pub(super) fn project_candidates(
     reader: &impl Reader,
-    collection: Collection,
+    project: ProjectScope,
     assignments: &[(NodeActor, Uuid)],
     clock: Timestamp,
 ) -> Decision<Vec<EndpointCandidate>> {
@@ -198,8 +268,15 @@ pub(super) fn project_candidates(
         else {
             return Err(StoreError::Corrupt.into());
         };
+        let named = matches!(
+            held.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
+                project: held,
+            } if held == project
+        );
         if held.node != node
-            || held.object.collection != collection
+            || !named
             || permanent_assignment(held.object, held.replica) != assignment
         {
             return Err(StoreError::Corrupt.into());
@@ -225,9 +302,11 @@ pub(super) fn project_candidates(
     Ok(candidates)
 }
 
-/// Only publish names that are unique among the project's declared services.
-/// A service without ready replicas still blocks an ambiguous label. Bound
-/// the read by the endpoint budget and omit aliases if uniqueness cannot be
+/// Only publish names that are unique among the project's declared services
+/// and the virtual machines that can join its network. One that is not ready still blocks an ambiguous
+/// label, but one that is being deleted has given its name up: its host may
+/// stay away, and its replacement must not wait for that. Bound the read of
+/// each kind by the endpoint budget and omit aliases if uniqueness cannot be
 /// determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
@@ -242,31 +321,45 @@ pub(crate) fn project_endpoint_aliases(
         return Ok(BTreeMap::new());
     }
 
-    let collection = Collection::PermanentLive {
-        project: snapshot.project,
-        resource_kind: PermanentKind::Service,
-    };
     let mut names = BTreeMap::new();
-    let complete = every_row(reader, collection, |object, record| {
-        let Record::Resource(Resource::Permanent(value)) = record else {
-            return Err(StoreError::Corrupt);
+    for resource_kind in [PermanentKind::Service, PermanentKind::Vm] {
+        let collection = Collection::PermanentLive {
+            project: snapshot.project,
+            resource_kind,
         };
-        if value.project != snapshot.project
-            || value.id != object.id
-            || value.spec.kind() != PermanentKind::Service
-        {
-            return Err(StoreError::Corrupt);
+        let mut budget = MAX_PROJECT_ENDPOINTS;
+        let complete = every_row(reader, collection, &mut budget, |object, record| {
+            let Record::Resource(Resource::Permanent(value)) = record else {
+                return Err(StoreError::Corrupt);
+            };
+            if value.project != snapshot.project
+                || value.id != object.id
+                || value.spec.kind() != resource_kind
+            {
+                return Err(StoreError::Corrupt);
+            }
+            if value.state != PermanentState::Desired || !valid_alias(&value.spec.name) {
+                return Ok(());
+            }
+            // Any other machine is on no project network and takes no name.
+            let object = obj(
+                Collection::Permanent {
+                    project: snapshot.project,
+                    resource_kind,
+                },
+                value.id,
+            );
+            if super::container::placement::for_executor(reader, object, &value)? {
+                names
+                    .entry(value.spec.name)
+                    .and_modify(|id| *id = None)
+                    .or_insert(Some(value.id));
+            }
+            Ok(())
+        })?;
+        if !complete {
+            return Ok(BTreeMap::new());
         }
-        if valid_alias(&value.spec.name) {
-            names
-                .entry(value.spec.name)
-                .and_modify(|id| *id = None)
-                .or_insert(Some(value.id));
-        }
-        Ok(())
-    })?;
-    if !complete {
-        return Ok(BTreeMap::new());
     }
     Ok(names
         .into_iter()
@@ -295,7 +388,8 @@ pub(crate) fn project_label(
         return Ok(None);
     };
     let mut unique = true;
-    let complete = every_row(reader, collection, |object, record| {
+    let mut budget = MAX_PROJECT_ENDPOINTS;
+    let complete = every_row(reader, collection, &mut budget, |object, record| {
         match record {
             Record::Resource(Resource::Project(value)) => {
                 unique &=
@@ -315,27 +409,27 @@ fn label_of(name: &str) -> Option<String> {
         .then_some(label)
 }
 
-/// Visit the rows of `collection` within the endpoint budget, and return
-/// whether that was all of them.
-fn every_row(
+/// Visit the rows of `collection` within the `remaining` budget, which each
+/// row takes one of, and return whether that was all of them.
+pub(super) fn every_row(
     reader: &impl Reader,
     collection: Collection,
+    remaining: &mut usize,
     mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
 ) -> StorageResult<bool> {
     let mut after = None;
-    let mut remaining = MAX_PROJECT_ENDPOINTS;
-    while remaining > 0 {
-        let limit = remaining.min(MAX_PAGE_SIZE.into());
+    while *remaining > 0 {
+        let limit = (*remaining).min(MAX_PAGE_SIZE.into());
         let rows = reader.objects(collection, after, limit)?;
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
             visit(object, record)?;
         }
+        *remaining -= count;
         if count < limit {
             return Ok(true);
         }
-        remaining -= count;
     }
     Ok(reader.next_object_id(collection, after)?.is_none())
 }
@@ -383,6 +477,7 @@ mod tests {
                         replicas: 1,
                         engine: None,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 version: 1,
@@ -397,6 +492,91 @@ mod tests {
             }))),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn only_a_machine_on_the_project_network_can_take_the_name_of_a_service() {
+        let project = project();
+        let mut tx = MemoryTransaction::default();
+        put_dns_service(&mut tx, project, 11, "db");
+        let snapshot = ProjectEndpointSnapshot {
+            version: 1,
+            project,
+            revision: Cursor(1),
+            clock: 10,
+            slices: Vec::new(),
+            endpoints: vec![crate::network::ProjectEndpoint {
+                service_id: Uuid::from_u128(11),
+                replica: 0,
+                permit: 1,
+                address: std::net::Ipv4Addr::new(10, 128, 0, 2),
+                valid_until: 50,
+            }],
+        };
+        let image = ImageRef {
+            id: Uuid::from_u128(30),
+        };
+        let linux = VmBoot::Linux { image };
+        let vm = obj(
+            Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Vm,
+            },
+            Uuid::from_u128(12),
+        );
+        for (boot, protection, taken) in [
+            (VmBoot::Macos { image }, PermanentProtection::Local, false),
+            (linux.clone(), PermanentProtection::FailoverProtected, false),
+            (linux, PermanentProtection::Local, true),
+        ] {
+            let live = Object {
+                collection: Collection::PermanentLive {
+                    project,
+                    resource_kind: PermanentKind::Vm,
+                },
+                ..vm
+            };
+            // Everything but the workload is as in the service's row.
+            let service = Object {
+                collection: Collection::PermanentLive {
+                    project,
+                    resource_kind: PermanentKind::Service,
+                },
+                id: Uuid::from_u128(11),
+            };
+            let service = RecordKey::Subject(Subject::Object(service));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&service).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.id = vm.id;
+            value.spec.workload = PermanentConfig::Vm(VmSpec {
+                architecture: "aarch64".into(),
+                resources: Resources {
+                    cpu_millicores: 1000,
+                    memory_bytes: 1 << 30,
+                    disk_bytes: 0,
+                    gpu_memory_bytes: 0,
+                },
+                boot,
+                volumes: Vec::new(),
+                secrets: Vec::new(),
+                stopped: false,
+                ssh_keys: Vec::new(),
+            });
+            tx.put(
+                RecordKey::Subject(Subject::Object(live)),
+                Record::Resource(Resource::Permanent(value)),
+            )
+            .unwrap();
+            tx.put(
+                RecordKey::PermanentProtection(vm),
+                Record::PermanentProtection(protection),
+            )
+            .unwrap();
+            let names = project_endpoint_aliases(&tx, &snapshot).unwrap();
+            assert_eq!(names.is_empty(), taken, "{protection:?}");
+        }
     }
 
     #[test]
@@ -444,6 +624,29 @@ mod tests {
         };
         let expected = BTreeMap::from([
             ("svc-friendly".into(), Uuid::from_u128(18)),
+            ("web".into(), Uuid::from_u128(11)),
+        ]);
+        assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
+
+        // A service being deleted holds no name, ready or not.
+        let delete = |tx: &mut MemoryTransaction, id| {
+            let collection = Collection::PermanentLive {
+                project,
+                resource_kind: PermanentKind::Service,
+            };
+            let key = RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(id))));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&key).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.state = PermanentState::Deleting;
+            tx.put(key, Record::Resource(Resource::Permanent(value)))
+                .unwrap();
+        };
+        delete(&mut tx, 13);
+        delete(&mut tx, 18);
+        let expected = BTreeMap::from([
+            ("duplicate".into(), Uuid::from_u128(12)),
             ("web".into(), Uuid::from_u128(11)),
         ]);
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
@@ -633,14 +836,21 @@ mod tests {
             refusal(&tx, Identity::Node(HOST), consumer(vm, foreign)),
             ErrorCode::PermanentReportAuthority
         );
-        // A consumer that is not a service, before the host is read: a stale
+        // A consumer that runs nothing, before the host is read: a stale
         // incarnation would otherwise refuse with its own code.
+        let route = Object {
+            collection: Collection::Permanent {
+                project: project(),
+                resource_kind: PermanentKind::Route,
+            },
+            ..service()
+        };
         let stale = NodeActor {
             incarnation: HOST.incarnation + 1,
             ..HOST
         };
         assert_eq!(
-            refusal(&tx, Identity::Node(stale), consumer(vm, stale)),
+            refusal(&tx, Identity::Node(stale), consumer(route, stale)),
             ErrorCode::NotFound
         );
         // An ineligible host, before its execution is read.
@@ -675,26 +885,21 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            project_candidates(&tx, service().collection, &[(HOST, assignment)], 50),
+            project_candidates(&tx, project(), &[(HOST, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
-        // So is a reservation of another collection or replica.
-        let vm = Collection::Permanent {
-            project: project(),
-            resource_kind: PermanentKind::Vm,
+        // So is a reservation in another project.
+        let elsewhere = ProjectScope {
+            project_id: Uuid::from_u128(98),
+            ..project()
         };
         assert!(matches!(
-            project_candidates(&tx, vm, &[(other, assignment)], 50),
+            project_candidates(&tx, elsewhere, &[(other, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
         // An assignment without any reservation is corrupt too.
         assert!(matches!(
-            project_candidates(
-                &tx,
-                service().collection,
-                &[(HOST, Uuid::from_u128(99))],
-                50
-            ),
+            project_candidates(&tx, project(), &[(HOST, Uuid::from_u128(99))], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
     }

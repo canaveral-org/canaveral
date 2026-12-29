@@ -21,10 +21,10 @@ pub use service::{ServiceVolumeAction, ServiceVolumeDriver, ServiceVolumeSlot, S
 pub use service::{ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet};
 
 use canaveral_domain::{
-    volume_engine_id, volume_object, Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint,
-    LocalVolumeCursor, Mutation, NodeActor, Object, Operation, Outcome, Query, QueryKind, Store,
-    StoreError, Version, View, Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState,
-    VolumeEvent, VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
+    volume_object, Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, LocalVolumeCursor,
+    Mutation, NodeActor, Object, Operation, Outcome, Query, QueryKind, Store, StoreError, Version,
+    View, Volume, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
+    VolumeOperation, VolumeRefusal, VolumeReport, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -42,13 +42,20 @@ pub enum VolumeEffect {
     Observe,
 }
 
+impl VolumeEffect {
+    /// Whether a full disk is a reason to wait, and to say so.
+    fn takes_room(self) -> bool {
+        matches!(self, Self::Provision { .. } | Self::Grow { .. })
+    }
+}
+
 /// One engine call, taken unchanged from a committed dispatch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeCall {
     /// The node's committed operation sequence.
     pub operation_id: Version,
-    /// `volume_engine_id` of the volume object.
+    /// The volume as its node's engine knows it: `VolumeCopy::engine_volume`.
     pub volume: Uuid,
     pub copy: Uuid,
     /// The copy's fixed engine generation.
@@ -71,6 +78,8 @@ pub enum VolumeFault {
     Diverged(String),
     /// The driver has not been opened with committed floors.
     Closed,
+    /// The disk has no room. The engine changed nothing.
+    Full,
     /// I/O or another engine failure.
     Engine(String),
 }
@@ -164,6 +173,7 @@ type HostResult<T> = Result<T, StorageHostError>;
 #[derive(Clone, Copy)]
 struct Copy {
     id: Uuid,
+    volume: Uuid,
     node: NodeActor,
     epoch: Version,
     provision_started: bool,
@@ -176,6 +186,7 @@ struct Copy {
     observed_sequence: Version,
     attached: bool,
     dispatch: Option<VolumeDispatch>,
+    no_room: bool,
 }
 
 /// The next engine step for a copy without an outstanding dispatch.
@@ -378,7 +389,7 @@ impl<D: VolumeDriver> StorageHost<D> {
         Ok(match (object, next_after) {
             (None, None) => StorageScan::End,
             (None, Some(_)) => StorageScan::Skipped,
-            (Some(object), Some(id)) if volume_engine_id(object) == id => StorageScan::Visited {
+            (Some(object), Some(_)) => StorageScan::Visited {
                 object,
                 step: self.step(store, object).await?,
             },
@@ -398,14 +409,23 @@ impl<D: VolumeDriver> StorageHost<D> {
         if let Some(held) = self.prepare(store).await? {
             return Ok(held);
         }
+        let told = candidate.copy.no_room;
         let job = match owner.dispatch(store, candidate).await? {
             Ok(job) => job,
             Err(step) => return Ok(step),
         };
+        if job.dispatch.restore.is_some() {
+            // Only a host with its own snapshots can fill it, and an empty
+            // volume must never pass for the restored one.
+            return Ok(StorageStep::Held(VolumeHold::Restore));
+        }
         let event = match self.driver.call(job.call, job.floor) {
             Ok(event) => event,
             Err(fault) => {
                 self.open = false;
+                if !told && fault == VolumeFault::Full && job.call.effect.takes_room() {
+                    owner.report(store, job, VolumeEvent::NoRoom).await?;
+                }
                 return Ok(StorageStep::Held(VolumeHold::Fault(fault)));
             }
         };
@@ -523,6 +543,7 @@ impl VolumeAuthority {
         };
         let Some(copy) = copy.map(|copy| Copy {
             id: copy.id,
+            volume: copy.engine_volume(object),
             node: copy.node,
             epoch: copy.epoch,
             provision_started: copy.provision_started,
@@ -535,6 +556,7 @@ impl VolumeAuthority {
             observed_sequence: copy.observed_sequence,
             attached: copy.attachment.is_some(),
             dispatch: copy.dispatch,
+            no_room: copy.no_room,
         }) else {
             return Ok(Err(StorageStep::Unallocated));
         };
@@ -569,7 +591,15 @@ impl VolumeAuthority {
             volume,
             copy,
         } = candidate;
-        let dispatch = match copy.dispatch {
+        // A volume that waits for room on a full disk can still be deleted. The
+        // delete replaces an operation that changed nothing yet. If it did after
+        // all, with its report lost, then the delete finds and removes the copy.
+        let waits = |dispatch: &VolumeDispatch| {
+            copy.no_room
+                && volume.state == VolumeState::Deleting
+                && effect(dispatch).is_some_and(VolumeEffect::takes_room)
+        };
+        let dispatch = match copy.dispatch.filter(|dispatch| !waits(dispatch)) {
             Some(dispatch) => dispatch,
             None => {
                 let operation = match next(&volume, &copy) {
@@ -594,11 +624,7 @@ impl VolumeAuthority {
         let Some(effect) = effect(&dispatch) else {
             return Ok(Err(StorageStep::Held(VolumeHold::Attachment)));
         };
-        if dispatch.restore.is_some() {
-            // An empty volume must never pass for the restored one.
-            return Ok(Err(StorageStep::Held(VolumeHold::Restore)));
-        }
-        let volume_id = volume_engine_id(object);
+        let volume_id = copy.volume;
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })
             .await?
@@ -705,6 +731,7 @@ mod tests {
             drift: None,
             usage: None,
             restored_from: None,
+            snapshot_schedule: None,
             id: Uuid::from_u128(1),
             project: ProjectScope {
                 organisation_id: Uuid::from_u128(2),
@@ -727,6 +754,7 @@ mod tests {
     fn copy() -> Copy {
         Copy {
             id: Uuid::from_u128(4),
+            volume: Uuid::from_u128(1),
             node: NodeActor {
                 node_id: Uuid::from_u128(5),
                 incarnation: 1,
@@ -742,6 +770,7 @@ mod tests {
             observed_sequence: 1,
             attached: false,
             dispatch: None,
+            no_room: false,
         }
     }
 

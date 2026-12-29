@@ -144,13 +144,40 @@ pub(in crate::apply) fn prepare(
             unassign(reader, *node, *workload_id, *expected_revision, at)
         }
         Mutation::RemoveNode { node, force } => {
-            let Some((mut plan, copies)) =
-                mutation::remove_node(reader, *node, *force, command.if_match, at)?
+            let Some(mutation::NodeRemoval {
+                mut plan,
+                copies,
+                leases,
+            }) = mutation::remove_node(
+                reader,
+                holds,
+                *node,
+                *force,
+                rules.fence_removed_ephemerals(),
+                command.if_match,
+                at,
+            )?
             else {
                 return Ok(Plan::new(Applied::Empty));
             };
+            if !leases.is_empty() {
+                let mut returned = <_>::default();
+                // Ephemeral assignments have no project-network member.
+                for lease in leases {
+                    holds.fence(&mut plan, &mut returned, reader, lease, *node)?;
+                    prune_assignment(&mut plan, lease);
+                }
+                holds.finish_fence(&mut plan, returned);
+            }
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
+            mutation::settings::forget(
+                &mut plan,
+                reader,
+                crate::settings::SettingsPlace::Machine {
+                    node_id: node.node_id,
+                },
+            )?;
             storage::models::forget_node(&mut plan, reader, node.node_id)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
@@ -333,12 +360,16 @@ fn fence(
     for &workload in &exclusion.released {
         permanent::retire_released_vm(plan, reader, workload, node)?;
         holds.fence(plan, &mut returned, reader, workload, node)?;
-        plan.put(RecordKey::AssignmentRevision(workload), Record::Pruned);
-        plan.put(RecordKey::PermanentReservation(workload), Record::Pruned);
-        plan.put(RecordKey::AssignmentNode(workload), Record::Pruned);
+        prune_assignment(plan, workload);
     }
     holds.finish_fence(plan, returned);
     Ok(())
+}
+
+fn prune_assignment(plan: &mut Plan, workload: Uuid) {
+    plan.put(RecordKey::AssignmentRevision(workload), Record::Pruned);
+    plan.put(RecordKey::PermanentReservation(workload), Record::Pruned);
+    plan.put(RecordKey::AssignmentNode(workload), Record::Pruned);
 }
 
 /// Cluster releases the reservation, then Network retires the workload's
@@ -392,4 +423,27 @@ pub(in crate::apply) fn ephemeral_unassign(
 ) -> Decision<Plan> {
     let revision = mutation::lease_revision(reader, node, workload_id)?;
     unassign(reader, node, workload_id, revision, at)
+}
+
+/// Environment pauses a lease: only `resources` of it stay reserved.
+pub(in crate::apply) fn ephemeral_shrink(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::shrink_reservation(reader, node, lease_id, resources, at)
+}
+
+/// Environment resumes a paused lease: its node takes the whole `request`
+/// again, under the rules for a new one.
+pub(in crate::apply) fn ephemeral_grow(
+    reader: &impl Reader,
+    node: NodeActor,
+    lease_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    mutation::grow_reservation(reader, node, lease_id, request, at)
 }

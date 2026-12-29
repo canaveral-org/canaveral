@@ -9,8 +9,8 @@ use crate::{
     Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -31,6 +31,7 @@ pub enum Resource {
     Node(Node),
     NodeDefaults(NodeDefaults),
     PriorityLevels(Box<PriorityLevels>),
+    SettingChange(Box<crate::settings::SettingChange>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
@@ -39,6 +40,7 @@ pub enum Resource {
     VolumeSnapshot(Box<crate::VolumeSnapshot>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
+    OwnImage(Box<crate::OwnImage>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -82,6 +84,7 @@ impl Resource {
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
             Self::PriorityLevels(value) => value.version,
+            Self::SettingChange(_) => 1,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
@@ -89,6 +92,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
+            Self::OwnImage(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -108,6 +112,7 @@ impl Resource {
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
             Self::PriorityLevels(value) => value.version = version,
+            Self::SettingChange(_) => unreachable!("setting changes are append-only"),
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
@@ -115,6 +120,7 @@ impl Resource {
             Self::VolumeSnapshot(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
+            Self::OwnImage(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -269,6 +275,35 @@ pub enum Mutation {
         controller: NodeActor,
         time: crate::PlacementTime,
         action: Box<crate::RemotePlacement>,
+        /// Control places a service that names a secret only on a host that
+        /// delivers it. A command from before hosts did leaves this out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret_files: bool,
+    },
+    /// Create or replace the tile of a service on the members' dashboard.
+    ShowApp {
+        project: ProjectScope,
+        service_id: Uuid,
+        tile: crate::AppTile,
+    },
+    HideApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    /// The caller's own choice.
+    SetAppFavourite {
+        project: ProjectScope,
+        service_id: Uuid,
+        favourite: bool,
+    },
+    /// Tell the project's admins that an app does not work.
+    ReportApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    ClearAppReport {
+        project: ProjectScope,
+        service_id: Uuid,
     },
     CreateDatabase {
         object: Object,
@@ -307,6 +342,13 @@ pub enum Mutation {
         sealed: crate::SealedSecret,
     },
     DeleteSecret {
+        object: Object,
+    },
+    AddOwnImage {
+        object: Object,
+        spec: Box<crate::OwnImageSpec>,
+    },
+    RemoveOwnImage {
         object: Object,
     },
     CreateVolume {
@@ -355,6 +397,16 @@ pub enum Mutation {
     ReportVolumeSnapshot {
         object: Object,
         report: crate::VolumeSnapshotReport,
+    },
+    /// Turn the volume's own snapshots on, change them or turn them off.
+    SetVolumeSnapshotSchedule {
+        object: Object,
+        times: Option<crate::VolumeSnapshotTimes>,
+    },
+    /// Make the snapshot that is due, for the node that has the volume.
+    RunVolumeSnapshotSchedule {
+        object: Object,
+        snapshot_id: Uuid,
     },
     AllocateVolume {
         object: Object,
@@ -531,6 +583,15 @@ pub enum Mutation {
     SetNodeDefaults {
         roles: NodeRoles,
         budgets: NodeBudgets,
+    },
+    ChangeJoinDefaults {
+        roles: NodeRoles,
+        budgets: NodeBudgets,
+    },
+    ChangeSetting {
+        place: crate::settings::SettingsPlace,
+        key: String,
+        edit: crate::settings::SettingEdit,
     },
     SetPriorityLevels {
         edit: Box<PriorityLevelsEdit>,
@@ -786,7 +847,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },
@@ -795,6 +864,10 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
         lease_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        startup_millis: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admitted_at: Option<Timestamp>,
     },
     RenewEphemeral {
         project: ProjectScope,
@@ -803,6 +876,33 @@ pub enum Mutation {
         deadline: Timestamp,
     },
     ReleaseEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Stops the environment and keeps its disk on its node.
+    PauseEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Starts a paused environment again, once its node has room.
+    ResumeEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+    },
+    /// Its node stopped the environment, and only its disk is left there.
+    PausedEphemeral {
+        project: ProjectScope,
+        request_id: Uuid,
+        generation: u64,
+        lease_id: Uuid,
+        /// The node does not find that disk now.
+        files_missing: bool,
+    },
+    /// Gives a resuming environment its room back on the node of its disk.
+    AdmitResumedEphemeral {
         project: ProjectScope,
         request_id: Uuid,
         generation: u64,

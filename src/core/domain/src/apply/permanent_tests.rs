@@ -31,11 +31,13 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 })
                 .collect(),
             engine: None,
             stopped: false,
+            internet_access: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Tcp { port: 8080 },
@@ -104,7 +106,7 @@ fn create(object: Object, spec: PermanentSpec, manager: PermanentManager) -> Mut
     }
 }
 
-/// A create logged before schema 75 was refused for these values. It keeps
+/// A create logged before schema 83 was refused for these values. It keeps
 /// that answer when it is replayed, and a new one is accepted.
 #[test]
 fn a_create_replays_the_folder_rule_of_its_entry() {
@@ -138,7 +140,7 @@ fn a_create_replays_the_folder_rule_of_its_entry() {
     }
 }
 
-/// An edit logged before schema 75 keeps the exact refusal it got then, also
+/// An edit logged before schema 83 keeps the exact refusal it got then, also
 /// when it has another fault that the earlier version found first.
 #[test]
 fn an_edit_replays_the_exact_refusal_of_its_entry() {
@@ -152,7 +154,10 @@ fn an_edit_replays_the_exact_refusal_of_its_entry() {
         CommandRules::ServiceSecrets,
         CommandRules::VmSettings,
         CommandRules::HostDrain,
+        CommandRules::ServiceInternet,
+        CommandRules::SecretVariables,
         CommandRules::LevelOrder,
+        CommandRules::Settings,
     ];
     // The changed field, and the refusal with two replicas and with one.
     let changes = [
@@ -506,6 +511,93 @@ fn cluster_vm_planning_requires_recent_contact_and_linux_host_only_capacity() {
         condition.kind == PermanentConditionType::PlacementBlocked
             && condition.reason == "no_eligible_host"
     }));
+}
+
+#[test]
+fn a_vm_that_can_move_or_has_a_macos_guest_says_which_node_it_is_on() {
+    for macos in [false, true] {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        let object = object(project, PermanentKind::Vm, 995);
+        let mut vm = spec(PermanentKind::Vm, 10);
+        if let PermanentConfig::Vm(vm) = &mut vm.workload {
+            vm.secrets.clear();
+            if macos {
+                vm.boot = VmBoot::Macos {
+                    image: ImageRef { id: id(990) },
+                };
+            }
+        }
+        let create = if macos {
+            create(object, vm, PermanentManager::Direct)
+        } else {
+            Mutation::CreateClusterVm {
+                object,
+                spec: Box::new(vm),
+                manager: PermanentManager::Direct,
+            }
+        };
+        let created = resource_reply(run(&mut tx, command(owner, 50, None, create)));
+        let shown = |tx: &MemoryTransaction| {
+            let reply = read_view(
+                tx,
+                Query {
+                    actor: owner,
+                    at: 100,
+                    kind: QueryKind::Get(Subject::Object(object)),
+                },
+            );
+            let View::Resource(Resource::Permanent(vm)) = reply.unwrap().unwrap().value else {
+                panic!("missing VM detail");
+            };
+            vm.replica_steps
+        };
+        // It waits, and nothing says for which node.
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+        // One that moves never goes to a node that runs the cluster.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.roles.control = false;
+        if macos {
+            host.inventory.platform = HostPlatform::Macos;
+        }
+        put_node(&mut tx, host.clone());
+        let assigned = run(
+            &mut tx,
+            command(
+                Actor::Node(CONTROL),
+                51,
+                None,
+                Mutation::AssignPermanent {
+                    object,
+                    replica: 0,
+                    generation: created.generation,
+                    node: HOST,
+                    expected_revision: host.cluster.ledger_revision,
+                },
+            ),
+        );
+        assert!(
+            matches!(assigned, Applied::Resource(Resource::Node(_))),
+            "macOS: {macos}, {assigned:?}"
+        );
+        let placed = ReplicaSteps {
+            replica: 0,
+            remote_placement: RemotePlacementStep::Placed {
+                node_id: HOST.node_id,
+            },
+        };
+        assert_eq!(shown(&tx), [placed], "macOS: {macos}");
+        assert!(stored(&tx, object).replica_steps.is_empty());
+
+        // The place of an earlier version says nothing about this one.
+        let mut edited = stored(&tx, object);
+        edited.generation += 1;
+        put_resource(
+            &mut tx,
+            Subject::Object(object),
+            Resource::Permanent(Box::new(edited)),
+        );
+        assert_eq!(shown(&tx), [], "macOS: {macos}");
+    }
 }
 
 #[test]
@@ -1581,6 +1673,7 @@ fn permanent_and_ephemeral_compete_for_the_same_held_quota() {
                     priority: 1,
                     level: None,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },
@@ -3277,6 +3370,7 @@ fn service_limits_and_duplicate_ports_are_pinned() {
             interval_seconds: 10,
             timeout_seconds: 2,
             success_threshold: threshold,
+            path: None,
             failure_threshold: threshold,
         });
         assert_eq!(value.validate().is_ok(), (1..=20).contains(&threshold));
@@ -5388,6 +5482,7 @@ fn service_probe_pacing_survives_frozen_clock_and_exhausted_receipts() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     }));
     let host = Actor::Node(HOST);
@@ -5676,6 +5771,7 @@ fn service_freshness_keeps_the_issuer_margin_and_expires_at_the_boundary() {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 2,
+        path: None,
         failure_threshold: 1,
     }));
     let at = maintenance::clock(&tx).unwrap().at;
@@ -5779,6 +5875,7 @@ fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 2,
     }));
     let probe = |container, sequence, passed| Mutation::ReportServiceProbe {
@@ -6052,6 +6149,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
             interval_seconds: channel.interval,
             timeout_seconds: channel.timeout,
             success_threshold: 2,
+            path: None,
             failure_threshold: 2,
         }),
         channel.checked == 2,
@@ -6484,7 +6582,7 @@ fn a_vm_turns_off_and_on_and_keeps_its_settings() {
         value.conditions.iter().map(|entry| entry.kind).collect()
     };
 
-    // An entry logged before schema 64 keeps its refusal.
+    // An entry logged before schema 70 keeps its refusal.
     for config in [
         serde_json::json!({"stopped": true}),
         serde_json::json!({"sshKeys": []}),
@@ -6592,3 +6690,6 @@ fn only_whole_public_keys_reach_a_linux_vm() {
 
 #[path = "remote_service_tests.rs"]
 mod remote_service_tests;
+
+#[path = "apps_tests.rs"]
+mod apps_tests;

@@ -1,6 +1,7 @@
-use std::{collections::BTreeMap, num::NonZeroUsize};
+use std::{collections::BTreeMap, fmt, num::NonZeroUsize};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
+use crate::model::palette::{Appearance, Contrast, Palette};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -37,6 +38,7 @@ pub struct Port {
 }
 
 /// Names identify kinds across all providers, and ports within a kind.
+#[derive(Clone, Copy)]
 pub struct BlockKind {
     pub name: &'static str,
     /// The path of an image in the application's assets, such as
@@ -46,12 +48,23 @@ pub struct BlockKind {
     pub ports: &'static [Port],
 }
 
-/// What sets a kind apart: its icon, meters, charts and copies have this
+/// What sets a kind apart: its icon, meters, charts and indicators have this
 /// colour. It never means a state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BlockColor {
     pub light: Rgb,
     pub dark: Rgb,
+}
+
+impl BlockColor {
+    /// The colour as it is drawn beside those of the palette in use.
+    pub fn shown(self, appearance: Appearance, contrast: Contrast) -> Rgb {
+        let color = match appearance {
+            Appearance::Light => self.light,
+            Appearance::Dark => self.dark,
+        };
+        Palette::of(appearance, contrast).firm(contrast, color)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,16 +106,15 @@ pub struct BlockVisual {
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
     pub state: Option<BlockState>,
-    /// How each copy does, as squares beside the state. One that is active
-    /// or has a warning runs, and is filled; the others are open. More than
-    /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
-    pub copies: Vec<Tone>,
+    /// Status indicators beside the state. Active indicators are filled.
+    /// If there are more than [`Self::MOST_INDICATORS`], show the count in the state.
+    pub indicators: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
 }
 
 impl BlockVisual {
-    pub const MOST_COPIES: usize = 8;
+    pub const MOST_INDICATORS: usize = 8;
 }
 
 #[derive(Clone, Debug)]
@@ -153,14 +165,7 @@ pub struct BlockState {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Tone {
-    Idle,
-    Active,
-    Busy,
-    Warning,
-    Danger,
-}
+pub use crate::model::look::Tone;
 
 /// A displayable explanation for a disabled action or failed change.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -190,8 +195,14 @@ pub struct ConnectionRequest<'a> {
 pub trait Provider {
     fn visual(&self, block: BlockId, zoom: Zoom) -> BlockVisual;
 
+    /// Whether this block offers the action at all. An offered action with
+    /// no answer is disabled, while an unsupported action is omitted.
+    fn offers(&self, _block: BlockId, _action: Action) -> bool {
+        true
+    }
+
     /// The answer affects the canvas affordance. The operation must still
-    /// be checked by the authority that applies it.
+    /// be checked by the authority that applies it. None means unknown.
     fn action(&self, _block: BlockId, _action: Action) -> Option<Result<(), Refusal>> {
         None
     }
@@ -202,6 +213,10 @@ pub trait Provider {
         Vec::new()
     }
 
+    /// Whether this port may be an end of a line to a port of that type. A
+    /// refusal here also means that no line starts at the port, so nobody
+    /// begins one that can end nowhere. None means the port does not offer
+    /// a connection of that type.
     fn connection(
         &self,
         _block: BlockId,
@@ -234,12 +249,27 @@ pub(super) struct Registration {
     pub(super) provider: Box<dyn Provider>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationError {
     DuplicateKind(&'static str),
     InvalidKind,
     InvalidPort(&'static str),
     DuplicatePort(&'static str),
+}
+
+impl std::error::Error for RegistrationError {}
+
+impl fmt::Display for RegistrationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateKind(name) => write!(f, "The block kind {name:?} is registered twice."),
+            Self::InvalidKind => f.write_str("A block kind has an invalid name."),
+            Self::InvalidPort(name) => write!(f, "The port {name:?} has an invalid declaration."),
+            Self::DuplicatePort(name) => {
+                write!(f, "The port {name:?} is declared twice in a block kind.")
+            }
+        }
+    }
 }
 
 /// Assemble this during initialization. A canvas takes ownership of it so a
@@ -248,6 +278,22 @@ pub enum RegistrationError {
 pub struct Registry(BTreeMap<&'static str, Registration>);
 
 impl Registry {
+    /// Reuse validated kinds with a provider that holds this canvas's state.
+    pub(crate) fn with_provider(&self, provider: impl Provider + Clone + 'static) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|(&name, entry)| {
+                    let registration = Registration {
+                        kind: entry.kind,
+                        provider: Box::new(provider.clone()),
+                    };
+                    (name, registration)
+                })
+                .collect(),
+        )
+    }
+
     pub fn register(
         &mut self,
         kind: BlockKind,

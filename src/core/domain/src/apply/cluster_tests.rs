@@ -1934,7 +1934,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
     Some(match mutation {
         Mutation::ReportInventory { .. } => Report,
         Mutation::ConfigureNode { .. } => Configure,
-        Mutation::SetNodeDefaults { .. } => Defaults,
+        Mutation::SetNodeDefaults { .. }
+        | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ChangeSetting { .. } => Defaults,
         Mutation::CreateJoinToken { .. } => CreateToken,
         Mutation::RevokeJoinToken { .. } => RevokeToken,
         Mutation::EnrolNode { .. } => Enrol,
@@ -1985,6 +1987,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. }
         | Mutation::PlaceCanvasBlocks { .. }
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
@@ -1998,6 +2005,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
+        | Mutation::AddOwnImage { .. }
+        | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
@@ -2005,6 +2014,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::DeleteVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::SetVolumeSnapshotSchedule { .. }
+        | Mutation::RunVolumeSnapshotSchedule { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
@@ -2042,6 +2053,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SubmitEphemeral { .. }
         | Mutation::CancelEphemeral { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
@@ -2050,6 +2062,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PauseEphemeral { .. }
+        | Mutation::ResumeEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::RemotePlacement { .. }
         | Mutation::SetHostnameLimits { .. }
@@ -4335,18 +4351,18 @@ fn the_lookup_before_a_proposal_answers_a_full_quota_like_apply() {
     change.at = window - 1;
     let refused = ErrorCode::ReceiptQuotaExceeded;
     assert!(matches!(
-        replay(&tx, &change),
+        replay(&tx, &change, 1),
         Err(Failure::Rejected(code)) if code == refused
     ));
     assert_eq!(run(&mut tx, change.clone()), Applied::Rejected(refused));
     change.at = window;
-    assert!(matches!(replay(&tx, &change), Ok(None)));
+    assert!(matches!(replay(&tx, &change, 1), Ok(None)));
     assert!(matches!(
         run(&mut tx, change.clone()),
         Applied::Resource(Resource::Node(_))
     ));
     // Its own receipt fills the budget again, and still answers.
-    assert!(matches!(replay(&tx, &change), Ok(Some(_))));
+    assert!(matches!(replay(&tx, &change, 1), Ok(Some(_))));
 }
 
 #[test]
@@ -4471,6 +4487,50 @@ fn custom_internal_receipt_uses_its_budget_once() {
     fill_budget(&mut tx, budget, AT);
     assert!(put(&mut tx, ReceiptPrincipal::Internal, id(2)).is_err());
     maintenance::check_receipts(&tx).unwrap();
+}
+
+#[test]
+fn room_for_receipts_is_what_the_budget_then_admits() {
+    let budget = ReceiptBudget::Ordinary(ReceiptPrincipal::Internal);
+    let quota = maintenance::quota(budget).unwrap();
+    let key = |index: u16| ReceiptKey {
+        principal: ReceiptPrincipal::Internal,
+        method: "ROOM".into(),
+        path: "room".into(),
+        operation_id: Uuid::from_u128(u128::from(index) + 1),
+    };
+    // The first `old` of the `held` receipts have left the window.
+    let later = issuer_deadline(AT, RECEIPT_REPLAY_WINDOW).unwrap();
+    for (held, old) in [
+        (0, 0),
+        (quota - 5, 0),
+        (quota - 5, 3),
+        (quota, 0),
+        (quota, 1),
+        (quota, 5),
+        (quota, quota),
+    ] {
+        let mut tx = MemoryTransaction::default();
+        for index in 0..held {
+            let at = if index < old { AT } else { AT + 100 };
+            maintenance::record(&mut tx, key(index), budget, at).unwrap();
+        }
+        let room = |receipts| maintenance::has_room(&tx, budget, later, receipts).unwrap();
+        let room: Vec<_> = (0..=quota + 1).map(room).collect();
+        let mut admitted = 0;
+        while admitted <= quota && maintenance::admit(&mut tx, budget, later).unwrap() {
+            maintenance::record(&mut tx, key(held + admitted), budget, later).unwrap();
+            admitted += 1;
+        }
+        assert_eq!(admitted, quota - held + old, "{held} held, {old} old");
+        for (receipts, room) in room.into_iter().enumerate() {
+            assert_eq!(
+                room,
+                receipts <= usize::from(admitted),
+                "{held} held, {old} old, room for {receipts}"
+            );
+        }
+    }
 }
 
 /// Fills `budget` to its quota with real receipts recorded at `at`, so
@@ -4858,10 +4918,14 @@ mod canvas_tests;
 mod database_tests;
 #[path = "model_tests.rs"]
 mod model_tests;
+#[path = "own_image_tests.rs"]
+mod own_image_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
 #[path = "secret_tests.rs"]
 mod secret_tests;
+#[path = "settings_tests.rs"]
+mod settings_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 
@@ -5969,7 +6033,7 @@ fn staged(tx: &MemoryTransaction, command: &CommandV2) -> Plan {
         .unwrap_or_else(|_| panic!("{:?} was refused", command.mutation));
     // As the coordinator does, hand Environment's lease generations to
     // Identity, which stages their credentials after the handler's writes.
-    hand_lease_generations(&mut plan, identity);
+    hand_lease_generations(&mut plan, tx, identity).unwrap();
     plan
 }
 
@@ -6165,6 +6229,7 @@ fn compose_fenceable() -> (MemoryTransaction, Uuid, Uuid) {
                     priority: 1,
                     level: None,
                     preemptible: false,
+                    pause_at_end: false,
                     queue_deadline: 500,
                 },
             },
@@ -6244,7 +6309,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            9_005_025_801_507_753_742,
+            2_946_897_387_233_041_738,
         )
     );
 }
@@ -6271,7 +6336,7 @@ fn compose_assign_permanent_stages_the_parent_commit_sequence() {
 
 #[test]
 fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
-    let (tx, workload, _) = compose_fenceable();
+    let (tx, workload, lease) = compose_fenceable();
     // The workload holds a project address; Network retires it from the
     // committed reservation, after Cluster prunes the assignment rows.
     let unassign = command(
@@ -6315,13 +6380,37 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
             force: true,
         },
     );
+    let identity = identify(&tx, remove.actor, remove.at).unwrap();
+    let legacy = mutation::prepare_under(
+        &tx,
+        identity,
+        &remove,
+        CommandRules::ServiceHistory,
+        remove.at,
+    )
+    .unwrap_or_else(|_| panic!("legacy removal refused"));
     assert_eq!(
-        plan_golden(&staged(&tx, &remove)),
+        plan_golden(&legacy),
         (
             ["Subject", "CapacityLedger"].map(String::from).to_vec(),
             15_754_045_198_195_798_192,
         )
     );
+    let removal = staged(&tx, &remove);
+    assert!(removal
+        .writes
+        .contains(&(RecordKey::AssignmentNode(lease), Record::Pruned)));
+    for key in [
+        RecordKey::AssignmentNode(workload),
+        RecordKey::AssignmentRevision(workload),
+        RecordKey::PermanentReservation(workload),
+        RecordKey::ProjectNetwork(COMPOSE_PROJECT),
+    ] {
+        assert!(
+            !removal.writes.iter().any(|(changed, _)| *changed == key),
+            "{key:?}"
+        );
+    }
 }
 
 #[test]

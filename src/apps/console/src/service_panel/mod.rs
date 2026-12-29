@@ -8,26 +8,30 @@
 //! let place = (organisation, project, service);
 //! let panel = service_panel::open(place, navigate, close, cx);
 //! // Later, in a column of any width from service_panel::NARROWEST up:
-//! div().w(px(service_panel::WIDTH)).h_full().child(panel.clone())
+//! div().w(kit::points(service_panel::WIDTH)).h_full().child(panel.clone())
 //! ```
 //!
 //! The panel reads the service itself and keeps reading while it is kept, so
 //! the canvas drops it when the selection changes.
 
-mod look;
+mod log_view;
 pub mod model;
+mod secrets;
 mod view;
+mod volumes;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
+use canaveral_sdk::types::{
+    RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
+};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
 
 use crate::{
     api::{live, Live, Place},
-    model::{live::LiveState, route::Route, usage::Usage},
+    model::{live::LiveState, route::Route, usage::Usage, volume_use},
     screens::{service::ServiceScreen, Navigate},
 };
 
@@ -59,22 +63,31 @@ pub struct ServicePanel {
     routes: Entity<Live<Vec<RouteResource>>>,
     /// The services of its project, of which another may have its name.
     services: Entity<Live<Vec<ServiceResource>>>,
-    /// The volumes of its project, once the service turns out to use one.
+    /// The volumes of its project, once the service turns out to use one or to
+    /// be able to.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// The secrets of its project by name, for whoever may see them.
+    secrets: Entity<Live<Vec<SecretResource>>>,
+    /// The virtual machines of its project, once there is a volume that it can
+    /// have unless one of them does.
+    vms: Option<Entity<Live<Vec<VmResource>>>>,
     /// What its copies use, for the settings they have. Other settings start
     /// other copies, which use something else.
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
     /// The use as it was read last, also when a later read failed.
     used: Option<Usage>,
+    /// That the cluster answered once, so a 404 means that the service is gone.
+    measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    logs: Option<(Entity<log_view::LogView>, Subscription)>,
+    /// The technical details are open.
+    technical: Entity<bool>,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
-    /// The technical details are shown.
-    technical: bool,
     focus: FocusHandle,
     /// Of the buttons in its head.
     buttons: [FocusHandle; 2],
@@ -98,24 +111,32 @@ impl ServicePanel {
         let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
         let routes = live::routes(organisation, project, cx);
         let services = live::service_resources(organisation, project, cx);
+        let secrets = live::secrets(organisation, project, cx);
+        let technical = cx.new(|_| false);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
-                cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&services, |this, _, cx| this.follow(cx)),
+                cx.observe(&secrets, |_, _, cx| cx.notify()),
+                cx.observe(&technical, |_, _, cx| cx.notify()),
             ],
             place,
             service,
             routes,
             services,
             volumes: None,
+            secrets,
+            vms: None,
             usage: None,
             used: None,
+            measures: false,
             beside,
             navigate,
             changing: false,
+            logs: None,
+            technical,
             change_button: None,
-            technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
         }
@@ -125,14 +146,38 @@ impl ServicePanel {
         &self.service
     }
 
+    pub(crate) fn showing_logs(&self, cx: &App) -> bool {
+        self.logs.as_ref().is_some_and(|(logs, _)| {
+            logs.read(cx).authorized(cx) && !self.service.read(cx).service().read(cx).refused()
+        })
+    }
+
+    /// Dropping the reader cancels both a pending request and its timer.
+    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.logs.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Reads what the copies use, and the volumes once the service names one.
     fn follow(&mut self, cx: &mut Context<Self>) {
+        if let Some((logs, _)) = &self.logs {
+            let service = self.service.read(cx);
+            if service.service().read(cx).refused() || !logs.read(cx).authorized(cx) {
+                self.logs = None;
+            } else if let Some(read) = service.shown(cx) {
+                let sources = model::logs::Sources::new(&read.resource, service.nodes(cx));
+                logs.update(cx, |logs, cx| logs.sources(sources, cx));
+            }
+        }
         let service = self.service.read(cx);
         let read = service.service().read(cx).state().loaded();
         let generation = read.map(|read| read.resource.generation);
-        let uses_volumes = read.is_some_and(|read| {
+        let wants_volumes = read.is_some_and(|read| {
             let containers = &read.resource.spec.workload.config.containers;
-            containers.iter().any(|one| !one.volumes.is_empty())
+            // One that can get a volume is offered those of the project.
+            volume_use::takes(&read.resource)
+                || containers.iter().any(|one| !one.volumes.is_empty())
         });
         if !service.signed_in(cx) {
             // Someone else may sign in, who may not read this.
@@ -146,8 +191,10 @@ impl ServicePanel {
                 let usage = usage.read(cx);
                 if let LiveState::Loaded(used) = usage.state() {
                     this.used = Some(used.clone());
-                } else if usage.refused() {
-                    // What was read before is no longer theirs to see.
+                    this.measures = true;
+                } else if usage.refused() || matches!(usage.state(), LiveState::Loading) {
+                    // What was read before is no longer theirs to see, or from
+                    // before the panel was off screen, which may be hours ago.
                     this.used = None;
                 }
                 cx.notify();
@@ -155,12 +202,24 @@ impl ServicePanel {
             self.usage = Some((generation, usage, observing));
             self.used = None;
         }
-        if self.volumes.is_none() && uses_volumes {
+        if self.volumes.is_none() && wants_volumes {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);
             self._observing
-                .push(cx.observe(&volumes, |_, _, cx| cx.notify()));
+                .push(cx.observe(&volumes, |this, _, cx| this.follow(cx)));
             self.volumes = Some(volumes);
+        }
+        let service = self.service.read(cx);
+        let read = service.service().read(cx).state().loaded();
+        let offers = read.is_some_and(|read| {
+            volume_use::takes(&read.resource) && !self.offers(&read.resource, &[], cx).is_empty()
+        });
+        if self.vms.is_none() && offers {
+            let (organisation, project, _) = self.place;
+            let vms = live::vms(organisation, project, cx);
+            self._observing
+                .push(cx.observe(&vms, |_, _, cx| cx.notify()));
+            self.vms = Some(vms);
         }
         cx.notify();
     }

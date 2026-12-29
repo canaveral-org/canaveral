@@ -146,8 +146,8 @@ pub struct PermanentResource {
     pub drift: Option<PermanentManager>,
     pub observed: Vec<ReplicaReport>,
     pub conditions: Vec<PermanentCondition>,
-    /// Derived from committed state when a service is read, one entry per
-    /// desired replica slot. Never stored: publishing clears it.
+    /// Derived from committed state when a service or VM is read, one entry
+    /// per desired replica slot. Never stored: publishing clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replica_steps: Vec<ReplicaSteps>,
     /// Derived publication state on single-resource reads only.
@@ -213,12 +213,14 @@ pub enum PlacementBlockReason {
     HostNotEnrolled,
     HostOutdated,
     MeshAdmissionMissing,
+    InternetAccessUnavailable,
     ProjectNetworkPoolExhausted,
     ProjectHostSlicesExhausted,
     ProjectHostAddressesExhausted,
     HostProjectNetworkLimit,
     ProjectNetworkCleanupPending,
     VolumeHostMismatch,
+    ModelNotReady,
     CapacityHeld,
     ArchitectureMismatch,
     InsufficientBudget,
@@ -228,7 +230,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -240,12 +242,14 @@ impl PlacementBlockReason {
         Self::HostNotEnrolled,
         Self::HostOutdated,
         Self::MeshAdmissionMissing,
+        Self::InternetAccessUnavailable,
         Self::ProjectNetworkPoolExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectHostAddressesExhausted,
         Self::HostProjectNetworkLimit,
         Self::ProjectNetworkCleanupPending,
         Self::VolumeHostMismatch,
+        Self::ModelNotReady,
         Self::CapacityHeld,
         Self::ArchitectureMismatch,
         Self::InsufficientBudget,
@@ -267,7 +271,9 @@ impl PlacementBlockReason {
             Self::HostNotEnrolled => "host_not_enrolled",
             Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
+            Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::VolumeHostMismatch => "volume_host_mismatch",
+            Self::ModelNotReady => "model_not_ready",
             Self::CapacityHeld => "capacity_held",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -324,6 +330,9 @@ pub struct PermanentExecution {
     pub runnable: bool,
     pub reservation: Option<PermanentReservation>,
     pub reservation_revision: Option<Version>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit. Always false for a VM or a route.
+    pub stranded: bool,
     pub protection: PermanentProtection,
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
@@ -336,6 +345,9 @@ pub struct PermanentExecution {
     pub standin: bool,
     /// Control told this slot's copy to stop and give up its reservation.
     pub withdrawn: bool,
+    /// The permit is one of a VM that its node had to end for a drain. The
+    /// slot keeps its reservation.
+    pub drained: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.
@@ -344,6 +356,22 @@ pub struct PermanentExecution {
     /// whose back-off has passed at the committed clock. An in-process view
     /// only: it is never serialized. Always false for services and routes.
     pub restart_due: bool,
+}
+
+/// How a person gets into a virtual machine from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VmDoor {
+    Screen,
+    Ssh,
+}
+
+impl From<VmDoor> for crate::ClientDoor {
+    fn from(door: VmDoor) -> Self {
+        match door {
+            VmDoor::Screen => Self::Screen {},
+            VmDoor::Ssh => Self::Port(22),
+        }
+    }
 }
 
 impl PermanentSpec {
@@ -368,6 +396,14 @@ impl PermanentSpec {
                 .map(|volume| volume.id)
                 .collect(),
             PermanentConfig::Route(_) => BTreeSet::new(),
+        }
+    }
+
+    /// The AI models whose files this workload reads.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        match &self.workload {
+            PermanentConfig::Service(service) => service.model_ids(),
+            PermanentConfig::Vm(_) | PermanentConfig::Route(_) => BTreeSet::new(),
         }
     }
 
@@ -495,13 +531,18 @@ impl PermanentSpec {
                 _ => true,
             }
         }
-        // `false` is how a patch starts a service or VM. One that runs is
-        // stored without the field.
-        if (value["workload"]["kind"] == "service" || value["workload"]["kind"] == "vm")
-            && value["workload"]["config"]["stopped"] == false
-        {
-            if let Some(config) = value["workload"]["config"].as_object_mut() {
-                config.remove("stopped");
+        // `false` is how a patch starts a service or VM, or takes the internet
+        // access of a service away. The default is stored without the field.
+        let optional: &[&str] = match value["workload"]["kind"].as_str() {
+            Some("service") => &["stopped", "internetAccess"],
+            Some("vm") => &["stopped"],
+            _ => &[],
+        };
+        for field in optional {
+            if value["workload"]["config"][field] == false {
+                if let Some(config) = value["workload"]["config"].as_object_mut() {
+                    config.remove(*field);
+                }
             }
         }
         let spec: Self =
