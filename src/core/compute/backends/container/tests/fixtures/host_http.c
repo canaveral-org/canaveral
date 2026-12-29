@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/time.h>
 #include <time.h>
@@ -284,12 +285,35 @@ static int leave_cleanly(int directory) {
     return fd < 0 || fsync(fd) || fsync(directory) ? 86 : 0;
 }
 
+/* The one secret of the service: readable by this user alone, and fixed. */
+/* The text is shifted by one, so that a search for the value on the host */
+/* does not find this program. */
+static int has_secret(void) {
+    const char shifted[] = "tzouifujd!gjyuvsf!tfdsfu";
+    const char path[] = "/run/secrets/fixture-token";
+    char actual[sizeof shifted];
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || fstat(fd, &info) || info.st_uid != getuid() || (info.st_mode & 07777) != 0400 ||
+        read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
+    for (size_t index = 0; index < sizeof shifted - 1; ++index)
+        if (actual[index] + 1 != shifted[index]) return 0;
+    /* The launcher sets the same value, and is not there to be changed. */
+    const char *variable = getenv("FIXTURE_SECRET");
+    if (!variable || strlen(variable) != sizeof shifted - 1 ||
+        memcmp(variable, actual, sizeof shifted - 1)) return 0;
+    if (open("/run/canaveral/launch", O_WRONLY) >= 0) return 0;
+    return open(path, O_WRONLY) < 0
+        && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps writing to the volume until it is killed. */
 /* With `term`, it ends on SIGTERM and the next run needs what it left. */
 static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
+    if (!has_secret()) return 88;
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;

@@ -20,7 +20,7 @@ use crate::apply::obj;
 use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
     Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
-    Resource, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
+    Resource, SecretDeliveries, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
     VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit, VolumeSnapshotData,
 };
 use serde::{Deserialize, Serialize};
@@ -210,6 +210,17 @@ owned!(
     key |key| RecordKey::PinnedServiceImages(key.0),
     decode Record::PinnedServiceImages(pins) => Some(pins);
     encode |pins| pins.map_or(Record::Pruned, Record::PinnedServiceImages),
+);
+
+/// The hosts that received a value of a secret: the secret object.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct DeliveriesKey(pub(in crate::apply::storage) Object);
+
+owned!(
+    DeliveriesKey, Option<SecretDeliveries>,
+    key |key| RecordKey::SecretDeliveries(key.0),
+    decode Record::SecretDeliveries(nodes) => Some(nodes);
+    encode |nodes| nodes.map_or(Record::Pruned, Record::SecretDeliveries),
 );
 
 /// A volume's row in its project.

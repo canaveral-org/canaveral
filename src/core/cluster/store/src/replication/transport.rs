@@ -46,6 +46,10 @@ pub trait SendFrames: Send {
     fn supports_vm_dispatch(&self) -> bool {
         false
     }
+    /// Whether this channel is for one question and its answer.
+    fn carries_question(&self) -> bool {
+        false
+    }
     fn send(&mut self, frame: Vec<u8>) -> Task<'_, io::Result<()>>;
 }
 
@@ -95,5 +99,10 @@ pub trait Transport: Send + Sync {
         None
     }
     fn open<'a>(&'a self, peer: &'a Peer) -> Task<'a, io::Result<Channel>>;
+    /// A channel for one question, authenticated like every other. A peer of
+    /// an earlier version refuses it.
+    fn open_question<'a>(&'a self, _peer: &'a Peer) -> Task<'a, io::Result<Channel>> {
+        Box::pin(async { Err(io::ErrorKind::Unsupported.into()) })
+    }
     fn accept(&self) -> Task<'_, io::Result<Channel>>;
 }

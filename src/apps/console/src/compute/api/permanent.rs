@@ -237,22 +237,27 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     }
 }
 
-/// Creates a service from its form: `createService`. Answers with the change
-/// and the ID that the service gets.
+/// An ID for something that is not made yet.
+pub fn new_id() -> Id {
+    Uuid::new_v4()
+}
+
+/// Creates a service from its form: `createService`. The ID is a new one, or
+/// the same as before to try again, so that it is never made twice.
 pub fn create_service(
     (organisation, project): (Id, Id),
+    id: Id,
     entry: &ServiceEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
-) -> Result<(MutationId, Id), Wording> {
+) -> Result<MutationId, Wording> {
     let spec = service_spec(entry);
     let body = ServiceWrite {
         manager: None,
         spec,
     };
-    let id = Uuid::new_v4();
     let call = client(cx)?.create_service(organisation, project, id, body);
-    Ok((send(call, false, reload, cx), id))
+    Ok(send(call, false, reload, cx))
 }
 
 /// Whether every field of `input` is in `typed`, what the contract's type made
@@ -653,6 +658,29 @@ pub fn edit_container(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let spec = edited_container(read, index, entry);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Gives container `index` of a service the secret `secret`, or takes it away.
+pub fn edit_secrets(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, secret, give): (usize, Id, bool),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let path = format!("/workload/config/containers/{index}/secrets");
+    if let Some(secrets) = spec.pointer_mut(&path).and_then(Value::as_array_mut) {
+        let one = json!({ "id": secret });
+        let same = |known: &Value| known["id"] == one["id"];
+        match give {
+            true if secrets.iter().any(same) => {}
+            true => secrets.push(one),
+            false => secrets.retain(|known| !same(known)),
+        }
+    }
     edit_service(place, version, read, spec, reload, cx)
 }
 

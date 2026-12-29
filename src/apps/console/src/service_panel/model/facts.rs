@@ -11,6 +11,7 @@ use crate::model::{
     look::Tone,
     services::{Copy, CopyState},
     text::volumes as words,
+    volumes::{given_name, room, Room},
 };
 
 /// Where copies are.
@@ -175,8 +176,12 @@ pub const GONE: &str = "No longer exists";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
     pub id: Id,
+    /// The name that someone gave it, once the volumes are read.
+    pub name: Option<String>,
     /// Where its container finds it.
     pub folder: Option<String>,
+    /// Whether it has little room left, whatever else happens to it.
+    pub filling: bool,
     /// Its size and how it does, once the volumes are read.
     pub known: Option<(Option<u64>, Tone, String)>,
 }
@@ -185,25 +190,35 @@ pub struct Volume {
 pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Vec<Volume> {
     let containers = &service.spec.workload.config.containers;
     let used = containers.iter().flat_map(|container| &container.volumes);
-    used.map(|used| Volume {
-        id: used.id,
-        folder: used.destination.clone(),
-        known: read.map(
-            |read| match read.iter().find(|volume| volume.id == used.id) {
+    used.map(|used| {
+        let volume = read.map(|read| read.iter().find(|volume| volume.id == used.id));
+        Volume {
+            id: used.id,
+            name: volume.flatten().and_then(given_name).map(str::to_owned),
+            folder: used.destination.clone(),
+            filling: volume
+                .flatten()
+                .is_some_and(|volume| room(volume).is_some_and(|room| room != Room::Enough)),
+            known: volume.map(|volume| match volume {
                 Some(volume) => {
                     let (tone, state) = words::state(volume, Some(true));
                     (Some(volume.spec.size_bytes), tone, state)
                 }
                 None => (None, Tone::Danger, GONE.into()),
-            },
-        ),
+            }),
+        }
     })
     .collect()
 }
 
+/// Whether one of these volumes is full or almost, which stops what uses it.
+pub fn filling(volumes: &[Volume]) -> bool {
+    volumes.iter().any(|volume| volume.filling)
+}
+
 #[cfg(test)]
 mod tests {
-    use canaveral_sdk::types::PlacementBlockReason;
+    use canaveral_sdk::types::{PlacementBlockReason, VolumeCondition, VolumeUsage};
     use serde_json::{json, Value};
 
     use super::*;
@@ -405,5 +420,21 @@ mod tests {
         );
         assert_eq!((held.0, old.0), (Tone::Warning, Tone::Warning));
         assert_ne!(held.1, old.1);
+
+        // One that fills up is said first, whatever else happens to it.
+        let mut full = volume(&["nearly_full"], Some(true));
+        let fills = |volume: &VolumeResource| {
+            let read = [volume.clone()];
+            filling(&volumes(&service, Some(&read)))
+        };
+        assert!(!fills(&full));
+        full.usage = Some(VolumeUsage {
+            total_bytes: 1000,
+            used_bytes: 950,
+            available_bytes: 9,
+        });
+        assert!(fills(&full));
+        full.conditions.push(VolumeCondition::GrowthPending);
+        assert!(fills(&full));
     }
 }

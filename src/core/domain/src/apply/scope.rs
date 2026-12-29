@@ -115,6 +115,7 @@ pub(crate) enum Owner {
     Container,
     Storage,
     Network,
+    Access,
     /// The execution owner by kind, for keys and handlers that carry no
     /// permanent kind, until CVRL-97 and CVRL-98 split them.
     Execution,
@@ -269,6 +270,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
+        | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
         | K::PinnedServiceImages(_)
@@ -406,6 +408,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,
+        Collection::ShownApps { .. } => Owner::Access,
     }
 }
 
@@ -483,6 +486,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
+        M::ShowApp { .. }
+        | M::HideApp { .. }
+        | M::SetAppFavourite { .. }
+        | M::ReportApp { .. }
+        | M::ClearAppReport { .. } => Owner::Access,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt

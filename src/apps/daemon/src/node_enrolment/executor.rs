@@ -59,14 +59,33 @@ pub(super) struct Intent {
 }
 
 /// Every feature this executor carries out: virtual machines where it can run
-/// them, and whether the machine has a checked way to the internet now.
+/// them, whether the machine has a checked way to the internet now, and what
+/// the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(internet: bool, machines: bool) -> Vec<&'static str> {
+fn features(internet: bool, machines: bool) -> BTreeSet<String> {
+    let follows = traces_disks(std::path::Path::new("/sys/block"));
+    #[cfg(target_os = "linux")]
+    let follows = follows && !canaveral_volume::linux::locked_down();
     SERVICE_FEATURES
         .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
+        .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
+}
+
+/// The kernel can say what is written to a disk. Not every kernel is built
+/// with that.
+#[cfg(any(target_os = "linux", test))]
+fn traces_disks(disks: &std::path::Path) -> bool {
+    std::fs::read_dir(disks).is_ok_and(|disks| {
+        disks
+            .flatten()
+            .any(|disk| disk.path().join("trace").is_dir())
+    })
 }
 
 /// Tells the daemon beside this executor which features it has.
@@ -411,7 +430,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| features(true, true).contains(&feature.as_str()))
+                            .all(|feature| features(true, true).contains(feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -1244,6 +1263,16 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::placement::Executor;
     use crate::node_enrolment::private_scratch;
+
+    #[test]
+    fn only_a_kernel_that_traces_disks_can_follow_a_volume() {
+        let disks = private_scratch();
+        assert!(!traces_disks(&disks.path().join("none")));
+        std::fs::create_dir_all(disks.path().join("loop0/queue")).unwrap();
+        assert!(!traces_disks(disks.path()));
+        std::fs::create_dir(disks.path().join("loop0/trace")).unwrap();
+        assert!(traces_disks(disks.path()));
+    }
 
     #[test]
     fn a_namespace_clear_needs_the_stopped_executor_and_names_each_refusal() {

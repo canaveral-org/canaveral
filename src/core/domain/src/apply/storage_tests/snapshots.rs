@@ -279,19 +279,43 @@ fn a_volume_that_is_not_filled_yet_cannot_grow_or_be_used() {
     known(&mut f, true);
     f.allocate(restored, id(401), HOST);
     assert_eq!(larger(&mut f), not_ready);
-    known(&mut f, false);
-    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
-    known(&mut f, true);
-
-    f.begin(restored, VolumeOperation::Provision);
-    // It asks for the same work again, after it went back to older software.
-    known(&mut f, false);
-    assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
-    known(&mut f, true);
-    f.begin(restored, VolumeOperation::Provision);
+    // What the node looks at, one volume after the other.
+    let seen = |f: &Volumes| {
+        let (mut seen, mut after) = (Vec::new(), None);
+        loop {
+            let kind = QueryKind::VolumeScan { after };
+            let found = read_as(&f.tx, Actor::Node(HOST), kind).unwrap();
+            let View::VolumeScan { object, next_after } = found else {
+                panic!("no scan: {found:?}");
+            };
+            seen.extend(object);
+            after = next_after;
+            if after.is_none() {
+                return seen;
+            }
+        }
+    };
+    for asked in [false, true] {
+        assert_eq!(seen(&f).len(), 2);
+        // It asks for the same work again, after it went back to older software.
+        known(&mut f, false);
+        assert_eq!(f.begin(restored, VolumeOperation::Provision), not_ready);
+        assert_eq!(seen(&f), [volume], "already asked: {asked}");
+        known(&mut f, true);
+        f.begin(restored, VolumeOperation::Provision);
+    }
     f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
     assert!(matches!(larger(&mut f), Applied::Resource(_)));
     assert_eq!(f.volume(restored).spec.size_bytes, 8192);
+
+    // Older software can still finish one that nobody wants any more.
+    let unwanted = f.restore(302, snapshot, 4096).0;
+    f.allocate(unwanted, id(402), HOST);
+    f.begin(unwanted, VolumeOperation::Provision);
+    known(&mut f, false);
+    assert!(!seen(&f).contains(&unwanted));
+    f.delete(unwanted);
+    assert!(seen(&f).contains(&unwanted));
 }
 
 #[test]
@@ -448,6 +472,47 @@ fn a_preview_says_what_a_snapshot_takes_or_why_there_is_none() {
     assert_eq!(f.ask(volume).block, outdated);
     let refusal = refused(ErrorCode::VolumeSnapshotUnsupported);
     assert_eq!(f.take(500, volume).1, refusal);
+}
+
+#[test]
+fn a_node_that_follows_the_writes_promises_a_short_pause() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let used_bytes = 10 << 30;
+    let mut value = f.volume(volume);
+    value.usage = Some(VolumeUsage {
+        total_bytes: used_bytes,
+        used_bytes,
+        available_bytes: 0,
+    });
+    let row = Record::Resource(Resource::Volume(Box::new(value)));
+    f.tx.put(RecordKey::Subject(Subject::Object(volume)), row)
+        .unwrap();
+    let follow = |f: &mut Volumes, follows: bool| {
+        let mut host = fixture_node(&f.tx, HOST);
+        let feature = VOLUME_SNAPSHOT_FOLLOW_FEATURE.to_owned();
+        match follows {
+            true => host.inventory.features.insert(feature),
+            false => host.inventory.features.remove(&feature),
+        };
+        put_node(&mut f.tx, host);
+        let asked = f.ask(volume);
+        (asked.pause_seconds, asked.measured)
+    };
+    assert_eq!(follow(&mut f, false), (Some(179), false));
+    assert_eq!(follow(&mut f, true), (Some(2), false));
+
+    // Once it is measured, only reading everything takes longer for more data.
+    let snapshot = f.take(500, volume).0;
+    assert_eq!(f.tell(snapshot, HOST, done()), Applied::Empty);
+    let mut value = f.snapshot(snapshot);
+    // Control counts no more than the volume, which is small in this fixture.
+    value.result.as_mut().unwrap().stored_bytes = 64 << 20;
+    let live = Collection::LiveVolumeSnapshots { project: f.project };
+    let key = RecordKey::Subject(Subject::Object(obj(live, snapshot.id)));
+    let row = Record::Resource(Resource::VolumeSnapshot(Box::new(value)));
+    f.tx.put(key, row).unwrap();
+    assert_eq!(follow(&mut f, true), (Some(1), true));
+    assert_eq!(follow(&mut f, false), (Some(7), true));
 }
 
 #[test]

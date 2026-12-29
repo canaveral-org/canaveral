@@ -80,7 +80,7 @@ canaveral-volume = { path = "../../core/storage/volumes" }
 canaveral-network = { path = "../../core/networking/workloads" }
 lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 nix = { version = "0.31", features = ["fs", "socket", "user"] }
-rustix = { version = "1", features = ["mount", "thread"] }
+rustix = { version = "1", features = ["mm", "mount", "thread"] }
 socket2 = { version = "0.6", features = ["all"] }
 tar = { version = "0.4", default-features = false }
 zbus = { version = "6.9", default-features = false, features = ["tokio"] }

@@ -2890,6 +2890,14 @@ async fn exchange_placement(
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
         };
+        let secrets = match &request {
+            placement::Request::ServiceSecrets {
+                nonce,
+                work,
+                container,
+            } => Some((*nonce, *work, *container)),
+            _ => None,
+        };
         let project_names = matches!(&request, placement::Request::ProjectEndpointsV2 { .. });
         let project_endpoints = match &request {
             placement::Request::ProjectEndpoints { nonce, consumer }
@@ -3265,6 +3273,31 @@ async fn exchange_placement(
                     snapshot,
                     aliases,
                     project_label,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::ServiceSecrets {
+                        nonce,
+                        controller,
+                        recipient,
+                        work,
+                        container,
+                        revisions,
+                        files,
+                    },
+            } if secrets == Some((nonce, work, container))
+                && controller == serving
+                && recipient == certificate.subject =>
+            {
+                Ok(placement::Reply::ServiceSecrets {
+                    nonce,
+                    controller,
+                    recipient,
+                    work,
+                    container,
+                    revisions,
+                    files,
                 })
             }
             Reply::PlacementV1 {
