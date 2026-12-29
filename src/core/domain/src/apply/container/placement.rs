@@ -44,6 +44,12 @@ fn keeps(node: &Node, value: &PermanentResource) -> bool {
     keeps_kind(node, value.project, value.spec.kind())
 }
 
+/// Whether the host has to tell how a VM ended that it had to let go of for a
+/// drain.
+fn ends_drained(node: &Node, view: &PermanentExecution) -> bool {
+    view.drained && serves_as(node, view.resource.project, HostRole::Vm)
+}
+
 /// The same for any workload of this kind.
 pub(in crate::apply) fn keeps_kind(
     node: &Node,
@@ -1632,9 +1638,10 @@ pub(in crate::apply) fn dispatch(
     let previous = progress(reader, work)?;
     let superseded = work.generation() < view.resource.generation;
     let cleanup_only = superseded || view.withdrawn || scaling_down(&view, work.replica);
+    let drained = ends_drained(&node, &view);
     // Keep polling a retiring permit for cleanup. Its dispatch carries no
     // launch images. The host reads only its durable terminal result.
-    let retiring = (cleanup_only || view.resource.state == PermanentState::Deleting)
+    let retiring = (cleanup_only || drained || view.resource.state == PermanentState::Deleting)
         && previous.is_some_and(|entry| {
             matches!(
                 entry.result,
@@ -1652,7 +1659,7 @@ pub(in crate::apply) fn dispatch(
             && view.volumes.access == VolumeAccess::Ready
             && source_allowed(reader, quota, &view.resource)?))
         && view.permit == Some(work.permit)
-        && keeps(&node, &view.resource)
+        && (drained || keeps(&node, &view.resource))
         && admitted(
             reader,
             &node,
@@ -1911,6 +1918,7 @@ pub(in crate::apply) fn prepare(
                         generation < slot.generation
                             || value.state == PermanentState::Deleting
                             || moves::slot(reader, object, &value, replica)?.withdrawn
+                            || permanent::drained(reader, work)?
                             || (replica >= slot.spec.replica_count()
                                 && permanent::retiring_replica(reader, object, &value)?
                                     .is_some_and(|last| replica <= last))
@@ -2305,6 +2313,7 @@ fn report(
     let identity = Identity::Node(work.node());
     let view = permanent::execution(reader, identity, work.object, work.replica)?;
     let superseded = work.generation() < view.resource.generation;
+    let drained = ends_drained(&node, &view);
     if view.permit != Some(work.permit)
         || work.generation() > view.resource.generation
         || crate::cluster_records::execution_standing(reader, &node, work.node(), work.permit.id)?
@@ -2312,18 +2321,20 @@ fn report(
         || (!superseded
             && launch_images(reader, work.object, &view.resource.spec, work.generation())?
                 .is_none())
-        || !keeps(&node, &view.resource)
+        || !(drained || keeps(&node, &view.resource))
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    // Deletion and an edit withdraw renewal. The host still reports how the exact
-    // dispatched permit ended: unknown keeps it held and a proven absence
-    // retires it so deletion can finish. Started and probe reports are
-    // acknowledged without a transition.
+    // Deletion, an edit and the drain of a VM's host withdraw renewal. The host
+    // still reports how the exact dispatched permit ended: unknown keeps it
+    // held and a proven absence retires it, so deletion can finish and a VM can
+    // start again. Started and probe reports are acknowledged without a
+    // transition.
     let retiring = (superseded
         || view.withdrawn
         || view.resource.state == PermanentState::Deleting
-        || scaling_down(&view, work.replica))
+        || scaling_down(&view, work.replica)
+        || drained)
         && previous.is_some()
         && matches!(
             next.result,

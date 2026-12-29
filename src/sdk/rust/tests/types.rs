@@ -318,6 +318,7 @@ fn the_service_member_output_shape_is_generated() {
 fn a_system_image_is_read_with_and_without_a_publisher() {
     let listed = json!({
         "id": "00000000-0000-0000-0000-000000000001",
+        "own": false,
         "system": "debian",
         "version": "13",
         "name": "Debian 13",
@@ -330,6 +331,7 @@ fn a_system_image_is_read_with_and_without_a_publisher() {
         "usedBy": ["00000000-0000-0000-0000-000000000002"],
     });
     let mut own = listed.clone();
+    own["own"] = true.into();
     for field in ["version", "build", "downloadBytes", "source"] {
         own[field] = Value::Null;
     }

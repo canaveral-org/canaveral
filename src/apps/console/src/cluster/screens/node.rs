@@ -9,8 +9,8 @@ use canaveral_sdk::{
     Error, ErrorCode,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
+    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -32,6 +32,7 @@ use crate::{
         look::{Tone, ALMOST_FULL},
         map::{Condition, Gauge, Kind, Leaving, Machine, Share, Tile},
         route::Route,
+        settings::SettingsPlace,
         text::{map, nodes as words},
         usage::{MachineHour, Measure},
     },
@@ -39,6 +40,7 @@ use crate::{
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, Content, FieldSpec, Form},
+    settings::SettingsScreen,
     Navigate,
 };
 
@@ -46,6 +48,7 @@ use super::{
 struct Reads {
     node: Entity<Live<Node>>,
     usage: Entity<Live<NodeUsage>>,
+    settings: Entity<SettingsScreen>,
     /// What it used during the last hour.
     hour: Entity<Live<MachineHour>>,
     _observing: [Subscription; 3],
@@ -138,6 +141,7 @@ impl NodeScreen {
             ],
             node,
             usage,
+            settings: cx.new(|cx| SettingsScreen::new(SettingsPlace::Machine(self.id), cx)),
             hour,
         });
     }
@@ -209,6 +213,11 @@ impl NodeScreen {
 
     pub fn node(&self) -> Option<&Entity<Live<Node>>> {
         self.reads.as_ref().map(|reads| &reads.node)
+    }
+
+    /// What can differ on this machine.
+    pub fn settings(&self) -> Option<&Entity<SettingsScreen>> {
+        self.reads.as_ref().map(|reads| &reads.settings)
     }
 
     pub fn usage(&self) -> Option<&Entity<Live<NodeUsage>>> {
@@ -925,6 +934,7 @@ impl NodeScreen {
                 ),
             ],
         );
+        let settings = reads.settings.clone();
         let fields = node.map(|node| kit::fields("node-fields", words::fields(node), cx));
         let usage = reads.usage.clone();
         let capacity = kit::live(
@@ -959,6 +969,7 @@ impl NodeScreen {
                     .child(capacity),
                 cx,
             ))
+            .child(settings)
             .into_any_element()
     }
 }

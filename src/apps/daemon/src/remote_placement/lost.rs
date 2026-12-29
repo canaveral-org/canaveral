@@ -259,6 +259,7 @@ mod tests {
                     health_check: None,
                     restart_policy: RestartPolicy::Always,
                     volumes: vec![],
+                    temporary_folders: None,
                     secrets: vec![],
                     command: None,
                     args: None,

@@ -445,11 +445,21 @@ fn validate_spec(
     kind: PermanentKind,
     spec: &PermanentSpec,
     manager: PermanentManager,
+    rules: CommandRules,
 ) -> Decision<()> {
     if kind != spec.kind() || !manager.enabled() {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    Ok(spec.validate()?)
+    spec.validate()?;
+    // Before schema 83, these values were invalid. Replay that refusal even
+    // if its original receipt was lost. It comes last, as it did then.
+    if !rules.service_folders()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.required_features().contains(SERVICE_FOLDERS_FEATURE))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(())
 }
 
 fn active_host(reader: &impl Reader, actor: NodeActor) -> Decision<Node> {
@@ -843,6 +853,21 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
         Record::ExecutionRevision(through),
     );
     Ok(())
+}
+
+/// Whether `work` is the run of a VM that got its permit before the last drain
+/// of its node, which has to end it. That stays so after the drain is over: the
+/// VM comes back under a new permit.
+pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let Collection::Permanent {
+        resource_kind: PermanentKind::Vm,
+        ..
+    } = work.object.collection
+    else {
+        return Ok(false);
+    };
+    let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
+    Ok(through >= work.permit.id)
 }
 
 pub(in crate::apply) fn runs(
@@ -2361,6 +2386,17 @@ pub(super) fn execution(
         retiring_replica: retiring_replica(reader, object, &resource)?,
         standin: moved.standin,
         withdrawn: moved.withdrawn,
+        drained: match permit {
+            Some(permit) => drained(
+                reader,
+                PermanentWork {
+                    object,
+                    replica,
+                    permit,
+                },
+            )?,
+            None => false,
+        },
         resource,
         permit,
         runnable,
@@ -2787,7 +2823,7 @@ pub(super) fn prepare_under(
         &command.mutation
     {
         required(reader, project_object(project))?;
-        validate_spec(kind, spec, *manager)?;
+        validate_spec(kind, spec, *manager, rules)?;
         if rules.service_secrets() {
             secrets::authorise_references(reader, identity, project, None, spec)?;
         }
@@ -2918,6 +2954,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for temporary folders before schema 83, whatever else the
+            // edit has: nothing after this may answer first.
+            if kind == PermanentKind::Service
+                && !rules.service_folders()
+                && merged
+                    .pointer("/workload/config/containers")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|members| {
+                        members
+                            .iter()
+                            .any(|member| member.get("temporaryFolders").is_some())
+                    })
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
             if kind == PermanentKind::Vm
                 && !rules.vm_settings()
@@ -2945,7 +2996,8 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a registry image or a variable before schema 61.
+            // Likewise for a registry image or a variable before schema 61. What
+            // later versions added is not for this rule to refuse.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.names_image_or_environment())
@@ -2983,7 +3035,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            validate_spec(kind, &spec, *manager)?;
+            validate_spec(kind, &spec, *manager, rules)?;
             if rules.service_secrets() {
                 secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
             }

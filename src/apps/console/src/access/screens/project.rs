@@ -8,8 +8,8 @@ use canaveral_sdk::types::{
     ProjectRoleChange,
 };
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -19,6 +19,7 @@ use crate::{
         errors::{self, Wording},
         format,
         route::Route,
+        settings::SettingsPlace,
         text,
         text::projects as words,
     },
@@ -28,6 +29,7 @@ use super::{
     change_dialog::{
         self, Change, ChangeDialog, CheckSpec, ChoiceSpec, Done, FieldSpec, Form, Values,
     },
+    settings::SettingsScreen,
     Navigate,
 };
 
@@ -40,6 +42,7 @@ pub struct ProjectScreen {
     candidates: Entity<Live<Vec<GrantCandidate>>>,
     history: Option<RoleHistory>,
     keys: Entity<Live<Vec<ProjectKey>>>,
+    settings: Entity<SettingsScreen>,
     /// The key whose details are open.
     key: Option<(Id, Entity<Live<ProjectKey>>, Subscription)>,
     navigate: Navigate,
@@ -63,6 +66,8 @@ impl ProjectScreen {
         let members = live::project_members(organisation, id, cx);
         let candidates = live::grant_candidates(organisation, id, cx);
         let keys = live::project_keys(organisation, id, cx);
+        let place = SettingsPlace::Project(organisation, id);
+        let settings = cx.new(|cx| SettingsScreen::new(place, cx));
         Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
@@ -78,6 +83,7 @@ impl ProjectScreen {
             members,
             candidates,
             history: None,
+            settings,
             keys,
             key: None,
             navigate,
@@ -91,6 +97,11 @@ impl ProjectScreen {
 
     pub fn members(&self) -> &Entity<Live<Vec<ProjectMember>>> {
         &self.members
+    }
+
+    /// What can differ in this project.
+    pub fn settings(&self) -> &Entity<SettingsScreen> {
+        &self.settings
     }
 
     pub fn keys(&self) -> &Entity<Live<Vec<ProjectKey>>> {
@@ -825,6 +836,7 @@ impl Render for ProjectScreen {
             .child(self.overview(cx))
             .child(self.access(cx))
             .child(self.keys_section(cx))
+            .child(self.settings.clone())
             .children(self.role_history(cx))
             .children(self.technical(window, cx))
             .into_any_element()

@@ -41,10 +41,14 @@ const CALLERS: &[(&str, &str)] = &[
 /// empty project, which the people and keys of the other project cannot see.
 const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld  kref  ksec  kcon
+addSystemImage                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 bindDatabase                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+changeNodeSetting                 404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 changePassword                    401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
+changeProjectSetting              401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+changeSetting                     404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 claimHostname                     401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 clearAppReport                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 clearVolumeHold                   401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -117,11 +121,13 @@ getOrganisation                   401   401   401   404   404   404   ok    ok  
 getOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 getOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 getOrganisationMember             401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
+getPriorityLevels                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 getProject                        401   401   401   404   404   404   404   ok    ok    ok    404   404   ok    404   404   404   404   404
 getProjectCanvas                  401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 getProjectKey                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 getProjectMember                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+getProjectPriority                401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getProjectWorkQueue               401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 getRecoveryKey                    401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403   403   403   403
 getRoute                          401   401   401   404   404   404   404   404   ok    404   404   404   ok    404   404   404   404   404
@@ -160,16 +166,21 @@ listJoinTokens                    404   404   404   404   404   404   404   404 
 listModels                        401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listNodeMetrics                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listNodes                         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+listNodeSettings                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listOperators                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listOrganisationMembers           401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 listOrganisations                 401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 listProjectKeys                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 listProjectMembers                401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 listProjectRoleChanges            401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+listProjectSettingChanges         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+listProjectSettings               401   401   401   404   404   404   404   ok    ok    ok    404   404   ok    404   404   404   404   404
 listProjects                      401   401   401   404   404   404   ok    ok    ok    ok    403   404   404   404   404   404   404   404
 listRoutes                        401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listSecrets                       401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   ok    404
 listServices                      401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
+listSettingChanges                404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+listSettings                      404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listSetupAudit                    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
 listSystemImages                  401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
 listVms                           401   401   401   404   404   404   404   403   ok    403   404   404   ok    404   404   404   404   404
@@ -182,6 +193,8 @@ manageService                     401   401   401   404   404   404   404   404 
 manageVolume                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 manageVm                          401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 listShownApps                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
+openVmScreen                      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
+openVmSsh                         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 placeCanvasBlocks                 401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok    404   404   404
 publishIngress                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 redeemSetup                       401   401   401   ok    401   ok    ok    ok    ok    ok    ok    401   401   401   401   401   401   401
@@ -190,6 +203,8 @@ releaseEphemeral                  401   401   401   404   404   404   404   ok  
 removeModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeNode                        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+removeSystemImage                 401   401   401   404   404   404   404   404   ok    404   404   404   404   404   ok    404   404   404
+removeVolumeSnapshotSchedule      401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 replaceSecret                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   ok    404
 restartNode                       404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -210,10 +225,14 @@ setNodePlacement                  404   404   404   404   404   404   404   404 
 setNodeUpdateSettings             404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404   404   404   404
 setOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404   404   404   404
+setPriorityLevels                 401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
+setProjectPriorityMaximum         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 setSharedWebListeners             401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
+setWorkPriority                   401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 showApp                           401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404   404   404   404
 signIn                            ok    401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401   401
+setVolumeSnapshotSchedule         401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404   404   404   404
 signOut                           401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403   403   403   403
 streamCapabilities                404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404   404
 submitEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404

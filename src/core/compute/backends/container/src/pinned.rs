@@ -56,14 +56,9 @@ impl PinnedRuntime {
         Some((self.directory.join("bin").join(name), digest))
     }
 
-    /// Call this just before the set runs. Only the set that ran before it
-    /// stays, so that going back needs no download.
+    /// Call this just before the set runs.
     pub fn use_now(&self) -> io::Result<()> {
-        let used = File::create(self.directory.join(USED))?;
-        used.set_modified(std::time::SystemTime::now())?;
-        used.sync_all()?;
-        let root = self.directory.parent().ok_or(io::ErrorKind::NotFound)?;
-        prune(root, &self.directory)
+        use_set(&self.directory)
     }
 
     /// The set in `directory`, if every program is as it was installed.
@@ -143,6 +138,37 @@ fn install(
     File::open(root)?.sync_all()?;
     PinnedRuntime::verified(target)
         .ok_or_else(|| io::Error::other("the container runtime changed while it was installed"))
+}
+
+/// Call this just before the programs in `directory` run. Of the other sets
+/// beside it only the one that ran before it stays, so that going back needs
+/// no download.
+pub fn use_set(directory: &Path) -> io::Result<()> {
+    let used = File::create(directory.join(USED))?;
+    used.set_modified(std::time::SystemTime::now())?;
+    used.sync_all()?;
+    prune(
+        directory.parent().ok_or(io::ErrorKind::NotFound)?,
+        directory,
+    )
+}
+
+/// The file with this length and SHA-256, from the first address that has it.
+pub fn fetch_pinned(urls: &[String], bytes: u64, sha256: &str) -> io::Result<Vec<u8>> {
+    let mut failed = io::Error::from(io::ErrorKind::InvalidInput);
+    for url in urls {
+        let pin = Pin {
+            version: String::new(),
+            url: url.clone(),
+            bytes,
+            sha256: sha256.to_owned(),
+        };
+        match download(&pin).and_then(|file| checked(&pin, file)) {
+            Ok(file) => return Ok(file),
+            Err(error) => failed = error,
+        }
+    }
+    Err(failed)
 }
 
 /// Keep `current` and the other set that ran last.

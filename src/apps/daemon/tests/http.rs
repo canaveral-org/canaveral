@@ -92,6 +92,8 @@ mod refused_changes;
 mod restart;
 #[path = "http/secrets.rs"]
 mod secret_cases;
+#[path = "http/settings.rs"]
+mod settings_routes;
 #[path = "http/stack.rs"]
 mod stack_cases;
 #[path = "http/unknown_callers.rs"]
@@ -1505,6 +1507,7 @@ fn ephemeral_spec() -> EphemeralSpec {
         duration_seconds: 600,
         access: BTreeSet::new(),
         priority: 1,
+        level: None,
         preemptible: true,
         queue_deadline: time() + 1800,
     }
@@ -1692,6 +1695,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
             internet_access: false,
@@ -1746,6 +1750,17 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
         time(),
     )
     .await;
+}
+
+fn own_image_spec() -> OwnImageSpec {
+    OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: Some(4096),
+        format: OwnImageFormat::Qcow2,
+    }
 }
 
 fn volume_actor_id(actor: &str) -> Uuid {
@@ -1869,6 +1884,14 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             None
         }
+        "addSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(serde_json::to_value(own_image_spec()).unwrap())
+        }
+        "removeSystemImage" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
+        }
         "createVolume" => {
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
@@ -1881,6 +1904,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "editVolume" => Some(json!({"sizeBytes":8192})),
         "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
+        "setVolumeSnapshotSchedule" => Some(json!({"keep": 3})),
         "showApp" => Some(app_tile()),
         "setAppFavourite" => Some(json!({"favourite": true})),
         "clearVolumeHold" | "discardVolumeCopy" => {
@@ -1918,8 +1942,21 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             "budgets": NodeBudgets::default(),
         })),
         "setNodeDefaults" => Some(json!({
-            "roles": NodeDefaults::default().roles, "budgets": NodeBudgets::default(),
+            "roles": NodeRoles::default(), "budgets": NodeBudgets::default(),
         })),
+        "setPriorityLevels" => {
+            let levels = serde_json::to_value(PriorityLevels::default()).unwrap();
+            Some(json!({
+                "levels": levels["levels"], "defaults": levels["defaults"],
+                "projectMaximum": levels["projectMaximum"],
+            }))
+        }
+        "setProjectPriorityMaximum" => Some(json!({"level": 3})),
+        "setWorkPriority" => Some(json!({"kind": "app", "id": id(995), "level": 4})),
+        "changeSetting" | "changeProjectSetting" => {
+            Some(json!({"key": "paused_microvm.retention", "value": 30}))
+        }
+        "changeNodeSetting" => Some(json!({"key": "paused_microvm.disk_budget", "value": 30})),
         "rotateNodeIdentity" => Some(json!({"meshPublicKey": "fixture-key", "endpoints": []})),
         "setNodePlacement" => {
             ids.insert("nodeId", vm_host_id(actor));
@@ -2540,7 +2577,7 @@ async fn tenant_matrix() {
             seed_permanent_matrix(&mut f, kind).await;
         }
         let shown = template.contains("/apps");
-        if shown {
+        if shown || name == "setWorkPriority" {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
         }
         // A member connects only to a service that they are shown.
@@ -2621,6 +2658,20 @@ async fn tenant_matrix() {
         let secrets = template.contains("/secrets");
         if secrets {
             secret_cases::seed_matrix(&mut f, name == "createSecret").await;
+        }
+        if template.contains("/system-images/") {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+            f.auth.insert("permanent_key", Auth::key(&token));
+            if name == "removeSystemImage" {
+                for number in 995..=998 {
+                    let add = Mutation::AddOwnImage {
+                        object: own_image_object(f.project, id(number)),
+                        spec: Box::new(own_image_spec()),
+                    };
+                    proposal(&f.s, owner, add, None, time()).await;
+                }
+            }
         }
         let volumes = template.contains("/volumes") && !snapshots;
         if volumes {
@@ -2820,10 +2871,10 @@ async fn tenant_matrix() {
                     answers.check(operation, policy, actor, status);
                     continue;
                 }
-                if name == "connectService" {
+                if ["connectService", "openVmScreen", "openVmSsh"].contains(&name) {
                     let reply = server.connect_request(&case.path, f.auth(actor)).await;
                     if is_allowed(actor) {
-                        // The port is open and no copy runs.
+                        // The caller may have it and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
                         answers.check(operation, policy, actor, 200);
                     } else {
@@ -2854,30 +2905,38 @@ async fn tenant_matrix() {
                     }
                 }
                 if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut" && !shown)
-                    || name == "setNodePlacement"
+                    || matches!(
+                        name,
+                        "setNodePlacement" | "setPriorityLevels" | "setVolumeSnapshotSchedule"
+                    )
                 {
                     // Confirm the current version independently using the correct
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
-                        | "setNodeDefaults" | "setModelNodes" | "removeModel" => f.auth("operator"),
-                        "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_admin")
+                        | "setNodeDefaults" | "setPriorityLevels" | "changeSetting"
+                        | "changeNodeSetting" | "setModelNodes" | "removeModel" => {
+                            f.auth("operator")
                         }
+                        "editProjectMember"
+                        | "deleteProjectMember"
+                        | "deleteProjectKey"
+                        | "changeProjectSetting" => f.auth("project_admin"),
                         "editMe" => f.auth(actor),
                         _ if kind.is_some() || volumes || snapshots || databases || secrets => {
                             f.auth("project_admin")
                         }
                         _ => f.auth("organisation_owner"),
                     };
-                    if name == "revokeJoinToken" {
+                    if matches!(name, "revokeJoinToken" | "removeSystemImage") {
                         case.version = Some(1);
                     } else if is_allowed(actor) {
                         let current_path = case
                             .path
                             .strip_suffix("/identity")
                             .or_else(|| case.path.strip_suffix("/placement"))
+                            .or_else(|| case.path.strip_suffix("/snapshot-schedule"))
                             .unwrap_or(&case.path);
                         let current = server
                             .send(Method::GET, current_path, reader, None, None)
@@ -2977,6 +3036,11 @@ async fn tenant_matrix() {
                         | "setNodePlacement"
                         | "getNodeDefaults"
                         | "setNodeDefaults"
+                        | "listSettings"
+                        | "changeSetting"
+                        | "listNodeSettings"
+                        | "changeNodeSetting"
+                        | "listSettingChanges"
                         | "listJoinTokens"
                         | "createJoinToken"
                         | "revokeJoinToken"
@@ -2988,6 +3052,8 @@ async fn tenant_matrix() {
                     && matches!(
                         name,
                         "getNodeDefaults"
+                            | "listSettings"
+                            | "listSettingChanges"
                             | "listJoinTokens"
                             | "getJoinMaterial"
                             | "getControlSet"
@@ -3033,6 +3099,9 @@ async fn tenant_matrix() {
                             | "rotateNodeIdentity"
                             | "setNodePlacement"
                             | "setNodeDefaults"
+                            | "changeSetting"
+                            | "listNodeSettings"
+                            | "changeNodeSetting"
                             | "createJoinToken"
                             | "revokeJoinToken"
                     )
@@ -3041,6 +3110,9 @@ async fn tenant_matrix() {
                         "getNodeUsage" => format!("/nodes/{}/usage", id(9999)),
                         "listNodeMetrics" | "getNodeMetrics" => {
                             format!("/nodes/{}/metrics", id(9999))
+                        }
+                        "listNodeSettings" | "changeNodeSetting" => {
+                            format!("/nodes/{}/settings", id(9999))
                         }
                         "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
                         "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
@@ -3060,7 +3132,7 @@ async fn tenant_matrix() {
                             format!("/nodes/{}/system/network", id(9999))
                         }
                         "keepNodeNetwork" => format!("/nodes/{}/system/network/keep", id(9999)),
-                        "rotateNodeIdentity" | "setNodeDefaults" => {
+                        "rotateNodeIdentity" | "setNodeDefaults" | "changeSetting" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
                         "setNodePlacement" => format!("/nodes/{}/placement", id(9999)),
@@ -3079,7 +3151,7 @@ async fn tenant_matrix() {
                     if let Some(version) = case.version {
                         request = request.header("If-Match", format!("\"{version}\""));
                     }
-                    if name == "setNodeDefaults" {
+                    if matches!(name, "setNodeDefaults" | "changeSetting") {
                         // The singleton has no missing ID. Exercise the
                         // operator-only identity PATCH against a missing node.
                         request =
@@ -6769,7 +6841,8 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
     for (command, args) in [
-        (json!(["wget"]), json!([])),
+        (json!(["../wget"]), json!([])),
+        (json!([""]), json!([])),
         (json!([]), json!(["/bin/wget"])),
         (json!(["/bin/../wget"]), json!([])),
         (json!(["/bin/wget"]), json!(["nul\u{0}"])),
@@ -6793,7 +6866,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
             .code(ErrorCode::InvalidRequest);
     }
     let target = spec.pointer_mut(container).unwrap();
-    target["command"] = json!(["/bin/wget"]);
+    target["command"] = json!(["wget"]);
     target["args"] = json!(["-q", "-O-", "http://svc.cvl:8080/"]);
     let created = server
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
@@ -6804,7 +6877,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
         .await
         .json();
     let shown_container = shown["spec"].pointer(container).unwrap().clone();
-    assert_eq!(shown_container["command"], json!(["/bin/wget"]));
+    assert_eq!(shown_container["command"], json!(["wget"]));
     assert_eq!(shown["generation"], 1);
     // Containers is an array, so a merge patch replaces it whole and a null
     // inside it is not a removal.
@@ -7528,6 +7601,138 @@ async fn system_images_show_which_vms_of_the_project_use_them() {
 }
 
 #[tokio::test]
+async fn a_project_adds_its_own_image_by_address_and_removes_it() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let image = |rest: &[&str]| -> Vec<String> {
+        ["image", "--organisation", &org, "--project", &project]
+            .iter()
+            .chain(rest)
+            .map(|word| (*word).to_owned())
+            .collect()
+    };
+    let run = async |rest: &[&str]| {
+        let words = image(rest);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        cli(&server, &session, &words).await
+    };
+    let checksum = format!("sha512:{}", "cd".repeat(64));
+    let own = id(800).to_string();
+    let address = "https://images.example.com/base.raw";
+    let added = run(&[
+        "add",
+        "Our base",
+        "--from",
+        address,
+        "--checksum",
+        &checksum,
+        "--architecture",
+        "amd64",
+        "--format",
+        "raw",
+        "--id",
+        &own,
+    ])
+    .await;
+    assert_eq!(added["version"], 1);
+    assert_eq!(added["spec"]["format"], "raw");
+
+    let list = run(&["list"]).await;
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(list.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    assert_eq!(
+        list["images"][0],
+        json!({
+            "id": own, "own": true, "system": "other", "version": null,
+            "name": "Our base", "build": null, "architecture": "x86_64",
+            "downloadBytes": null, "source": address, "checksum": checksum,
+            "superseded": false, "usedBy": [],
+        })
+    );
+    assert_eq!(list["images"][1]["own"], false);
+
+    // An address without a checksum, and the ID of a listed image.
+    let admin = || f.auth("project_admin");
+    let base = format!("/organisations/{org}/projects/{project}/system-images");
+    let spec = serde_json::to_value(own_image_spec()).unwrap();
+    let mut moving = spec.clone();
+    moving.as_object_mut().unwrap().remove("checksum");
+    let listed = list["images"][1]["id"].as_str().unwrap().to_owned();
+    for (target, body, code) in [
+        (id(801).to_string(), moving, ErrorCode::InvalidRequest),
+        (listed, spec, ErrorCode::AlreadyExists),
+    ] {
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/{target}"),
+                admin(),
+                Some(body),
+                None,
+            )
+            .await
+            .code(code);
+    }
+
+    let mut vm = permanent_spec(PermanentKind::Vm);
+    let PermanentConfig::Vm(config) = &mut vm.workload else {
+        unreachable!()
+    };
+    config.boot = VmBoot::Linux {
+        image: ImageRef { id: id(800) },
+    };
+    let create = Mutation::CreatePermanent {
+        object: Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Vm,
+            },
+            id: id(10_000),
+        },
+        spec: Box::new(vm),
+        manager: PermanentManager::Direct,
+    };
+    proposal(&f.s, session_actor(admin()), create, None, time()).await;
+    let list = run(&["list"]).await;
+    assert_eq!(list["images"][0]["usedBy"], json!([id(10_000)]));
+    server
+        .send(
+            Method::DELETE,
+            &format!("{base}/{own}"),
+            admin(),
+            None,
+            Some(1),
+        )
+        .await
+        .code(ErrorCode::SystemImageInUse);
+
+    let unused = Mutation::AddOwnImage {
+        object: own_image_object(f.project, id(801)),
+        spec: Box::new(own_image_spec()),
+    };
+    proposal(&f.s, session_actor(admin()), unused, None, time()).await;
+    let own_images = async || {
+        let list = run(&["list"]).await;
+        let images = list["images"].as_array().unwrap().clone();
+        let own = images.into_iter().filter(|image| image["own"] == true);
+        own.map(|image| image["id"].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(own_images().await, [json!(id(800)), json!(id(801))]);
+    run(&["remove", &id(801).to_string()]).await;
+    assert_eq!(own_images().await, [json!(id(800))]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn a_model_is_looked_up_before_anything_is_downloaded() {
     let f = Fixture::build().await;
     let server = f.serve().await;
@@ -7670,6 +7875,170 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+    server.stop().await;
+}
+
+/// An operator changes the levels, a project owner chooses among them, and
+/// the queue shows what each choice did.
+#[tokio::test]
+async fn priority_levels_are_set_and_followed_over_http() {
+    let mut f = Fixture::build().await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    // No room for environments, so what is asked for keeps waiting.
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = |actor: &str| {
+        let path = directory.path().join(actor);
+        let token = f.auth(actor).0.as_deref().unwrap();
+        let token = token.strip_prefix("Bearer ").unwrap();
+        private_test_file(
+            &path,
+            &json!({"token": token, "origin": server.base}).to_string(),
+        );
+        path
+    };
+    let (owner, operator) = (session("project_admin"), session("operator"));
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let app = id(995).to_string();
+    let scope = ["--organisation", &org, "--project", &project];
+
+    let mut levels = cli(&server, &operator, &["priority", "show"]).await;
+    let names = |levels: &Value| -> Vec<String> {
+        let levels = levels["levels"].as_array().unwrap().iter();
+        levels
+            .map(|level| level["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&levels), ["Critical", "High", "Normal", "Low"]);
+    assert_eq!(levels["version"], 1);
+    levels.as_object_mut().unwrap().remove("version");
+    levels["levels"][3]["name"] = json!("Leftovers");
+    let file = directory.path().join("levels.json");
+    std::fs::write(&file, levels.to_string()).unwrap();
+    let file = file.to_str().unwrap();
+    let update = [
+        "priority",
+        "update",
+        "--version",
+        "1",
+        "--levels-file",
+        file,
+    ];
+    assert_eq!(cli(&server, &operator, &update).await["version"], 2);
+    let stale = server
+        .send(
+            Method::PUT,
+            "/priority-levels",
+            f.auth("operator"),
+            Some(levels),
+            Some(1),
+        )
+        .await;
+    stale.code(ErrorCode::VersionConflict);
+
+    let choose = |level: &'static str| {
+        let mut args = vec!["priority", "set"];
+        args.extend(scope);
+        args.extend(["--app", &app, "--level", level]);
+        args
+    };
+    cli(&server, &owner, &choose("leftovers")).await;
+    let mut shown = vec!["priority", "project"];
+    shown.extend(scope);
+    let shown = cli(&server, &owner, &shown).await;
+    assert_eq!(
+        shown["work"],
+        json!([{"kind": "app", "id": app, "level": 4}])
+    );
+    check_schema(
+        "getProjectPriority/200".to_owned(),
+        &contract()["components"]["schemas"]["ProjectPriority"],
+        &shown,
+    );
+    let work = format!("{}/priority/work", f.project_path());
+    let put = |body: Value| {
+        let (server, work, auth) = (&server, &work, f.auth("project_admin"));
+        async move { server.send(Method::PUT, work, auth, Some(body), None).await }
+    };
+    put(json!({"kind": "app", "id": app, "level": 1}))
+        .await
+        .code(ErrorCode::PriorityLevelNotAllowed);
+    // Leaving the level out is not the same as choosing the default.
+    put(json!({"kind": "app", "id": app}))
+        .await
+        .assert_status(400);
+
+    let mut maximum = vec!["priority", "maximum"];
+    maximum.extend(scope);
+    maximum.extend(["--level", "critical"]);
+    cli(&server, &operator, &maximum).await;
+    put(json!({"kind": "app", "id": app, "level": 1}))
+        .await
+        .assert_status(204);
+
+    // A request may name a level or an earlier number, not both.
+    let ask = |number: u128, level: Value| {
+        let mut body = json!(ephemeral_spec());
+        let fields = body.as_object_mut().unwrap();
+        fields.remove("queueDeadline");
+        fields.remove("priority");
+        fields.extend(level.as_object().unwrap().clone());
+        let path = format!("{}/ephemeral-requests/{}", f.project_path(), id(number));
+        let (server, auth) = (&server, f.auth("project_admin"));
+        async move {
+            server
+                .send(Method::PUT, &path, auth, Some(body), None)
+                .await
+        }
+    };
+    for refused in [
+        json!({"level": 2, "priority": 6}),
+        json!({"level": 0}),
+        json!({"level": 99}),
+    ] {
+        ask(7_100, refused).await.assert_status(400);
+    }
+    for (number, level) in [
+        (7_101, json!({"priority": 0})),
+        (7_102, json!({})),
+        (7_103, json!({"level": 2})),
+    ] {
+        ask(number, level).await.assert_status(201);
+    }
+    let queue = server
+        .send(
+            Method::GET,
+            &format!("{}/work-queue", f.project_path()),
+            f.auth("project_admin"),
+            None,
+            None,
+        )
+        .await;
+    queue.assert_status(200);
+    let queue = queue.json();
+    check_schema(
+        "getProjectWorkQueue/200".to_owned(),
+        &contract()["components"]["schemas"]["WorkQueue"],
+        &queue,
+    );
+    let waiting = |kind: &str| -> Vec<(Value, Value)> {
+        let waiting = queue["waiting"].as_array().unwrap().iter();
+        waiting
+            .map(|item| &item["work"])
+            .filter(|work| work["kind"] == kind)
+            .map(|work| (work["id"].clone(), work["level"]["name"].clone()))
+            .collect()
+    };
+    assert_eq!(waiting("app"), [(json!(app), json!("Critical"))]);
+    assert_eq!(
+        waiting("sandbox"),
+        [
+            (json!(id(7_103)), json!("High")),
+            (json!(id(7_102)), json!("Normal")),
+            (json!(id(7_101)), json!("Leftovers")),
+        ]
+    );
     server.stop().await;
 }
 
@@ -8286,7 +8655,12 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     assert_eq!(bound.pointer(path), Some(&references));
 
     let service_path = format!("{}/services/{service}", f.project_path());
-    for bad in [json!("/proc"), json!("/a/b"), json!(null)] {
+    for bad in [
+        json!("/proc"),
+        json!("/var"),
+        json!("/tmp/data"),
+        json!(null),
+    ] {
         let mut containers = service_spec["workload"]["config"]["containers"].clone();
         containers[0]["volumes"][0]["destination"] = bad;
         server
@@ -8974,9 +9348,101 @@ async fn volume_snapshot_cli_says_the_cost_and_restores() {
     assert_eq!(created["restoredFrom"], snapshot);
     assert_eq!(created["spec"]["sizeBytes"], 4096);
     assert_eq!(created["spec"]["name"], "orders-restored");
+    let version = async || run(&["show", &volume]).await["version"].to_string();
+    let now = version().await;
+    let set = [
+        "snapshot",
+        "schedule",
+        &volume,
+        "--keep",
+        "3",
+        "--version",
+        &now,
+    ];
+    let set = run(&set).await;
+    assert_eq!(set["snapshotSchedule"]["everyHours"], 24);
+    assert_eq!(set["snapshotSchedule"]["keep"], 3);
+    let now = version().await;
+    let ended = run(&["snapshot", "unschedule", &volume, "--version", &now]).await;
+    assert_eq!(ended["snapshotSchedule"], Value::Null);
     let _ = run(&["delete", &restored, "--version", "1"]).await;
     let gone = run(&["snapshot", "delete", &snapshot, "--version", "2"]).await;
     assert_eq!(gone["state"], "deleting");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn volume_snapshot_schedule_is_set_by_an_owner_and_shows_how_it_goes() {
+    let f = Fixture::build().await;
+    let host = seed_used_volumes(&f, &[6080]).await;
+    let owner = session_actor(f.auth("project_admin"));
+    let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+    let (deploy, owner) = (Auth::key(&token), f.auth("project_admin"));
+    let server = f.serve().await;
+    let volume = format!("{}/volumes/{}", f.project_path(), id(6080));
+    let path = format!("{volume}/snapshot-schedule");
+    let shown = async || {
+        server
+            .send(Method::GET, &volume, owner, None, None)
+            .await
+            .json()
+    };
+    let before = shown().await;
+    assert_eq!(before["snapshotSchedule"], Value::Null);
+    let version = before["version"].as_u64();
+
+    // One that keeps less removes snapshots, so a deploy key cannot set it.
+    server
+        .send(Method::PUT, &path, &deploy, Some(json!({})), version)
+        .await
+        .code(ErrorCode::NotFound);
+    for body in [json!({"everyHours": 0}), json!({"keep": 91})] {
+        server
+            .send(Method::PUT, &path, owner, Some(body), version)
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let set = server
+        .send(Method::PUT, &path, owner, Some(json!({})), version)
+        .await;
+    set.assert_status(200);
+    let set = set.json()["snapshotSchedule"].clone();
+    assert_eq!((&set["everyHours"], &set["keep"]), (&json!(24), &json!(7)));
+    assert_eq!(set["lastReadyAt"], Value::Null);
+
+    // The node asks for its work, and the snapshot is one of the usual ones.
+    let run = Mutation::RunVolumeSnapshotSchedule {
+        object: volume_object(f.project, id(6080)),
+        snapshot_id: id(6081),
+    };
+    let ran = proposal(&f.s, Actor::Node(host), run, None, time()).await;
+    assert_eq!(ran, Applied::Empty);
+    finish_snapshot(&f, host, 6081).await;
+    let list = format!("{}/volume-snapshots", f.project_path());
+    let list = server.send(Method::GET, &list, owner, None, None).await;
+    let made = &list.json()["items"][0];
+    assert_eq!(
+        (&made["scheduled"], &made["state"]),
+        (&json!(true), &json!("ready"))
+    );
+    let after = shown().await;
+    let schedule = &after["snapshotSchedule"];
+    assert_eq!(schedule["lastReadyAt"], made["createdAt"]);
+    let next = set["nextAt"].as_u64().unwrap() + 24 * 3600;
+    assert_eq!(schedule["nextAt"], next);
+    assert_eq!(schedule["problem"], Value::Null);
+
+    let ended = server
+        .send(
+            Method::DELETE,
+            &path,
+            owner,
+            None,
+            after["version"].as_u64(),
+        )
+        .await;
+    ended.assert_status(200);
+    assert_eq!(ended.json()["snapshotSchedule"], Value::Null);
     server.stop().await;
 }
 

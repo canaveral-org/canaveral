@@ -50,6 +50,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
+/// The one port of a workload that this host's own processes may open a
+/// connection to, for people who enter a virtual machine through Canaveral.
+pub const SSH_PORT: u16 = 22;
+
 macro_rules! identity {
     ($name:ident) => {
         #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]

@@ -73,6 +73,7 @@ fn real_qemu_kvm_boot() {
         root: root.path().to_path_buf(),
         qemu_system: path("CNV_QEMU_SYSTEM"),
         qemu_img: path("CNV_QEMU_IMG"),
+        qemu_bundle: None,
         helper: path("CNV_QEMU_HELPER"),
         firmware: None,
         cgroup_subtree: delegated.clone(),
@@ -313,6 +314,7 @@ fn lasting_host() -> (tempfile::TempDir, PathBuf, QemuDriver) {
         root: state,
         qemu_system: path("CNV_QEMU_SYSTEM"),
         qemu_img: path("CNV_QEMU_IMG"),
+        qemu_bundle: None,
         helper: path("CNV_QEMU_HELPER"),
         firmware: Some(Firmware {
             code: path("CNV_QEMU_FIRMWARE_CODE"),
