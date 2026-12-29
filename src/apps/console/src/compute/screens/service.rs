@@ -161,6 +161,7 @@ impl ServiceScreen {
             });
             service.update(cx, |live, cx| live.reload(cx));
             live::reload_services(organisation, project, cx);
+            live::reload_things(organisation, project, cx);
         })
     }
 

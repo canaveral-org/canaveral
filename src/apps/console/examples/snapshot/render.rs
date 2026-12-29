@@ -231,6 +231,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    if snapshot.blocks > 0 {
+        shop = shop.with_secrets();
+    }
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
     }
