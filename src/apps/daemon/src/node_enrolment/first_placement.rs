@@ -844,6 +844,7 @@ mod tests {
             protection: PermanentProtection::FailoverProtected,
             runs: vec![],
             restart_blocked: false,
+            stranded: false,
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,

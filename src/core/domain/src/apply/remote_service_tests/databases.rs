@@ -919,6 +919,21 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         object: volume,
         size_bytes: 2 * GIB,
     };
+    let relocate = Mutation::StartVolumeMove {
+        object: volume,
+        id: id(1_801),
+        copy_id: id(1_802),
+        node_id: SECOND.node_id,
+        keep_seconds: 60,
+    };
+    let preview = QueryKind::VolumeMovePreview {
+        object: volume,
+        node_id: SECOND.node_id,
+    };
+    let View::VolumeMovePreview(preview) = read_as(&f.tx, f.owner, preview).unwrap() else {
+        panic!("no preview");
+    };
+    assert_eq!(preview.block, Some(VolumeMoveBlock::PlacementUnsupported));
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
@@ -930,6 +945,7 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
             Mutation::DeletePermanent { object: service },
         ),
         (1, grow),
+        (1, relocate),
         (1, Mutation::DeleteVolume { object: volume }),
         (1, bind),
     ] {

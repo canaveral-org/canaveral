@@ -197,6 +197,8 @@ pub enum VolumeSnapshotBlock {
     /// Nothing has used the volume yet.
     VolumeUnused,
     SnapshotInProgress,
+    /// The volume is on its way to another node.
+    MoveInProgress,
     NodeUnavailable,
     /// The node runs software that cannot make snapshots.
     NodeOutdated,

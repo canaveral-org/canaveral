@@ -323,6 +323,9 @@ pub struct PermanentExecution {
     pub runnable: bool,
     pub reservation: Option<PermanentReservation>,
     pub reservation_revision: Option<Version>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit. Always false for a VM or a route.
+    pub stranded: bool,
     pub protection: PermanentProtection,
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,

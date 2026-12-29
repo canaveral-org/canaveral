@@ -318,8 +318,10 @@ fn receipt_budget(
         } => ReceiptBudget::Observation(node),
         Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
-        | Mutation::RefreshPermanentVolumes { .. } => ReceiptBudget::Scheduler(node),
-        Mutation::ReportPermanent { .. }
+        | Mutation::RefreshPermanentVolumes { .. }
+        | Mutation::AdvanceVolumeMove { .. } => ReceiptBudget::Scheduler(node),
+        Mutation::ReportVolumeMove { .. }
+        | Mutation::ReportPermanent { .. }
         | Mutation::ReportServiceProbe { .. }
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun {
@@ -451,6 +453,7 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeMove(Box<VolumeMove>),
     VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
@@ -703,6 +706,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
@@ -746,6 +750,7 @@ impl CollectionAccess for Collection {
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::LiveVolumeSnapshots { .. }
             | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
@@ -2318,6 +2323,11 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeRecovery { object } => storage::recovery(reader, identity, object)?,
         QueryKind::VolumeCopy { object } => storage::copy_view(reader, identity, object)?,
         QueryKind::VolumeScan { after } => storage::volume_scan(reader, identity, after)?,
+        QueryKind::VolumeMovePreview { object, node_id } => {
+            storage::moving::preview(reader, identity, object, node_id)?
+        }
+        QueryKind::VolumeMoveWork { after } => storage::moving::work(reader, identity, after)?,
+        QueryKind::VolumeMoves { after } => storage::moving::moves(reader, identity, after)?,
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
         }
@@ -2482,6 +2492,7 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile

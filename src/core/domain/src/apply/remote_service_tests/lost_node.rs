@@ -2,7 +2,7 @@
 //! container itself. The control scan decides when it may, and is tested with
 //! that wait; here the lease has ended.
 
-use super::stop::{drive, edit, execution, held, only, report, running, start, stop, work};
+use super::stop::{drive, edit, execution, held, only, report, running, start, stop, tick, work};
 use super::*;
 use crate::container::{plan_lost, LostAction, LostPermit};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,6 +56,11 @@ pub(super) fn settle(tx: &mut MemoryTransaction, object: Object, replica: u16) {
         ],
         LostAction::Forget => {
             let applied = remote(tx, CONTROL, RemotePlacement::Release { object, replica });
+            assert_eq!(applied, Applied::Empty);
+            vec![]
+        }
+        LostAction::Replace => {
+            let applied = remote(tx, CONTROL, RemotePlacement::Replace { object, replica });
             assert_eq!(applied, Applied::Empty);
             vec![]
         }
@@ -254,7 +259,116 @@ fn a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere() {
 }
 
 #[test]
-fn a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas() {
+fn a_copy_that_is_still_wanted_starts_on_another_node() {
+    let (mut tx, object, _, works) = running();
+    let refused = |tx: &mut MemoryTransaction, action, code| {
+        assert_eq!(remote(tx, CONTROL, action), Applied::Rejected(code));
+    };
+    let replace = RemotePlacement::Replace { object, replica: 0 };
+    // Its node may still report it.
+    refused(&mut tx, replace.clone(), ErrorCode::PermanentReportStale);
+    remove(&mut tx, HOST);
+    // The room, and with it the proof of the end, goes first.
+    refused(&mut tx, replace, ErrorCode::PermanentBusy);
+    // This command answers as it did before the new one.
+    let release = RemotePlacement::Release { object, replica: 0 };
+    refused(&mut tx, release, ErrorCode::PermanentReportStale);
+    drive(&mut tx, object);
+    // The copy on the other node was never touched.
+    assert_eq!(work(&tx, object, 1), works[1]);
+    for replica in [0, 2] {
+        let moved = work(&tx, object, replica);
+        assert_eq!(moved.node(), SECOND);
+        assert!(moved.permit.id > works[usize::from(replica)].permit.id);
+        assert_eq!(assigned(&tx, object, replica), Some(SECOND.node_id));
+        assert_eq!(lost(&tx, object, replica), None);
+        assert_unheard(&mut tx, works[usize::from(replica)]);
+        report(&mut tx, moved, 1, RemoteResult::Accepted);
+        report(&mut tx, moved, 2, RemoteResult::Started);
+    }
+    assert_eq!(held(&tx, object), 3);
+    assert_invariants(&tx, &"copies of a removed node that moved");
+    // The node comes back as a new incarnation and gets nothing old to run.
+    confirm_network_cleanup(&mut tx, object, HOST);
+    let returned = rejoin(&mut tx, HOST);
+    assert!(dispatch(&tx, returned, None).0.is_none());
+    for replica in [0, 2] {
+        assert_unheard(&mut tx, works[replica]);
+    }
+}
+
+/// The container ended and its permit is gone, but the room is still held for
+/// the next start when the node is removed. Nothing runs there, so the copy
+/// needs no wait.
+#[test]
+fn a_copy_that_had_ended_before_the_removal_starts_on_another_node() {
+    let exited = RemoteResult::Exited {
+        container: 0,
+        exit_status: 17,
+    };
+    for (ended, cleaned) in [
+        (RemoteResult::Absent, false),
+        (RemoteResult::Absent, true),
+        (exited, false),
+        (exited, true),
+    ] {
+        let (mut tx, object, _, works) = running();
+        let replace = RemotePlacement::Replace { object, replica: 0 };
+        report(&mut tx, works[0], 3, ended);
+        if cleaned {
+            let cleanup = RemotePlacement::Offer {
+                object,
+                replica: 0,
+                generation: works[0].permit.generation,
+                node: HOST,
+            };
+            // An exit is recorded first, and then its permit goes.
+            while execution(&tx, object, 0).permit == Some(works[0].permit) {
+                let before = tx.change_bounds().unwrap().1;
+                let applied = remote(&mut tx, CONTROL, cleanup.clone());
+                assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+                assert_ne!(tx.change_bounds().unwrap().1, before);
+            }
+            let view = execution(&tx, object, 0);
+            assert_eq!((view.permit, view.stranded), (None, false));
+            assert_eq!(view.reservation.map(|held| held.node), Some(HOST));
+            // Its node is there, and takes the next start.
+            assert_eq!(
+                remote(&mut tx, CONTROL, replace.clone()),
+                Applied::Rejected(ErrorCode::PermanentReportStale)
+            );
+        }
+        remove(&mut tx, HOST);
+        if cleaned {
+            assert!(execution(&tx, object, 0).stranded);
+            // This command answers as it did before the new one.
+            let release = RemotePlacement::Release { object, replica: 0 };
+            assert_eq!(
+                remote(&mut tx, CONTROL, release),
+                Applied::Rejected(ErrorCode::PermanentReportStale)
+            );
+        }
+        drive(&mut tx, object);
+        // The room is back at once, also while a restart still has to wait.
+        assert_ne!(assigned(&tx, object, 0), Some(HOST.node_id));
+        tick(&mut tx, 60);
+        attest(&mut tx, SECOND);
+        drive(&mut tx, object);
+        let case = format!("{ended:?} {cleaned}");
+        assert_eq!(work(&tx, object, 0).node(), SECOND, "{case}");
+        assert_eq!(assigned(&tx, object, 0), Some(SECOND.node_id), "{case}");
+        assert_eq!(work(&tx, object, 1), works[1]);
+        assert_unheard(&mut tx, works[0]);
+        assert_eq!(held(&tx, object), 3);
+        assert_invariants(&tx, &case);
+        // No room is left there, so the node can join again.
+        confirm_network_cleanup(&mut tx, object, HOST);
+        rejoin(&mut tx, HOST);
+    }
+}
+
+#[test]
+fn a_scale_down_ends_on_a_removed_node_and_moves_the_wanted_replicas() {
     let (mut tx, object, owner, works) = running();
     let fewer = serde_json::json!({"replicas":2});
     resource_reply(edit(&mut tx, owner, object, 50, fewer));
@@ -262,9 +376,9 @@ fn a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas() {
     drive(&mut tx, object);
     assert_eq!(assigned(&tx, object, 2), None);
     assert_eq!(held(&tx, object), 2);
+    assert_eq!(work(&tx, object, 1), works[1]);
     for replica in [0, 1] {
-        assert_eq!(work(&tx, object, replica), works[usize::from(replica)]);
-        assert!(assigned(&tx, object, replica).is_some());
+        assert_eq!(assigned(&tx, object, replica), Some(SECOND.node_id));
     }
 }
 
@@ -361,4 +475,35 @@ fn a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up() {
             );
         }
     }
+}
+
+/// A new home would give the VM an empty disk. Control waits, also when the
+/// operator gave the disk up.
+#[test]
+fn a_wanted_linux_vm_never_leaves_a_removed_node_by_itself() {
+    let (mut f, first) = super::vm::running_vm();
+    let vm = f.service;
+    let copy = f.copy();
+    remove(&mut f.tx, SECOND);
+    let discard = Mutation::DiscardVolumeCopy {
+        object: f.volume,
+        copy_id: copy.id,
+        epoch: copy.epoch,
+    };
+    assert_eq!(commit(&mut f.tx, OPERATOR(), discard), Applied::Empty);
+    let found = lost(&f.tx, vm, 0).unwrap();
+    assert!(!found.attached);
+    let action = plan_lost(&execution(&f.tx, vm, 0), &found, 0);
+    assert_eq!(action, LostAction::Wait);
+    let replace = RemotePlacement::Replace {
+        object: vm,
+        replica: 0,
+    };
+    assert_eq!(
+        remote(&mut f.tx, CONTROL, replace),
+        Applied::Rejected(ErrorCode::PermanentReportStale)
+    );
+    drive(&mut f.tx, vm);
+    assert_eq!(work(&f.tx, vm, 0), first);
+    assert_eq!(assigned(&f.tx, vm, 0), Some(SECOND.node_id));
 }

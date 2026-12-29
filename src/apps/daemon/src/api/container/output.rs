@@ -384,6 +384,7 @@ mod tests {
                         protection: PermanentProtection::Local,
                         runs: Vec::new(),
                         restart_blocked: true,
+                        stranded: false,
                         restart_reserved: true,
                         refresh_service_readiness: false,
                         retiring_replica: None,

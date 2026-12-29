@@ -398,6 +398,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves
         | Collection::VolumeSnapshots { .. }
         | Collection::LiveVolumeSnapshots { .. }
         | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
@@ -490,6 +491,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
         | M::ClearVolumeHold { .. }
+        | M::StartVolumeMove { .. }
+        | M::CancelVolumeMove { .. }
+        | M::RemoveVolumeMoveCopy { .. }
+        | M::ReportVolumeMove { .. }
+        | M::AdvanceVolumeMove { .. }
         | M::CreateVolumeSnapshot { .. }
         | M::DeleteVolumeSnapshot { .. }
         | M::SetVolumeSnapshotSchedule { .. }

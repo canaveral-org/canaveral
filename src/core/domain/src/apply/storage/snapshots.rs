@@ -75,10 +75,14 @@ fn active(reader: &impl Reader, volume: Object) -> StorageResult<Option<Object>>
 /// Refuse to delete or grow a volume while its node copies it. A growth would
 /// wait for the whole copy, and a service cannot start in the meantime.
 pub(in crate::apply) fn ensure_idle(reader: &impl Reader, volume: Object) -> Decision<()> {
-    if active(reader, volume)?.is_some() {
+    if in_progress(reader, volume)? {
         return Err(ErrorCode::VolumeSnapshotInProgress.into());
     }
     Ok(())
+}
+
+pub(super) fn in_progress(reader: &impl Reader, volume: Object) -> StorageResult<bool> {
+    Ok(active(reader, volume)?.is_some())
 }
 
 pub(in crate::apply) fn project_has_snapshots(
@@ -141,12 +145,18 @@ pub(super) fn obstacle(
     if super::database::deleting(reader, value.project, value.id)? {
         return Ok(Err(VolumeNotReady));
     }
-    // The first epoch is that of a volume without a writer until now.
-    if current.epoch == 1 && value.restored_from.is_none() {
+    // The first epoch is that of a volume without a writer until now. A moved
+    // one starts over with the data it had. Only its copy has an engine ID.
+    let moved = current.engine_id.is_some();
+    if current.epoch == 1 && value.restored_from.is_none() && !moved {
         return Ok(Err(VolumeUnused));
     }
-    if active(reader, object)?.is_some() {
+    if in_progress(reader, object)? {
         return Ok(Err(SnapshotInProgress));
+    }
+    // The move would leave the snapshot behind, or stop the writer under it.
+    if moving::is_open(reader, object)? {
+        return Ok(Err(MoveInProgress));
     }
     let node = match mutation::cluster_view::node_at(reader, current.node) {
         Ok(node) if node.cluster.state == NodeState::Active && !node.cluster.placement.fenced => {
@@ -167,6 +177,7 @@ fn refusal(block: VolumeSnapshotBlock) -> Failure {
         | VolumeSnapshotBlock::VolumeUnused
         | VolumeSnapshotBlock::NodeUnavailable => ErrorCode::VolumeNotReady,
         VolumeSnapshotBlock::SnapshotInProgress => ErrorCode::VolumeSnapshotInProgress,
+        VolumeSnapshotBlock::MoveInProgress => ErrorCode::VolumeMoving,
         VolumeSnapshotBlock::NodeOutdated => ErrorCode::VolumeSnapshotUnsupported,
         VolumeSnapshotBlock::NodeFull => ErrorCode::BudgetDiskExceeded,
         VolumeSnapshotBlock::OverQuota => ErrorCode::VolumeQuota,

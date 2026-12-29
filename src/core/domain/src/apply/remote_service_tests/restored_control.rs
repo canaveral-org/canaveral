@@ -70,6 +70,7 @@ pub(super) fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<
                 node: permit.node,
             },
             VisitAction::Release { .. } => RemotePlacement::Release { object, replica: 0 },
+            VisitAction::Replace => RemotePlacement::Replace { object, replica: 0 },
             VisitAction::ResolveImages { .. } => RemotePlacement::ResolveImages {
                 object,
                 generation,
