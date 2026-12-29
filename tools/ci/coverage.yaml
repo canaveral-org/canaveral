@@ -4324,6 +4324,7 @@ coverage:
         tests:
           - canaverald::api::container::connect::tests::a_virtual_machine_has_a_screen_and_an_ssh_server
           - canaverald::client_stream::tests::an_offer_names_a_port_or_the_screen
+          - canaverald-bin::node_enrolment::executor::worker::clients::tests::a_machine_is_reached_from_where_the_bridges_are
       - job: core/project-network-native
         tests:
           - project_network_native::virtual_machine_packets
