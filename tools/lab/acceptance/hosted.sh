@@ -9,9 +9,19 @@ export LC_ALL=C
 }
 here=$(cd "$(dirname "$0")" && pwd -P)
 : "${RUNNER_TEMP:?}"
-report=$RUNNER_TEMP/cvl-acceptance-results.jsonl
+report=${CVL_RESULTS:-$RUNNER_TEMP/cvl-acceptance-results.jsonl}
 choice=${CVL_CHOICE:?}
-case "$choice" in A|B|C|D|E|F|G|H|promotion|guests) ;; *) exit 2 ;; esac
+cluster_script=${CVL_CLUSTER_SCRIPT:-$here/cluster.sh}
+group_script=${CVL_GROUP_SCRIPT:-$here/groups.sh}
+controls=${CVL_CONTROL_NODES:-3}
+hosts=${CVL_HOST_NODES:-3}
+[[ $controls =~ ^[1-3]$ && $hosts =~ ^[0-3]$ ]] || exit 2
+if [[ $group_script == "$here/groups.sh" ]]; then
+  case "$choice" in A|B|C|D|E|F|G|H|promotion|guests) ;; *) exit 2 ;; esac
+else
+  [[ $choice =~ ^[a-z][a-z-]*$ ]] || exit 2
+fi
+guest_count=$((controls + hosts))
 quick=false
 [[ $choice != guests ]] || quick=true
 export CVL_CHOICE=$choice
@@ -59,7 +69,7 @@ cleanup() {
   if ((status != 0)); then
     printf '{"preflight":"%s","status":"fail","exit":%d}\n' "$phase" "$status" >&3
     echo "Hosted acceptance stopped in phase $phase${failed_guest:+ at $failed_guest}." >&2
-    for slot in 1 2 3 4 5 6; do
+    for ((slot=1; slot<=guest_count; slot++)); do
       guest=$scratch/n$slot
       [[ -d $guest ]] || continue
       alive=false
@@ -143,7 +153,9 @@ export CVL_MASK=$here/mask.sh
 bash "$CVL_MASK" <"$scratch/key"
 export CVL_SSH_KEY=$scratch/key CVL_SSH_HOSTS=$scratch/known-hosts
 export CVL_SSH=$here/ssh.sh CVL_POWER=$here/power.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
-export CVL_NODES="$subnet.11 $subnet.12 $subnet.13 $subnet.14 $subnet.15 $subnet.16"
+nodes=()
+for ((slot=1; slot<=guest_count; slot++)); do nodes+=("$subnet.$((slot+10))"); done
+export CVL_NODES="${nodes[*]}"
 if ! $quick; then
   export CVL_CLI=$CVL_BUILD_DIR/canaveral CVL_DAEMON=$CVL_BUILD_DIR/canaverald
 fi
@@ -201,7 +213,7 @@ for address in $CVL_NODES; do
   mkdir "$guest"
   memory=3072
   cpus=$CVL_HOST_CPUS
-  if ((slot <= 3)); then memory=1400; cpus=1; fi
+  if ((slot <= controls)); then memory=1400; cpus=1; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -251,7 +263,7 @@ CLOUD
 done
 while :; do
   complete=0
-  for slot in 1 2 3 4 5 6; do
+  for ((slot=1; slot<=guest_count; slot++)); do
     failed_guest="$subnet.$((slot+10))"
     if ! kill -0 "${vms[slot]}" 2>/dev/null; then
       printf 'QEMU exited while waiting for guest %s.\n' "$failed_guest" >&2
@@ -262,10 +274,10 @@ while :; do
       complete=$((complete + 1))
     fi
   done
-  ((complete == 6)) && break
+  ((complete == guest_count)) && break
   sleep 1
 done
-printf '{"preflight":"guests","status":"pass","controls":3,"hosts":3}\n' >&3
+printf '{"preflight":"guests","status":"pass","controls":%d,"hosts":%d}\n' "$controls" "$hosts" >&3
 failed_guest=
 if $quick; then exit 0; fi
 phase='guest network'
@@ -280,16 +292,18 @@ done
 failed_guest=
 
 phase=cluster
-for slot in 1 2 3 4 5 6; do
+for ((slot=1; slot<=guest_count; slot++)); do
   sample_guest "$subnet.$((slot+10))" >"$scratch/n$slot/pressure.log" 2>&1 &
   pids+=("$!")
 done
 export CVL_PORT=19440 CVL_SESSION=$scratch/session.json
-ssh -i "$CVL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o "UserKnownHostsFile=$CVL_SSH_HOSTS" -o ExitOnForwardFailure=yes -N \
-  -L "127.0.0.1:$CVL_PORT:127.0.0.1:$CVL_PORT" "lab@$subnet.11" >"$scratch/api-tunnel.log" 2>&1 &
-pids+=("$!")
-bash "$here/cluster.sh" >"$scratch/cluster.log" 2>&1
-printf '{"preflight":"installed cluster","status":"pass","voters":3,"containerHosts":3}\n' >&3
+if [[ $cluster_script == "$here/cluster.sh" ]]; then
+  ssh -i "$CVL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o "UserKnownHostsFile=$CVL_SSH_HOSTS" -o ExitOnForwardFailure=yes -N \
+    -L "127.0.0.1:$CVL_PORT:127.0.0.1:$CVL_PORT" "lab@$subnet.11" >"$scratch/api-tunnel.log" 2>&1 &
+  pids+=("$!")
+fi
+bash "$cluster_script" >"$scratch/cluster.log" 2>&1
+printf '{"preflight":"installed cluster","status":"pass","voters":%d,"containerHosts":%d}\n' "$controls" "$hosts" >&3
 phase=groups
-bash "$here/groups.sh" "$choice" >"$scratch/group-$choice.log" 2>&1
+bash "$group_script" "$choice" >"$scratch/group-$choice.log" 2>&1
