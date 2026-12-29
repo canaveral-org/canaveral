@@ -30,6 +30,8 @@ for root in "$@"; do
       else printf "%s path=[omitted]\n" "$label"; fi
     }
 
+    scanned=0
+    namespaces=0
     for path in "$@"; do
       code=0
       grep -aFq -f "$CVL_SCAN_PATTERN" -- "$path" 2>/dev/null || code=$?
@@ -40,17 +42,28 @@ for root in "$@"; do
         if ((code > 1)) && [[ ! -e $path && ! -L $path ]]; then continue; fi
       fi
       case "$code" in
-        0) emit match "$path" ;;
-        1) ;;
-        *) emit read_error "$path" ;;
+        0) scanned=$((scanned + 1)); emit match "$path" ;;
+        1) scanned=$((scanned + 1)) ;;
+        *)
+          if [[ $(stat -f -c %T -- "$path" 2>/dev/null) == nsfs ]]; then
+            namespaces=$((namespaces + 1))
+          else
+            emit read_error "$path"
+          fi ;;
+
       esac
     done
+    printf "counts %d %d\n" "$scanned" "$namespaces"
   ' bash <"$scratch/files" >>"$scratch/out"; then
     printf 'read_error path=%q\n' "$root"
     result=2
   fi
 done
-cat "$scratch/out"
+awk '
+  $1 == "counts" { scanned += $2; namespaces += $3; next }
+  { print }
+  END { printf "files_scanned=%d nsfs_skipped=%d\n", scanned, namespaces }
+' "$scratch/out"
 if grep -q '^read_error ' "$scratch/out"; then result=2
 elif grep -q '^match ' "$scratch/out" && ((result == 0)); then result=3
 fi

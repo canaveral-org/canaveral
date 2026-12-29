@@ -339,21 +339,24 @@ scan() {
   printf 'nodes=6 matches=0'
 }
 scan_disk() {
-  local script address code result=0
+  local script address code result=0 nodes=0
   script=$(cat "$here/scan-disk.sh") || return
   for address in $CVL_NODES; do
+    nodes=$((nodes + 1))
     code=0
     "$CVL_SSH" "$address" sudo -n bash -c "$script" <"$scratch/pattern" >"$scratch/disk-result" || code=$?
+    sed "s/^/node=$address /" "$scratch/disk-result"
     if ((code != 0)); then
       result=1
-      if [[ -s $scratch/disk-result ]]; then
-        sed "s/^/node=$address /" "$scratch/disk-result"
-      else
+      if [[ ! -s $scratch/disk-result ]]; then
         printf 'node=%s scan_error exit=%d\n' "$address" "$code"
       fi
+    elif ! grep -Eq '^files_scanned=[1-9][0-9]* nsfs_skipped=[0-9]+$' "$scratch/disk-result"; then
+      result=1
+      printf 'node=%s scan_error no files read\n' "$address"
     fi
   done
-  ((result == 0)) && printf 'nodes=6 matches=0'
+  ((result == 0)) && printf 'nodes=%d matches=0' "$nodes"
 }
 scan_api() {
   local result
