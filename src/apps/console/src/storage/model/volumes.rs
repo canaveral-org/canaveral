@@ -441,5 +441,9 @@ mod tests {
         assert!(measured.starts_with("uploads, 10 GB. "), "{measured}");
         assert!(measured.contains("38 bytes"), "{measured}");
         assert!(!note(&volume(json!({}))).contains("last used"));
+        assert!(
+            measured.contains("Snapshots made of it stay."),
+            "{measured}"
+        );
     }
 }

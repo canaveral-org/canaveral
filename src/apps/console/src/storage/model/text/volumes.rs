@@ -86,7 +86,10 @@ pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
     vec![now, "It cannot be made smaller later.".into()]
 }
 
-/// What the dialog that removes a volume says goes with it.
+/// Data that someone wants to be rid of may still be in one.
+const SNAPSHOTS_STAY: &str = "Snapshots made of it stay.";
+
+/// What the dialog that removes a volume says goes with it, and what does not.
 pub fn removing(name: &str, volume: &VolumeResource) -> Vec<String> {
     let lost = match Space::of(volume) {
         Some(space) => format!(
@@ -95,7 +98,11 @@ pub fn removing(name: &str, volume: &VolumeResource) -> Vec<String> {
         ),
         None => "Everything in it is gone for good.".into(),
     };
-    vec![format!("{name}, {}.", size(volume)), lost]
+    vec![
+        format!("{name}, {}.", size(volume)),
+        lost,
+        SNAPSHOTS_STAY.into(),
+    ]
 }
 
 /// The name that the API gives a volume that nobody named: its whole ID,

@@ -19473,6 +19473,7 @@ coverage:
           - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
           - project_canvas::changing::a_change_with_a_lost_answer_shows_when_it_was_made
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
+          - project_canvas::changing::a_volume_that_a_service_is_about_to_get_is_not_removed
           - project_canvas::changing::a_volume_on_another_machine_gets_no_line
           - project_canvas::changing::an_operator_reads_that_a_machine_cannot_run_the_service
           - project_canvas::changing::a_line_is_not_refused_for_what_is_wrong_with_another

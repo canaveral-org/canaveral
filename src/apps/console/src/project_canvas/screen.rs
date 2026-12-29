@@ -965,7 +965,7 @@ impl ProjectCanvas {
         };
         let (things, _) = self.known.as_ref()?;
         let volume = things.volumes.iter().find(|volume| volume.id == id)?;
-        let used = uses_volume(id, &things.services, &things.vms);
+        let used = self.uses(id, things);
         let space = screens::volume::space(volume, cx);
         let (organisation, project) = self.place;
         let button = |key: &'static str, label, spoken, dialog: VolumeDialog, unused: bool| {
@@ -1015,14 +1015,21 @@ impl ProjectCanvas {
         Some(part.children(buttons).children(in_use).into_any_element())
     }
 
-    /// Reads a volume as it is by then. With `unused`, there is none once a
-    /// service or a virtual machine names it.
+    /// Whether something names a volume, or is about to: the edit of a service
+    /// does not ask whether the volume is still there.
+    fn uses(&self, volume: Id, things: &ProjectThings) -> bool {
+        uses_volume(volume, &things.services, &things.vms) || self.waiting.attaches(volume)
+    }
+
+    /// Reads a volume as it is by then. With `unused`, there is none once
+    /// something uses it.
     fn newest(id: Id, unused: bool, cx: &Context<Self>) -> screens::volume::Newest {
         let canvas = cx.weak_entity();
         Rc::new(move |cx| {
             let canvas = canvas.upgrade()?;
-            let (things, _) = canvas.read(cx).known.as_ref()?;
-            let used = unused && uses_volume(id, &things.services, &things.vms);
+            let canvas = canvas.read(cx);
+            let (things, _) = canvas.known.as_ref()?;
+            let used = unused && canvas.uses(id, things);
             let volume = things.volumes.iter().find(|volume| volume.id == id);
             volume.filter(|_| !used).cloned()
         })
