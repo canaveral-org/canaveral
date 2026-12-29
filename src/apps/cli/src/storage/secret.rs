@@ -19,13 +19,15 @@ use uuid::Uuid;
 /// The API's limit, checked before the value leaves this machine.
 const MAX_VALUE_BYTES: usize = 32 * 1024;
 
-const NOT_USED_YET: &str =
-    "Services cannot use secrets yet. This version only stores and manages them.";
-const OLD_VALUE: &str = "Running copies keep the old value until they start again.";
+const HOW_TO_READ: &str =
+    "A container of a service that names this secret reads it from /run/secrets/<name>.";
+const OLD_VALUE: &str = "Running copies keep the old value until they start again. \
+     Stop the service and start it to give all of them the new one.";
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-    /// Store a value under a name. Services cannot use secrets yet.
+    /// Store a value under a name. A container of a service that names the
+    /// secret reads it from the file /run/secrets/<name>.
     ///
     /// Asks for the value, or reads it from standard input when that is not a
     /// terminal.
@@ -43,7 +45,7 @@ pub(super) enum Command {
         id: Uuid,
     },
     /// Replace the value. Running copies keep the old value until they start
-    /// again.
+    /// again: stop the service and start it to give all of them the new one.
     Replace {
         id: Uuid,
         #[arg(long)]
@@ -114,7 +116,7 @@ impl Command {
                     .create_secret(org, project, id.unwrap_or(operation), Body::raw(body))
                     .operation_id(operation);
                 let secret = api.send(call).await?;
-                eprintln!("{NOT_USED_YET}");
+                eprintln!("{HOW_TO_READ}");
                 Ok(secret)
             }
             Self::List(page) => {
@@ -228,7 +230,7 @@ mod tests {
         assert!(parse(&["create", "name", "synthetic"]).is_err());
         assert!(parse(&["create", "name", "--value", "synthetic"]).is_err());
         let help = parse(&["create", "--help"]).err().unwrap().to_string();
-        assert!(help.contains("Services cannot use secrets yet"), "{help}");
+        assert!(help.contains("/run/secrets/<name>"), "{help}");
         let help = parse(&["replace", "--help"]).err().unwrap().to_string();
         let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(words.contains("keep the old value until they start again"));

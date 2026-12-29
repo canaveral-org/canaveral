@@ -4,9 +4,10 @@
 //! installation uses, so a control node with another key cannot store a value
 //! that nobody else can open.
 
+use super::keys::DeliveriesKey;
 use super::*;
 use mutation::Access;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn scope(object: Object) -> Decision<ProjectScope> {
     match object.collection {
@@ -193,6 +194,7 @@ fn delete(reader: &impl Reader, object: Object, version: Option<Version>) -> Dec
     plan.delete(object, secret.version)?;
     plan.put(RecordKey::SecretName(project, secret.name), Record::Pruned);
     plan.put(RecordKey::SecretValue(object), Record::Pruned);
+    stage(&mut plan, DeliveriesKey(object), None);
     plan.put(
         RecordKey::SecretCount(project),
         if remaining == 0 {
@@ -206,14 +208,18 @@ fn delete(reader: &impl Reader, object: Object, version: Option<Version>) -> Dec
 
 fn references(spec: &PermanentSpec) -> BTreeSet<Uuid> {
     match &spec.workload {
-        PermanentConfig::Service(service) => service
-            .containers
-            .iter()
-            .flat_map(|container| &container.secrets)
-            .map(|secret| secret.id)
-            .collect(),
+        PermanentConfig::Service(service) => service_references(service),
         _ => BTreeSet::new(),
     }
+}
+
+fn service_references(service: &ServiceSpec) -> BTreeSet<Uuid> {
+    service
+        .containers
+        .iter()
+        .flat_map(|container| &container.secrets)
+        .map(|secret| secret.id)
+        .collect()
 }
 
 /// Whether `identity` may write `next` over `previous`, for the secrets either
@@ -248,6 +254,95 @@ pub(in crate::apply) fn authorise_references(
         }
     }
     Ok(())
+}
+
+fn deliveries(reader: &impl Reader, object: Object) -> StorageResult<SecretDeliveries> {
+    Ok(view(reader)
+        .get(&DeliveriesKey(object))?
+        .flatten()
+        .unwrap_or_default())
+}
+
+fn current(reader: &impl Reader, project: ProjectScope, id: Uuid) -> Decision<Box<Secret>> {
+    match object_resource(reader, secret_object(project, id))? {
+        Some(Resource::Secret(secret)) => Ok(secret),
+        // A service stored before its references were checked can name anything.
+        None => Err(ErrorCode::SecretUnresolved.into()),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
+/// Record that `node` receives the current value of each secret of a start, all
+/// in one commit, so that a start never mixes values from before and after a
+/// replacement and no value leaves before it is on record.
+pub(in crate::apply) fn record_delivery(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    project: ProjectScope,
+    service: &ServiceSpec,
+    node: NodeActor,
+) -> Decision<()> {
+    for id in service_references(service) {
+        let object = secret_object(project, id);
+        let version = current(reader, project, id)?.version;
+        let mut nodes = deliveries(reader, object)?;
+        let received = nodes.entry(node.node_id).or_default();
+        if received.insert(node.incarnation, version) != Some(version) {
+            // A value that was replaced says nothing about this one.
+            received.retain(|_, received| *received == version);
+            stage(plan, DeliveriesKey(object), Some(nodes));
+        }
+    }
+    Ok(())
+}
+
+/// The sealed values for one container, and the revisions of the whole start.
+/// Refused until the current revision of every one of them is on record for
+/// this node: a replacement in between asks for a new record first.
+pub(in crate::apply) fn recorded_delivery(
+    reader: &impl Reader,
+    project: ProjectScope,
+    service: &ServiceSpec,
+    container: u16,
+    node: NodeActor,
+) -> Decision<ServiceSecrets> {
+    let container = service
+        .containers
+        .get(usize::from(container))
+        .ok_or(ErrorCode::InvalidRequest)?;
+    let mut delivery = ServiceSecrets {
+        project,
+        revisions: BTreeMap::new(),
+        values: Vec::new(),
+    };
+    for id in service_references(service) {
+        let secret = current(reader, project, id)?;
+        let object = secret_object(project, id);
+        let nodes = deliveries(reader, object)?;
+        let received = nodes.get(&node.node_id);
+        if received.and_then(|received| received.get(&node.incarnation)) != Some(&secret.version) {
+            return Err(ErrorCode::PermanentReportStale.into());
+        }
+        delivery.revisions.insert(id, secret.version);
+        if container.secrets.iter().all(|named| named.id != id) {
+            continue;
+        }
+        let Some(Record::SecretValue { revision, sealed }) =
+            reader.get(&RecordKey::SecretValue(object))?
+        else {
+            return Err(StoreError::Corrupt.into());
+        };
+        if revision != secret.version {
+            return Err(StoreError::Corrupt.into());
+        }
+        delivery.values.push(SealedServiceSecret {
+            id,
+            name: secret.name,
+            revision,
+            sealed,
+        });
+    }
+    Ok(delivery)
 }
 
 /// Only services of the secret's own project count, so nobody outside it can

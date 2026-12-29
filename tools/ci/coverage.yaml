@@ -14619,6 +14619,7 @@ coverage:
   - capabilities:
       - container-operation:Runtime.bind_directory
       - container-operation:Runtime.bind_service_directory
+      - container-operation:Runtime.bind_secrets_directory
       - container-operation:Runtime.service_volume_mounts
       - container-operation:Runtime.discard_unused_directory_bindings
       - feature:container-directory-binding-loss-containment
@@ -19061,6 +19062,32 @@ coverage:
           - canaveral_domain::apply::cluster_tests::secret_tests::the_first_key_stays_and_only_its_values_are_stored
           - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
           - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
+  - capabilities:
+      - feature:service-secret-delivery-as-files
+      - feature:service-secret-delivery-record
+      - query:ServiceSecrets
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::service_secrets::tests::a_value_travels_whole_and_a_malformed_one_is_not_echoed
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::an_accepted_start_receives_its_secrets_once_they_are_on_record
+      - job: core/foundation-store
+        tests:
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_start_gets_the_current_values_after_they_are_on_record
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::only_the_host_of_a_start_that_has_not_run_gets_its_secrets
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::what_a_host_received_outlives_the_service_until_the_secret_goes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_snapshot_keeps_what_a_host_received
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::a_machine_that_joins_again_does_not_hide_what_the_old_one_received
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::service_secrets::an_entry_logged_before_secrets_were_delivered_keeps_its_placement
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_member_with_secrets_needs_exactly_its_own_directory
+          - canaveral_container::launch::tests::service_mounts_survive_image_lookup_and_require_the_exact_writer_set
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
   - capabilities:
       - api:listSecrets
       - api:getSecret

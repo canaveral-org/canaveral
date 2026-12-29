@@ -370,6 +370,13 @@ pub enum QueryKind {
     LeaseAdmission {
         execution_generation: Uuid,
     },
+    /// The secrets one container of an accepted execution starts with. Only the
+    /// host that holds the permit may ask, once its delivery is recorded.
+    ServiceSecrets {
+        work: crate::PermanentWork,
+        container: u16,
+        enrolment_key: String,
+    },
     ContainerFenceFloor {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
@@ -559,6 +566,7 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    ServiceSecrets(Box<crate::ServiceSecrets>),
     /// Those of the asked images that a service is pinned to, whether it runs
     /// or is stopped.
     PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
