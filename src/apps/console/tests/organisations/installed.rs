@@ -55,7 +55,11 @@ async fn a_new_organisation_belongs_to_who_redeems_its_credential(cx: &mut TestA
     let credential = cx.read_from_clipboard().and_then(|item| item.text());
     let credential = Secret::new(credential.expect("the setup credential is copied"));
     common::click(cx, window, "saved");
-    assert!(common::spoken(cx, window).contains("Fixture organisation, Active"));
+    let tree = common::spoken(cx, window);
+    assert!(
+        tree.contains("Fixture organisation, 1 member, 0 projects"),
+        "{tree}"
+    );
     // The operator is no member of it.
     let state = common::state(cx);
     let operator = state.me().expect("the operator stays signed in");
