@@ -1,5 +1,6 @@
+use crate::storage_host::local::content::{self, Filesystem};
 use rustix::{
-    fs::{self, SeekFrom, XattrFlags},
+    fs::{self, SeekFrom},
     io::Errno,
 };
 use std::{
@@ -10,33 +11,25 @@ use std::{
 };
 use uuid::Uuid;
 
-#[cfg(target_os = "linux")]
-const ABSENT_XATTR: Errno = Errno::NODATA;
-#[cfg(target_os = "macos")]
-const ABSENT_XATTR: Errno = Errno::NOATTR;
-
-const FORMAT_MARKER: &str = "user.canaveral.service-filesystem";
-const FORMATTING: &[u8] = b"ext4-v1:formatting";
-const FORMATTED: &[u8] = b"ext4-v1:ready";
 /// Every service volume is mounted on its own directory of this name.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) const MOUNT_PREFIX: &str = "service-volume-";
 
+/// Make sure that the disk of copy `uuid` holds a filesystem. Only a disk
+/// that was never written gets a new one.
 pub(super) fn prepare_ext4(
     disk: &File,
     uuid: Uuid,
     format: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut buffer = [0; 32];
-    match fs::fgetxattr(disk, FORMAT_MARKER, &mut buffer[..]) {
-        Ok(len) if &buffer[..len] == FORMATTED => return check_ext4(disk, uuid),
-        Err(error) if error == ABSENT_XATTR => {}
-        Ok(_) => {
+    match content::filesystem(disk, uuid)? {
+        Filesystem::Ready(origin) => return check_ext4(disk, origin),
+        Filesystem::Absent => {}
+        Filesystem::Uncertain => {
             return Err(invalid(
                 "service volume filesystem initialization is uncertain",
             ))
         }
-        Err(error) => return Err(error.into()),
     }
     // A missing marker on a previously written disk cannot authorize formatting.
     match fs::seek(disk, SeekFrom::Data(0)) {
@@ -44,13 +37,10 @@ pub(super) fn prepare_ext4(
         Ok(_) => return Err(invalid("unmarked volume has data")),
         Err(error) => return Err(error.into()),
     }
-    fs::fsetxattr(disk, FORMAT_MARKER, FORMATTING, XattrFlags::CREATE)?;
-    disk.sync_all()?;
+    content::formatting(disk)?;
     format()?;
     check_ext4(disk, uuid)?;
-    disk.sync_all()?;
-    fs::fsetxattr(disk, FORMAT_MARKER, FORMATTED, XattrFlags::REPLACE)?;
-    disk.sync_all()
+    content::formatted(disk)
 }
 
 fn check_ext4(disk: &File, uuid: Uuid) -> io::Result<()> {
@@ -116,17 +106,23 @@ pub(super) fn flush_or_hold(
 ) -> io::Result<()> {
     not_held(mount)?;
     let hold = hold_file(mount);
-    File::create_new(&hold)?;
+    let failed = |step: &str, error: io::Error| {
+        let (mount, hold) = (mount.display(), hold.display());
+        let message = format!("this volume stays mounted at {mount}. Could not {step} {hold}");
+        io::Error::new(error.kind(), format!("{message}: {error}"))
+    };
+    File::create_new(&hold).map_err(|error| failed("create", error))?;
     if let Err(error) = flush() {
         tracing::warn!(%error, "could not flush a service volume");
         return Err(held(mount));
     }
-    std::fs::remove_file(hold)
+    std::fs::remove_file(&hold)
+        .map_err(|error| failed("remove (nothing was lost, so you can delete it)", error))
 }
 
 /// Refuse a volume with lost writes until an operator deletes its hold file.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn not_held(mount: &Path) -> io::Result<()> {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code, unreachable_pub))]
+pub fn not_held(mount: &Path) -> io::Result<()> {
     if hold_file(mount).try_exists()? {
         return Err(held(mount));
     }
@@ -184,7 +180,12 @@ mod tests {
     fn a_volume_without_room_for_its_hold_is_not_flushed() {
         let root = tempfile::tempdir().unwrap();
         let mount = root.path().join("missing/service-volume-a1");
-        assert!(flush_or_hold(&mount, || panic!("nothing would remember a failure")).is_err());
+        let error = flush_or_hold(&mount, || panic!("nothing would remember a failure"));
+        let message = error.unwrap_err().to_string();
+        assert!(
+            message.contains(&*mount.to_string_lossy()) && message.contains("Could not create"),
+            "{message}"
+        );
     }
 
     #[test]
@@ -203,6 +204,23 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_filesystem_is_accepted_only_with_the_id_it_came_with() {
+        let disk = tempfile::tempfile().unwrap();
+        disk.set_len(1 << 20).unwrap();
+        let (old, new) = (Uuid::from_u128(77), Uuid::from_u128(78));
+        write_header(&disk, old).unwrap();
+        disk.write_all_at(&0x42_u32.to_le_bytes(), 1024 + 0x60)
+            .unwrap();
+        let never = || panic!("a moved filesystem must not be formatted");
+        // Without the record of its origin the disk is unmarked data.
+        assert!(prepare_ext4(&disk, new, never).is_err());
+        content::adopt(&disk, Some(old)).unwrap();
+        prepare_ext4(&disk, new, never).unwrap();
+        content::adopt(&disk, Some(new)).unwrap();
+        assert!(prepare_ext4(&disk, new, never).is_err());
+    }
+
+    #[test]
     fn matching_ext2_is_neither_accepted_nor_reformatted() {
         let disk = tempfile::tempfile().unwrap();
         disk.set_len(1 << 20).unwrap();
@@ -214,12 +232,13 @@ mod tests {
             disk.write_all_at(&0x02_u32.to_le_bytes(), 1024 + 0x60)
         });
         assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
-        let mut marker = [0; 32];
-        let len = fs::fgetxattr(&disk, FORMAT_MARKER, &mut marker[..]).unwrap();
-        assert_eq!(&marker[..len], FORMATTING);
+        assert_eq!(
+            content::filesystem(&disk, uuid).unwrap(),
+            Filesystem::Uncertain
+        );
 
         // A previous writer could have marked this disk ready. Hold its data.
-        fs::fsetxattr(&disk, FORMAT_MARKER, FORMATTED, XattrFlags::REPLACE).unwrap();
+        content::formatted(&disk).unwrap();
         let result = prepare_ext4(&disk, uuid, || {
             panic!("existing disk must not be formatted")
         });

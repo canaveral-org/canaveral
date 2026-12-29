@@ -49,6 +49,14 @@ crate::operations::options! {
         /// With step, return only points that start at or after this moment.
         since: Option<u64> => "since",
     }
+    /// The query parameters of [`CanaveralClient::read_node_log`](crate::CanaveralClient::read_node_log).
+    #[derive(Default)]
+    ReadNodeLogOptions {
+        /// Only the lines of this service, for example canaveral-core.service.
+        service: Option<String> => "service",
+        /// How many lines at most, 100 when absent.
+        lines: Option<u16> => "lines",
+    }
     /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
     #[derive(Default)]
     LookupImageOptions {
@@ -61,6 +69,14 @@ crate::operations::options! {
         /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         output: Option<GetServiceOutput> => "output",
     }
+    /// The query parameters of [`CanaveralClient::get_service_logs`](crate::CanaveralClient::get_service_logs).
+    #[derive(Default)]
+    GetServiceLogsOptions {
+        /// Read only this replica.
+        replica: Option<u16> => "replica",
+        /// The cursor of the previous response, omitted for the first read.
+        cursor: Option<String> => "cursor",
+    }
     /// The query parameters of [`CanaveralClient::get_service_metrics`](crate::CanaveralClient::get_service_metrics).
     #[derive(Default)]
     GetServiceMetricsOptions {
@@ -68,6 +84,18 @@ crate::operations::options! {
         step: Option<u16> => "step",
         /// With step, return only points that start at or after this moment.
         since: Option<u64> => "since",
+    }
+    /// The query parameters of [`CanaveralClient::preview_volume_move`](crate::CanaveralClient::preview_volume_move).
+    #[derive(Default)]
+    PreviewVolumeMoveOptions {
+        node_id: Uuid => "nodeId",
+    }
+    /// The query parameters of [`CanaveralClient::remove_volume_move_copy`](crate::CanaveralClient::remove_volume_move_copy).
+    #[derive(Default)]
+    RemoveVolumeMoveCopyOptions {
+        /// Remove the copy even when it may hold the only data that is left.
+        /// The API defaults to `false`.
+        even_if_last: Option<bool> => "evenIfLast",
     }
     /// The query parameters of [`CanaveralClient::explain_placement`](crate::CanaveralClient::explain_placement).
     ExplainPlacementOptions {

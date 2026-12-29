@@ -24,6 +24,10 @@ pub const LAUNCH_FILE: &str = "launch.json";
 pub const MAX_LAUNCH_BYTES: usize = 16_384;
 /// The AF_VSOCK port the agent listens on.
 pub const AGENT_VSOCK_PORT: u32 = 1024;
+/// The AF_VSOCK port on which a sandbox's PID 1 waits for the node to pause the
+/// sandbox. A connection from the node ends every program and writes the disk.
+/// PID 1 then answers one byte, after which the node can stop the machine.
+pub const REST_VSOCK_PORT: u32 = 1025;
 pub const MANIFEST_VERSION: u32 = 3;
 pub const LAUNCH_VERSION: u32 = 3;
 pub const MIN_WORKSPACE_BYTES: u64 = 16 * 1024 * 1024;

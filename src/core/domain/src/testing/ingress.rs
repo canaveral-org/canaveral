@@ -148,8 +148,11 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             command: None,
             args: None,
             environment: None,
+            model: None,
+            temporary_folders: None,
         }],
         stopped: false,
+        internet_access: false,
     });
     let route_spec = |port| {
         PermanentConfig::Route(RouteSpec {

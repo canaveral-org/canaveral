@@ -17,6 +17,11 @@ pub struct ServiceName {
     /// It is being removed: it still holds what it uses, and nothing new can be
     /// connected to it.
     pub leaving: bool,
+    /// Someone stopped it and no copy runs any more, so nothing is expected of
+    /// it.
+    pub stopped: bool,
+    /// The names of its ports, unless this version cannot read them all.
+    pub ports: Option<Vec<String>>,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -28,6 +33,12 @@ pub struct UsedVolume {
 }
 
 impl ServiceName {
+    /// Whether it is certain that it has no port of this name.
+    pub fn lacks_port(&self, name: &str) -> bool {
+        let ports = self.ports.as_ref();
+        ports.is_some_and(|ports| !ports.iter().any(|port| port == name))
+    }
+
     /// The same service once it is being removed, which its name says too.
     pub fn leave(self) -> Self {
         Self {
@@ -68,7 +79,7 @@ const NAME_MAX: usize = 63;
 
 /// Whether `name` is a DNS label as the contract asks: 1 to 63 lowercase
 /// letters, digits and hyphens, starting and ending with a letter or digit.
-fn is_label(name: &str) -> bool {
+pub fn is_label(name: &str) -> bool {
     let edge = |character: char| character.is_ascii_lowercase() || character.is_ascii_digit();
     !name.is_empty()
         && name.len() <= NAME_MAX
@@ -90,8 +101,7 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
         .and_then(|index| ENGINES.get(index))
         .cloned()
         .ok_or(errors::ENGINE_MISSING)?;
-    // Its server is a service named after it, with "-db" at the end.
-    if engine == DatabaseEngine::Postgresql && name.len() > NAME_MAX - "-db".len() {
+    if engine == DatabaseEngine::Postgresql && !can_name_server(name) {
         return Err(errors::DATABASE_NAME_LONG);
     }
     Ok(DatabaseEntry {
@@ -100,13 +110,21 @@ pub fn database(name: &str, engine: Option<usize>) -> Result<DatabaseEntry, Word
     })
 }
 
+/// Whether a server can have its name after this database: the server is a
+/// service, with "-db" at the end.
+fn can_name_server(name: &str) -> bool {
+    name.len() <= NAME_MAX - "-db".len()
+}
+
 /// Whether the Console offers to start or to stop a database: `Some(true)` to
 /// start it, and nothing for one that cannot have a server or is being
 /// deleted. A PostgreSQL database that was saved before Canaveral ran servers
-/// gets one when it is started.
+/// gets one when it is started, unless its name is too long for a server.
 pub fn can_run(database: &DatabaseResource) -> Option<bool> {
     let Some(runtime) = &database.runtime else {
-        return (database.spec.engine == DatabaseEngine::Postgresql).then_some(true);
+        return (database.spec.engine == DatabaseEngine::Postgresql
+            && can_name_server(&database.spec.name))
+        .then_some(true);
     };
     match runtime.state {
         DatabaseRuntimeState::Running => Some(false),
@@ -133,19 +151,6 @@ pub fn folder(database: &DatabaseResource) -> Option<String> {
 /// The folder that the connected service has now.
 pub fn present_folder(database: &DatabaseResource) -> Option<&str> {
     database.status.as_ref()?.path.as_deref()
-}
-
-/// A folder as the contract asks: one name right below the root. The control
-/// plane refuses the folders of the system.
-pub fn folder_entry(text: &str) -> Result<String, Wording> {
-    let text = text.trim();
-    let name = text.strip_prefix('/').unwrap_or_default();
-    let valid = name.len() <= 63
-        && name.starts_with(|first: char| first.is_ascii_lowercase())
-        && name
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
-    valid.then(|| text.to_owned()).ok_or(errors::FOLDER_INVALID)
 }
 
 /// The confirmation of a deletion: the name of the database, typed out.
@@ -241,12 +246,16 @@ mod tests {
                 id: api,
                 name: "Example API".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
                 leaving: false,
+                stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
         ];
@@ -263,20 +272,13 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_one_name_below_the_root() {
-        assert_eq!(folder_entry(" /my-data2 "), Ok("/my-data2".into()));
-        let long = format!("/{}", "a".repeat(64));
-        for text in ["", "/", "data", "/Data", "/2", "/data/", "/data/db", &long] {
-            assert_eq!(folder_entry(text), Err(errors::FOLDER_INVALID), "{text}");
-        }
-    }
-
-    #[test]
     fn a_service_that_is_being_removed_is_not_offered() {
         let service = |name: &str| ServiceName {
             id: "2c000000-0000-4000-8000-000000000001".parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: Vec::new(),
         };
         let services = [service("api"), service("worker").leave()];

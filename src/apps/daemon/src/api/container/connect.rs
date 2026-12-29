@@ -1,6 +1,7 @@
 //! connectService: one WebSocket carries one TCP connection from a person's
 //! own device to one healthy copy of a service. `client_stream` has the way
-//! to the copy.
+//! to the copy. openVmScreen and openVmSsh do the same for the screen and the
+//! SSH server of a virtual machine.
 //!
 //! Access, the choice of a copy and the connection to it all come before the
 //! upgrade, so a refusal is a plain HTTP problem. Afterwards the same read
@@ -60,19 +61,32 @@ const MISSED_PINGS: u32 = 3;
 /// How long the last frames may take.
 const CLOSE_LIMIT: Duration = Duration::from_secs(5);
 
-/// The port the caller asked for and how to ask for it again.
+/// What the caller asked for and how to ask for it again.
 #[derive(Clone)]
 struct Wanted {
     actor: Actor,
-    service: Object,
-    port: String,
+    object: Object,
+    way: Way,
+}
+
+#[derive(Clone)]
+enum Way {
+    Port(String),
+    Vm(VmDoor),
 }
 
 impl Wanted {
     async fn target<S: Store>(&self, state: &State<S>) -> Result<ClientTarget, ErrorCode> {
-        let kind = QueryKind::ClientTarget {
-            object: self.service,
-            port: self.port.clone(),
+        let object = self.object;
+        let kind = match &self.way {
+            Way::Port(port) => QueryKind::ClientTarget {
+                object,
+                port: port.clone(),
+            },
+            Way::Vm(door) => QueryKind::VmTarget {
+                object,
+                door: *door,
+            },
         };
         match state.read(self.actor, kind).await {
             Ok(Versioned {
@@ -87,6 +101,7 @@ impl Wanted {
 
 pub(in crate::api) async fn upgrade<S: Store + 'static>(
     state: Arc<State<S>>,
+    endpoint: Endpoint,
     mut parts: Parts,
 ) -> ApiResult<Response> {
     auth::origin(
@@ -96,13 +111,20 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     )?;
     check_host(&parts, &state.config.origin, state.config.secure)?;
     let credentials = auth::authenticate(&parts.headers)?;
+    state
+        .unknown_callers
+        .require(&state, source(&parts.extensions), credentials.actor)
+        .await?;
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
         .map_err(|_| ErrorCode::InvalidRequest)?;
     let wanted = Wanted {
         actor: credentials.actor,
-        service: Endpoint::ServiceConnection.object(&ids)?,
-        port: ids.port_name.ok_or(ErrorCode::InvalidRequest)?,
+        object: endpoint.object(&ids)?,
+        way: match endpoint {
+            Endpoint::VmConnection(door) => Way::Vm(door),
+            _ => Way::Port(ids.port_name.ok_or(ErrorCode::InvalidRequest)?),
+        },
     };
     let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
         .await
@@ -114,15 +136,15 @@ pub(in crate::api) async fn upgrade<S: Store + 'static>(
     let target = wanted.target(&state).await?;
     let admitted = state
         .client_connections
-        .admit(target.principal, wanted.service)
+        .admit(target.principal, wanted.object)
         .ok_or(ErrorCode::ClientConnectionLimit)?;
     let relay = state.diagnostics.as_ref().and_then(|d| d.clients.clone());
     let (work, tunnel) = open(relay.as_deref(), state.client_connections.turn(), &target).await?;
     let connection = parts.extensions.remove::<Arc<ConnectionPermit>>();
     let record = Record {
         principal: target.principal,
-        service: wanted.service,
-        port: target.port,
+        object: wanted.object,
+        door: target.door,
         work,
         started: Instant::now(),
         counts: Arc::default(),
@@ -170,7 +192,7 @@ async fn open(
         attempts += 1;
         let offer = Offer {
             work,
-            port: target.port,
+            door: target.door,
         };
         let failure = match timeout_at(deadline, relay.open(offer)).await {
             Ok(Ok(tunnel)) => return Ok((work, tunnel)),
@@ -203,8 +225,8 @@ struct Counts {
 /// The connection's lines in this node's log.
 struct Record {
     principal: ClientPrincipal,
-    service: Object,
-    port: u16,
+    object: Object,
+    door: ClientDoor,
     work: PermanentWork,
     started: Instant,
     counts: Arc<Counts>,
@@ -217,13 +239,24 @@ impl Record {
             condition = "client_connection_opened",
             principal_kind = kind,
             %principal,
-            service = %self.service.id,
-            port = self.port,
+            kind = self.kind(),
+            resource = %self.object.id,
+            door = ?self.door,
             replica = self.work.replica,
             permit = self.work.permit.id,
             node = %self.work.node().node_id,
-            "client connected to a service"
+            "client connected"
         );
+    }
+
+    fn kind(&self) -> &'static str {
+        match self.object.collection {
+            Collection::Permanent {
+                resource_kind: PermanentKind::Vm,
+                ..
+            } => "vm",
+            _ => "service",
+        }
     }
 
     fn principal(&self) -> (&'static str, Uuid) {
@@ -239,15 +272,16 @@ impl Record {
             condition = "client_connection_closed",
             principal_kind = kind,
             %principal,
-            service = %self.service.id,
-            port = self.port,
+            kind = self.kind(),
+            resource = %self.object.id,
+            door = ?self.door,
             replica = self.work.replica,
             permit = self.work.permit.id,
             milliseconds = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
             from_client = self.counts.from_client.load(Ordering::Relaxed),
             to_client = self.counts.to_client.load(Ordering::Relaxed),
             cause = end.err().map(ErrorCode::code),
-            "client connection to a service ended"
+            "client connection ended"
         );
     }
 }

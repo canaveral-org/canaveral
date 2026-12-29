@@ -28,6 +28,7 @@ mod operators;
 pub(crate) mod project_roles;
 pub(crate) mod recovery_key;
 mod replay;
+mod volume_moves;
 
 const AT: u64 = 10;
 const PASSWORD: &str = "Canaveral fixture password / never used outside this test";
@@ -1733,7 +1734,9 @@ pub(super) async fn seed_ephemeral_queue(
         duration_seconds: 10,
         access: Default::default(),
         priority: 1,
+        level: None,
         preemptible: true,
+        pause_at_end: false,
         queue_deadline: AT + 50,
     };
     let setup = [
@@ -2050,7 +2053,7 @@ async fn ephemeral_cleanup_sweep_resumes_after_sqlite_restart() {
 }
 
 /// The admission the scheduler would make next, read as `node`.
-async fn next_admission(
+pub(super) async fn next_admission(
     store: &SqliteStore,
     node: canaveral_domain::NodeActor,
 ) -> Option<canaveral_domain::EphemeralAdmission> {
@@ -4563,6 +4566,69 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     let mut rebuilt = snapshot::build(&restored.database).await.unwrap();
     assert_same_snapshot(&mut image.snapshot, &mut rebuilt.snapshot);
     restored.shutdown().await.unwrap();
+}
+
+/// A service that moves off a draining host numbers its copies. Snapshot rows
+/// hand those numbers over as strings.
+#[tokio::test]
+async fn service_moves_survive_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
+        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot,
+    };
+    let dir = tempdir().unwrap();
+    let source = create(&dir.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let key = RecordKey::ServiceMoves(Object {
+        collection: Collection::Permanent {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(10),
+                project_id: Uuid::from_u128(11),
+            },
+            resource_kind: PermanentKind::Service,
+        },
+        id: Uuid::from_u128(12),
+    });
+    let moves = ServiceMoves {
+        standins: [(
+            300,
+            StandIn {
+                home: 0,
+                generation: 1,
+                reason: MoveReason::Drain,
+                retiring: false,
+            },
+        )]
+        .into(),
+        withdrawn: [(
+            0,
+            WithdrawnSlot {
+                node: NodeActor {
+                    node_id: source.marker().node_id,
+                    incarnation: 1,
+                },
+                revision: 1,
+            },
+        )]
+        .into(),
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::ServiceMoves(moves))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key]).await;
+    source.shutdown().await.unwrap();
 }
 
 #[tokio::test]

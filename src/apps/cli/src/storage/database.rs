@@ -64,8 +64,7 @@ pub(super) enum Command {
         version: u64,
         #[arg(long)]
         service: Uuid,
-        /// The folder of a SQLite database, a top-level directory such as
-        /// /data, which is the default.
+        /// The folder of a SQLite database in the container. /data without it.
         #[arg(long)]
         path: Option<String>,
         /// The container that gets the folder. The first one without it.

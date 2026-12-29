@@ -6,10 +6,11 @@ use canaveral_api::OperationId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod apps;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::{database, secrets};
+use storage::{database, own_images, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -123,6 +124,7 @@ pub enum RecordKey {
     ProjectNetworkHost(Uuid),
     ProjectNetworkSequence,
     PinnedServiceImages(Object),
+    ServiceHistory(Object),
     RemoteProgress(Object, u16),
     CapacityLedger(Uuid),
     AssignmentNode(Uuid),
@@ -138,13 +140,18 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
     SecretName(ProjectScope, String),
+    /// The hosts that received a value of this secret, until it is deleted.
+    SecretDeliveries(Object),
     /// How many secrets the project keeps. Absent for none.
     SecretCount(ProjectScope),
     SecretsKey,
+    /// How many system images the project keeps. Absent for none.
+    OwnImageCount(ProjectScope),
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -154,10 +161,14 @@ pub enum RecordKey {
     VolumeConsumerStopped(storage::keys::ConsumerStoppedKey),
     VolumeUsage(storage::keys::VolumeUsageKey),
     VolumeOperationSequence(storage::keys::OperationSequenceKey),
+    VolumeSnapshotData(storage::keys::SnapshotDataKey),
+    /// The snapshot being made of a volume.
+    VolumeSnapshotActive(Object),
     PermanentRestart(Object, u16),
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
+    ServiceMoves(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -177,7 +188,12 @@ pub enum RecordKey {
     EphemeralGeneration(ProjectScope),
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
+    /// Join defaults chosen before settings existed, until the next change.
     NodeDefaults,
+    PriorityLevels,
+    ProjectPriority(ProjectScope),
+    WaitingForRoom,
+    Settings(crate::settings::SettingsPlace),
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
     Subject(Subject),
@@ -303,8 +319,10 @@ fn receipt_budget(
         } => ReceiptBudget::Observation(node),
         Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
-        | Mutation::RefreshPermanentVolumes { .. } => ReceiptBudget::Scheduler(node),
-        Mutation::ReportPermanent { .. }
+        | Mutation::RefreshPermanentVolumes { .. }
+        | Mutation::AdvanceVolumeMove { .. } => ReceiptBudget::Scheduler(node),
+        Mutation::ReportVolumeMove { .. }
+        | Mutation::ReportPermanent { .. }
         | Mutation::ReportServiceProbe { .. }
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun {
@@ -369,6 +387,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.
@@ -377,7 +396,14 @@ pub enum Record {
         sealed: SealedSecret,
     },
     SecretName(Uuid),
+    /// The newest revision that each host received. It outlives the permit and
+    /// the service: what a host once had must be replaced when the
+    /// host is lost.
+    SecretDeliveries(
+        #[serde(deserialize_with = "canaveral_domain_storage::decode_deliveries")] SecretDeliveries,
+    ),
     SecretCount(u64),
+    OwnImageCount(u64),
     SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
@@ -412,6 +438,7 @@ pub enum Record {
     ProjectNetwork(ProjectNetwork),
     ProjectNetworkHost(Vec<ProjectScope>),
     PinnedServiceImages(PinnedServiceImages),
+    ServiceHistory(ServiceHistory),
     RemoteProgress(RemoteProgress),
     CapacityLedger(CapacityLedger),
     AssignmentNode(Uuid),
@@ -428,6 +455,8 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeMove(Box<VolumeMove>),
+    VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
     PermanentRestart(PermanentRestart),
@@ -437,6 +466,7 @@ pub enum Record {
         generation: Version,
         count: u32,
     },
+    ServiceMoves(ServiceMoves),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -461,7 +491,11 @@ pub enum Record {
     },
     EphemeralGeneration(u64),
     JoinBinding(Node),
+    ProjectPriority(Box<ProjectPriority>),
+    WaitingForRoom(Vec<WaitingSlot>),
+    Settings(crate::settings::SettingChoices),
     Resource(Resource),
+    ShownApp(Box<ShownApp>),
     Tombstone,
     Pruned,
     ReceiptQueue(maintenance::ReceiptQueue),
@@ -666,13 +700,17 @@ impl CollectionAccess for Collection {
 
     fn read_action(self) -> Action {
         match self {
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::VolumeSnapshots { .. } => route(OperationId::GetVolumeSnapshot),
             Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -687,12 +725,16 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Models => route(OperationId::GetModel),
             Self::Operators => route(OperationId::GetOperator),
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
-            Self::ProjectRoleChanges { .. } => return Action::Internal,
+            Self::ProjectRoleChanges { .. } | Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::GetProjectMember),
             Self::ProjectKeys { .. } => route(OperationId::GetProjectKey),
             Self::SetupCredentials { .. } => route(OperationId::GetSetupAudit),
@@ -703,12 +745,16 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::VolumeSnapshots { .. } => route(OperationId::ListVolumeSnapshots),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
-            Self::Permanent { .. } => return Action::ReadPermanent,
+            Self::Permanent { .. } | Self::OwnImages { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -723,12 +769,17 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::SettingChanges { project: None } => route(OperationId::ListSettingChanges),
+            Self::SettingChanges { project: Some(_) } => {
+                route(OperationId::ListProjectSettingChanges)
+            }
             Self::Models => route(OperationId::ListModels),
             Self::Operators => route(OperationId::ListOperators),
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
             Self::ProjectRoleChanges { .. } => route(OperationId::ListProjectRoleChanges),
+            Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::ListProjectMembers),
             Self::ProjectKeys { .. } => route(OperationId::ListProjectKeys),
             Self::SetupCredentials { .. } => route(OperationId::ListSetupAudit),
@@ -830,7 +881,9 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
     for event in environment::maintain(tx, at)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
-            LeaseGeneration::Started { .. } => return Err(StoreError::Corrupt),
+            LeaseGeneration::Started { .. } | LeaseGeneration::Suspended { .. } => {
+                return Err(StoreError::Corrupt)
+            }
         }
     }
     for (key, row) in plan.writes {
@@ -842,15 +895,21 @@ fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResu
 /// Hands the lease generations Environment published in `plan` to Identity,
 /// which stages each credential after the handler's own writes, in emission
 /// order, for the command's `identity`.
-fn hand_lease_generations(plan: &mut Plan, identity: Identity) {
+fn hand_lease_generations(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    identity: Identity,
+) -> StorageResult<()> {
     for event in std::mem::take(&mut plan.lease_generations) {
         match event {
             LeaseGeneration::Started { object, generation } => {
                 lease_key::register(plan, object, identity, generation)
             }
+            LeaseGeneration::Suspended { object } => lease_key::withdraw(plan, reader, object)?,
             LeaseGeneration::Ended { object } => lease_key::remove(plan, object),
         }
     }
+    Ok(())
 }
 
 /// The rule comes from the log entry, never from a voter's upgrade time.
@@ -860,6 +919,7 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// Project admins build, and role changes are recorded.
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
@@ -871,10 +931,50 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
+    /// A drain also accepts hosts with services, and moves them.
+    HostDrain,
+    /// Also recognizes the internet access of a service in an edit.
+    ServiceInternet,
+    /// Also recognizes the environment variable of a secret in an edit.
+    SecretVariables,
+    /// Borrowed environments wait by priority level instead of by number.
+    LevelOrder,
+    /// Also knows stored settings and the record of their changes.
+    Settings,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
+    /// Also recognizes a service's AI model and HTTP health path in an edit.
+    ServiceModels,
+    /// Also keeps the earlier settings of a service.
+    ServiceHistory,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceSecrets;
+    pub const CURRENT: Self = Self::ServiceHistory;
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings => false,
+            Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => true,
+        }
+    }
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -885,7 +985,16 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -896,7 +1005,38 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder => false,
+            Self::Settings | Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => {
+                true
+            }
         }
     }
 
@@ -910,7 +1050,16 @@ impl CommandRules {
             Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -923,7 +1072,41 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    /// Whether a drain accepts a host that runs more than VMs.
+    fn drains_services(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -935,7 +1118,18 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -949,7 +1143,154 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets => true,
+            Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    /// Whether an edit keeps the settings that it replaces.
+    fn service_history(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels => false,
+            Self::ServiceHistory => true,
+        }
+    }
+
+    fn vm_settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn service_internet(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn secret_variables(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet => false,
+            Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn level_order(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables => false,
+            Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn service_models(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders => false,
+            Self::ServiceModels | Self::ServiceHistory => true,
         }
     }
 
@@ -962,9 +1303,30 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => ProjectRules::AdminsBuild,
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
+}
+
+/// Whether the copy in `replica` may stay where it is: the service wants it
+/// and has not told it to leave its host.
+pub(crate) fn keeps_copy(
+    reader: &dyn Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> StorageResult<bool> {
+    Ok(container::moves::wanted(reader, object, value, replica)?
+        && !container::moves::slot(reader, object, value, replica)?.withdrawn)
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
@@ -1057,6 +1419,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
+                | Mutation::NoteWaiting { .. }
         )
         && !matches!(
             (&command.mutation, identity),
@@ -1187,14 +1550,15 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 
 /// The committed outcome of `command`'s operation, if it has one. The daemon
 /// asks before refusing new work, so a retry of a committed operation still
-/// gets its outcome while the work itself would be refused.
-fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
+/// gets its outcome while the work itself would be refused. New work needs room
+/// for this many `receipts`.
+fn replay(reader: &impl Reader, command: &CommandV2, receipts: u16) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
         Settled::New { receipt_key, .. } => {
             if let Some(key) = receipt_key {
                 let budget = receipt_budget(reader, key.principal, &command.mutation)?;
-                if !maintenance::has_room(reader, budget, command.at)? {
+                if !maintenance::has_room(reader, budget, command.at, receipts)? {
                     return Err(ErrorCode::ReceiptQuotaExceeded.into());
                 }
             }
@@ -1203,12 +1567,39 @@ fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>
     })
 }
 
+/// Answers a lookup by `actor`, which must be the command's: a caller can replay
+/// only its own operations. Apply judges a command at the committed clock, and
+/// so does this lookup.
+fn replay_view(
+    reader: &impl Reader,
+    actor: Actor,
+    mut command: CommandV2,
+    at: Timestamp,
+    receipts: u16,
+) -> Decision<View> {
+    if command.actor != actor {
+        return Err(ErrorCode::Forbidden.into());
+    }
+    command.at = at;
+    Ok(View::Replay(replay(reader, &command, receipts)?))
+}
+
 fn apply_command(
     tx: &mut impl Transaction,
     command: &CommandV2,
     rules: CommandRules,
     proposed_at: Timestamp,
 ) -> Decision<Outcome> {
+    // An entry from before settings existed never carries one, so no voter
+    // may change a setting that an earlier version could not.
+    if !rules.settings()
+        && matches!(
+            command.mutation,
+            Mutation::ChangeSetting { .. } | Mutation::ChangeJoinDefaults { .. }
+        )
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
         Settled::Replay(outcome) => return Ok(outcome),
@@ -1255,7 +1646,8 @@ fn apply_command(
             Err(error) => return Err(error),
         },
     };
-    hand_lease_generations(&mut plan, identity);
+    hand_lease_generations(&mut plan, tx, identity)?;
+    compose::apps::follow(&mut plan, tx, command.at)?;
     #[cfg(any(test, feature = "testing"))]
     scope::check_plan(&command.mutation, &plan.writes, &plan.ported);
     let changed = !plan.writes.is_empty() || !plan.events.is_empty();
@@ -1441,6 +1833,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 _ => required(reader, object)?,
             };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut Default::default(), secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
                     .map_err(projection_failure)?;
@@ -1492,6 +1887,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
+        QueryKind::NodeModels { node, after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::Page(storage::models::on_node(
+                reader,
+                node,
+                after,
+                page_size(limit)?,
+            )?)
+        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1510,9 +1914,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
+        }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
+        }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1530,15 +1942,38 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::PlacementTurn {
+            object,
+            replica,
+            time,
+            observed_at,
+            ref tried,
+        } => View::PlacementTurn(compose::work_queue::first(
+            reader,
+            identity,
+            (object, replica),
+            time,
+            observed_at,
+            tried,
+        )?),
+        QueryKind::WaitingToNote { observed_at } => {
+            View::WaitingToNote(compose::work_queue::unnoted(reader, identity, observed_at)?)
+        }
         QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
             reader, identity, None, query.at,
         )?)),
+        QueryKind::NodeMaintenance => View::NodeMaintenance(Box::new(
+            compose::maintenance_check::read(reader, identity, query.at)?,
+        )),
         QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
             compose::work_queue::read(reader, identity, Some(project), query.at)?,
         )),
         QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
             container::placement::architectures(reader, identity, project)?,
         ),
+        QueryKind::ServiceVersions(object) => View::ServiceVersions(Box::new(
+            container::history::versions(reader, identity, object)?,
+        )),
         QueryKind::ServicePlacement {
             object,
             replica,
@@ -1552,6 +1987,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
+        QueryKind::ServiceMove { object, time } => {
+            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
+        }
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -1671,6 +2109,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
+                    standins: container::moves::standin_slots(reader, object)?,
+                    moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
             }
@@ -1730,18 +2170,16 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     permanent_assignment(consumer.object, consumer.replica),
                 ),
                 |assignments, clock| {
-                    endpoint_projection::project_candidates(
-                        reader,
-                        consumer.object.collection,
-                        assignments,
-                        clock,
-                    )
+                    endpoint_projection::project_candidates(reader, project, assignments, clock)
                 },
             )?
         }
         QueryKind::ClientTarget { object, port } => View::ClientTarget(
             endpoint_projection::client_target(reader, identity, object, &port)?,
         ),
+        QueryKind::VmTarget { object, door } => View::ClientTarget(endpoint_projection::vm_target(
+            reader, identity, object, door,
+        )?),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
@@ -1795,6 +2233,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             check(reader, identity, Action::Internal, Target::Public)?;
             View::SecretsKey(secrets::key(reader)?)
         }
+        QueryKind::ServiceSecrets {
+            work,
+            container,
+            enrolment_key,
+        } => View::ServiceSecrets(Box::new(container::placement::service_secrets(
+            reader,
+            identity,
+            work,
+            container,
+            &enrolment_key,
+        )?)),
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
                 reader,
@@ -1826,6 +2275,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, at, scope, verifier, lifecycle,
             )?)
         }
+        QueryKind::ShownApps { project } => compose::apps::read(reader, identity, project, at)?,
         QueryKind::EphemeralPolicy(scope) => environment::read_policy(reader, identity, scope)?,
         QueryKind::EphemeralQueue => {
             check(
@@ -1844,7 +2294,19 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::explain(reader, identity, at, project, request_id)?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
-            View::EphemeralAdmission(environment::choose(reader, at)?)
+            View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)
+        }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -1862,6 +2324,32 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .ok_or(ErrorCode::NotFound)?
                     .status(),
             )
+        }
+        QueryKind::PriorityLevels => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetPriorityLevels).action(),
+                Target::Installation,
+            )?;
+            View::Resource(Resource::PriorityLevels(Box::new(
+                mutation::levels::levels(reader)?,
+            )))
+        }
+        QueryKind::ProjectPriority(project) => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetProjectPriority).action(),
+                Target::Project(project),
+            )?;
+            let chosen = mutation::levels::project(reader, project)?;
+            View::ProjectPriority(Box::new(
+                mutation::levels::levels(reader)?.for_project(&chosen),
+            ))
+        }
+        QueryKind::Settings(place) => {
+            View::Settings(mutation::settings::view(reader, identity, place)?)
         }
         QueryKind::NodeDefaults => {
             check(
@@ -1919,8 +2407,19 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeRecovery { object } => storage::recovery(reader, identity, object)?,
         QueryKind::VolumeCopy { object } => storage::copy_view(reader, identity, object)?,
         QueryKind::VolumeScan { after } => storage::volume_scan(reader, identity, after)?,
+        QueryKind::VolumeMovePreview { object, node_id } => {
+            storage::moving::preview(reader, identity, object, node_id)?
+        }
+        QueryKind::VolumeMoveWork { after } => storage::moving::work(reader, identity, after)?,
+        QueryKind::VolumeMoves { after } => storage::moving::moves(reader, identity, after)?,
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
+        }
+        QueryKind::VolumeSnapshotPreview { object } => {
+            storage::snapshots::preview(reader, identity, object)?
+        }
+        QueryKind::VolumeSnapshotWork { after } => {
+            storage::snapshots::work(reader, identity, after, at)?
         }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
@@ -1928,16 +2427,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::WatchCheckpoint(scope) => {
             View::WatchCheckpoint(check_watch(reader, identity, scope)?)
         }
-        QueryKind::Replay(command) => {
-            // The query's actor must be the command's: a caller can replay
-            // only its own operations. Apply judges a command at the
-            // committed clock, and so does this lookup.
-            if command.actor != query.actor {
-                return Err(ErrorCode::Forbidden.into());
-            }
-            let mut command = *command;
-            command.at = at;
-            View::Replay(replay(reader, &command)?)
+        QueryKind::Replay(command) => replay_view(reader, query.actor, *command, at, 1)?,
+        QueryKind::ReplayWithRoom { command, receipts } => {
+            replay_view(reader, query.actor, *command, at, receipts)?
         }
     };
     Ok(Versioned {
@@ -2056,8 +2548,10 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::SettingChanges { .. }
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::ShownApps { .. }
         | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
@@ -2082,12 +2576,17 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
+        | Collection::OwnImages { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
+        | Collection::VolumeSnapshots { project }
         | Collection::Permanent { project, .. }
         | Collection::ProjectMembers { project }
         | Collection::ProjectKeys { project } => Some(WatchScope::Project { project }),
@@ -2106,10 +2605,12 @@ fn list(
         }
         (_, watch) => watch,
     };
+    let mut reach = secrets::Reach::default();
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
         Collection::Volumes { project } => Collection::LiveVolumes { project },
+        Collection::VolumeSnapshots { project } => Collection::LiveVolumeSnapshots { project },
         Collection::Permanent {
             project,
             resource_kind: kind,
@@ -2152,8 +2653,17 @@ fn list(
             }
             last = Some(object.id);
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut reach, secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::Database(database) = &mut value {
                 database.status = Some(

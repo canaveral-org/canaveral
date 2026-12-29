@@ -14,6 +14,8 @@ pub mod account;
 pub mod change_dialog;
 #[path = "../access/screens/connection.rs"]
 pub mod connection;
+#[path = "../dashboard/screens/dashboard.rs"]
+pub mod dashboard;
 #[path = "../storage/screens/databases.rs"]
 pub mod databases;
 #[path = "../compute/screens/ephemeral.rs"]
@@ -24,6 +26,8 @@ pub mod installation;
 pub mod map;
 #[path = "../compute/screens/new_service.rs"]
 pub mod new_service;
+#[path = "../storage/screens/new_volume.rs"]
+pub mod new_volume;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -38,6 +42,8 @@ pub mod permanent;
 pub mod placement;
 #[path = "../access/screens/project.rs"]
 pub mod project;
+#[path = "../access/screens/project_cards.rs"]
+pub mod project_cards;
 #[path = "../access/screens/projects.rs"]
 pub mod projects;
 #[path = "../compute/screens/queue.rs"]
@@ -50,16 +56,30 @@ pub mod routes;
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]
 pub mod secret_dialog;
+#[path = "../storage/screens/secrets.rs"]
+pub mod secrets;
+#[path = "../dashboard/screens/sending.rs"]
+mod sending;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
+#[path = "../compute/screens/service_size.rs"]
+pub mod service_size;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../cluster/screens/settings.rs"]
+pub mod settings;
+#[path = "../dashboard/screens/show_app.rs"]
+pub mod show_app;
+#[path = "../compute/screens/sizing.rs"]
+pub mod sizing;
 #[path = "../access/screens/start.rs"]
 pub mod start;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
 pub mod vms;
+#[path = "../storage/screens/volume.rs"]
+pub mod volume;
 
 use std::rc::Rc;
 
@@ -68,19 +88,22 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 
 use crate::{
     api::Session,
+    home::screen::HomeScreen,
     kit::{self, MainAction},
-    model::{route::Route, text},
+    model::{route::Route, settings::SettingsPlace, text},
     project_canvas::screen::ProjectCanvas,
     service_panel::{self, ServicePanel},
+    shell::GoTo,
 };
 
 use self::{
-    account::AccountScreen, connection::ConnectionScreen, databases::DatabasesScreen,
-    ephemeral::EphemeralScreen, installation::InstallationScreen, new_service::NewServiceScreen,
-    node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
-    organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
-    projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
-    scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen, vm::VmScreen,
+    account::AccountScreen, connection::ConnectionScreen, dashboard::DashboardScreen,
+    databases::DatabasesScreen, ephemeral::EphemeralScreen, installation::InstallationScreen,
+    new_service::NewServiceScreen, node::NodeScreen, nodes::NodesScreen,
+    organisation::OrganisationScreen, organisations::OrganisationsScreen,
+    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
+    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, scope::ProjectChoice,
+    service::ServiceScreen, services::ServicesScreen, settings::SettingsScreen, vm::VmScreen,
     vms::VmsScreen,
 };
 
@@ -98,6 +121,7 @@ struct OneService {
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
     navigate: Navigate,
+    home: Option<Entity<HomeScreen>>,
     connection: Entity<ConnectionScreen>,
     account: Option<Entity<AccountScreen>>,
     installation: Option<Entity<InstallationScreen>>,
@@ -108,6 +132,7 @@ pub struct Screens {
     /// The last node visited.
     node: Option<(Id, Entity<NodeScreen>)>,
     placement: Option<Entity<PlacementScreen>>,
+    settings: Option<Entity<SettingsScreen>>,
     projects: Option<Entity<ProjectsScreen>>,
     /// The last project visited, with its organisation.
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
@@ -128,6 +153,7 @@ pub struct Screens {
     /// The last route visited.
     route: Option<((Id, Id, Id), Entity<RouteScreen>)>,
     databases: Option<Entity<DatabasesScreen>>,
+    dashboard: Option<Entity<DashboardScreen>>,
 }
 
 impl Screens {
@@ -135,6 +161,7 @@ impl Screens {
     pub fn new<V: 'static>(navigate: Navigate, window: &mut Window, cx: &mut Context<V>) -> Self {
         Self {
             navigate,
+            home: None,
             connection: cx.new(|cx| ConnectionScreen::new(window, cx)),
             account: None,
             installation: None,
@@ -143,6 +170,7 @@ impl Screens {
             nodes: None,
             node: None,
             placement: None,
+            settings: None,
             projects: None,
             project: None,
             canvas: None,
@@ -156,7 +184,13 @@ impl Screens {
             routes: None,
             route: None,
             databases: None,
+            dashboard: None,
         }
+    }
+
+    /// The dashboard, once it has been visited.
+    pub fn dashboard(&self) -> Option<&Entity<DashboardScreen>> {
+        self.dashboard.as_ref()
     }
 
     /// The screen of `route`, made now if this is its first visit.
@@ -166,8 +200,39 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some((_, canvas)), false) =
+            (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
+        {
+            canvas.update(cx, |canvas, cx| canvas.leave(cx));
+        }
+        if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
+        {
+            nodes.update(cx, |nodes, cx| nodes.leave(cx));
+        }
+        if let (Some(dashboard), false) = (&self.dashboard, route == Route::Dashboard) {
+            dashboard.update(cx, |dashboard, cx| dashboard.leave(cx));
+        }
+        if let Some(kept) = &self.service {
+            let (organisation, project, id) = kept.place;
+            if route != Route::Service(organisation, project, id) {
+                let tile = kept.service.read(cx).tile().clone();
+                tile.update(cx, |tile, cx| tile.leave(cx));
+            }
+        }
         match route {
+            Route::Home => {
+                let navigate = self.navigate.clone();
+                self.home
+                    .get_or_insert_with(|| cx.new(|cx| HomeScreen::new(navigate, cx)))
+                    .clone()
+                    .into_any_element()
+            }
             Route::Connection => self.connection.clone().into_any_element(),
+            Route::Dashboard => self
+                .dashboard
+                .get_or_insert_with(|| cx.new(DashboardScreen::new))
+                .clone()
+                .into_any_element(),
             Route::Account => self
                 .account
                 .get_or_insert_with(|| {
@@ -216,6 +281,11 @@ impl Screens {
                 .get_or_insert_with(|| cx.new(PlacementScreen::new))
                 .clone()
                 .into_any_element(),
+            Route::Settings => self
+                .settings
+                .get_or_insert_with(|| cx.new(|cx| SettingsScreen::new(SettingsPlace::Cluster, cx)))
+                .clone()
+                .into_any_element(),
             Route::Projects => {
                 let navigate = self.navigate.clone();
                 self.projects
@@ -223,18 +293,9 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
-            Route::ProjectCanvas(organisation, project) => {
-                // Another project replaces the one kept, which stops reading.
-                let key = (organisation, project);
-                if self.canvas.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let navigate = self.navigate.clone();
-                    let screen =
-                        cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
-                    self.canvas = Some((key, screen));
-                }
-                let (_, screen) = self.canvas.as_ref().expect("just kept");
-                screen.clone().into_any_element()
-            }
+            Route::ProjectCanvas(organisation, project) => self
+                .open_canvas(organisation, project, cx)
+                .into_any_element(),
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);
@@ -347,12 +408,75 @@ impl Screens {
         }
     }
 
+    /// Tells a screen that was kept that someone comes back to it.
+    pub fn reopened(&self, route: Route, cx: &mut App) {
+        let Route::ProjectCanvas(organisation, project) = route else {
+            return;
+        };
+        if let Some(screen) = self.project_canvas(organisation, project).cloned() {
+            screen.update(cx, |screen, cx| screen.reopened(cx));
+        }
+    }
+
+    /// The canvas of a project. It is made when it is not the one kept.
+    pub fn open_canvas(
+        &mut self,
+        organisation: Id,
+        project: Id,
+        cx: &mut App,
+    ) -> Entity<ProjectCanvas> {
+        // Another project replaces the one kept, which stops reading.
+        let key = (organisation, project);
+        if let Some((_, screen)) = self.canvas.as_ref().filter(|(kept, _)| *kept == key) {
+            return screen.clone();
+        }
+        let navigate = self.navigate.clone();
+        let screen = cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
+        self.canvas = Some((key, screen.clone()));
+        screen
+    }
+
     /// The canvas of a project, if it is the one kept.
     pub fn project_canvas(&self, organisation: Id, project: Id) -> Option<&Entity<ProjectCanvas>> {
         self.canvas
             .as_ref()
             .filter(|(kept, _)| *kept == (organisation, project))
             .map(|(_, screen)| screen)
+    }
+
+    /// The name of the thing that `route` shows, once it has been read. A
+    /// screen that shows a list has none.
+    pub fn name(&self, route: Route, cx: &App) -> Option<String> {
+        match route {
+            Route::Organisation(id) => {
+                let read = self.organisation(id)?.read(cx).organisation().read(cx);
+                Some(read.state().loaded()?.name.clone())
+            }
+            // It is the same map, and the panel has the name of the node.
+            Route::Node(_) => Some(Route::Nodes.title().into()),
+            Route::Project(organisation, project) => {
+                let screen = self.project(organisation, project)?.read(cx);
+                Some(screen.project().read(cx).state().loaded()?.name.clone())
+            }
+            Route::Service(organisation, project, id) => {
+                let service = self.service(organisation, project, id)?;
+                let read = service.read(cx).shown(cx)?;
+                Some(read.resource.spec.name.clone())
+            }
+            Route::Vm(organisation, project, id) => {
+                let read = self.vm(organisation, project, id)?.read(cx).vm().read(cx);
+                Some(read.state().loaded()?.resource.spec.name.clone())
+            }
+            Route::RouteDetail(organisation, project, id) => {
+                let screen = self.route(organisation, project, id)?.read(cx);
+                let read = screen.route().read(cx);
+                Some(read.state().loaded()?.resource.spec.name.clone())
+            }
+            Route::ProjectCanvas(organisation, project) => {
+                self.project_canvas(organisation, project)?.read(cx).name()
+            }
+            _ => None,
+        }
     }
 
     pub fn queue(&self) -> Option<&Entity<QueueScreen>> {
@@ -411,7 +535,7 @@ impl Screens {
         let nodes = self
             .nodes
             .get_or_insert_with(|| cx.new(|cx| NodesScreen::new(navigate, cx)));
-        nodes.update(cx, |nodes, _| nodes.show(open));
+        nodes.update(cx, |nodes, cx| nodes.show(open, cx));
         nodes.clone().into_any_element()
     }
 
@@ -427,8 +551,25 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
+    pub fn settings(&self) -> Option<&Entity<SettingsScreen>> {
+        self.settings.as_ref()
+    }
+
     pub fn placement(&self) -> Option<&Entity<PlacementScreen>> {
         self.placement.as_ref()
+    }
+
+    /// Lets a screen that `route` leaves behind stop what only its cards need.
+    pub fn left_for(&self, route: Route, cx: &mut App) {
+        if let Some(home) = self.home.as_ref().filter(|_| route != Route::Home) {
+            home.update(cx, |screen, cx| screen.rest(cx));
+        }
+        if let Some(projects) = self.projects().filter(|_| route != Route::Projects) {
+            projects.update(cx, |screen, cx| screen.rest(cx));
+        }
+        if let Some(routes) = self.routes().filter(|_| route != Route::Routes) {
+            routes.update(cx, |screen, _| screen.rest());
+        }
     }
 
     pub fn projects(&self) -> Option<&Entity<ProjectsScreen>> {
@@ -464,23 +605,6 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
-    /// The name of what a screen shows, once it is read, for its title.
-    pub fn name(&self, route: Route, cx: &App) -> Option<String> {
-        match route {
-            // It is the same map, and the panel has the name of the node.
-            Route::Node(_) => Some(Route::Nodes.title().into()),
-            Route::Service(organisation, project, id) => {
-                let service = self.service(organisation, project, id)?.read(cx).service();
-                let read = service.read(cx).state().loaded()?;
-                Some(read.resource.spec.name.clone())
-            }
-            Route::ProjectCanvas(organisation, project) => {
-                self.project_canvas(organisation, project)?.read(cx).name()
-            }
-            _ => None,
-        }
-    }
-
     /// Where a screen looks, such as the organisation and the project, to be
     /// changed beside its title.
     pub fn place(&self, route: Route, cx: &App) -> Vec<AnyElement> {
@@ -510,7 +634,13 @@ impl Screens {
                 Some(screen.update(cx, |screen, cx| screen.tools(cx)))
             }
             Route::Services => ServicesScreen::tools(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::tools(self.vms()?, cx),
+            Route::Routes => RoutesScreen::tools(self.routes()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            Route::Dashboard => {
+                let screen = self.dashboard()?.clone();
+                screen.update(cx, |screen, cx| screen.tools(cx))
+            }
             _ => None,
         }
     }
@@ -522,7 +652,10 @@ impl Screens {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
             Route::Services => ServicesScreen::main_action(self.services()?, cx),
+            Route::VirtualMachines => VmsScreen::main_action(self.vms()?, cx),
+            Route::Routes => RoutesScreen::main_action(self.routes()?, cx),
             Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
+            Route::Organisations => OrganisationsScreen::main_action(self.organisations()?, cx),
             _ => None,
         }
     }
@@ -548,15 +681,32 @@ impl Screens {
     }
 }
 
-/// What a screen that reads from the API shows while nobody is signed in,
-/// with Try again when connecting again could help.
+/// What a screen that reads from the API shows while nobody is signed in: the
+/// way to sign in, or Try again when connecting again could help.
 pub(crate) fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
+    signed_out_saying(text::unavailable(session.read(cx).state()), session, cx)
+}
+
+/// [`signed_out`], in the words of the screen.
+fn signed_out_saying(texts: Vec<String>, session: &Entity<Session>, cx: &App) -> AnyElement {
     let state = session.read(cx).state();
     let session = session.clone();
+    let sign_in = state.can_sign_in();
+    let action = if sign_in {
+        Some(text::GO_TO_SIGN_IN)
+    } else {
+        state.can_retry().then_some(text::TRY_AGAIN)
+    };
     kit::signed_out(
-        text::unavailable(state),
-        state.can_retry(),
-        move |_, _, cx| session.update(cx, |session, cx| session.retry_connection(cx)),
+        texts,
+        action,
+        move |_, window, cx| {
+            if sign_in {
+                window.dispatch_action(Box::new(GoTo(Route::Connection)), cx);
+            } else {
+                session.update(cx, |session, cx| session.retry_connection(cx));
+            }
+        },
         cx,
     )
     .into_any_element()

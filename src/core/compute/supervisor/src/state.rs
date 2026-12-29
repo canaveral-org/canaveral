@@ -256,6 +256,14 @@ pub struct Config {
     pub has_other_node: bool,
 }
 
+/// A run that something outside the supervisor went on guarding while no
+/// supervisor ran, with the moment it would have stopped it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GuardedRun {
+    pub generation: Uuid,
+    pub due: Instant,
+}
+
 #[cfg_attr(test, derive(Clone))]
 pub struct Machine {
     target: Target,
@@ -385,6 +393,58 @@ impl Machine {
             self.report.condition =
                 (!self.report.superseded.is_empty()).then_some(Condition::RunSuperseded);
         }
+    }
+
+    /// Goes on with `run` instead of stopping it, as recovery otherwise does
+    /// with every run it finds. Only for a run that the last saved report
+    /// calls running, in this boot, under the deadline its guard still held.
+    /// It keeps that deadline until a renewal moves it.
+    ///
+    /// Control admitted the run for the process that started it, so this one
+    /// takes that identity over instead of a number of its own. The clock is
+    /// the same one, a request is saved before it is sent, and only one
+    /// process at a time can hold the store. Call it instead of committing
+    /// the startup record, which gives recovery its new number.
+    pub(crate) fn go_on(&mut self, run: GuardedRun) -> bool {
+        let Some(record) = self.durable.as_mut().filter(|_| self.managed) else {
+            return false;
+        };
+        let Some(report) = record.last_report.as_ref().filter(|report| {
+            report.origin.boot == self.origin.boot
+                && report.origin.supervisor == record.process_counter
+                && report.superseded.is_empty()
+                && report.emergency_stop.is_none()
+                && report.placement == Some(record.placement)
+        }) else {
+            return false;
+        };
+        let inventory = report.inventory.with_arm_origin(report.origin);
+        let Some(inventory) = inventory.guarded(run.generation, run.due) else {
+            return false;
+        };
+        let origin = report.origin;
+        let sent = record.renewal_journal.iter().flat_map(|journal| {
+            let entries = journal.entries.iter().flatten();
+            entries.map(|heartbeat| heartbeat.request)
+        });
+        let last = sent
+            .chain(record.request)
+            .chain(record.outstanding)
+            .map(|request| request.challenge)
+            .max()
+            .unwrap_or(0);
+        // A change of the voters forgets the requests that were under way.
+        let Some(last) = last.checked_add(crate::renewal::JOURNAL_LIMIT as u64) else {
+            return false;
+        };
+        record.outstanding = None;
+        self.next_challenge = last;
+        self.origin = origin;
+        self.blocked = false;
+        self.report.origin = origin;
+        self.report.inventory = inventory;
+        self.report.condition = None;
+        true
     }
 
     pub(crate) fn note_clock(&mut self, now: Instant) -> bool {

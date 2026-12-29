@@ -1,5 +1,5 @@
-//! CVRL-308 through real apply: project owners build, members use what is
-//! there and borrow environments, and a role counts in one project only.
+//! CVRL-308 through real apply: project owners build, members borrow
+//! environments and do not see what was built, and a role counts in one project only.
 
 use super::*;
 
@@ -128,6 +128,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
     let route = permanent(project, PermanentKind::Route, 701);
     let volume = volume_object(project, id(702));
     let database = database_object(project, id(703));
+    let image = own_image_object(project, id(706));
     vec![
         (None, create_service(project, 700)),
         (
@@ -166,8 +167,11 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         (
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
+                manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Scheduled,
                 },
@@ -204,6 +208,21 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
         ),
         (
             None,
+            Mutation::AddOwnImage {
+                object: image,
+                spec: Box::new(OwnImageSpec {
+                    name: "Own system".into(),
+                    source: "https://images.example/own.qcow2".into(),
+                    checksum: format!("sha256:{}", "a".repeat(64)),
+                    architecture: "aarch64".into(),
+                    format: OwnImageFormat::Qcow2,
+                    download_bytes: None,
+                }),
+            },
+        ),
+        (Some(1), Mutation::RemoveOwnImage { object: image }),
+        (
+            None,
             Mutation::CreateProjectKey {
                 project,
                 key_id: id(705),
@@ -232,7 +251,9 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
             duration_seconds: 100,
             access: BTreeSet::new(),
             priority: 1,
+            level: None,
             preemptible: true,
+            pause_at_end: false,
             queue_deadline: AT + 100_000,
         },
     }
@@ -242,6 +263,11 @@ fn borrow(project: ProjectScope, number: u128) -> Mutation {
 fn a_role_builds_in_its_own_project_only() {
     let mut f = Projects::new();
     for (owner, member, project) in [(f.ada, f.ben, f.first), (f.ben, f.ada, f.second)] {
+        // What a member hears while there is nothing in the project yet.
+        let unknown = builds(project)
+            .into_iter()
+            .map(|(version, build)| f.send(member, version, build))
+            .collect::<Vec<_>>();
         // Every target exists, so a refusal is about the right to build.
         let route = Mutation::CreatePermanent {
             object: permanent(project, PermanentKind::Route, 701),
@@ -254,6 +280,7 @@ fn a_role_builds_in_its_own_project_only() {
                 Mutation::CreatePermanent { .. }
                     | Mutation::CreateVolume { .. }
                     | Mutation::CreateDatabase { .. }
+                    | Mutation::AddOwnImage { .. }
             )
         });
         for (version, build) in creates.chain([(None, route)]).collect::<Vec<_>>() {
@@ -261,12 +288,16 @@ fn a_role_builds_in_its_own_project_only() {
             assert!(matches!(built, Applied::Resource(_)), "{built:?}");
         }
         let before = f.tx.change_bounds().unwrap();
-        for (version, build) in builds(project) {
-            assert_eq!(
-                f.send(member, version, build.clone()),
-                Applied::Rejected(ErrorCode::Forbidden),
-                "{build:?}"
+        for ((version, build), unknown) in builds(project).into_iter().zip(unknown) {
+            assert!(
+                matches!(
+                    unknown,
+                    Applied::Rejected(ErrorCode::Forbidden | ErrorCode::NotFound)
+                ),
+                "{build:?}: {unknown:?}"
             );
+            // A member cannot tell that any of it exists now.
+            assert_eq!(f.send(member, version, build.clone()), unknown, "{build:?}");
             // Owning the organisation shows that the project exists, no more.
             let refused = f.send(f.organisation_owner, version, build.clone());
             assert!(
@@ -289,7 +320,7 @@ fn a_role_builds_in_its_own_project_only() {
 }
 
 #[test]
-fn members_use_apps_and_borrow_environments_without_reading_output() {
+fn members_borrow_environments_without_seeing_what_was_built() {
     let mut f = Projects::new();
     let service = permanent(f.first, PermanentKind::Service, 700);
     assert!(matches!(
@@ -325,12 +356,7 @@ fn members_use_apps_and_borrow_environments_without_reading_output() {
         assert_eq!(read_as(&f.tx, actor, get.clone()), expected);
         assert_eq!(read_as(&f.tx, actor, output.clone()), expected);
     }
-    assert_eq!(read_as(&f.tx, f.ben, get.clone()), expected);
-    assert_eq!(
-        read_as(&f.tx, f.ben, output.clone()),
-        Err(ErrorCode::Forbidden)
-    );
-    for actor in [f.organisation_owner, f.operator, f.foreign, writer] {
+    for actor in [f.ben, f.organisation_owner, f.operator, f.foreign, writer] {
         for query in [&get, &output] {
             assert_eq!(
                 read_as(&f.tx, actor, query.clone()),
@@ -407,7 +433,7 @@ fn a_role_change_counts_from_the_next_command_and_keeps_what_was_built() {
     assert_eq!(f.send(f.ben, None, create_service(f.first, 701)), refused);
     assert_eq!(f.tx.change_bounds().unwrap(), before);
     let service = permanent(f.first, PermanentKind::Service, 700);
-    assert!(read_as(&f.tx, f.ben, QueryKind::Get(Subject::Object(service))).is_ok());
+    assert!(read_as(&f.tx, f.ada, QueryKind::Get(Subject::Object(service))).is_ok());
 
     f.set_ben(3, ProjectRole::Admin);
     assert_eq!(f.tx.get(&RecordKey::IngressPermission(grant)), Ok(None));

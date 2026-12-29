@@ -324,8 +324,8 @@ pub(super) fn host_vm(subject: SubjectId, slot: u128) -> Object {
 
 /// Proposes a fixture command, resending the same operation if a busy
 /// replica loses the reply.
-async fn settle(store: &SqliteStore, command: Command) -> Applied {
-    tokio::time::timeout(Duration::from_secs(30), async {
+pub(super) async fn settle(store: &SqliteStore, command: Command) -> Applied {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {
             retry.tick().await;
@@ -447,7 +447,7 @@ async fn read_settled(
     store: &SqliteStore,
     query: impl Fn() -> Query,
 ) -> canaveral_domain::Versioned<View> {
-    tokio::time::timeout(Duration::from_secs(30), async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         let mut retry = tokio::time::interval(Duration::from_millis(20));
         loop {
             retry.tick().await;
@@ -461,7 +461,7 @@ async fn read_settled(
     .expect("fixture read did not settle")
 }
 
-async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
+pub(super) async fn fixture_node(store: &SqliteStore, node_id: Uuid) -> Node {
     let read = read_settled(store, || Query {
         actor: Actor::Internal,
         at: now(),
@@ -646,7 +646,7 @@ pub(super) async fn admit_with_permit(
     });
     // Fixture setup can lose a quorum reply. An identical active admission
     // is idempotent. Keep both the original authority and admission position.
-    let receipt = tokio::time::timeout(Duration::from_secs(30), async {
+    let receipt = tokio::time::timeout(SETTLE_LIMIT, async {
         loop {
             match store
                 .propose_leader_command(authority, command.clone())
@@ -1080,12 +1080,17 @@ pub(super) fn serve_renewal_listener(
     lane: Arc<renewal::Lane>,
 ) -> (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>) {
     let (stop, receiver) = tokio::sync::watch::channel(());
+    let secrets = Arc::new(crate::service_secrets::Custody::new(
+        Arc::clone(&store),
+        directory.join("service-secrets-key"),
+    ));
     let server = {
         tokio::spawn(async move {
             listen(
                 Listener {
                     socket: Some(listener),
                     replicated: true,
+                    secrets: Some(secrets),
                     renewal: OrdinaryRenewal::FixedEpoch,
                     test_renewal_lane: Some(lane),
                     ..Listener::new(None)
@@ -1743,7 +1748,7 @@ pub(super) async fn enrol_vm_hosts_with_inventory(
             });
             // Fixture enrolment happens before the measured wave. Reuse the
             // exact operation if a busy replica loses the reply during setup.
-            let outcome = tokio::time::timeout(Duration::from_secs(30), async {
+            let outcome = tokio::time::timeout(SETTLE_LIMIT, async {
                 let mut retry = tokio::time::interval(Duration::from_millis(20));
                 loop {
                     retry.tick().await;
@@ -2367,7 +2372,10 @@ async fn ingress_snapshot_uses_authenticated_ingress_node_over_mtls() {
 mod hostname_challenge_tests;
 
 #[path = "project_endpoint_tests.rs"]
-mod project_endpoint_tests;
+pub(super) mod project_endpoint_tests;
+
+#[path = "superseded_tests.rs"]
+mod superseded_tests;
 
 #[path = "client_stream_tests.rs"]
 mod client_stream_tests;

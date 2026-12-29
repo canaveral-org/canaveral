@@ -1,11 +1,19 @@
 //! Project-scoped OCI Distribution client and verified input for containerd.
 
 pub(crate) mod document;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod local;
 mod network;
 mod roots;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) use roots::system as system_roots;
 mod summary;
 mod transport;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod unused;
 
+#[cfg(any(target_os = "linux", test))]
+pub use local::LocalImage;
 use network::AccessPolicy;
 pub use summary::{ImageConfig, ImageProblem, ImageSummary, ImageVolumes, PlatformSummary};
 
@@ -19,7 +27,7 @@ use std::io::{self, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use transport::Session;
@@ -27,6 +35,9 @@ use transport::Session;
 const MIB: u64 = 1024 * 1024;
 const MAX_NAME: usize = 311;
 const MAX_REPOSITORY: usize = 255;
+/// Starts the label on an image that names who fetched it. Its value is the
+/// image's top layer.
+const MARK: &str = "canaveral.fetched.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PullError {
@@ -317,6 +328,12 @@ impl ResolvedImage {
         self.manifest.validate_digest()?;
         self.name.image(&self.manifest.digest)
     }
+
+    /// The label that says `project` fetched this image through this root.
+    fn mark(&self, project: RegistryProject) -> String {
+        let root = self.root.digest.trim_start_matches("sha256:");
+        format!("{MARK}{}.{root}", uuid::Uuid::from(project.project))
+    }
 }
 
 /// The committed control record of a resolved image. A resolved image never
@@ -370,24 +387,34 @@ impl From<&canaveral_domain::RegistryImageDescriptor> for ResolvedImage {
 }
 
 /// An opaque, one-use input that carries proof this project fetched every
-/// referenced blob. The staged OCI archive has no name in the filesystem.
+/// referenced blob, now or for an earlier start on this machine.
 pub struct PulledImage {
     project: RegistryProject,
     image: ImageDigest,
     process: Result<ImageProcess, ImageProcessRefusal>,
     config_bytes: Vec<u8>,
+    /// Names this project and the source it fetched the image from.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(crate) archive: File,
+    pub(crate) mark: String,
+    /// The engine's name for each unpacked layer, lowest first.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(crate) archive_bytes: u64,
+    pub(crate) layers: Vec<String>,
+    /// `None` when this machine already has the image, checked and unpacked.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) archive: Option<Archive>,
+    /// Keeps the image on this machine until its container is there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) hold: OnceLock<Arc<()>>,
+}
+
+/// The staged OCI archive has no name in the filesystem.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) struct Archive {
+    pub(crate) file: File,
+    pub(crate) bytes: u64,
     pub(crate) compressed: u64,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) expanded: u64,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) block_size: u64,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(crate) chain: String,
     _permit: OwnedSemaphorePermit,
     _staged: StageLease,
 }
@@ -458,15 +485,17 @@ impl PulledImage {
         self.process.as_ref().map_err(|refusal| *refusal)
     }
 
-    /// Interpret defaults with explicit writable destinations. The image's own
+    /// Interpret defaults with explicit writable destinations: volumes, and
+    /// folders in memory for a declared directory that need not be kept. The image's own
     /// health check is never run: the service's check decides.
     /// This does not grant attachments. The runtime verifies each binding at
     /// create and start.
     pub fn process_for_mounts(
         &self,
         mounts: &[crate::VolumeMount],
+        temporary: &[String],
     ) -> Result<ImageProcess, ImageProcessRefusal> {
-        document::image_process_with_mounts(&self.config_bytes, mounts)
+        document::image_process_with_mounts(&self.config_bytes, mounts, temporary)
     }
 
     /// The image's environment and process for a caller that replaces its
@@ -786,14 +815,18 @@ impl RegistryClient {
             image,
             process: document::image_process(&config_bytes),
             config_bytes,
-            archive,
-            archive_bytes,
-            compressed,
-            expanded,
-            block_size,
-            chain: config.chain()?,
-            _permit: permit,
-            _staged: staged,
+            mark: resolved.mark(self.project),
+            layers: config.chains(),
+            archive: Some(Archive {
+                file: archive,
+                bytes: archive_bytes,
+                compressed,
+                expanded,
+                block_size,
+                _permit: permit,
+                _staged: staged,
+            }),
+            hold: OnceLock::new(),
         })
     }
 
@@ -921,6 +954,23 @@ pub(crate) fn fixture_image(project: RegistryProject, image: ImageDigest) -> Pul
 }
 
 #[cfg(test)]
+pub(crate) fn fixture_pin() -> ResolvedImage {
+    let blob = Blob {
+        digest: digest(b"fixture"),
+        size: 7,
+        media_type: document::OCI_INDEX.into(),
+        urls: Vec::new(),
+        data: None,
+    };
+    ResolvedImage {
+        name: Repository::parse("registry.example.com", "acme/app").unwrap(),
+        root: blob.clone(),
+        manifest: blob,
+        platform: Platform::native().unwrap(),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn fixture_image_with_process(
     project: RegistryProject,
     image: ImageDigest,
@@ -931,13 +981,9 @@ pub(crate) fn fixture_image_with_process(
         image,
         process,
         config_bytes: Vec::new(),
-        archive: tempfile::tempfile().unwrap(),
-        archive_bytes: 0,
-        compressed: 0,
-        expanded: 0,
-        block_size: 4096,
-        chain: String::new(),
-        _permit: Arc::new(Semaphore::new(1)).try_acquire_owned().unwrap(),
-        _staged: StageLease::reserve(&Arc::new(AtomicU64::new(0)), 0, 0).unwrap(),
+        mark: String::new(),
+        layers: Vec::new(),
+        archive: None,
+        hold: OnceLock::new(),
     }
 }

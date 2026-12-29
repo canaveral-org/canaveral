@@ -72,6 +72,7 @@ pub(super) fn bind(
     mut database: Database,
     service_id: Option<Uuid>,
     wanted: Option<&DatabaseMount>,
+    change_of_service: ServiceChange,
 ) -> Decision<Plan> {
     let project = project_of(object)?;
     let quota = &environment::Quota;
@@ -83,7 +84,7 @@ pub(super) fn bind(
         let service = service_object(project, id);
         let mut spec = permanent::row(reader, service)?.spec;
         unmount(service_of(&mut spec)?, object.id);
-        let left = permanent::edit_mounts(reader, quota, service, spec)?;
+        let left = permanent::edit_mounts(reader, quota, service, spec, change_of_service.clone())?;
         parts.extend(left.map(|plan| (Owner::Container, plan)));
     }
     if let Some(id) = service_id {
@@ -110,7 +111,7 @@ pub(super) fn bind(
                 deleting: false,
             });
         }
-        let joined = permanent::edit_mounts(reader, quota, service, spec)?;
+        let joined = permanent::edit_mounts(reader, quota, service, spec, change_of_service)?;
         parts.extend(joined.map(|plan| (Owner::Container, plan)));
     }
     if parts.is_empty() && previous == service_id {
@@ -154,7 +155,7 @@ fn check_node(
 /// Whether `node` could run the service with nothing else on it.
 fn runs(node: &Node, value: &PermanentResource) -> Decision<bool> {
     Ok(eligible(node, value.project)
-        && supported(node, &value.spec)
+        && supported(node, &value.spec, true)
         && fits_when_empty(value, node)?)
 }
 
@@ -206,6 +207,7 @@ pub(super) fn delete(
         return Ok(unchanged(database));
     }
     let volume = volume_object(project_of(object)?, object.id);
+    storage::snapshots::ensure_idle(reader, volume)?;
     let removed = storage::delete_data(reader, volume, at)?;
     if removed.outcome == Applied::Empty {
         // No node had it yet, so the record is gone too.
@@ -260,7 +262,7 @@ pub(super) fn status(
     let (phase, reason) = if data.deleting {
         (Phase::Deleting, None)
     } else if gone {
-        (Phase::NotReady, Some("host_unreachable"))
+        (Phase::NotReady, Some("host_removed"))
     } else if conditions.is_empty() && contact {
         (Phase::Ready, None)
     } else if has(Wait::DeletionPending) {

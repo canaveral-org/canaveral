@@ -58,7 +58,7 @@ pub const STOP_INTRO: &str = "Services cannot use the database until it is start
 pub const DELETE: &str = "Delete";
 pub const DELETE_TITLE: &str = "Delete the database";
 pub const DELETE_INTRO: &str =
-    "This deletes the database and all its data. It cannot be undone, and Canaveral keeps no copy.";
+    "This deletes the database and all its data. It cannot be undone. Snapshots made of it stay.";
 pub const DELETE_NAME: &str = "Type the name of the database to delete it";
 pub const DELETE_SUBMIT: &str = "Delete database and data";
 
@@ -68,11 +68,6 @@ pub fn start_intro(database: &DatabaseResource) -> &'static str {
         Some(_) => START_INTRO,
         None => START_FIRST,
     }
-}
-
-/// Which database a dialog is about.
-pub fn of_database(database: &DatabaseResource) -> String {
-    format!("Database: {}", database.spec.name)
 }
 
 /// The words of an engine, as the form and the list show it.
@@ -175,8 +170,9 @@ fn reason(reason: &str) -> Option<String> {
         "volume_writer_busy" => "its volume is still in use",
         "replica_unready" => "it does not answer",
         "execution_unconfirmed" => "its machine has not said what it does",
-        "node_unreachable" => "its machine is out of reach",
-        "host_unreachable" => "its machine is gone",
+        "execution_unreported" => "its machine has not reported about it lately",
+        "host_unreachable" => "its machine is out of reach",
+        "host_removed" => "its machine is gone",
         "stale_copy" => "its machine no longer has the current data",
         "data_discarded" => "its only copy was given up",
         "engine_refused" => "its machine could not use the disk",
@@ -336,10 +332,10 @@ mod tests {
         use DatabaseStatusPhase as Phase;
         assert_eq!(
             shown(Phase::Starting, "insufficient_budget"),
-            "PostgreSQL 18.7, Starting (no node has enough of its budget free), Not connected"
+            "PostgreSQL 18.7, Starting (no machine has enough room left), Not connected"
         );
         assert_eq!(
-            shown(Phase::NotReady, "node_unreachable"),
+            shown(Phase::NotReady, "host_unreachable"),
             "PostgreSQL 18.7, Not ready (its machine is out of reach), Not connected"
         );
         // A reason without words of its own is still shown.
@@ -361,11 +357,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_name_with_room_for_its_server_can_be_started() {
+        let mut database = database(None);
+        for (length, offered) in [(60, Some(true)), (61, None)] {
+            database.spec.name = "a".repeat(length);
+            assert_eq!(crate::model::databases::can_run(&database), offered);
+        }
+    }
+
+    #[test]
     fn a_database_reads_its_engine_and_its_service_by_name() {
         let services = [ServiceName {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: Vec::new(),
         }];
         assert_eq!(

@@ -1,4 +1,130 @@
 paths:
+  /organisations/{organisationId}/projects/{projectId}/system-images:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: listSystemImages
+      x-domain-binding: "QueryKind::List(Permanent)"
+      summary: List the systems a VM can start from
+      description: >-
+        Every image is one exact build with its publisher's checksum. A newer
+        build gets an ID of its own, and the older one stays for the VMs that
+        started from it.
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SystemImageList"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: addSystemImage
+      x-domain-binding: "Mutation::AddOwnImage"
+      summary: Add a system image of your own
+      description: >-
+        Stores where the image is and its checksum. Nothing is downloaded until
+        a node needs it, and a node refuses a file with another checksum and
+        an address that is not on the public internet. An image can't be
+        changed: add a changed file under a new ID. Everybody who can list the
+        project's VMs sees the address, so don't put a password in it.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OwnSystemImageSpec"}
+      responses:
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OwnSystemImageResource"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    delete:
+      operationId: removeSystemImage
+      x-domain-binding: "Mutation::RemoveOwnImage"
+      summary: Remove a system image of your own
+      description: >-
+        Returns system_image_in_use while a VM of the project starts from it. The
+        version of an image is always 1. The ID cannot be used again.
+      x-authorization:
+        - action: write_permanent
+          actors: [project_admin, permanent_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204":
+          description: Operation completed
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/vms:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -9,7 +135,7 @@ paths:
       summary: List VM resources
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -48,7 +174,7 @@ paths:
       summary: Read VM resource
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -211,6 +337,124 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: openVmScreen
+      x-domain-binding: "QueryKind::VmTarget"
+      summary: Open the screen of a virtual machine over WebSocket
+      description: |
+        Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.
+        The bytes are RFB 3.8, as a VNC viewer speaks it, and carry the picture, the mouse and
+        the keyboard. RFB asks for no password here: the API checks the caller.
+
+        The screen is there as soon as the virtual machine runs, before its system has started,
+        and needs nothing inside it. Whoever has it can do anything a person at the machine can.
+        A virtual machine that is off is refused with client_no_healthy_copy.
+
+        The connection ends as soon as the caller may no longer operate the virtual machine, or
+        it stops.
+      x-authorization:
+        - action: operate_vm
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - name: Sec-WebSocket-Protocol
+          in: header
+          required: true
+          schema: {type: string}
+          description: Must offer canaveral.connect.v1.
+      x-websocket-subprotocols:
+        canaveral.connect.v1:
+          control: {$ref: "#/components/schemas/NetworkControl"}
+          event: {$ref: "#/components/schemas/NetworkEvent"}
+          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          binary: true
+      x-websocket-refusals:
+        "4400": [invalid_request, limit_exceeded]
+        "4401": [unauthenticated, invalid_credentials]
+        "4403": [forbidden]
+        "4404": not_found
+        "1013": [client_copy_lost, service_clock_unavailable, unavailable]
+      responses:
+        "101":
+          description: WebSocket upgrade accepted. The connection to the virtual machine is open.
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "426": {$ref: "#/components/responses/Problem426"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "502": {$ref: "#/components/responses/Problem502"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: openVmSsh
+      x-domain-binding: "QueryKind::VmTarget"
+      summary: Reach the SSH server of a virtual machine over WebSocket
+      description: |
+        Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.
+        The bytes are those of one TCP connection to port 22 of the virtual machine. Its own SSH
+        server then asks for a key, such as one of sshKeys. Terminals, commands and file copies
+        all work over it.
+
+        A virtual machine without an SSH server, or whose system is still starting, is refused
+        with client_connection_refused. Its screen works meanwhile.
+
+        The connection ends as soon as the caller may no longer operate the virtual machine, or
+        it stops.
+      x-authorization:
+        - action: operate_vm
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - name: Sec-WebSocket-Protocol
+          in: header
+          required: true
+          schema: {type: string}
+          description: Must offer canaveral.connect.v1.
+      x-websocket-subprotocols:
+        canaveral.connect.v1:
+          control: {$ref: "#/components/schemas/NetworkControl"}
+          event: {$ref: "#/components/schemas/NetworkEvent"}
+          problem: {$ref: "#/components/schemas/CapabilityFrame"}
+          binary: true
+      x-websocket-refusals:
+        "4400": [invalid_request, limit_exceeded]
+        "4401": [unauthenticated, invalid_credentials]
+        "4403": [forbidden]
+        "4404": not_found
+        "1013": [client_copy_lost, service_clock_unavailable, unavailable]
+      responses:
+        "101":
+          description: WebSocket upgrade accepted. The connection to the virtual machine is open.
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "426": {$ref: "#/components/responses/Problem426"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "502": {$ref: "#/components/responses/Problem502"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/management:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -261,6 +505,74 @@ paths:
         "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
+    SystemImageList:
+      type: object
+      additionalProperties: false
+      required: [images]
+      properties:
+        images:
+          type: array
+          description: The whole list, the project's own images first, then the newest build of each system.
+          items: {$ref: "#/components/schemas/SystemImage"}
+    SystemImage:
+      type: object
+      description: One exact image. A VM names it by its ID.
+      additionalProperties: false
+      required: [id, own, system, version, name, build, architecture, downloadBytes, source, checksum, superseded, usedBy]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        own: {type: boolean, description: The project added it. Only such an image can be removed.}
+        system: {type: string, minLength: 1, maxLength: 64, description: other for an image the project added.}
+        version:
+          description: The version of the system, or null when it is not known.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
+        name: {type: string, minLength: 1, maxLength: 128}
+        build:
+          description: The publisher's own name for this build, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 64}
+            - {type: "null"}
+        architecture: {enum: [aarch64, x86_64]}
+        downloadBytes:
+          description: The size of the download, or null when it is not known yet.
+          anyOf:
+            - {type: integer, minimum: 1, maximum: 9007199254740991}
+            - {type: "null"}
+        source:
+          description: The address a node downloads it from, or null when it has none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 2048}
+            - {type: "null"}
+        checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
+        superseded: {type: boolean, description: A newer build of the same system is listed.}
+        usedBy:
+          type: array
+          description: >-
+            The VMs of this project that start from it. A VM whose image is not
+            in the list appears nowhere here.
+          items: {$ref: "#/components/schemas/Id"}
+    OwnSystemImageSpec:
+      type: object
+      additionalProperties: false
+      required: [name, architecture, source, checksum, format]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128, pattern: '^[!-~]([ -~]*[!-~])?$'}
+        architecture: {enum: [aarch64, x86_64]}
+        source: {type: string, minLength: 9, maxLength: 2048, pattern: '^https://[!-~]+$', description: An https address without a user name or password.}
+        checksum: {type: string, pattern: '^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$'}
+        downloadBytes: {type: integer, minimum: 1, maximum: 9007199254740991, description: The exact size of the file. Leave it out when you don't know it.}
+        format: {enum: [raw, qcow2]}
+    OwnSystemImageResource:
+      type: object
+      additionalProperties: false
+      required: [id, project, version, spec]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        project: {$ref: "#/components/schemas/ProjectScope"}
+        version: {$ref: "#/components/schemas/Version"}
+        spec: {$ref: "#/components/schemas/OwnSystemImageSpec"}
     PermanentVmBoot:
       oneOf:
         - type: object
@@ -298,6 +610,15 @@ components:
           items: { $ref: "#/components/schemas/SecretRef" }
           minItems: 0
           maxItems: 8
+        stopped:
+          type: boolean
+          description: While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.
+        sshKeys:
+          type: array
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.
+          items: { type: string, minLength: 1, maxLength: 2048 }
+          minItems: 0
+          maxItems: 16
     VmSpec:
       type: object
       required: [ schemaVersion, name, workload ]
@@ -343,6 +664,12 @@ components:
           minItems: 0
           maxItems: 7
           uniqueItems: true
+        replicaSteps:
+          description: The node that the virtual machine is placed on, or why it has none yet. Present on a single read while the virtual machine is desired and not stopped. A virtual machine that moves between nodes, or with a macOS guest, has it only while it is placed. Absent from pages, watch events and write responses.
+          type: array
+          items: { $ref: "#/components/schemas/ServiceReplicaSteps" }
+          minItems: 1
+          maxItems: 1
     VmPage:
       type: object
       required: [ items, nextCursor, watchCursor ]

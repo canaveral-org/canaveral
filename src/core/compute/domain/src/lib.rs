@@ -43,6 +43,63 @@ pub struct VmSpec {
     pub boot: VmBoot,
     pub volumes: Vec<VolumeRef>,
     pub secrets: Vec<SecretRef>,
+    /// The machine is off, and every setting and its disk stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped: bool,
+    /// Who can sign in to a Linux guest, as public keys in OpenSSH form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_keys: Vec<String>,
+}
+
+/// The most SSH keys of one virtual machine.
+pub const MAX_SSH_KEYS: usize = 16;
+
+/// One public key without options: its type, its base64 text and maybe a
+/// comment. The guest reads each key as a line of its own.
+fn ssh_key(key: &str) -> bool {
+    let mut parts = key.splitn(3, ' ');
+    let (Some(kind), Some(text)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    key.len() <= 2048
+        && key.bytes().all(|byte| matches!(byte, b' '..=b'~'))
+        && matches!(
+            kind,
+            "ssh-ed25519"
+                | "ssh-rsa"
+                | "ecdsa-sha2-nistp256"
+                | "ecdsa-sha2-nistp384"
+                | "ecdsa-sha2-nistp521"
+                | "sk-ssh-ed25519@openssh.com"
+                | "sk-ecdsa-sha2-nistp256@openssh.com"
+        )
+        && text.len() >= 64
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
+}
+
+/// Settings that only a Linux guest has.
+fn linux_settings(vm: &VmSpec) -> bool {
+    let distinct: BTreeSet<_> = vm.ssh_keys.iter().collect();
+    vm.ssh_keys.len() <= MAX_SSH_KEYS
+        && distinct.len() == vm.ssh_keys.len()
+        && vm.ssh_keys.iter().all(|key| ssh_key(key))
+        && (matches!(vm.boot, VmBoot::Linux { .. }) || (vm.ssh_keys.is_empty() && !vm.stopped))
+}
+
+impl VmBoot {
+    /// The image the machine starts from, or is installed from.
+    pub fn image(&self) -> ImageRef {
+        match *self {
+            Self::Linux { image }
+            | Self::Macos { image }
+            | Self::Windows {
+                install_media: image,
+                ..
+            } => image,
+        }
+    }
 }
 
 /// The workload kind a virtual machine places as, from its boot platform.
@@ -66,13 +123,19 @@ pub fn vm_valid(vm: &VmSpec) -> bool {
             vtpm,
         } => !install_media.id.is_nil() && uefi && vtpm && vm.architecture == "x86_64",
     };
-    boot && architecture(&vm.architecture) && attachments(&vm.volumes, &vm.secrets)
+    boot && architecture(&vm.architecture)
+        && attachments(&vm.volumes, &vm.secrets)
+        && linux_settings(vm)
 }
 
 /// The volumes a virtual machine attaches.
 pub fn vm_volume_ids(vm: &VmSpec) -> BTreeSet<Uuid> {
     vm.volumes.iter().map(|volume| volume.id).collect()
 }
+
+/// A host with this feature runs a Linux guest through its executor, with the
+/// SSH keys and the disk that the spec names.
+pub const LINUX_VM_FEATURE: &str = "linux_vm";
 
 /// Virtual machines have one workload and restart on every exit.
 pub fn vm_exit_restarts(container: Option<u16>) -> Result<bool, ErrorCode> {

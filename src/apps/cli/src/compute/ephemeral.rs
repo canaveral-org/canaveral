@@ -9,7 +9,7 @@ use super::{
     Api, Failure, Refusal,
 };
 use canaveral_sdk::{
-    types::{EphemeralPolicy, EphemeralSubmit},
+    types::{EphemeralGeneration, EphemeralPolicy, EphemeralSubmit},
     Body,
 };
 use clap::Subcommand;
@@ -26,6 +26,7 @@ pub(super) enum Environment {
         #[arg(long)]
         spec: PathBuf,
     },
+    Run(super::run::Run),
     List(Page),
     Show {
         id: Uuid,
@@ -47,6 +48,20 @@ pub(super) enum Environment {
         id: Uuid,
         #[arg(long)]
         generation: u64,
+    },
+    /// Stop an environment and keep its files, so that you can resume it.
+    Pause {
+        id: Uuid,
+        /// The current generation when left out.
+        #[arg(long)]
+        generation: Option<u64>,
+    },
+    /// Start a paused environment again, with its files.
+    Resume {
+        id: Uuid,
+        /// The current generation when left out.
+        #[arg(long)]
+        generation: Option<u64>,
     },
     /// Withdraw a request that is still waiting.
     Cancel {
@@ -90,6 +105,15 @@ fn policy(path: &Path) -> Result<Body<EphemeralPolicy>, Failure> {
     Ok(Body::raw(value))
 }
 
+/// The state of a request, and why a paused one did not start.
+fn state(request: &Value) -> String {
+    let state = render::words(&request["state"]);
+    match request["lease"].get("pauseProblem") {
+        Some(problem) => format!("{state} ({})", render::words(problem)),
+        None => state,
+    }
+}
+
 static ENVIRONMENTS: Listing = Listing {
     columns: &[
         ("KIND", |request| {
@@ -98,15 +122,20 @@ static ENVIRONMENTS: Listing = Listing {
         ("STATE", |request| {
             let tone = match request["state"].as_str() {
                 Some("ready") => Tone::Good,
-                Some("waiting" | "admitted" | "preemption_notice") => Tone::Waiting,
+                Some("waiting" | "admitted" | "preemption_notice" | "pausing" | "resuming") => {
+                    Tone::Waiting
+                }
                 Some("refused" | "deadline_passed" | "preempted") => Tone::Bad,
                 _ => Tone::Plain,
             };
-            Cell::toned(render::words(&request["state"]), tone)
+            let problem = request["lease"].get("pauseProblem").is_some();
+            Cell::toned(state(request), if problem { Tone::Bad } else { tone })
         }),
         ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
-        ("ENDS", |request| {
-            Cell::new(render::when(&request["lease"]["deadline"]))
+        ("ENDS", |request| match render::wipe(request) {
+            Some((text, true)) => Cell::toned(text, Tone::Bad),
+            Some((text, false)) => Cell::new(text),
+            None => Cell::new(render::when(&request["lease"]["deadline"])),
         }),
         ("GENERATION", |request| Cell::of(&request["generation"])),
         ("ID", |request| Cell::of(&request["id"])),
@@ -119,9 +148,16 @@ impl Environment {
         matches!(self, Self::List(_)).then_some(&ENVIRONMENTS)
     }
 
-    pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+    /// The answer to print, unless the command wrote its own output.
+    pub(super) async fn run(
+        self,
+        api: &Api,
+        org: Uuid,
+        project: Uuid,
+    ) -> Result<Option<Value>, Failure> {
         let client = &api.client;
         let call = match self {
+            Self::Run(run) => return run.run(api, org, project).await.map(|()| None),
             Self::Request { id, spec } => {
                 let value = read_spec(&spec)?;
                 decode_known::<EphemeralSubmit>(&value)
@@ -149,6 +185,14 @@ impl Environment {
                     .release_ephemeral(org, project, id, Body::raw(body))
                     .untyped()
             }
+            Self::Pause { id, generation } => {
+                let body = generation_of(api, (org, project, id), generation).await?;
+                client.pause_ephemeral(org, project, id, body).untyped()
+            }
+            Self::Resume { id, generation } => {
+                let body = generation_of(api, (org, project, id), generation).await?;
+                client.resume_ephemeral(org, project, id, body).untyped()
+            }
             Self::Cancel { id, generation } => {
                 let body = json!({ "generation": generation });
                 client
@@ -160,8 +204,24 @@ impl Environment {
                 .set_project_ephemeral_policy(org, project, policy(&spec)?)
                 .untyped(),
         };
-        api.send(call).await
+        api.send(call).await.map(Some)
     }
+}
+
+/// The body that names `generation`, or else the request's current one.
+async fn generation_of(
+    api: &Api,
+    (org, project, id): (Uuid, Uuid, Uuid),
+    generation: Option<u64>,
+) -> Result<Body<EphemeralGeneration>, Failure> {
+    let generation = match generation {
+        Some(generation) => json!(generation),
+        None => {
+            let read = api.client.get_ephemeral(org, project, id).untyped();
+            api.send(read).await?["generation"].clone()
+        }
+    };
+    Ok(Body::raw(json!({ "generation": generation })))
 }
 
 impl OrgPolicy {
@@ -178,5 +238,22 @@ impl OrgPolicy {
                 .untyped(),
         };
         api.send(call).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_environment_that_did_not_start_says_why() {
+        assert_eq!(
+            state(&json!({"state": "waiting", "lease": null})),
+            "waiting"
+        );
+        let mut request = json!({"state": "paused", "lease": {"keptUntil": 9}});
+        assert_eq!(state(&request), "paused");
+        request["lease"]["pauseProblem"] = json!("files_missing");
+        assert_eq!(state(&request), "paused (files missing)");
     }
 }

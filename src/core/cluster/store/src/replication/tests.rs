@@ -1,5 +1,6 @@
 use super::*;
 mod grant_recovery;
+mod kept_machine;
 mod learner_catch_up;
 mod liveness;
 mod loss_inventory;
@@ -10,6 +11,7 @@ pub(super) mod mesh_fencing;
 mod planned_shutdown;
 mod project_rules;
 mod promises;
+mod questions;
 mod recovery_key;
 mod tls_processes;
 mod two_store_approval;
@@ -368,10 +370,18 @@ impl ConsensusGate for TestGate {
             .is_none_or(|relay| relay == (sender, actor))
     }
 
-    fn requires_single_voter(&self, command: &Command) -> bool {
+    fn clock_bound(&self, command: &Command) -> bool {
         matches!(command,
             Command::V2(command) if matches!(command.mutation,
                 canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_201)
+            )
+        )
+    }
+
+    fn requires_single_voter(&self, command: &Command) -> bool {
+        matches!(command,
+            Command::V2(command) if matches!(command.mutation,
+                canaveral_domain::Mutation::SignIn { session_id, .. } if session_id == Uuid::from_u128(6_204)
             )
         )
     }
@@ -3764,8 +3774,8 @@ fn tick(expected_at: u64, elapsed_seconds: u8) -> Command {
 }
 
 /// One second of the daemon's clock driver on every running member: each
-/// member that may drive the clock reads committed time and proposes one
-/// tick from it. Returns the members that proposed.
+/// member that leads reads committed time and proposes one tick from it.
+/// Returns the members whose tick committed.
 async fn drive_clock_once(group: &Group) -> Vec<usize> {
     use canaveral_domain::{Actor, Query, QueryKind, View};
     tokio::time::sleep(Duration::from_secs(1)).await;
@@ -3777,6 +3787,9 @@ async fn drive_clock_once(group: &Group) -> Vec<usize> {
         if !matches!(store.ephemeral_clock_available().await, Ok(true)) {
             continue;
         }
+        let Ok(authority) = store.leader_command_authority().await else {
+            continue;
+        };
         let Ok(Ok(reply)) = store
             .read(Query {
                 actor: Actor::Internal,
@@ -3790,19 +3803,20 @@ async fn drive_clock_once(group: &Group) -> Vec<usize> {
         let View::Clock(expected_at) = reply.value else {
             panic!("seed {}: clock query", group.seed);
         };
-        proposed.push(index);
-        let _ = store.propose(tick(expected_at, 1)).await;
+        let tick = tick(expected_at, 1);
+        if store.propose_leader_command(authority, tick).await.is_ok() {
+            proposed.push(index);
+        }
     }
     proposed
 }
 
-/// Replicated clock ticks stay closed until #198 brings durable same-term
-/// evidence and a baseline reset after a leader change. No member drives
-/// the clock or proposes a tick, no peer forwards one, a bare tick that
+/// Only a leader that confirms its tick in one term moves a replicated
+/// clock. No member proposes a bare tick, no peer forwards one, one that
 /// reaches a replicated log moves nothing, and neither wall time nor a
 /// command's own time moves committed time.
 #[tokio::test(start_paused = true)]
-async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
+async fn a_replicated_clock_moves_only_with_its_leaders_evidence() {
     use canaveral_domain::{Applied, ErrorCode};
     let seed = 35;
     let mut group = Group::start(seed, 3).await;
@@ -3810,8 +3824,8 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
     group.converge(leader).await;
     for index in 0..3 {
         assert!(
-            !group.node(index).ephemeral_clock_available().await.unwrap(),
-            "seed {seed}: replica {index} must not drive the clock"
+            group.node(index).ephemeral_clock_available().await.unwrap(),
+            "seed {seed}: replica {index} knows that the clock runs"
         );
     }
     let clock = durable_clock(group.node(leader)).await;
@@ -3845,14 +3859,7 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
         before,
         "seed {seed}: a refused tick appends nothing"
     );
-    // The daemon's driver finds no member that may tick, second after
-    // second, while wall time passes.
-    for second in 1..=3 {
-        assert!(
-            drive_clock_once(&group).await.is_empty(),
-            "seed {seed}: second {second}"
-        );
-    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(durable_clock(group.node(leader)).await, clock);
 
     // A bare tick inherited in the replicated log, such as one an earlier
@@ -3887,17 +3894,20 @@ async fn replicated_clock_ticks_stay_closed_until_term_evidence_exists() {
         .expect("seed {seed}: a far-future sign-in");
     assert_eq!(durable_clock(group.node(leader)).await.at, base);
 
-    // After a leader change the new leader drives nothing either, and the
-    // committed time survives unchanged.
+    // The leader alone moves it, and after a failover its successor goes on
+    // where it stood.
+    assert_eq!(drive_clock_once(&group).await, [leader], "seed {seed}");
+    group.converge(leader).await;
+    assert_eq!(durable_clock(group.node(follower)).await.at, base + 1);
     group.stop(leader).await;
     let next = group.leader(leader).await;
-    assert!(!group.node(next).ephemeral_clock_available().await.unwrap());
-    assert!(drive_clock_once(&group).await.is_empty(), "seed {seed}");
+    assert_eq!(durable_clock(group.node(next)).await.at, base + 1);
+    assert_eq!(drive_clock_once(&group).await, [next], "seed {seed}");
     assert_eq!(
-        group.node(next).propose(tick(base, 1)).await,
+        group.node(next).propose(tick(base + 2, 1)).await,
         Ok(Applied::Rejected(ErrorCode::InvalidRequest).into())
     );
-    assert_eq!(durable_clock(group.node(next)).await.at, base);
+    assert_eq!(durable_clock(group.node(next)).await.at, base + 2);
     group.close().await;
 }
 
@@ -4436,9 +4446,94 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::RouteRedirects,
         ),
         (
+            serde_json::json!({"service_models": {"command": bare}}),
+            None,
+            CommandRules::ServiceModels,
+        ),
+        (
+            serde_json::json!({"service_models": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceModels,
+        ),
+        (
             serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
             CommandRules::ServiceSecrets,
+        ),
+        (
+            serde_json::json!({"vm_settings": {"command": bare}}),
+            None,
+            CommandRules::VmSettings,
+        ),
+        (
+            serde_json::json!({"host_drain": {"command": bare}}),
+            None,
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"host_drain": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"service_internet": {"command": bare}}),
+            None,
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"service_internet": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceInternet,
+        ),
+        (
+            serde_json::json!({"secret_variables": {"command": bare}}),
+            None,
+            CommandRules::SecretVariables,
+        ),
+        (
+            serde_json::json!({"secret_variables": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::SecretVariables,
+        ),
+        (
+            serde_json::json!({"settings": {"command": bare}}),
+            None,
+            CommandRules::Settings,
+        ),
+        (
+            serde_json::json!({"settings": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::Settings,
+        ),
+        (
+            serde_json::json!({"level_order": {"command": bare}}),
+            None,
+            CommandRules::LevelOrder,
+        ),
+        (
+            serde_json::json!({"level_order": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::LevelOrder,
+        ),
+        (
+            serde_json::json!({"service_folders": {"command": bare}}),
+            None,
+            CommandRules::ServiceFolders,
+        ),
+        (
+            serde_json::json!({"service_folders": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceFolders,
+        ),
+        (
+            serde_json::json!({"service_history": {"command": bare}}),
+            None,
+            CommandRules::ServiceHistory,
+        ),
+        (
+            serde_json::json!({"service_history": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceHistory,
         ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
@@ -4462,7 +4557,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSecrets, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceHistory, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4473,8 +4568,17 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_models": {"command": bare, "later": true}}),
         serde_json::json!({"service_clients": {"command": bare, "later": true}}),
         serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
+        serde_json::json!({"vm_settings": {"command": bare, "later": true}}),
+        serde_json::json!({"host_drain": {"command": bare, "later": true}}),
+        serde_json::json!({"service_internet": {"command": bare, "later": true}}),
+        serde_json::json!({"secret_variables": {"command": bare, "later": true}}),
+        serde_json::json!({"level_order": {"command": bare, "later": true}}),
+        serde_json::json!({"settings": {"command": bare, "later": true}}),
+        serde_json::json!({"service_folders": {"command": bare, "later": true}}),
+        serde_json::json!({"service_history": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -5521,13 +5625,13 @@ async fn durable_gate_records_self_vote_and_holds_through_apply() {
 
 #[test]
 fn replication_has_no_clock_lease_authority() {
-    // Six metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
-    // supply local diagnostics, `running` reads the server state, and
+    // Seven metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
+    // supply local diagnostics, `running` reads the server state, `stopped` waits for its end, and
     // `unmatched` and `await_matched` read the matched log ids of the
     // leader's acknowledged replication. None of them is a lease.
     let raft = include_str!("../raft.rs");
     assert_eq!(raft.matches("let metrics = raft.metrics();").count(), 5);
-    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 1);
+    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 2);
     let source = [
         include_str!("mod.rs").to_owned(),
         include_str!("membership.rs").to_owned(),
@@ -5738,6 +5842,46 @@ async fn slow_snapshot_install_keeps_channel_live_and_rechecks_removed_peer() {
         REFUSED,
         "seed {seed}: accepted snapshot acknowledgement from removed peer"
     );
+    group.close().await;
+}
+
+/// The leader times how long each other node takes to store a write. One that
+/// takes too long gets no vote until its latest writes are quick again.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_stores_writes_too_slowly_gets_no_vote() {
+    let group = Group::start_config(184, 4, 3, GateMode::Test, true).await;
+    let leader = group.node(0);
+    let learner = group.id(3);
+    let mut version = 1;
+    for (one_way, writes, blocker) in [(80, 12, Some(PromotionBlocker::SlowWrites)), (25, 32, None)]
+    {
+        let one_way = Duration::from_millis(one_way);
+        group.network.set_latency(group.id(0), learner, one_way);
+        group.network.set_latency(learner, group.id(0), one_way);
+        for _ in 0..writes {
+            leader.propose(edit(version)).await.unwrap();
+            version += 1;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let progress = leader.view().await.unwrap().progress[&learner];
+        let took = progress.write_time.unwrap();
+        assert!((2 * one_way..3 * one_way).contains(&took), "{took:?}");
+        assert_eq!(progress.promotion_blocker, blocker);
+    }
+    // Only the leader sends writes.
+    let follower = group.node(1).view().await.unwrap();
+    assert_eq!(follower.progress[&learner].write_time, None);
+
+    // An answer that comes too late counts as the whole wait.
+    let late = Duration::from_millis(crate::raft::RPC_DEADLINE_MS);
+    group.network.set_latency(learner, group.id(0), 2 * late);
+    for _ in 0..12 {
+        leader.propose(edit(version)).await.unwrap();
+        version += 1;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let progress = leader.view().await.unwrap().progress[&learner];
+    assert_eq!(progress.write_time, Some(late));
     group.close().await;
 }
 
@@ -8342,25 +8486,14 @@ async fn committed_voter_can_still_forward_a_replicated_session_verifier() {
     group.close().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner() {
+/// An execution that no store knows, so a read that is admitted ends in the
+/// domain's own refusal.
+fn endpoint_consumer(node: canaveral_domain::NodeActor) -> canaveral_domain::PermanentWork {
     use canaveral_domain::{
-        Collection, ErrorCode, NodeActor, Object, PermanentKind, PermanentProtection,
-        PermanentWork, ProjectScope, ReportPermit,
+        Collection, Object, PermanentKind, PermanentProtection, PermanentWork, ProjectScope,
+        ReportPermit,
     };
-    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
-    let local = group.node(0);
-    let revision = local
-        .applied_control_snapshot()
-        .await
-        .unwrap()
-        .unwrap()
-        .membership;
-    let node = NodeActor {
-        node_id: group.id(0),
-        incarnation: 1,
-    };
-    let consumer = PermanentWork {
+    PermanentWork {
         object: Object {
             id: Uuid::from_u128(77),
             collection: Collection::Permanent {
@@ -8379,7 +8512,25 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             node,
             generation: 1,
         },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_endpoint_read_checks_the_applied_revision_beside_a_learner() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
+    let local = group.node(0);
+    let revision = local
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
     };
+    let consumer = endpoint_consumer(node);
     let result = local
         .read_project_endpoints(revision, node, consumer)
         .await
@@ -8409,7 +8560,7 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             .read_project_endpoints(wrong, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        Err(ErrorCode::Unavailable)
     );
 
     // The mesh's project slices are read only at the applied position the
@@ -8445,18 +8596,124 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
         .unwrap()
         .unwrap()
         .membership;
+    // A learner has no vote, so the leader still answers, under the new
+    // revision only.
     assert_eq!(
         local
             .read_project_endpoints(with_learner, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        result
+    );
+    assert_eq!(
+        local
+            .read_project_endpoints(revision, node, consumer)
+            .await
+            .unwrap(),
+        Err(ErrorCode::Unavailable)
     );
     group.close().await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn single_voter_command_requires_the_exact_effective_stable_revision() {
+async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let group = Group::start_group(278, 3, GateMode::Test, true).await;
+    let revision = group
+        .node(0)
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
+    };
+    let consumer = endpoint_consumer(node);
+    let read = |index: usize| {
+        let store = group.node(index);
+        async move {
+            let plain = store
+                .read_project_endpoints(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            let named = store
+                .read_project_endpoints_with_aliases(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(plain, named);
+            plain
+        }
+    };
+    let admitted = |code| matches!(code, ErrorCode::NotFound | ErrorCode::InvalidCredentials);
+    assert!(admitted(read(0).await));
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+
+    // The leader has not noticed yet that nobody follows it any more.
+    for other in [1, 2] {
+        group.network.cut(group.id(0), group.id(other), true);
+        group.network.cut(group.id(other), group.id(0), true);
+    }
+    assert_eq!(
+        group.node(0).raft.metrics().borrow_watched().state,
+        ServerState::Leader
+    );
+    // Another node does not wait for the leader that it still knows.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+    assert!(asked.elapsed() < Duration::from_millis(crate::raft::RPC_DEADLINE_MS));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
+    let successor = group.leader(0).await;
+    assert!(admitted(read(successor).await));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
+    group.close().await;
+}
+
+/// Several voters may move the clock, and still none of them may do what only
+/// a sole voter can.
+#[tokio::test(start_paused = true)]
+async fn a_command_of_a_sole_voter_is_refused_beside_another_voter() {
+    let command = |session: u128| {
+        let Command::V2(mut body) = leader_test_command();
+        let canaveral_domain::Mutation::SignIn { session_id, .. } = &mut body.mutation else {
+            unreachable!();
+        };
+        *session_id = Uuid::from_u128(session);
+        Command::V2(body)
+    };
+    for voters in [1, 3] {
+        let group = Group::start_group(275, voters, GateMode::Test, true).await;
+        let leader = group.node(0);
+        assert_eq!(
+            leader.propose(command(6_204)).await.unwrap(),
+            rejected_leader_command()
+        );
+        let authority = leader.leader_command_authority().await.unwrap();
+        let result = leader
+            .propose_leader_command(authority, command(6_204))
+            .await;
+        if voters == 1 {
+            let outcome = result.unwrap().outcome;
+            assert!(matches!(
+                outcome,
+                Outcome::V1(canaveral_domain::Applied::Session(_))
+            ));
+        } else {
+            assert_eq!(result.unwrap_err(), StoreError::Unavailable);
+            let clock_bound = leader
+                .propose_leader_command(authority, command(6_201))
+                .await;
+            assert!(clock_bound.is_ok());
+        }
+        group.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn clock_bound_command_requires_the_exact_committed_revision() {
     let mut group = Group::start_group(274, 1, GateMode::Test, true).await;
     let stale = group.node(0).leader_command_authority().await.unwrap();
     let learner = group.stage_test_learner(0).await;
@@ -10849,7 +11106,7 @@ async fn committed_clock(store: &SqliteStore) -> u64 {
 }
 
 #[tokio::test(start_paused = true)]
-async fn clock_requires_the_current_single_voter_proof() {
+async fn clock_requires_the_current_leaders_proof() {
     let seed = 9079;
     println!("seed {seed}: clock admission and stale revision");
     let mut group = Group::start_group(seed, 1, GateMode::Test, true).await;
@@ -10914,7 +11171,7 @@ async fn clock_requires_the_current_single_voter_proof() {
     let at = committed_clock(leader).await;
     let tick = clock_tick(at);
     let authority = leader.leader_command_authority().await.unwrap();
-    assert!(!leader.ephemeral_clock_available().await.unwrap());
+    assert!(leader.ephemeral_clock_available().await.unwrap());
     assert_eq!(
         group.node(1).propose(tick.clone()).await.unwrap(),
         rejected_leader_command()
@@ -10930,18 +11187,100 @@ async fn clock_requires_the_current_single_voter_proof() {
         )
         .await
         .is_err());
-    assert!(leader
-        .propose_leader_command(authority, tick)
+    let follower = group.node(1);
+    assert!(follower
+        .propose_leader_command(authority, tick.clone())
         .await
         .is_err());
     assert_eq!(committed_clock(leader).await, at);
-    assert_deadlines_stay_frozen(&group, at).await;
+    assert_caller_time_moves_nothing(&group, at).await;
+    for _ in 0..2 {
+        leader
+            .propose_leader_command(authority, tick.clone())
+            .await
+            .unwrap();
+        assert_eq!(committed_clock(follower).await, at + 1);
+    }
+    group.close().await;
+}
+
+/// The leader loses the others and its successor moves the clock on. The old
+/// leader's proof counts for nothing, before and after it is back, and no
+/// second is counted twice.
+#[tokio::test(start_paused = true)]
+async fn a_deposed_leader_cannot_move_the_clock() {
+    let seed = 9082;
+    let group = Group::start_group(seed, 3, GateMode::Test, true).await;
+    let at = committed_clock(group.node(0)).await;
+    assert_eq!(drive_clock_once(&group).await, [0]);
+    let old = group.node(0);
+    let deposed = old.leader_command_authority().await.unwrap();
+    let partition = |cut| {
+        for other in 1..3 {
+            group.network.cut(group.id(0), group.id(other), cut);
+            group.network.cut(group.id(other), group.id(0), cut);
+        }
+    };
+    partition(true);
+    let successor = group.leader(0).await;
+    assert_eq!(drive_clock_once(&group).await, [successor], "seed {seed}");
+    let late = clock_tick(at + 1);
+    assert!(old
+        .propose_leader_command(deposed, late.clone())
+        .await
+        .is_err());
+    assert_eq!(committed_clock(group.node(successor)).await, at + 2);
+
+    partition(false);
+    group.converge(successor).await;
+    assert!(old
+        .propose_leader_command(deposed, clock_tick(at + 2))
+        .await
+        .is_err());
+    // A tick that was already counted moves nothing, whoever repeats it.
+    let current = group.node(successor);
+    let authority = current.leader_command_authority().await.unwrap();
+    current
+        .propose_leader_command(authority, late)
+        .await
+        .unwrap();
+    group.converge(successor).await;
+    for index in 0..3 {
+        let clock = durable_clock(group.node(index)).await;
+        assert_eq!(clock.at, at + 2, "seed {seed}: replica {index}");
+    }
+    group.close().await;
+}
+
+/// The clock runs on while a change of the voters waits for its signatures.
+#[tokio::test(start_paused = true)]
+async fn the_clock_runs_under_a_committed_joint_configuration() {
+    let group = Group::start_group(9083, 3, GateMode::Test, true).await;
+    let leader = group.node(0);
+    let at = committed_clock(leader).await;
+    let stable = leader.view().await.unwrap().committed.revision.unwrap();
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_831),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: [group.id(0), group.id(1)].into(),
+            departing: [(group.id(2), DepartingVoter::Remove)].into(),
+        },
+    };
+    leader.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leader.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+    assert_eq!(leader.view().await.unwrap().committed.voter_sets.len(), 2);
+    assert_eq!(drive_clock_once(&group).await, [0]);
+    assert_eq!(committed_clock(leader).await, at + 1);
     group.close().await;
 }
 
 // Drive caller time past the nominal lifetimes without waiting a day or
 // changing the kernel clock. The three healthy voters retain one clock value.
-async fn assert_deadlines_stay_frozen(group: &Group, at: u64) {
+async fn assert_caller_time_moves_nothing(group: &Group, at: u64) {
     use crate::tests::{command, initialise, operator};
     use canaveral_domain::{
         Actor, Applied, Collection, Command, CredentialKind, JoinToken, JoinTokenState, Mutation,

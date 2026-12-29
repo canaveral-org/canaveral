@@ -2708,8 +2708,11 @@ async fn verify_volume_limits(store: &impl Store, at: Timestamp, operator: Actor
     ));
     let volume = |number| volume_object(project, id(number));
     let create = |number, size_bytes| Mutation::CreateVolume {
+        snapshot_id: None,
+        manager: Default::default(),
         object: volume(number),
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes,
             placement: VolumePlacement::Scheduled,
         },
@@ -2964,6 +2967,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                     timeout_seconds: 2,
                     failure_threshold: 2,
                     success_threshold: 1,
+                    path: None,
                 }),
                 restart_policy: RestartPolicy::Never,
                 volumes: Vec::new(),
@@ -2971,8 +2975,11 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
+                temporary_folders: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     };
     assert!(matches!(

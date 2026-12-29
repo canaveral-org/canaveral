@@ -3,20 +3,37 @@
 //! certificate. Hosts cannot submit store commands or filesystem paths.
 use super::{StorageHostError, StorageStep, VolumeAuthority, VolumeCall, FLOOR_PAGE};
 use canaveral_domain::{
-    volume_engine_id, ErrorCode, LocalVolumeCursor, NodeActor, Object, PlacementTime, QueryKind,
-    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumePlacement,
+    Applied, ErrorCode, LocalVolumeCursor, Mutation, NodeActor, Object, PlacementTime, QueryKind,
+    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumeMoveJob, VolumeMoveReport,
+    VolumePlacement, VolumeSnapshotReport, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+// Only the worker on Linux makes snapshots. The others can fill a volume.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod copies;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
+mod snapshots;
+#[cfg(target_os = "linux")]
+pub use super::local::service::{not_held, release_mount};
 #[cfg(target_os = "linux")]
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
+#[cfg(target_os = "linux")]
+pub use disk::{Haste, EXTRA_PAUSE};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod moving;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use moving::{MoveNetwork, Moves};
+mod usage;
 mod writer;
 pub use super::service::WriterJob;
+pub use snapshots::{SnapshotTask, SnapshotWork};
+pub use usage::UsageReport;
 pub use writer::WriterReceipt;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +54,26 @@ pub enum Request {
         call: VolumeCall,
         event: VolumeEvent,
     },
+    /// The next half of a move that this node may run now.
+    Move {
+        after: Option<Uuid>,
+    },
+    /// What came of the half that `after` leads to.
+    MoveReport {
+        after: Option<Uuid>,
+        id: Uuid,
+        report: VolumeMoveReport,
+    },
+    Snapshot {
+        after: Option<Uuid>,
+    },
+    SnapshotReport {
+        id: Uuid,
+        report: VolumeSnapshotReport,
+    },
+    Usage {
+        report: UsageReport,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -55,6 +92,14 @@ pub enum Reply {
         next_after: Option<Uuid>,
         job: Option<Box<WriterJob>>,
     },
+    Move {
+        next_after: Option<Uuid>,
+        job: Option<Box<VolumeMoveJob>>,
+    },
+    Snapshot {
+        next_after: Option<Uuid>,
+        work: Option<Box<SnapshotWork>>,
+    },
     Reported,
 }
 
@@ -63,6 +108,9 @@ pub enum Reply {
 pub struct Work {
     call: VolumeCall,
     floor: VolumeEngineFloor,
+    /// The snapshot that a new volume is filled from before it is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restore: Option<Uuid>,
 }
 
 /// Constructed by the placement handler after authenticating the peer.
@@ -100,6 +148,49 @@ impl Member<'_> {
         }
     }
 
+    /// The node names a move only by its place in the list and its ID. What
+    /// it may say about that move is for the committed record to decide.
+    async fn moving(
+        &self,
+        store: &impl Store,
+        after: Option<Uuid>,
+        report: Option<(Uuid, VolumeMoveReport)>,
+        notify: impl Fn(),
+    ) -> Result<Reply, ErrorCode> {
+        let owner = VolumeAuthority { node: self.host };
+        let View::VolumeMoveWork { work, next_after } = owner
+            .read(store, QueryKind::VolumeMoveWork { after })
+            .await
+            .map_err(unavailable)??
+        else {
+            return Err(ErrorCode::Unavailable);
+        };
+        let work = work.map(|work| *work).filter(|(object, _)| {
+            object.collection.project().map(|p| p.organisation_id) == Some(self.organisation_id)
+        });
+        let Some((id, report)) = report else {
+            return Ok(Reply::Move {
+                next_after,
+                job: work.map(|(_, job)| Box::new(job)),
+            });
+        };
+        let (object, _) = work
+            .filter(|(_, job)| job.id == id)
+            .ok_or(ErrorCode::VolumeReportStale)?;
+        let mutation = Mutation::ReportVolumeMove { object, id, report };
+        match owner
+            .propose(store, mutation, None, Uuid::new_v4())
+            .await
+            .map_err(unavailable)?
+        {
+            Applied::Rejected(code) => Err(code),
+            _ => {
+                notify();
+                Ok(Reply::Reported)
+            }
+        }
+    }
+
     /// The caller retains the allocation cursor on control. The worker
     /// advances independently through its own opaque floor IDs.
     pub async fn serve(
@@ -117,6 +208,18 @@ impl Member<'_> {
                 return self
                     .writer(store, after, receipt.as_deref(), now, notify)
                     .await;
+            }
+            Request::Move { after } => return self.moving(store, after, None, notify).await,
+            Request::MoveReport { after, id, report } => {
+                return self.moving(store, after, Some((id, report)), notify).await;
+            }
+            Request::Snapshot { after } => return self.snapshot(store, after, notify).await,
+            Request::SnapshotReport { id, report } => {
+                return self.report_snapshot(store, id, report, notify).await;
+            }
+            // On the heap, so that it does not add to the stack of every request.
+            Request::Usage { report } => {
+                return Box::pin(self.usage(store, report, notify)).await;
             }
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
@@ -173,18 +276,17 @@ impl Member<'_> {
             _ => Err(ErrorCode::VolumeReportAuthority),
         };
         let Some(object) = object else { return skip() };
-        if Some(volume_engine_id(object)) != next_after
-            || object.collection.project().map(|p| p.organisation_id) != Some(self.organisation_id)
-        {
+        if object.collection.project().map(|p| p.organisation_id) != Some(self.organisation_id) {
             return skip();
         }
         let Ok(candidate) = owner.detached(store, object).await.map_err(unavailable)? else {
             return skip();
         };
-        if candidate.volume.spec.placement
-            != (VolumePlacement::Local {
-                node_id: self.host.node_id,
-            })
+        if Some(candidate.copy.volume) != next_after
+            || candidate.volume.spec.placement
+                != (VolumePlacement::Local {
+                    node_id: self.host.node_id,
+                })
             || candidate
                 .copy
                 .dispatch
@@ -195,7 +297,21 @@ impl Member<'_> {
         if matches!(request, Request::Report { .. }) && candidate.copy.dispatch.is_none() {
             return Err(ErrorCode::VolumeReportAuthority);
         }
+        // The worker says so again on every try. Only the first is a change.
+        if candidate.copy.no_room
+            && matches!(
+                request,
+                Request::Report {
+                    event: VolumeEvent::NoRoom,
+                    ..
+                }
+            )
+        {
+            return Ok(Reply::Reported);
+        }
         self.admitted(store, now()?, None).await?;
+        // One that is being deleted is not worth the copy.
+        let wanted = candidate.volume.state == VolumeState::Desired;
         let Ok(job) = owner
             .dispatch(store, candidate)
             .await
@@ -212,6 +328,7 @@ impl Member<'_> {
                 Ok(Reply::Next {
                     next_after,
                     work: Some(Box::new(Work {
+                        restore: job.dispatch.restore.filter(|_| wanted),
                         call: job.call,
                         floor: job.floor,
                     })),

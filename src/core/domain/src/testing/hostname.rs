@@ -814,8 +814,11 @@ pub async fn hostname_project_fixture(
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         ),
         (

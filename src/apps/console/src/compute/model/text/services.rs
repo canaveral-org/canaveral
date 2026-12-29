@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
     ServiceImage, ServiceResource,
 };
 
-use super::permanent;
+use super::{new_service, permanent};
 use crate::model::{
     format,
     look::Tone,
@@ -35,24 +35,32 @@ pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
 pub const RESTARTS: &str = "Restarts";
 pub const VOLUMES: &str = "Volumes";
-pub const ARCHITECTURE: &str = "Architecture";
+pub const ARCHITECTURE: &str = "Kind of machine";
 pub const NONE: &str = "None";
 
-pub const CHANGE_COPIES: &str = "Change copies";
-pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
-pub const COPIES_LATER_INTRO: &str = "The service gets this many copies when it starts again.";
-pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
-pub const CHANGE_CONTAINER: &str = "Change container";
+pub const CHANGE_SIZE: &str = "Change size";
+pub const SIZE_INTRO: &str = "With another number of copies, the ones with the highest numbers stop or are added. With another size, every copy is replaced.";
+pub const SIZE_LATER_INTRO: &str = "The service has this size when it starts again.";
+pub const CHANGE_CONTAINER: &str = "Change ports and health check";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
 pub const CONTAINER_LATER_INTRO: &str = "The service has the new settings when it starts again. What this form does not show is kept as it is.";
-pub const RESOURCES_FIELD: &str =
-    "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
 pub const CHECK_FIELD: &str = "Health check: the name of the port to check, or empty for none";
 pub const INTERVAL_FIELD: &str = "Seconds between two checks";
 pub const TIMEOUT_FIELD: &str = "Seconds to wait for an answer";
 pub const FAILURES_FIELD: &str = "Failures in a row before a copy gets no traffic";
 pub const SUCCESSES_FIELD: &str = "Successes in a row before a copy gets traffic";
+pub const INTERNET_ON_TITLE: &str = "Turn on internet access";
+pub const INTERNET_ON_INTRO: &str = "The service can then open connections to the internet.";
+pub const INTERNET_ON: &str = "Turn on";
+pub const INTERNET_OFF_TITLE: &str = "Turn off internet access";
+pub const INTERNET_OFF_INTRO: &str =
+    "The service can then open connections only inside its own project.";
+pub const INTERNET_OFF: &str = "Turn off";
+pub const INTERNET_ON_STOPS: &str = "The copies that run now stop first. If no machine has a checked internet connection, the service is down until one has.";
+pub const INTERNET_OFF_STOPS: &str =
+    "The copies that run now stop first. Then new ones start without internet access.";
+pub const INTERNET_LATER: &str = "The service has the new setting when it starts again.";
 pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
@@ -63,14 +71,18 @@ pub const STOP_INTRO: &str = "It stays stopped until someone starts it again.";
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start service";
 pub const START_INTRO: &str = "It starts with the settings it has now.";
+pub const RESTART: &str = "Restart";
+pub const RESTART_TITLE: &str = "Restart service";
+pub const RESTART_INTRO: &str =
+    "Every copy is replaced by a new one. Until those are ready, the service does not answer.";
 pub const STOPPING: &str = "Stopping";
 pub const STOPPED: &str = "Stopped";
 pub const NO_COPY: &str = "No copy runs.";
 /// A node out of contact may still run one.
-pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
+pub const NO_COPY_REPORTED: &str = "No machine reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
-pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
+pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote…";
 
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 const BROKEN: fn(&CopyState) -> bool =
@@ -126,11 +138,11 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
         ),
         (
             services::count(copies, |state| matches!(state, CopyState::Blocked(_))),
-            "without a node",
+            "without a machine",
         ),
         (
             services::count(copies, |state| *state == CopyState::Uncertain),
-            "not confirmed by its node",
+            "not confirmed by its machine",
         ),
     ] {
         if count > 0 {
@@ -150,7 +162,7 @@ pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
 }
 
-/// Whether its images are not resolved yet. The list of services leaves the
+/// Whether its image is still being looked up. The list of services leaves the
 /// placement of each copy out, and still says this.
 fn waits_for_images(service: &ServiceResource) -> bool {
     service.replica_steps.is_none()
@@ -163,7 +175,14 @@ fn waits_for_images(service: &ServiceResource) -> bool {
 /// How a service does in a few words, such as "2 of 3 healthy. Starting", and
 /// how each of its copies does. The worst copy decides.
 pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
-    let mut copies = services::copies(service);
+    standing_with(service, services::copies(service))
+}
+
+/// The same, for who has its copies already.
+pub fn standing_with(
+    service: &ServiceResource,
+    mut copies: Vec<services::Copy>,
+) -> (Tone, String, Vec<Tone>) {
     if waits_for_images(service) {
         for copy in &mut copies {
             if copy.state == CopyState::Unreported {
@@ -203,6 +222,11 @@ pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
 
 const NOT_YET: &str = "Not healthy yet";
 
+/// How a copy does, as the whole service does by its worst one.
+pub fn copy_tone(copy: &CopyState) -> Tone {
+    copy_standing(copy).1
+}
+
 /// How bad a state of a copy is next to the others, and what it is.
 fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
     let (rank, tone, words) = match copy {
@@ -212,10 +236,14 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
         CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
         CopyState::Starting => (2, Tone::Busy, "Starting"),
-        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
-        CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a machine"),
+        CopyState::Replacing => (2, Tone::Busy, permanent::REPLACING),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
-        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
+        // It never ends for an image that is gone or private.
+        CopyState::Blocked(PlacementBlockReason::ImagesUnresolved) => {
+            (5, Tone::Warning, "Looking up its image")
+        }
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);
             let mut letters = reason.chars();
@@ -290,7 +318,7 @@ fn node(id: Id, nodes: &[Node]) -> String {
     nodes
         .iter()
         .find(|node| node.id == id)
-        .map_or_else(|| format!("node {id}"), |node| node.name.clone())
+        .map_or_else(|| format!("machine {id}"), |node| node.name.clone())
 }
 
 /// Where a copy is, and what is wrong with it.
@@ -312,9 +340,9 @@ pub fn copy_note(copy: &Copy) -> String {
         CopyState::Healthy if copy.stopped => parts.push("It stopped before.".into()),
         CopyState::Healthy | CopyState::Unreported | CopyState::Other(_) => {}
         CopyState::Starting if copy.stopped => {
-            parts.push("It stopped, and its node is starting it again.".into());
+            parts.push("It stopped, and its machine is starting it again.".into());
         }
-        CopyState::Starting => parts.push("Its node is starting it.".into()),
+        CopyState::Starting => parts.push("Its machine is starting it.".into()),
         CopyState::Unhealthy => parts.push(
             "It runs, but does not pass its health check. Just after a start that is normal."
                 .into(),
@@ -331,10 +359,14 @@ pub fn copy_note(copy: &Copy) -> String {
             parts.push("It stopped, and will be started again.".into());
         }
         CopyState::Stopped => parts.push("It is not started again.".into()),
-        CopyState::Uncertain => {
-            parts.push("Its node does not confirm whether it runs.".into());
-        }
-        CopyState::Waiting => parts.push("A node is being chosen.".into()),
+        CopyState::Uncertain => parts.push(match copy.silent_since {
+            Some(since) => format!(
+                "Not known right now. Its machine last reported {}.",
+                format::ago(since)
+            ),
+            None => "Its machine does not confirm whether it runs.".into(),
+        }),
+        CopyState::Waiting => parts.push("A machine is being chosen.".into()),
         CopyState::Replacing => {
             parts.push("The previous version has to stop first.".into());
         }
@@ -351,14 +383,14 @@ pub fn copy_note(copy: &Copy) -> String {
 fn amounts(amounts: &PermanentResourceAmounts) -> String {
     let mut parts = vec![
         format::cpu(amounts.cpu_millicores),
-        format!("{} memory", format::bytes(amounts.memory_bytes)),
+        format!("{} memory", format::exact_bytes(amounts.memory_bytes)),
     ];
     for (bytes, kind) in [
         (amounts.disk_bytes, "disk"),
         (amounts.gpu_memory_bytes, "GPU memory"),
     ] {
         if bytes > 0 {
-            parts.push(format!("{} {kind}", format::bytes(bytes)));
+            parts.push(format!("{} {kind}", format::exact_bytes(bytes)));
         }
     }
     parts.join(", ")
@@ -382,11 +414,11 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
         .flat_map(|(reason, count)| {
             let advice = match reason {
                 InsufficientBudget => format!(
-                    "Each copy asks for {}. Ask for less, run fewer copies, or have the operator give a node a larger budget.",
+                    "Each copy asks for {}. Ask for less, run fewer copies, or have the operator make more room.",
                     amounts(&services::needs(&service.spec))
                 ),
                 ArchitectureMismatch => format!(
-                    "The service is made for {}. It needs a node with that processor.",
+                    "The service is made for {}. It needs a machine with that processor.",
                     architecture(&config.architecture)
                 ),
                 ImagesUnresolved if public_image(service) => format!(
@@ -394,7 +426,7 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     architecture(&config.architecture)
                 ),
                 HostOutdated => {
-                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
+                    "Ask the operator to update Canaveral on the machines. The service starts by itself after that.".into()
                 }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",
@@ -403,10 +435,13 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                 ImageSourceNotAllowed => {
                     "The limits of this project do not allow images from a registry. An admin of the project can see them on the Queue screen.".into()
                 }
-                TenancyNotDedicated => {
-                    "Services run only on a node that is dedicated to their organisation. The operator can dedicate one.".into()
+                InternetAccessUnavailable => {
+                    "It starts by itself once a machine has one. If it does not need the internet, choose Change and turn off its internet access.".into()
                 }
-                _ => "It starts by itself once a node can take it.".into(),
+                TenancyNotDedicated => {
+                    "Services run only on a machine that is dedicated to their organisation. The operator can dedicate one.".into()
+                }
+                _ => "It starts by itself once a machine can take it.".into(),
             };
             [
                 format!(
@@ -420,17 +455,9 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
         .collect()
 }
 
-/// What a container asks for and listens on, beside its name.
+/// What a container listens on.
 pub fn container_row(container: &PermanentContainer) -> String {
-    format!(
-        "{}. Ports: {}.",
-        amounts(&container.resources),
-        ports(container)
-    )
-}
-
-pub fn change_container(name: &str) -> String {
-    format!("{CHANGE_CONTAINER} {name}")
+    format!("Ports: {}", ports(container))
 }
 
 /// What a direct change does to a service that something else manages.
@@ -452,6 +479,14 @@ pub fn stopping() -> Vec<String> {
     ]
 }
 
+/// What a restart ends, and what it leaves.
+pub fn restarting() -> Vec<String> {
+    vec![
+        "Lost: everything its copies wrote outside a volume.".into(),
+        "Kept: its settings, and its volumes with their data.".into(),
+    ]
+}
+
 /// What starting a service brings back.
 pub fn starting(service: &ServiceResource) -> Vec<String> {
     let copies = service.spec.workload.config.replicas as usize;
@@ -460,6 +495,21 @@ pub fn starting(service: &ServiceResource) -> Vec<String> {
         service.spec.name,
         count(copies)
     )]
+}
+
+/// What it means to turn the internet access of a service on or off.
+pub fn internet(service: &ServiceResource, on: bool) -> Vec<String> {
+    let lines = match (on, services::rest(service)) {
+        (true, None) => vec![new_service::INTERNET_HELP, INTERNET_ON_STOPS],
+        (false, None) => vec![INTERNET_OFF_STOPS],
+        (true, Some(_)) => vec![
+            new_service::INTERNET_HELP,
+            new_service::INTERNET_WAITS,
+            INTERNET_LATER,
+        ],
+        (false, Some(_)) => vec![INTERNET_LATER],
+    };
+    lines.into_iter().map(Into::into).collect()
 }
 
 /// What the removal of a service takes away, and what it leaves.
@@ -498,22 +548,18 @@ pub fn last_error(error: &LastError) -> String {
     match error {
         LastError::Wrote(text) => text.clone(),
         LastError::Nothing => "It stopped without writing anything.".into(),
-        LastError::Gone => "What it wrote before it stopped is no longer on its node.".into(),
+        LastError::Gone => "What it wrote before it stopped is no longer on its machine.".into(),
         LastError::Unreachable => {
-            "What it wrote is on its node, and that node does not answer now.".into()
+            "What it wrote is on its machine, and that machine does not answer now.".into()
         }
         LastError::Busy => {
-            "Its node is busy with other readers. The Console asks again by itself.".into()
+            "Its machine is busy with other readers. The Console asks again by itself.".into()
         }
     }
 }
 
 pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String {
-    match architecture {
-        PermanentServiceConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
-        PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
-    }
+    new_service::architecture(architecture.as_str())
 }
 
 /// An image by the name that people know, with its registry.
@@ -591,11 +637,14 @@ fn uncertain(condition: &PermanentCondition) -> String {
     );
     match services::subject(condition) {
         Some((replica, _)) if refused => {
-            format!("A node refused to start copy {}.", number(replica))
+            format!(
+                "A machine refused to start copy {}. The log of canaverald on that machine says why.",
+                number(replica)
+            )
         }
         // Its message has the number that the API gives the copy.
         Some((replica, _)) => format!(
-            "Its node is not sure of copy {} ({}).",
+            "Its machine is not sure of copy {} ({}).",
             number(replica),
             condition.reason
         ),
@@ -670,7 +719,11 @@ fn volumes(container: &PermanentContainer) -> String {
 /// The settings of a service, under plain labels.
 pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
     let config = &service.spec.workload.config;
-    let mut details = vec![(ARCHITECTURE, architecture(&config.architecture))];
+    let internet = new_service::internet(services::internet(&service.spec));
+    let mut details = vec![
+        (ARCHITECTURE, architecture(&config.architecture)),
+        (new_service::INTERNET, internet.into()),
+    ];
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
         details.push(match &container.image {
@@ -806,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_that_images_are_not_resolved_yet() {
+    fn a_card_says_that_an_image_is_being_looked_up() {
         let mut service = service("desired", &["ready"]);
         // As the list answers: without the placement.
         service.replica_steps = None;
@@ -815,7 +868,7 @@ mod tests {
         service.conditions =
             serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
         assert_eq!(standing(&service).0, Tone::Warning);
-        assert_eq!(standing(&service).1, "Its images are not resolved yet");
+        assert_eq!(standing(&service).1, "Looking up its image");
     }
 
     #[test]

@@ -305,10 +305,66 @@ fn a_new_version_of_the_application_keeps_its_database() {
                 size_bytes: 2 * GIB,
             },
         ),
+        (
+            1,
+            Mutation::EditVolume {
+                object: f.volume(),
+                name: Some("mine".into()),
+                size_bytes: None,
+                manager: PermanentManager::Direct,
+            },
+        ),
     ] {
         let version = f.copy().map_or(version, |_| f.volume_version());
         assert_eq!(f.send(Some(version), direct), conflict);
     }
+
+    // The version before the new one has the folder too. The first does not.
+    let version = stored(&f.tx, app).version;
+    let back = |generation| Mutation::RollBackService {
+        object: app,
+        generation,
+        manager: PermanentManager::Direct,
+    };
+    assert_eq!(f.send(Some(version), back(1)), conflict);
+    resource_reply(f.send(Some(version), back(2)));
+    let service = stored(&f.tx, app);
+    assert_eq!(folders(&service).len(), 1);
+    let PermanentConfig::Service(service) = service.spec.workload else {
+        unreachable!()
+    };
+    assert_eq!(service.containers[0].args, None);
+}
+
+#[test]
+fn a_database_is_deleted_only_once_its_snapshot_is_made() {
+    let mut f = Served::sqlite();
+    let app = f.app(1_800, 1);
+    let nested = at(Some("/srv/notes"), None);
+    database_reply(f.connect(Some(app), Some(nested)));
+    assert_eq!(
+        folders(&stored(&f.tx, app))[0].2.as_deref(),
+        Some("/srv/notes")
+    );
+    f.place_data();
+    let work = f.run_app(app);
+    database_reply(f.connect(None, None));
+    f.end_app(work);
+    let host = f.host();
+    f.can_snapshot(host);
+    let object = volume_snapshot_object(f.project, id(1_900));
+    let volume_id = f.volume().id;
+    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+    let made = f.send(None, take);
+    assert!(
+        matches!(made, Applied::Resource(Resource::VolumeSnapshot(_))),
+        "{made:?}"
+    );
+    let refused = Applied::Rejected(ErrorCode::VolumeSnapshotInProgress);
+    assert_eq!(f.delete(), refused);
+    assert!(!f.read().data.unwrap().deleting);
+    f.snapshot_made(host, object);
+    assert!(database_reply(f.delete()).data.unwrap().deleting);
 }
 
 impl Served {
@@ -394,7 +450,7 @@ fn a_database_leaves_without_a_node_when_none_has_its_data() {
     fence(&mut lost.tx, lost.seq, node);
     let status = lost.read().status.unwrap();
     assert_eq!(status.phase, DatabasePhase::NotReady);
-    assert_eq!(status.reason.as_deref(), Some("host_unreachable"));
+    assert_eq!(status.reason.as_deref(), Some("host_removed"));
     database_reply(lost.connect(None, None));
     database_reply(lost.delete());
     lost.discard();
@@ -454,7 +510,7 @@ fn a_connection_refuses_what_it_cannot_carry_out() {
     for (path, container) in [
         (Some("data"), None),
         (Some("/var"), None),
-        (Some("/data/notes"), None),
+        (Some("/run/notes"), None),
         (None, Some("absent")),
     ] {
         assert_eq!(f.connect(Some(app), Some(at(path, container))), invalid);

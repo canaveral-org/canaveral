@@ -9,17 +9,19 @@
 use super::{VolumeCall, VolumeDriver, VolumeEffect, VolumeFault};
 use canaveral_domain::{VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeRefusal};
 use canaveral_volume::{
-    ConsumerId, CopyFloor, CopyId, Error, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal,
-    Request, VolumeId, VolumeState,
+    snapshot::{SnapshotError, Snapshots, Source, Target},
+    ConsumerId, CopyFloor, CopyId, CopySource, CopyTarget, Error, Floors, Identity, Limits,
+    LocalVolumes, Outcome, Pass, Refusal, Request, VolumeId, VolumeState,
 };
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+pub(super) mod content;
 #[cfg(any(target_os = "linux", test))]
 pub mod service;
 #[cfg(target_os = "linux")]
-pub(super) use service::{unpin, ServiceMount, ServiceVolume};
+pub(super) use service::{unpin, MountedAt, ServiceMount, ServiceVolume};
 
 pub struct LocalVolumeDriver {
     root: PathBuf,
@@ -44,6 +46,122 @@ impl LocalVolumeDriver {
             limits,
             engine: None,
         }
+    }
+
+    fn opened(&self) -> Result<&LocalVolumes, SnapshotError> {
+        self.engine
+            .as_ref()
+            .ok_or(SnapshotError::Volume(Error::Busy))
+    }
+
+    #[cfg(test)]
+    pub(super) fn engine(&self) -> &LocalVolumes {
+        self.engine.as_ref().expect("an open root")
+    }
+
+    /// The volume with whatever writer it has now, for a snapshot. Only this
+    /// needs the engine. The copy itself goes on beside it.
+    pub(super) fn snapshot_source(
+        &self,
+        floor: &VolumeEngineFloor,
+    ) -> Result<Source, SnapshotError> {
+        let engine = self.opened()?;
+        let held = |_| SnapshotError::Volume(Error::Busy);
+        let floors = floors(std::slice::from_ref(floor)).map_err(held)?;
+        let (volume, copy) = (floor.volume_id.try_into()?, floor.copy_id.try_into()?);
+        let writer = engine.latest(volume, copy, &floors)?;
+        engine.snapshot_source(writer, &floors)
+    }
+
+    /// The volume that `call` made, if nothing has used it since.
+    pub(super) fn restore_target(
+        &self,
+        call: &VolumeCall,
+        floor: &VolumeEngineFloor,
+    ) -> Result<Target, SnapshotError> {
+        let held = |_| SnapshotError::Volume(Error::Busy);
+        let floors = floors(std::slice::from_ref(floor)).map_err(held)?;
+        self.opened()?
+            .restore_target(identity(call).map_err(held)?, &floors)
+    }
+}
+
+/// The snapshots beside the volumes under `root`.
+pub(super) fn snapshots(root: &std::path::Path) -> Result<Snapshots, SnapshotError> {
+    Snapshots::open(root, LIMITS)
+}
+
+pub(super) fn identity(call: &VolumeCall) -> Result<Identity, VolumeFault> {
+    Ok(Identity {
+        volume: VolumeId::try_from(call.volume).map_err(fault)?,
+        copy: CopyId::try_from(call.copy).map_err(fault)?,
+        generation: nonzero(call.generation)?,
+        epoch: nonzero(call.epoch)?,
+        consumer: ConsumerId::try_from(call.consumer).map_err(fault)?,
+    })
+}
+
+/// What stopped one half of a move, before anyone decides whose fault it is.
+#[derive(Debug)]
+pub(super) enum MoveFault {
+    Refused(Refusal),
+    Engine(Error),
+}
+
+impl From<Error> for MoveFault {
+    fn from(error: Error) -> Self {
+        Self::Engine(error)
+    }
+}
+
+impl From<std::io::Error> for MoveFault {
+    fn from(error: std::io::Error) -> Self {
+        Self::Engine(Error::Io(error))
+    }
+}
+
+/// The two halves of a move. Neither changes what the engine has recorded.
+impl LocalVolumeDriver {
+    pub(super) fn read_copy(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        pass: Pass,
+    ) -> Result<CopySource, MoveFault> {
+        self.transfer(floor, consumer, |engine, identity, floors| {
+            engine.read_copy(identity, pass, floors)
+        })
+    }
+
+    pub(super) fn fill_copy(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        pass: Pass,
+    ) -> Result<CopyTarget, MoveFault> {
+        self.transfer(floor, consumer, |engine, identity, floors| {
+            engine.fill_copy(identity, pass, floors)
+        })
+    }
+
+    fn transfer<T>(
+        &self,
+        floor: VolumeEngineFloor,
+        consumer: Uuid,
+        open: impl FnOnce(&LocalVolumes, Identity, &Floors) -> Result<Result<T, Refusal>, Error>,
+    ) -> Result<T, MoveFault> {
+        // The engine opens with the next complete check of its floors.
+        let engine = self.engine.as_ref().ok_or(Error::Busy)?;
+        let committed = floors(&[floor]).map_err(|_| Error::JournalBehind)?;
+        let nonzero = |value| NonZeroU64::new(value).ok_or(Error::InvalidId);
+        let identity = Identity {
+            volume: VolumeId::try_from(floor.volume_id)?,
+            copy: CopyId::try_from(floor.copy_id)?,
+            generation: nonzero(floor.generation)?,
+            epoch: nonzero(floor.epoch)?,
+            consumer: ConsumerId::try_from(consumer)?,
+        };
+        open(engine, identity, &committed)?.map_err(MoveFault::Refused)
     }
 }
 
@@ -124,6 +242,7 @@ fn refusal(value: Refusal) -> Option<VolumeRefusal> {
         | Refusal::Interrupted
         | Refusal::OperationConflict
         | Refusal::OperationRetired
+        | Refusal::NoRoom
         | Refusal::InvalidCompaction => None,
     }
 }
@@ -148,13 +267,7 @@ impl VolumeDriver for LocalVolumeDriver {
     ) -> Result<VolumeEvent, VolumeFault> {
         let engine = self.engine.as_ref().ok_or(VolumeFault::Closed)?;
         let floors = floors(&[floor])?;
-        let identity = Identity {
-            volume: VolumeId::try_from(call.volume).map_err(fault)?,
-            copy: CopyId::try_from(call.copy).map_err(fault)?,
-            generation: nonzero(call.generation)?,
-            epoch: nonzero(call.epoch)?,
-            consumer: ConsumerId::try_from(call.consumer).map_err(fault)?,
-        };
+        let identity = identity(&call)?;
         let request = Request {
             operation: nonzero(call.operation_id)?,
             identity,
@@ -233,6 +346,7 @@ impl VolumeDriver for LocalVolumeDriver {
                 })
             }
             (VolumeEffect::Observe, other) => Err(diverged(other)),
+            (_, Outcome::Refused(Refusal::NoRoom)) => Err(VolumeFault::Full),
             (_, Outcome::Refused(reason)) => match refusal(reason) {
                 Some(reason) => Ok(VolumeEvent::Refused { reason }),
                 None => Err(diverged(reason)),

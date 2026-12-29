@@ -1,0 +1,257 @@
+//! The settings of the cluster, a machine and a project, with a fake API.
+
+mod common;
+
+use canaveral_console::{
+    model::{
+        errors,
+        route::Route,
+        text::{installation, settings as words},
+    },
+    screens::{change_dialog::Stage, settings::SettingsScreen},
+    shell::Shell,
+};
+use canaveral_sdk::{testing::FakeResponse, ErrorCode};
+use common::{
+    click_far, click_far_in_panel, dialog_open, open, operations, retype, settle, spoken, visit,
+    Fixture, LAB, NODE_ONE, PROJECT,
+};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use serde_json::{json, Value};
+
+const CLUSTER: (&str, Option<&str>) = ("listSettings", Some("listSettingChanges"));
+
+async fn on_settings(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Settings);
+    (window, shell)
+}
+
+/// A signed-in operator on the settings of the cluster.
+async fn as_operator(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_settings(CLUSTER.0, CLUSTER.1);
+    let (window, shell) = on_settings(cx, &fixture).await;
+    (fixture, window, shell)
+}
+
+fn screen(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Entity<SettingsScreen> {
+    cx.update(|cx| shell.read(cx).screens().settings().unwrap().clone())
+}
+
+fn stage(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Stage {
+    let screen = screen(cx, shell);
+    cx.update(|cx| {
+        let dialog = screen.read(cx).dialog().expect("the dialog is open");
+        dialog.read(cx).stage().clone()
+    })
+}
+
+/// The body and version of the change that was sent.
+fn sent(fixture: &Fixture, operation: &str) -> (Value, Option<u64>) {
+    let requests = fixture.api.requests();
+    let change = requests
+        .iter()
+        .rfind(|request| request.operation == operation)
+        .expect("a change was sent");
+    assert!(change.operation_id.is_some());
+    (change.body.clone(), change.expected_version)
+}
+
+/// The Console has no code for these settings: they are only in the answer.
+#[gpui_kit::test]
+async fn a_setting_shows_up_with_only_what_the_api_says_of_it(cx: &mut TestAppContext) {
+    let (_fixture, window, _) = as_operator(cx).await;
+    let tree = spoken(cx, window);
+    for expected in [
+        "Example time",
+        "How long an example is kept.",
+        "30 days",
+        "14 days",
+        "1 to 365 days",
+        "At most 60 days",
+        "Example servers",
+        "1.1.1.1, 9.9.9.9",
+        "Our default",
+        "Change: Example servers",
+        "Use our default: Example time",
+        "Ada Example changed Example time from our default to 30 days",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    // Nothing was chosen, so there is nothing to go back from.
+    assert!(!tree.contains("Use our default: Example servers"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = as_operator(cx).await;
+    click_far(cx, window, "change-example.days");
+    let screen = screen(cx, &shell);
+    let field = cx.update(|cx| {
+        let dialog = screen.read(cx).dialog().unwrap();
+        let field = dialog.read(cx).fields()[0].clone();
+        field
+    });
+    assert_eq!(common::value(cx, &field), "30");
+    assert!(spoken(cx, window).contains("Allowed: 1 to 365 days."));
+
+    retype(cx, window, &field, "a month");
+    common::click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::SETTING_NUMBER_INVALID))
+    );
+
+    fixture.api.reply(
+        "changeSetting",
+        FakeResponse::problem(422, "setting_out_of_range"),
+    );
+    retype(cx, window, &field, "900");
+    common::click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::code(&ErrorCode::SettingOutOfRange)))
+    );
+
+    let mut after = common::settings();
+    after["version"] = json!(8);
+    after["items"][0]["value"] = json!(45);
+    after["items"][0]["chosen"] = json!(45);
+    fixture
+        .api
+        .reply("changeSetting", FakeResponse::new(200, after.clone()));
+    fixture
+        .api
+        .reply("listSettings", FakeResponse::new(200, after));
+    fixture.api.reply(
+        "listSettingChanges",
+        FakeResponse::new(200, common::setting_changes()),
+    );
+    retype(cx, window, &field, "45");
+    common::click(cx, window, "submit");
+    assert_eq!(
+        sent(&fixture, "changeSetting"),
+        (json!({ "key": "example.days", "value": 45 }), Some(7))
+    );
+    assert!(!dialog_open(cx, window));
+    assert!(spoken(cx, window).contains("45 days"));
+}
+
+#[gpui_kit::test]
+async fn one_action_goes_back_to_our_default(cx: &mut TestAppContext) {
+    let (fixture, window, _) = as_operator(cx).await;
+    click_far(cx, window, "reset-example.days");
+    let intro = "Limits that you set are removed too.";
+    assert!(spoken(cx, window).contains(intro));
+    fixture
+        .api
+        .reply("changeSetting", FakeResponse::new(200, common::settings()));
+    fixture.answer_settings(CLUSTER.0, CLUSTER.1);
+    common::click(cx, window, "submit");
+    assert_eq!(
+        sent(&fixture, "changeSetting"),
+        (json!({ "key": "example.days", "reset": true }), Some(7))
+    );
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn only_an_operator_reads_the_settings_of_the_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, _) = on_settings(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(&installation::operator_only()[0]), "{tree}");
+    assert_eq!(operations(&fixture), ["getMe"]);
+}
+
+#[gpui_kit::test]
+async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_nodes();
+    fixture.answer_node();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Node(NODE_ONE.parse().unwrap()));
+    // The part is closed at first, and reads nothing until it is opened.
+    let has_read = || {
+        operations(&fixture)
+            .iter()
+            .any(|it| it == "listNodeSettings")
+    };
+    assert!(!has_read());
+    click_far_in_panel(cx, window, "toggle");
+    assert!(has_read());
+    click_far_in_panel(cx, window, "reset-example.days");
+    fixture.api.reply(
+        "changeNodeSetting",
+        FakeResponse::new(200, common::settings()),
+    );
+    fixture.answer_settings("listNodeSettings", None);
+    common::click(cx, window, "submit");
+    assert_eq!(
+        sent(&fixture, "changeNodeSetting"),
+        (json!({ "key": "example.days", "reset": true }), Some(7))
+    );
+}
+
+#[gpui_kit::test]
+async fn a_project_changes_only_itself(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_project();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::Project(lab, project));
+    click_far(cx, window, "reset-example.days");
+    fixture.api.reply(
+        "changeProjectSetting",
+        FakeResponse::new(200, common::settings()),
+    );
+    fixture.answer_settings("listProjectSettings", Some("listProjectSettingChanges"));
+    common::click(cx, window, "submit");
+    assert_eq!(
+        sent(&fixture, "changeProjectSetting"),
+        (json!({ "key": "example.days", "reset": true }), Some(7))
+    );
+    assert!(!dialog_open(cx, window));
+}
+
+#[gpui_kit::test]
+async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut TestAppContext) {
+    for refusal in [None, Some((403, "forbidden")), Some((503, "unavailable"))] {
+        // A history that fails for a moment takes no buttons away.
+        let admin = refusal != Some((403, "forbidden"));
+        let fixture = Fixture::signed_in();
+        fixture.answer_me();
+        fixture.answer_projects();
+        if let Some((status, code)) = refusal {
+            fixture.api.reply(
+                "listProjectSettings",
+                FakeResponse::new(200, common::settings()),
+            );
+            fixture.api.reply(
+                "listProjectSettingChanges",
+                FakeResponse::problem(status, code),
+            );
+        }
+        fixture.answer_project();
+        let (window, shell) = open(cx, fixture.connection()).await;
+        settle(cx);
+        let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        visit(cx, window, &shell, Route::Project(lab, project));
+        let tree = spoken(cx, window);
+        assert!(tree.contains("How long an example is kept."), "{tree}");
+        assert_eq!(tree.contains("Change: Example time"), admin, "{tree}");
+        assert_eq!(tree.contains(words::HISTORY), admin, "{tree}");
+    }
+}

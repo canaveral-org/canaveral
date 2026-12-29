@@ -30,6 +30,7 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
     patch:
@@ -104,6 +105,7 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
     put:
@@ -339,6 +341,209 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /node-maintenance:
+    get:
+      operationId: getNodeMaintenance
+      x-domain-binding: QueryKind::NodeMaintenance
+      summary: Read whether each node can go down now, and whether it is back
+      description: Lists the active nodes in the order to update them, which is first those with the control role. For each node it says what runs there, whether the node is back after a restart, what outside the node stops it from going down, and what still runs on it. Drain a node, wait until its leaving list is empty, and only then stop it. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeMaintenanceReport'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /priority-levels:
+    get:
+      operationId: getPriorityLevels
+      x-domain-binding: QueryKind::PriorityLevels
+      summary: Read the priority levels
+      description: Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriorityLevels'}
+          headers:
+            ETag: {schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: setPriorityLevels
+      x-domain-binding: Mutation::SetPriorityLevels
+      summary: Replace the priority levels
+      description: Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PriorityLevelsPut'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriorityLevels'}
+          headers:
+            ETag: {schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority:
+    get:
+      operationId: getProjectPriority
+      x-domain-binding: QueryKind::ProjectPriority
+      summary: Read the priority levels a project may choose
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectPriority'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority/maximum:
+    put:
+      operationId: setProjectPriorityMaximum
+      x-domain-binding: Mutation::SetProjectPriorityMaximum
+      summary: Set the highest priority level a project may choose
+      description: A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PriorityMaximumPut'}
+      responses:
+        "204": {description: Set}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority/work:
+    put:
+      operationId: setWorkPriority
+      x-domain-binding: Mutation::SetWorkPriority
+      summary: Set the priority level of an app, virtual machine or database
+      description: The level decides who gets room first. It takes effect at once and does not restart anything. A service that runs a database takes the level of the database, so set it there. A level above the project's maximum returns priority_level_not_allowed.
+      x-authorization:
+        - action: manage_permanent
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkPriorityPut'}
+      responses:
+        "204": {description: Set}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/work-queue:
     get:
       operationId: getProjectWorkQueue
@@ -347,7 +552,7 @@ paths:
       description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
       x-authorization:
         - action: read_permanent
-          actors: [project_admin, member, project_key]
+          actors: [project_admin, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -401,6 +606,7 @@ paths:
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
         "410": {$ref: '#/components/responses/Problem410'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
   /node-metrics:
@@ -471,6 +677,443 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the operating system of one machine
+      description: The version, health and updates of a machine that runs Canaveral OS, as it last reported them. The answering control node keeps this in memory only. A machine whose operating system Canaveral does not manage reports nothing.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystem'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/restart:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: restartNode
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Restart one machine
+      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/update:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: updateNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Install the newest version on one machine now
+      description: Lets a machine that runs Canaveral OS look for a newer version of its track and install it now, whatever its install rule says. It restarts when there is one, and returns to the present version by itself when the new one does not work.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/update-settings:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    put:
+      operationId: setNodeUpdateSettings
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Choose which versions one machine installs and when
+      description: Replaces the track, the install rule and the night hours of a machine that runs Canaveral OS. The machine keeps them, also without its cluster. It then looks for a new version, and may restart when the rule allows that. An update that is being installed at that moment starts only when the new settings allow it too. A version that was installed before still starts at the next restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeUpdateSettings'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/go-back:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: goBackNodeSystem
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Start the previous version of one machine again
+      description: Restarts a machine that runs Canaveral OS into the version it had before. It does not install the present version again by itself. Work on it stops and is not moved away first; drain the machine for that.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeGoBackRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/shut-down:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: shutDownNode
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Shut down one machine
+      description: Turns off a machine that runs Canaveral OS. Canaveral cannot turn it on again. Work on it stops and is not moved away first; drain the machine for that.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeSystemRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/services:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: listNodeServices
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the system services of one machine
+      description: The services of the operating system of a machine that runs Canaveral OS, asked from the machine now. Containers and databases are not among them.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeServices'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/restart-service:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: restartNodeService
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Restart one system service of one machine
+      description: Restarts a service that listNodeServices marks as restartable. Containers, databases and virtual machines keep running when canaveral-core.service restarts, but the API of that machine is away for a moment.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeServiceRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/log:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: readNodeLog
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the newest lines of the system log of one machine
+      description: The log of the operating system since its last start, asked from the machine now. Control does not keep it. Long logs are cut to the newest lines.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - in: query
+          name: service
+          description: Only the lines of this service, for example canaveral-core.service.
+          schema: {type: string, minLength: 9, maxLength: 128}
+        - in: query
+          name: lines
+          description: How many lines at most, 100 when absent.
+          schema: {type: integer, minimum: 1, maximum: 500}
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeLog'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/hardware:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeHardware
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the hardware, disks and network ports of one machine
+      description: What the operating system of a machine that runs Canaveral OS found in it, asked from the machine now.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeHardware'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: getNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Read the network settings of one machine
+      description: The settings that somebody chose for a machine that runs Canaveral OS, and what happened to the last change, asked from the machine now. getNodeHardware shows the ports with their present addresses.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: visible
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: What the machine said. Read outcome, because only answered comes with the rest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeNetwork'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: setNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Try new network settings on one machine
+      description: Tries settings for one network port of a machine that runs Canaveral OS, in place of the ones that somebody chose earlier. Every other port asks its network for an address. The machine goes back to the earlier settings by itself when the new ones do not work, when it restarts, or when nobody sends keepNodeNetwork within two minutes after they start to work. Read getNodeNetwork to see how far it is. A Wi-Fi port stays with its Wi-Fi network.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/system/network/keep:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    post:
+      operationId: keepNodeNetwork
+      x-domain-binding: "NodeLocal::NodeSystem"
+      summary: Keep the new network settings of one machine
+      description: Keeps the settings that setNodeNetwork started to try. Send it only after getNodeNetwork showed the state waiting, because this request then shows that the machine can still be reached.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NodeNetworkKeepRequest'}
+      responses:
+        "200":
+          description: What became of the request. Read outcome, because only accepted means that the machine does it.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NodeSystemReceipt'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "413": {$ref: '#/components/responses/Problem413'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
   /nodes/{nodeId}/usage:
@@ -556,6 +1199,7 @@ paths:
         "404": {$ref: '#/components/responses/Problem404'}
         "405": {$ref: '#/components/responses/Problem405'}
         "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
     patch:
@@ -651,7 +1295,7 @@ paths:
     patch:
       operationId: "setNodeDefaults"
       summary: "Set the defaults applied to joining nodes"
-      x-domain-binding: "Mutation::SetNodeDefaults"
+      x-domain-binding: "Mutation::ChangeJoinDefaults"
       x-authorization: [{"action":"manage_cluster","actors":["operator"],"scope":"installation"}]
       security: [{"sessionCookie":[]},{"sessionBearer":[]}]
       parameters: [{"$ref":"#/components/parameters/OperationId"},{"$ref":"#/components/parameters/IfMatch"}]
@@ -681,6 +1325,281 @@ paths:
         "429": {"$ref":"#/components/responses/Problem429"}
         "500": {"$ref":"#/components/responses/Problem500"}
         "503": {"$ref":"#/components/responses/Problem503"}
+  /installation/settings:
+    get:
+      operationId: listSettings
+      x-domain-binding: "QueryKind::Settings"
+      summary: List the settings of the cluster with the values in use
+      description: Every adjustable setting of Canaveral. Safety rules are not settings.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingList'}
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    patch:
+      operationId: changeSetting
+      x-domain-binding: "Mutation::ChangeSetting"
+      summary: Change one setting of the cluster, or go back to the default
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingPatch'}
+      responses:
+        "204": {description: Changed}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "422": {$ref: '#/components/responses/Problem422'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /installation/setting-changes:
+    get:
+      operationId: listSettingChanges
+      x-domain-binding: "QueryKind::List(SettingChanges)"
+      summary: List the changes to settings of the cluster and its machines, newest first
+      description: There is no retention limit.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/ListCursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingChangePage'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /nodes/{nodeId}/settings:
+    parameters:
+      - {$ref: '#/components/parameters/nodeId'}
+    get:
+      operationId: listNodeSettings
+      x-domain-binding: "QueryKind::Settings"
+      summary: List the settings of one machine with the values in use
+      description: Only the settings that can differ per machine.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingList'}
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    patch:
+      operationId: changeNodeSetting
+      x-domain-binding: "Mutation::ChangeSetting"
+      summary: Change one setting of one machine, or go back to the default
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingPatch'}
+      responses:
+        "204": {description: Changed}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "422": {$ref: '#/components/responses/Problem422'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/settings:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {$ref: '#/components/parameters/projectId'}
+    get:
+      operationId: listProjectSettings
+      x-domain-binding: "QueryKind::Settings"
+      summary: List the settings of a project with the values in use
+      description: Only the settings that can differ per project.
+      x-authorization:
+        - action: read_project
+          actors: [organisation_owner, project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingList'}
+          headers:
+            ETag:
+              description: Version for If-Match on the next change here.
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    patch:
+      operationId: changeProjectSetting
+      x-domain-binding: "Mutation::ChangeSetting"
+      summary: Change one setting of a project, or go back to the default
+      description: If-Match carries the version of the list. The change is recorded with the person, the time, the old and the new choice. It works without a restart.
+      x-authorization:
+        - action: manage_project_settings
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SettingPatch'}
+      responses:
+        "204": {description: Changed}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "422": {$ref: '#/components/responses/Problem422'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/setting-changes:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {$ref: '#/components/parameters/projectId'}
+    get:
+      operationId: listProjectSettingChanges
+      x-domain-binding: "QueryKind::List(SettingChanges)"
+      summary: List the changes to settings of a project, newest first
+      description: There is no retention limit.
+      x-authorization:
+        - action: manage_project_settings
+          actors: [project_admin]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/ListCursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingChangePage'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /nodes/{nodeId}/identity:
     parameters: [{"$ref":"#/components/parameters/nodeId"}]
     patch:
@@ -722,14 +1641,18 @@ paths:
       summary: "Drain or undrain a node for planned moves"
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       x-domain-binding: "Mutation::SetNodeDraining"
       x-authorization: [{"action":"manage_cluster","actors":["operator"],"scope":"installation"}]
       security: [{"sessionCookie":[]},{"sessionBearer":[]}]
@@ -859,7 +1782,7 @@ components:
                   code: {enum: [unavailable, enrolment_unavailable]}
   schemas:
     PlacementBlockReason:
-      description: Why no host can take a service replica.
+      description: Why no host can take a service replica. With internet_access_unavailable the service asks for internet access and no host has a verified internet connection now; it is placed when one has.
       enum:
         [
           no_eligible_host,
@@ -873,12 +1796,14 @@ components:
           host_not_enrolled,
           host_outdated,
           mesh_admission_missing,
+          internet_access_unavailable,
           project_network_pool_exhausted,
           project_host_slices_exhausted,
           project_host_addresses_exhausted,
           host_project_network_limit,
           project_network_cleanup_pending,
           volume_host_mismatch,
+          model_not_ready,
           capacity_held,
           architecture_mismatch,
           insufficient_budget,
@@ -979,6 +1904,271 @@ components:
         diskBytes: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
         networkReceiveBytesPerSecond: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
         networkSendBytesPerSecond: {type: array, maxItems: 361, items: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740991}}
+    NodeSystem:
+      type: object
+      additionalProperties: false
+      required: [nodeId, now, state]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        now: {$ref: '#/components/schemas/Timestamp'}
+        state:
+          description: current was reported at most 60 seconds ago, outdated is older, and none means that this control node heard nothing.
+          enum: [current, outdated, none]
+        reportedAt: {$ref: '#/components/schemas/Timestamp'}
+        message: {type: string, description: What a person should know when state is not current.}
+        system: {$ref: '#/components/schemas/NodeSystemReport'}
+    NodeSystemReport:
+      type: object
+      additionalProperties: false
+      required: [name, version, bootId, health, restarting, actions]
+      properties:
+        name: {type: string, maxLength: 64, description: The operating system.}
+        version: {type: string, maxLength: 64}
+        bootId:
+          description: Names the present start of the machine. A restart or update names it, so that a late or repeated request does nothing.
+          $ref: '#/components/schemas/Id'
+        health:
+          type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state:
+              description: What the check after the last start of the machine found. checking means that it has not finished.
+              enum: [checking, healthy, failed]
+            message: {type: string, maxLength: 512}
+        restarting: {type: boolean, description: True when the machine is about to restart or to shut down.}
+        actions:
+          description: What this machine can be asked to do, for example restart, shut-down, update, update-settings, go-back, restart-service, services, log or hardware. More can be added.
+          type: array
+          maxItems: 32
+          items: {type: string, maxLength: 64}
+        updates:
+          description: Absent when this version of the system cannot update itself.
+          $ref: '#/components/schemas/NodeSystemUpdates'
+    NodeSystemUpdates:
+      type: object
+      additionalProperties: false
+      required: [state]
+      properties:
+        track: {type: string, maxLength: 64, description: "Where new versions come from, for example dev, nightly or stable."}
+        install: {type: string, maxLength: 64, description: "When a new version is installed, for example at-once, night or approval."}
+        nightHours: {$ref: '#/components/schemas/NodeNightHours'}
+        state: {type: string, maxLength: 64, description: "What the updater does now, for example idle, checking, downloading, waiting, restart-needed or failed. More states can be added."}
+        message: {type: string, maxLength: 512, description: The last result in plain words.}
+        checkedAt: {$ref: '#/components/schemas/Timestamp'}
+        previousVersion: {type: string, maxLength: 64, description: The version that the machine can return to.}
+        pendingVersion: {type: string, maxLength: 64, description: The version that waits to be installed or started.}
+        onTrial: {type: boolean, description: True until the present version has proved that it works.}
+    NodeSystemRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+    NodeUpdateSettings:
+      type: object
+      additionalProperties: false
+      required: [bootId, track]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        track:
+          description: Where new versions come from. With none, the machine looks for no new version.
+          enum: [none, dev, nightly, stable]
+        install:
+          description: When a new version is installed. approval waits for updateNodeSystem. Without this, the track decides. Not allowed with the track none.
+          enum: [at-once, night, approval]
+        nightHours:
+          description: Only with the install rule night. Without this, the machine uses its own hours.
+          $ref: '#/components/schemas/NodeNightHours'
+        takeOlder:
+          description: Takes the newest version of the track once, also when it is older than the present one. Needed to move to a track that is behind. It counts for nothing when the track is not behind. Not allowed with the track none.
+          type: boolean
+    NodeNightHours:
+      type: object
+      additionalProperties: false
+      description: Full hours in UTC. They can cross midnight, and must differ.
+      required: [from, to]
+      properties:
+        from: {type: integer, minimum: 0, maximum: 23}
+        to: {type: integer, minimum: 0, maximum: 23}
+    NodeGoBackRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId, version]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        version:
+          description: The previousVersion that getNodeSystem returned. A machine that has another one by now does nothing.
+          type: string
+          minLength: 1
+          maxLength: 64
+    NodeServiceRequest:
+      type: object
+      additionalProperties: false
+      required: [service]
+      properties:
+        service: {type: string, minLength: 9, maxLength: 128, description: "The name that listNodeServices returned, for example canaveral-core.service."}
+        startId: {type: string, maxLength: 64, description: "The startId that listNodeServices returned, so that a late or repeated request does nothing. Leave it out for a service without one."}
+    NodeLookOutcome:
+      description: answered means that the machine answered. unsupported means that its system cannot do this. refused means that it could not look. undelivered means that it did not get the question, because it is silent or did not collect it. unknown means that it got the question and did not answer in time.
+      enum: [answered, unsupported, refused, undelivered, unknown]
+    NodeServices:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        services: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeService'}}
+    NodeService:
+      type: object
+      additionalProperties: false
+      required: [name, description, state, restartable]
+      properties:
+        name: {type: string, maxLength: 128}
+        description: {type: string, maxLength: 256}
+        state: {type: string, maxLength: 256, description: "The word of systemd, for example active, inactive or failed."}
+        reason: {type: string, maxLength: 256, description: "Why it failed, in the word of systemd, for example exit-code."}
+        startedAt: {$ref: '#/components/schemas/Timestamp'}
+        startId: {type: string, maxLength: 256, description: Names the last start of the service.}
+        restartable: {type: boolean, description: Whether restartNodeService takes it.}
+    NodeLog:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        lines: {type: array, maxItems: 500, description: The oldest first., items: {$ref: '#/components/schemas/NodeLogLine'}}
+    NodeLogLine:
+      type: object
+      additionalProperties: false
+      required: [at, text]
+      properties:
+        at: {$ref: '#/components/schemas/Timestamp'}
+        from: {type: string, maxLength: 256, description: "The service, or the program when it is none."}
+        level: {type: integer, minimum: 0, maximum: 7, description: From 0 for an emergency to 7 for a detail.}
+        text: {type: string, maxLength: 2000}
+    NodeHardware:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        hardware: {$ref: '#/components/schemas/NodeHardwareReport'}
+    NodeHardwareReport:
+      type: object
+      additionalProperties: false
+      required: [threads, memoryBytes, spaceBytes, freeBytes, disks, networks]
+      properties:
+        model: {type: string, maxLength: 512}
+        firmware: {type: string, maxLength: 256}
+        processor: {type: string, maxLength: 256}
+        threads: {type: integer, minimum: 0, maximum: 4294967295}
+        memoryBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        spaceBytes: {type: integer, minimum: 0, maximum: 9007199254740991, description: "The room for everything that the machine keeps, used and free."}
+        freeBytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        disks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeDisk'}}
+        networks: {type: array, maxItems: 256, items: {$ref: '#/components/schemas/NodeNetworkPort'}, description: "Empty when the machine could not read them. Its log says why then."}
+    NodeDisk:
+      type: object
+      additionalProperties: false
+      required: [name, bytes, removable]
+      properties:
+        name: {type: string, maxLength: 256}
+        model: {type: string, maxLength: 256}
+        bytes: {type: integer, minimum: 0, maximum: 9007199254740991}
+        removable: {type: boolean}
+    NodeNetworkPort:
+      type: object
+      additionalProperties: false
+      required: [name, kind, state, addresses, gateways, nameServers]
+      properties:
+        name: {type: string, maxLength: 256}
+        kind: {type: string, maxLength: 256, description: "The word of systemd-networkd, for example ether or wlan."}
+        state: {type: string, maxLength: 256, description: "The word of systemd-networkd, for example routable, carrier or no-carrier."}
+        hardwareAddress: {type: string, maxLength: 256}
+        addresses: {type: array, maxItems: 256, items: {type: string, maxLength: 256}, description: With the length of the prefix.}
+        gateways: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+        nameServers: {type: array, maxItems: 256, items: {type: string, maxLength: 256}}
+    NodeNetwork:
+      type: object
+      additionalProperties: false
+      required: [nodeId, outcome]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        outcome: {$ref: '#/components/schemas/NodeLookOutcome'}
+        message: {type: string, description: What a person should know when outcome is not answered.}
+        network: {$ref: '#/components/schemas/NodeNetworkReport'}
+    NodeNetworkReport:
+      type: object
+      additionalProperties: false
+      properties:
+        settings:
+          description: The settings in use. Absent when every port asks its network for an address.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+        change:
+          description: The last change since the machine started.
+          $ref: '#/components/schemas/NodeNetworkChange'
+    NodeNetworkSettings:
+      type: object
+      additionalProperties: false
+      required: [port]
+      properties:
+        port: {type: string, pattern: '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$', description: "The hardwareAddress that getNodeHardware returned."}
+        address: {type: string, maxLength: 64, description: "With the length of the prefix, for example 192.0.2.5/24. Without it, the network gives one."}
+        router: {type: string, maxLength: 64, description: The way out of the network. Only with an address.}
+        nameServers: {type: array, maxItems: 3, items: {type: string, maxLength: 64}, description: "The DNS servers. Without any, those of the network count. With an address of its own, a machine without any finds no names."}
+    NodeNetworkChange:
+      type: object
+      additionalProperties: false
+      required: [id, state]
+      properties:
+        id:
+          description: The Operation-Id of the setNodeNetwork that started it.
+          $ref: '#/components/schemas/Id'
+        state:
+          description: trying means that the machine finds out whether the settings work. waiting means that they seem to work and that it goes back in at most two minutes, unless somebody sends keepNodeNetwork. kept means that they stay, also after a restart. undone means that the machine went back.
+          enum: [trying, waiting, kept, undone]
+        message: {type: string, maxLength: 512, description: Why the machine went back.}
+    NodeNetworkRequest:
+      type: object
+      additionalProperties: false
+      required: [bootId]
+      properties:
+        bootId:
+          description: The bootId that getNodeSystem returned.
+          $ref: '#/components/schemas/Id'
+        settings:
+          description: Without it, every port asks its network for an address again. That also drops a Wi-Fi network that somebody chose on the machine.
+          $ref: '#/components/schemas/NodeNetworkSettings'
+    NodeNetworkKeepRequest:
+      type: object
+      additionalProperties: false
+      required: [changeId]
+      properties:
+        changeId:
+          description: The id of the change that getNodeNetwork returned. When the machine tries another one by now, or went back, it does nothing.
+          $ref: '#/components/schemas/Id'
+    NodeSystemReceipt:
+      type: object
+      additionalProperties: false
+      required: [outcome, message]
+      properties:
+        outcome:
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that what the request names is not there any more, for example because the machine restarted, and it did nothing. unsupported means that its system cannot do this. busy means that it is about to restart or shut down, or still tries other network settings. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
+          enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
+        message: {type: string, description: The outcome in plain words.}
     NodeUsage:
       type: object
       additionalProperties: false
@@ -1139,7 +2329,14 @@ components:
               applied:
                 anyOf: [{$ref: "#/components/schemas/ControlLogPosition"}, {type: "null"}]
               lastContactAgeMillis: {type: [integer, "null"], minimum: 0}
-              promotionBlocker: {enum: [configuration_changing, unknown_progress, enrolment_not_applied, behind_leader, null]}
+              writeMillis:
+                description: How long the node usually takes to store a change and answer the leader. Nine of ten recent changes took no longer. Null when the answering node does not lead, for that node itself, and until it has seen enough changes.
+                type: [integer, "null"]
+                minimum: 0
+              writeSpeed:
+                description: What writeMillis means. From slow on, changes take clearly longer once this node votes. A node that is too_slow cannot be made a voter.
+                enum: [good, slow, too_slow, null]
+              promotionBlocker: {enum: [configuration_changing, unknown_progress, enrolment_not_applied, behind_leader, slow_writes, null]}
         awaitingConfirmation:
           type: array
           items:
@@ -1386,6 +2583,170 @@ components:
       properties:
         roles: {"$ref":"#/components/schemas/NodeRoles"}
         budgets: {"$ref":"#/components/schemas/NodeBudgets"}
+    SettingValue:
+      description: A whole number, a list of public IPv4 addresses, node roles or node budgets, as the type of the setting says.
+      oneOf:
+        - {type: integer, minimum: 0, maximum: 9007199254740991}
+        - type: array
+          items: {type: string}
+        - {$ref: '#/components/schemas/NodeRoles'}
+        - {$ref: '#/components/schemas/NodeBudgets'}
+    SettingLimits:
+      type: object
+      description: What the cluster allows projects or machines to choose. An open end keeps the range of the setting itself.
+      additionalProperties: false
+      properties:
+        minimum:
+          anyOf:
+            - {type: integer, minimum: 0, maximum: 9007199254740991}
+            - {type: "null"}
+        maximum:
+          anyOf:
+            - {type: integer, minimum: 0, maximum: 9007199254740991}
+            - {type: "null"}
+    SettingPatch:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: {$ref: '#/components/schemas/SettingKey'}
+        reset:
+          type: boolean
+          description: True goes back to the level above and in the end to our default. It also removes limits. Send it without value and limits.
+        value: {$ref: '#/components/schemas/SettingValue'}
+        limits:
+          description: Only for a cluster, on a number that projects or machines can change too.
+          $ref: '#/components/schemas/SettingLimits'
+    SettingKey:
+      type: string
+      pattern: ^[a-z0-9_.]{1,64}$
+    SettingLevel:
+      type: string
+      enum: [cluster, project, machine]
+    Setting:
+      type: object
+      additionalProperties: false
+      required: [key, name, explanation, type, unit, levels, takesEffect, default, allowed, minimum, maximum, value, source, limited, chosen, limits]
+      properties:
+        key: {$ref: '#/components/schemas/SettingKey'}
+        name: {type: string}
+        explanation: {type: string}
+        type:
+          type: string
+          enum: [integer, public_addresses, node_roles, node_budgets]
+        unit:
+          type: string
+          enum: [none, millicores_and_bytes, days, percent]
+        levels:
+          description: Where the setting can be changed. Never both per project and per machine.
+          type: array
+          items: {$ref: '#/components/schemas/SettingLevel'}
+        takesEffect:
+          description: new_joins works for machines that join after the change. not_used_yet means that the part of Canaveral that uses the setting is not there yet.
+          type: string
+          enum: [new_joins, not_used_yet]
+        default:
+          description: Our default in this version.
+          $ref: '#/components/schemas/SettingValue'
+        allowed:
+          description: What can be chosen here, in words.
+          type: string
+        minimum:
+          description: The smallest number that can be chosen here, for a number.
+          anyOf:
+            - {type: integer, minimum: 0}
+            - {type: "null"}
+        maximum:
+          description: The largest number that can be chosen here, for a number.
+          anyOf:
+            - {type: integer, minimum: 0}
+            - {type: "null"}
+        value:
+          description: The value in use here.
+          $ref: '#/components/schemas/SettingValue'
+        source:
+          description: Where the value in use comes from. The most specific choice wins.
+          type: string
+          enum: [default, cluster, project, machine]
+        limited:
+          description: The limits of the cluster changed the value.
+          type: boolean
+        chosen:
+          description: What was chosen at this level, or null.
+          anyOf:
+            - {$ref: '#/components/schemas/SettingValue'}
+            - {type: "null"}
+        limits:
+          description: The limits that the cluster chose, or null.
+          anyOf:
+            - {$ref: '#/components/schemas/SettingLimits'}
+            - {type: "null"}
+    SettingList:
+      type: object
+      additionalProperties: false
+      required: [items, version]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/Setting'}
+        version: {$ref: '#/components/schemas/Version'}
+    SettingChoice:
+      type: object
+      description: What one level chose. Null means that it followed the level above.
+      additionalProperties: false
+      required: [value, limits]
+      properties:
+        value:
+          anyOf:
+            - {$ref: '#/components/schemas/SettingValue'}
+            - {type: "null"}
+        limits:
+          anyOf:
+            - {$ref: '#/components/schemas/SettingLimits'}
+            - {type: "null"}
+    SettingChange:
+      type: object
+      additionalProperties: false
+      required: [id, key, level, nodeId, changedBy, from, to, changedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        key: {$ref: '#/components/schemas/SettingKey'}
+        level: {$ref: '#/components/schemas/SettingLevel'}
+        nodeId:
+          description: The machine, for a change at that level.
+          anyOf:
+            - {$ref: '#/components/schemas/Id'}
+            - {type: "null"}
+        changedBy:
+          type: object
+          additionalProperties: false
+          required: [accountId, displayName]
+          properties:
+            accountId: {$ref: '#/components/schemas/Id'}
+            displayName:
+              description: The display name at the time of the change.
+              $ref: '#/components/schemas/Name'
+        from: {$ref: '#/components/schemas/SettingChoice'}
+        to: {$ref: '#/components/schemas/SettingChoice'}
+        changedAt:
+          description: The server's wall clock when it proposed the change.
+          $ref: '#/components/schemas/Timestamp'
+    SettingChangePage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor, watchCursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/SettingChange'}
+        nextCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - {type: "null"}
+        watchCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - {type: "null"}
     JoinTokenState:
       type: "string"
       enum: ["available","used","expired","revoked"]
@@ -1489,7 +2850,7 @@ components:
       description: One piece of work. projectId, id and name are absent when the caller has no access to its project.
       type: object
       additionalProperties: false
-      required: [kind, organisationId, replica, resources]
+      required: [kind, organisationId, replica, level, resources]
       properties:
         kind: {enum: [app, vm, sandbox, desktop, browser, simulator]}
         organisationId: {$ref: '#/components/schemas/Id'}
@@ -1497,7 +2858,99 @@ components:
         id: {$ref: '#/components/schemas/Id'}
         name: {type: string}
         replica: {type: integer, minimum: 0, maximum: 65535, description: The copy of an app. Zero for everything else.}
+        level: {$ref: '#/components/schemas/WorkLevel'}
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
+    WorkLevel:
+      description: The priority level that counts for this work.
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+    RunningProgram:
+      description: The start time is by the node's own clock and changes with every start.
+      type: object
+      additionalProperties: false
+      required: [version, startedAt]
+      properties:
+        version: {type: string}
+        build: {type: string, pattern: '^[0-9a-f]{16}$', description: The first 16 hexadecimal digits of the SHA-256 of the program file.}
+        stateFormat: {type: integer, minimum: 1, maximum: 4294967295, description: The version of the stored state this program reads and writes. Nodes with the control role and different versions cannot copy it to each other.}
+        startedAt: {$ref: '#/components/schemas/Timestamp'}
+    NodeSoftware:
+      description: What runs on a node. A node from before these reports has neither program.
+      type: object
+      additionalProperties: false
+      properties:
+        daemon: {$ref: '#/components/schemas/RunningProgram'}
+        executor: {$ref: '#/components/schemas/RunningProgram'}
+    MaintenanceBlockReason:
+      description: 'other_node_down: another node is not back. other_node_draining: another node is being emptied. control_majority: too few nodes with the control role would be left. app_not_ready: a copy of an app on another node, or on none, does not serve. no_room: a copy that runs here fits on no other node.'
+      type: string
+      enum: [other_node_down, other_node_draining, control_majority, app_not_ready, no_room]
+    MaintenanceBlocker:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: {$ref: '#/components/schemas/MaintenanceBlockReason'}
+        nodeId: {$ref: '#/components/schemas/Id'}
+        work: {$ref: '#/components/schemas/WorkRef'}
+    LeavingHow:
+      description: 'moves: another copy serves elsewhere before this one stops. waits_with_data: its data is on this node, so it stops last and starts again when the node is back. stops: a virtual machine, which stops at once. ends: borrowed work, which ends by itself.'
+      type: string
+      enum: [moves, waits_with_data, stops, ends]
+    LeavingWork:
+      description: Borrowed work ends at the latest at the time in until, unless it is renewed.
+      type: object
+      additionalProperties: false
+      required: [work, how, onlyCopy]
+      properties:
+        work: {$ref: '#/components/schemas/WorkRef'}
+        how: {$ref: '#/components/schemas/LeavingHow'}
+        onlyCopy: {type: boolean, description: The app has no other copy.}
+        until: {$ref: '#/components/schemas/Timestamp'}
+    NotBackReason:
+      description: 'fenced: the cluster took it for lost and shut it out. no_contact: it has not reported for 45 seconds, or it has the control role and its own copy of the stored state is older than that. unhealthy: it reports a fault, such as a full disk. just_started: it started less than 20 seconds ago, so what is known about its apps can still be from before that.'
+      type: string
+      enum: [fenced, no_contact, unhealthy, just_started]
+    NodeMaintenance:
+      type: object
+      additionalProperties: false
+      required: [nodeId, name, control, host, draining, software, notBack, starting, blockers, leaving, pausesControl]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        name: {$ref: '#/components/schemas/Name'}
+        control: {type: boolean, description: The node has the control role.}
+        host: {type: boolean, description: 'The node has a host role. One without runs no work, so it is never drained.'}
+        draining: {type: boolean}
+        software: {$ref: '#/components/schemas/NodeSoftware'}
+        notBack:
+          description: Empty once the node is back.
+          type: array
+          items: {$ref: '#/components/schemas/NotBackReason'}
+        starting:
+          description: Copies on this node that do not serve yet.
+          type: array
+          items: {$ref: '#/components/schemas/WorkRef'}
+        blockers:
+          description: Empty when nothing outside this node stops it from going down.
+          type: array
+          items: {$ref: '#/components/schemas/MaintenanceBlocker'}
+        leaving:
+          description: What still runs on this node. A draining node can go down once this is empty.
+          type: array
+          items: {$ref: '#/components/schemas/LeavingWork'}
+        pausesControl: {type: boolean, description: 'While this node is down the cluster decides nothing, because it has one or two nodes with the control role. Running apps go on.'}
+    NodeMaintenanceReport:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/NodeMaintenance'}
     RunningWork:
       type: object
       additionalProperties: false
@@ -1508,15 +2961,150 @@ components:
         until:
           description: When a borrowed environment ends at the latest, unless it is renewed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
+    PriorityLevelId:
+      description: Stays the same when a level is renamed or moved.
+      type: integer
+      minimum: 1
+      maximum: 10000
+    PriorityLevelName: {type: string, minLength: 1, maxLength: 64}
+    GivesWay:
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      enum: [nothing, unload, pause, stop]
+    PriorityLevel:
+      type: object
+      additionalProperties: false
+      required: [id, name, givesWay]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+    PriorityDefaults:
+      description: The level of each kind of work that did not choose one.
+      type: object
+      additionalProperties: false
+      required: [database, app, vm, model, sandbox, desktop, browser, simulator]
+      properties:
+        database: {$ref: '#/components/schemas/PriorityLevelId'}
+        app: {$ref: '#/components/schemas/PriorityLevelId'}
+        vm: {$ref: '#/components/schemas/PriorityLevelId'}
+        model: {$ref: '#/components/schemas/PriorityLevelId'}
+        sandbox: {$ref: '#/components/schemas/PriorityLevelId'}
+        desktop: {$ref: '#/components/schemas/PriorityLevelId'}
+        browser: {$ref: '#/components/schemas/PriorityLevelId'}
+        simulator: {$ref: '#/components/schemas/PriorityLevelId'}
+    PriorityLevels:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, projectMaximum, version]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevel'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        projectMaximum:
+          description: The highest level a project may choose, unless it has its own.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        version: {$ref: '#/components/schemas/Version'}
+    PriorityLevelPut:
+      type: object
+      additionalProperties: false
+      required: [name, givesWay]
+      properties:
+        id:
+          description: Absent for a new level.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+    PriorityLevelReplacement:
+      type: object
+      additionalProperties: false
+      required: [id, by]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        by: {$ref: '#/components/schemas/PriorityLevelId'}
+    PriorityLevelsPut:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, projectMaximum]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelPut'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        projectMaximum: {$ref: '#/components/schemas/PriorityLevelId'}
+        replace:
+          description: One entry for each removed level, with the level that takes its work over.
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelReplacement'}
+    PriorityLevelOption:
+      type: object
+      additionalProperties: false
+      required: [id, name, givesWay, allowed]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+        allowed: {type: boolean, description: Whether the project may choose it.}
+    WorkPriority:
+      type: object
+      additionalProperties: false
+      required: [kind, id, level]
+      properties:
+        kind: {enum: [app, vm, database]}
+        id: {$ref: '#/components/schemas/Id'}
+        level: {$ref: '#/components/schemas/PriorityLevelId'}
+    ProjectPriority:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, maximum, work]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelOption'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        maximum:
+          description: The highest level the project may choose.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        work:
+          description: What was given a level of its own.
+          type: array
+          items: {$ref: '#/components/schemas/WorkPriority'}
+    PriorityMaximumPut:
+      type: object
+      additionalProperties: false
+      required: [level]
+      properties:
+        level:
+          description: Null follows the cluster's maximum.
+          anyOf: [{$ref: '#/components/schemas/PriorityLevelId'}, {type: 'null'}]
+    WorkPriorityPut:
+      type: object
+      additionalProperties: false
+      required: [kind, id, level]
+      properties:
+        kind: {enum: [app, vm, database]}
+        id: {$ref: '#/components/schemas/Id'}
+        level:
+          description: Null takes the default of its kind again.
+          anyOf: [{$ref: '#/components/schemas/PriorityLevelId'}, {type: 'null'}]
     WaitingWork:
       type: object
       additionalProperties: false
       required: [work, reason]
       properties:
         work: {$ref: '#/components/schemas/WorkRef'}
-        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.'}
+        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.'}
         since:
-          description: When it was requested. Absent for apps and virtual machines.
+          description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
         reason:
           description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
@@ -1547,7 +3135,7 @@ components:
           maxItems: 1000
           items: {$ref: '#/components/schemas/RunningWork'}
         waiting:
-          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
           type: array
           maxItems: 400
           items: {$ref: '#/components/schemas/WaitingWork'}

@@ -23,12 +23,12 @@ use gpui_kit::App;
 use serde_json::{json, Value};
 
 use super::{
-    changes::{client, send},
-    MutationId,
+    changes::{client, reads_again, send, send_reading},
+    MutationId, MutationState,
 };
 use crate::model::{
     errors::{self, Wording},
-    service_create::ServiceEntry,
+    service_create::{ServiceEntry, SizeEntry},
     service_forms::{CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
@@ -94,6 +94,8 @@ fn vm_spec(entry: &VmEntry) -> VmSpec {
                     gpu_memory_bytes: resources.gpu_memory_bytes,
                 },
                 secrets: entry.secrets.iter().map(|&id| SecretRef { id }).collect(),
+                ssh_keys: None,
+                stopped: None,
                 volumes: entry.volumes.iter().map(|&id| VolumeRef { id }).collect(),
             },
         },
@@ -189,6 +191,7 @@ pub fn create_route(
 fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     let check = |check: &CheckEntry| PermanentHealthCheck {
         port: check.port.clone(),
+        path: None,
         interval_seconds: check.interval_seconds,
         timeout_seconds: check.timeout_seconds,
         failure_threshold: check.failure_threshold,
@@ -216,7 +219,9 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
         health_check: entry.check.as_ref().map(|one| Some(check(one))),
         restart_policy: PermanentRestartPolicy::Always,
         volumes: Vec::new(),
+        temporary_folders: None,
         secrets: Vec::new(),
+        model: None,
     };
     ServiceSpec {
         name: entry.name.clone(),
@@ -228,6 +233,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                // Left out it is off.
+                internet_access: entry.internet.then_some(true),
                 // Only Canaveral itself runs an engine as a service.
                 engine: None,
             },
@@ -235,22 +242,27 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     }
 }
 
-/// Creates a service from its form: `createService`. Answers with the change
-/// and the ID that the service gets.
+/// An ID for something that is not made yet.
+pub fn new_id() -> Id {
+    Uuid::new_v4()
+}
+
+/// Creates a service from its form: `createService`. The ID is a new one, or
+/// the same as before to try again, so that it is never made twice.
 pub fn create_service(
     (organisation, project): (Id, Id),
+    id: Id,
     entry: &ServiceEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
-) -> Result<(MutationId, Id), Wording> {
+) -> Result<MutationId, Wording> {
     let spec = service_spec(entry);
     let body = ServiceWrite {
         manager: None,
         spec,
     };
-    let id = Uuid::new_v4();
     let call = client(cx)?.create_service(organisation, project, id, body);
-    Ok((send(call, false, reload, cx), id))
+    Ok(send(call, false, reload, cx))
 }
 
 /// Whether every field of `input` is in `typed`, what the contract's type made
@@ -414,13 +426,6 @@ fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value
     let Some(container) = spec.pointer_mut(&format!("/workload/config/containers/{index}")) else {
         return spec;
     };
-    let resources = &entry.resources;
-    let amounts = json!({
-        "cpuMillicores": resources.cpu_millicores,
-        "memoryBytes": resources.memory_bytes,
-        "diskBytes": resources.disk_bytes,
-        "gpuMemoryBytes": resources.gpu_memory_bytes,
-    });
     let known = container["ports"].as_array().cloned().unwrap_or_default();
     let ports = entry.ports.iter().map(|(name, port)| {
         let mut one = known
@@ -432,7 +437,7 @@ fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value
         one
     });
     let ports = Value::Array(ports.collect());
-    overlay(container, json!({ "resources": amounts, "ports": ports }));
+    overlay(container, json!({ "ports": ports }));
     match &entry.check {
         Some(check) => {
             let mut typed = json!({
@@ -530,17 +535,74 @@ fn edit_service(
     edit(Kind::Service, place, version, spec, reload, cx)
 }
 
-/// Changes how many copies a service has.
-pub fn edit_copies(
+/// The spec of the service `read` with this many copies, and with the CPUs and
+/// memory of each container that has them here. The rest of what a container
+/// asks for stays.
+fn resized(read: &Value, (copies, each): &SizeEntry) -> Value {
+    let mut spec = read.clone();
+    let config = &mut spec["workload"]["config"];
+    config["replicas"] = json!(copies);
+    for (index, each) in each.iter().enumerate() {
+        let container = config.pointer_mut(&format!("/containers/{index}/resources"));
+        if let (Some(resources), Some((cpu, memory))) = (container, each) {
+            overlay(
+                resources,
+                json!({ "cpuMillicores": cpu, "memoryBytes": memory }),
+            );
+        }
+    }
+    spec
+}
+
+/// Changes how many copies a service has and how much each of them gets.
+pub fn edit_size(
     place: Place,
     version: u64,
     read: &Value,
-    copies: u64,
+    entry: &SizeEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
+    let spec = resized(read, entry);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// The spec of the service `read` after volumes came and went. One comes with
+/// the name of its container and a folder there, and goes without. The rest
+/// of the service stays as it is.
+fn with_volumes(read: &Value, changes: &[(Id, Option<(String, String)>)]) -> Value {
     let mut spec = read.clone();
-    spec["workload"]["config"]["replicas"] = json!(copies);
+    let containers = spec.pointer_mut("/workload/config/containers");
+    let containers = containers.and_then(Value::as_array_mut);
+    for container in containers.into_iter().flatten() {
+        let name = container["name"].as_str().unwrap_or_default().to_owned();
+        let volumes = container.get("volumes").and_then(Value::as_array);
+        let mut volumes = volumes.cloned().unwrap_or_default();
+        let before = volumes.clone();
+        for (volume, to) in changes {
+            let id = volume.to_string();
+            volumes.retain(|used| used["id"] != id.as_str());
+            if let Some((_, path)) = to.as_ref().filter(|(at, _)| *at == name) {
+                volumes.push(json!({ "id": id, "destination": path }));
+            }
+        }
+        if volumes != before {
+            container["volumes"] = json!(volumes);
+        }
+    }
+    spec
+}
+
+/// Attaches volumes to a service and detaches them from it, in one edit.
+pub fn change_volumes(
+    place: Place,
+    version: u64,
+    read: &Value,
+    changes: &[(Id, Option<(String, String)>)],
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let spec = with_volumes(read, changes);
     edit_service(place, version, read, spec, reload, cx)
 }
 
@@ -559,6 +621,38 @@ pub fn set_stopped(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Lets a service open connections to the internet, or no longer. An edit
+/// keeps what it leaves out, so this says it also when it is off.
+pub fn set_internet(
+    place: Place,
+    version: u64,
+    read: &Value,
+    internet: bool,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    spec["workload"]["config"]["internetAccess"] = json!(internet);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Replaces every copy of a service. Its settings stay, so this asks for no
+/// version. A refusal can mean that the service is no longer as it was read,
+/// so then it is read again too.
+pub fn restart(
+    (organisation, project, id): Place,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let client: CanaveralClient = client(cx)?;
+    let call = client.restart_service(organisation, project, id).untyped();
+    let again = |state: &MutationState| match state {
+        MutationState::Failed(error) if errors::restart_found_other(error) => true,
+        state => reads_again(state, true),
+    };
+    Ok(send_reading(call, again, reload, cx))
+}
+
 /// Changes container `index` of a service from its form.
 pub fn edit_container(
     place: Place,
@@ -572,17 +666,85 @@ pub fn edit_container(
     edit_service(place, version, read, spec, reload, cx)
 }
 
-/// Edits a resource of `kind` with a spec typed as JSON, sent as it is, as
-/// `canaveral permanent edit` sends a file.
+/// Gives container `index` of a service the secret `secret`, or takes it away.
+pub fn edit_secrets(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, secret, give): (usize, Id, bool),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let path = format!("/workload/config/containers/{index}/secrets");
+    if let Some(secrets) = spec.pointer_mut(&path).and_then(Value::as_array_mut) {
+        let one = json!({ "id": secret });
+        let same = |known: &Value| known["id"] == one["id"];
+        match give {
+            true if secrets.iter().any(same) => {}
+            true => secrets.push(one),
+            false => secrets.retain(|known| !same(known)),
+        }
+    }
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Gives a container of a service a volume at a folder, or takes the volume
+/// from the service when there is no folder. The volume and its data stay.
+pub fn edit_volumes(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (volume, given): (Id, Option<(usize, String)>),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let containers = spec.pointer_mut("/workload/config/containers");
+    let containers = containers.and_then(Value::as_array_mut);
+    let volume = json!(volume);
+    for (index, container) in containers.into_iter().flatten().enumerate() {
+        let Some(volumes) = container.get_mut("volumes").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        // One place in the service: the contract takes a volume once.
+        volumes.retain(|known| known["id"] != volume);
+        if let Some((_, folder)) = given.as_ref().filter(|(to, _)| *to == index) {
+            volumes.push(json!({ "id": volume, "destination": folder }));
+        }
+    }
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Says of each field that `read` has and `spec` does not that it goes. The
+/// API lays an edit over what there is, so a field that is only left out would
+/// stay, such as an access that someone took away.
+fn take_out(read: &Value, spec: &mut Value) {
+    let (Some(read), Some(spec)) = (read.as_object(), spec.as_object_mut()) else {
+        return;
+    };
+    for (name, read) in read {
+        match spec.get_mut(name) {
+            Some(spec) => take_out(read, spec),
+            None => {
+                spec.insert(name.clone(), Value::Null);
+            }
+        }
+    }
+}
+
+/// Edits a resource of `kind` with a spec typed as JSON, which replaces the
+/// one that was `read`, also as JSON.
 pub fn edit_from_json(
     kind: Kind,
     place: Place,
     version: u64,
-    text: &str,
+    (read, text): (&str, &str),
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let spec = spec_object(text)?;
+    let mut spec = spec_object(text)?;
+    take_out(&spec_object(read)?, &mut spec);
     edit(kind, place, version, spec, reload, cx)
 }
 
@@ -669,9 +831,66 @@ mod tests {
                 "resources": { "cpuMillicores": 1000, "memoryBytes": 1, "diskBytes": 1,
                                "gpuMemoryBytes": 0, "burst": 2 },
                 "secrets": [ { "id": SECRET, "mount": "/run/secret" } ],
+                "sshKeys": ["ssh-ed25519 AAAA example"], "stopped": true,
                 "volumes": [],
             } },
         })
+    }
+
+    #[test]
+    fn volumes_come_and_go_without_touching_the_rest_of_a_service() {
+        let id = |number: u8| format!("3c000000-0000-4000-8000-0000000000{number:02x}");
+        let (stays, goes, comes) = (id(1), id(2), id(3));
+        let service = |first: Value, second: Value| {
+            json!({ "name": "api", "later": 1, "workload": { "kind": "service", "config": {
+                "replicas": 1, "containers": [
+                    { "name": "api", "burst": 2, "volumes": first },
+                    { "name": "side", "volumes": second },
+                ],
+            } } })
+        };
+        let read = service(
+            json!([{ "id": stays, "destination": "/data", "later": true }]),
+            json!([{ "id": goes, "destination": "/data" }]),
+        );
+        let changes = [
+            (goes.parse().unwrap(), None),
+            (
+                comes.parse().unwrap(),
+                Some(("side".into(), "/files".into())),
+            ),
+        ];
+        let wanted = service(
+            json!([{ "id": stays, "destination": "/data", "later": true }]),
+            json!([{ "id": comes, "destination": "/files" }]),
+        );
+        assert_eq!(with_volumes(&read, &changes), wanted);
+        assert_eq!(with_volumes(&read, &[]), read);
+        // What is there already goes to its new folder, and is not there twice.
+        let old = Some(("api".into(), "/old".into()));
+        let moved = [(goes.parse().unwrap(), old)];
+        let first = json!([{ "id": stays, "destination": "/data", "later": true },
+                           { "id": goes, "destination": "/old" }]);
+        assert_eq!(with_volumes(&read, &moved), service(first, json!([])));
+    }
+
+    #[test]
+    fn a_container_that_names_no_volumes_can_get_one() {
+        let service = |container: Value| {
+            json!({ "workload": { "config": {
+                "containers": [container, { "name": "side" }],
+            } } })
+        };
+        let id = "3c000000-0000-4000-8000-000000000001";
+        let to = Some(("api".into(), "/data".into()));
+        let wanted = json!({ "name": "api", "volumes": [{ "id": id, "destination": "/data" }] });
+        assert_eq!(
+            with_volumes(
+                &service(json!({ "name": "api" })),
+                &[(id.parse().unwrap(), to)]
+            ),
+            service(wanted),
+        );
     }
 
     fn entry(platform: Platform) -> VmEntry {
@@ -712,6 +931,24 @@ mod tests {
     }
 
     #[test]
+    fn what_is_taken_out_of_the_json_goes() {
+        let read = json!({ "name": "api", "schemaVersion": 1, "workload": { "config": {
+            "internetAccess": true, "replicas": 2, "containers": [{ "a": 1, "b": 2 }] } } });
+        let mut spec = json!({ "name": "api", "schemaVersion": 1, "later": 1,
+            "workload": { "config": { "replicas": 3, "containers": [{ "a": 1 }] } } });
+        take_out(&read, &mut spec);
+        // A list replaces the one there was, so nothing is said of its parts.
+        assert_eq!(
+            spec,
+            json!({ "name": "api", "schemaVersion": 1, "later": 1, "workload": { "config": {
+                "internetAccess": null, "replicas": 3, "containers": [{ "a": 1 }] } } })
+        );
+        let mut same = read.clone();
+        take_out(&read, &mut same);
+        assert_eq!(same, read);
+    }
+
+    #[test]
     fn a_change_of_a_container_keeps_what_the_form_does_not_cover() {
         let read = json!({ "name": "web", "schemaVersion": 1, "future": 1, "workload": {
             "kind": "service", "config": { "architecture": "x86_64", "replicas": 1, "containers": [
@@ -723,7 +960,6 @@ mod tests {
                   "healthCheck": { "port": "http", "intervalSeconds": 10, "timeoutSeconds": 5,
                                    "failureThreshold": 3, "later": 3 } } ] } } });
         let mut entry = ContainerEntry {
-            resources: forms::amounts("500, 1 bytes, 0, 0").unwrap(),
             ports: vec![("http".into(), 8080)],
             check: Some(CheckEntry {
                 port: "http".into(),
@@ -736,12 +972,10 @@ mod tests {
         // The form as read changes nothing.
         assert_eq!(edited_container(&read, 1, &entry), read);
 
-        entry.resources.cpu_millicores = 1000;
         entry.ports = vec![("http".into(), 8081), ("metrics".into(), 9090)];
         entry.check.as_mut().unwrap().interval_seconds = 30;
         let mut expected = read.clone();
         let container = &mut expected["workload"]["config"]["containers"][1];
-        container["resources"]["cpuMillicores"] = json!(1000);
         container["ports"] = json!([{ "name": "http", "port": 8081, "later": 2 },
                                     { "name": "metrics", "port": 9090 }]);
         container["healthCheck"]["intervalSeconds"] = json!(30);
@@ -750,6 +984,16 @@ mod tests {
         entry.check = None;
         expected["workload"]["config"]["containers"][1]["healthCheck"] = Value::Null;
         assert_eq!(edited_container(&read, 1, &entry), expected);
+
+        // Its size is another change, which keeps the rest as well.
+        let resize = |each| resized(&read, &(3, vec![None, each]));
+        let mut expected = read.clone();
+        expected["workload"]["config"]["replicas"] = json!(3);
+        assert_eq!(resize(None), expected);
+        expected["workload"]["config"]["containers"][1]["resources"] = json!({
+            "cpuMillicores": 1000, "memoryBytes": 2, "diskBytes": 0, "gpuMemoryBytes": 0,
+            "burst": 2 });
+        assert_eq!(resize(Some((1000, 2))), expected);
     }
 
     #[test]

@@ -1,5 +1,9 @@
 use super::*;
 use crate::apply::mutation::PlacementHolds;
+use canaveral_domain_cluster::KEEP_ROOM_AFTER_SECONDS;
+
+#[path = "ephemeral_tests/pause.rs"]
+mod pause;
 
 const PROJECT: ProjectScope = ProjectScope {
     organisation_id: Uuid::from_u128(10_001),
@@ -23,7 +27,9 @@ fn spec(cpu_count: u64) -> EphemeralSpec {
         duration_seconds: 100,
         access: BTreeSet::new(),
         priority: 1,
+        level: None,
         preemptible: false,
+        pause_at_end: false,
         queue_deadline: 500,
     }
 }
@@ -177,6 +183,27 @@ fn bind_live(tx: &impl Reader, mutation: &mut Mutation) {
             ..
         }
         | Mutation::FailEphemeral {
+            project,
+            request_id,
+            generation,
+            ..
+        }
+        | Mutation::PauseEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::ResumeEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::AdmitResumedEphemeral {
+            project,
+            request_id,
+            generation,
+        }
+        | Mutation::PausedEphemeral {
             project,
             request_id,
             generation,
@@ -862,7 +889,7 @@ fn admit_and_clear(tx: &mut MemoryTransaction, owner: Actor, op: u64) -> Ephemer
 }
 
 #[test]
-fn ephemeral_fairness_bounds_and_priority_age() {
+fn ephemeral_fairness_bounds_and_priority_order() {
     // One organisation shards its backlog into four projects. It still gets
     // one of every two equal-cost turns. Each of its projects gets one of eight.
     let (mut tx, _, owner, account) = world();
@@ -982,7 +1009,8 @@ fn ephemeral_fairness_bounds_and_priority_age() {
             EphemeralState::Waiting,
         );
     }
-    for turn in 0..56 {
+    // A number waits as a level now: 0 is Low and 7 is High.
+    for turn in 0..57 {
         assert_ne!(
             admit_and_clear(&mut tx, owner, 100 + 3 * turn).request_id,
             id(1)
@@ -1097,7 +1125,9 @@ fn run_generated(seed: u64, turns: u64) {
                         EphemeralSpec {
                             duration_seconds: 4 + rng.next(9) as u32,
                             priority: rng.next(8) as u8,
+                            level: None,
                             preemptible: rng.next(2) == 1,
+                            pause_at_end: false,
                             queue_deadline: at + 3 + rng.next(25),
                             ..spec(100 + rng.next(601))
                         },
@@ -1444,11 +1474,17 @@ fn measure_admission_at_scale(distinct: bool) {
             (100, 1)
         }
     };
+    // All of them waited too long, so a machine is kept free for one.
+    let now = 10 + KEEP_ROOM_AFTER_SECONDS;
     tx.put(
         RecordKey::EphemeralQueue,
         Record::EphemeralQueue({
             let mut queue = environment::Queue::default();
-            queue.seed(size, size);
+            let mut classes = BTreeMap::new();
+            for index in 0..size {
+                *classes.entry(shape(index).1.into()).or_insert(0) += 1;
+            }
+            queue.seed(size, size, classes);
             queue
         }),
     )
@@ -1500,6 +1536,7 @@ fn measure_admission_at_scale(distinct: bool) {
             id: request_id,
             spec: EphemeralSpec {
                 priority,
+                queue_deadline: now + 1_000,
                 ..spec(size)
             },
             created_at: 10,
@@ -1517,7 +1554,15 @@ fn measure_admission_at_scale(distinct: bool) {
             resource.clone(),
         );
         tx.put(
-            environment::priority_key(scope, priority, index),
+            environment::priority_key(scope, priority.into(), index),
+            Record::Resource(resource.clone()),
+        )
+        .unwrap();
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(
+                Collection::EphemeralWaiting,
+                id(index.into()),
+            ))),
             Record::Resource(resource.clone()),
         )
         .unwrap();
@@ -1532,15 +1577,30 @@ fn measure_admission_at_scale(distinct: bool) {
             100
         );
     }
+    // The sweep decides which one, a few rows at a time, so neither it nor an
+    // admission looks through the whole queue.
+    let started = std::time::Instant::now();
+    advance_fixture_clock(&mut tx, now).unwrap();
+    let sweep = started.elapsed();
+    let queue = environment::queue(&tx).unwrap();
+    assert_eq!(queue.kept_for().first(), Some(&0));
+    let reader = AdmissionReads {
+        inner: &tx,
+        requests: std::cell::Cell::new(0),
+        shapes: std::cell::Cell::new(0),
+    };
+    choose(&reader, now).unwrap();
+    let read = reader.requests.get() + reader.shapes.get();
+    assert!(read <= 300, "{read} rows for one admission");
     let started = std::time::Instant::now();
     let first = admit_and_confirm_failure(&mut tx, 1);
     let single = started.elapsed();
-    // The first project in rank order serves its oldest request of the
-    // highest priority.
+    // The first project in rank order serves its oldest request on the
+    // highest level.
     assert_eq!(first.project, project(1, 10_000));
     assert_eq!(
         first.request_id,
-        id(if distinct { 75 * 1_000 + 1 } else { 1 })
+        id(if distinct { 50 * 1_000 + 1 } else { 1 })
     );
     // Distinct shapes make each admission walk up to 100 fit groups, so that
     // run drains half as many under the same bound.
@@ -1552,8 +1612,9 @@ fn measure_admission_at_scale(distinct: bool) {
     let elapsed = drain.elapsed();
     let shapes = if distinct { "distinct" } else { "repeated" };
     eprintln!(
-        "100,000 waiting across 1,000 projects, {shapes} shapes: {single:?} single, {elapsed:?} for {turns}"
+        "100,000 waiting across 1,000 projects, {shapes} shapes: {sweep:?} sweep, {single:?} single, {elapsed:?} for {turns}"
     );
+    assert!(sweep < std::time::Duration::from_millis(100), "{sweep:?}");
     assert!(single < std::time::Duration::from_millis(100), "{single:?}");
     assert!(elapsed < std::time::Duration::from_secs(30), "{elapsed:?}");
 }
@@ -1914,6 +1975,7 @@ fn ephemeral_preemption_is_scoped_minimal_and_cancellable() {
     for (n, size) in [(1, 200), (2, 200), (3, 600)] {
         let value = EphemeralSpec {
             priority: n as u8,
+            level: None,
             preemptible: true,
             ..spec(size)
         };
@@ -2285,7 +2347,8 @@ fn ephemeral_equal_charge_bounds_hold_for_generated_arrivals() {
                         // the failover reserve (1,000 - 150 millicores).
                         101 + rng.next(max_cpu - 100)
                     };
-                    jobs.push((scope, cpu, rng.next(8) as u8));
+                    // Numbers of one level: a higher level would go first.
+                    jobs.push((scope, cpu, 2 + rng.next(4) as u8));
                 }
             }
         }
@@ -2540,9 +2603,9 @@ impl Reader for AdmissionReads<'_> {
         let rows = self.inner.objects(collection, after, limit)?;
         let counter = match collection {
             Collection::EphemeralShapes { .. } => &self.shapes,
-            Collection::EphemeralShapeQueue { .. } | Collection::EphemeralPriority { .. } => {
-                &self.requests
-            }
+            Collection::EphemeralShapeQueue { .. }
+            | Collection::EphemeralPriority { .. }
+            | Collection::EphemeralWaiting => &self.requests,
             _ => return Ok(rows),
         };
         counter.set(counter.get() + rows.len());
@@ -2643,7 +2706,11 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
             .unwrap();
         }
         let mut queue = environment::queue(&tx).unwrap();
-        queue.seed(u64::from(waiting) + 1, u64::from(waiting) + 2);
+        queue.seed(
+            u64::from(waiting) + 1,
+            u64::from(waiting) + 2,
+            [(1, u64::from(waiting) + 1)].into(),
+        );
         tx.put(RecordKey::EphemeralQueue, Record::EphemeralQueue(queue))
             .unwrap();
         for scope in EphemeralScope::for_project(PROJECT) {
@@ -2666,7 +2733,8 @@ fn ephemeral_admission_skips_whole_nonfitting_shapes() {
         let planning = start.elapsed();
         assert_eq!(next.project, other);
         assert_eq!(reader.shapes.get(), 2);
-        assert_eq!(reader.requests.get(), 1);
+        // One for each project to see that it takes part, and the chosen one.
+        assert_eq!(reader.requests.get(), 3);
         let start = std::time::Instant::now();
         let applied = send(
             &mut tx,
@@ -3451,12 +3519,9 @@ fn ephemeral_fairness_holds_after_service_counters_saturate() {
     for pair in served.windows(2) {
         assert_ne!(pair[0], pair[1], "{served:?}");
     }
-    // The priority-0 request ages across the turn counter's wrap and is
-    // admitted once it reaches priority 1 and is the oldest there: after
-    // at most eight of its project's admissions, plus the three older
-    // priority-1 requests queued ahead of it.
-    let aged = aged.expect("aged request was never admitted");
-    assert!(aged <= 8 + 1, "admitted at project turn {aged}");
+    // Priorities 0 and 1 are one level, so the oldest goes first, also across
+    // the turn counter's wrap.
+    assert_eq!(aged, Some(1));
 }
 
 #[test]
@@ -5915,9 +5980,14 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
     let first = id(10_401);
     let mut submitted = command(actor, 1, None, submit(PROJECT, first, spec(10)));
     submitted.at = 10;
-    let plan = environment::prepare(&tx, identify(&tx, actor, 10).unwrap(), &submitted)
-        .ok()
-        .unwrap();
+    let plan = environment::prepare(
+        &tx,
+        identify(&tx, actor, 10).unwrap(),
+        &submitted,
+        CommandRules::CURRENT,
+    )
+    .ok()
+    .unwrap();
     assert_eq!(
         plan.lease_generations,
         [LeaseGeneration::Started {
@@ -6030,12 +6100,520 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
         seen,
         [issued(1), None, issued(2), None, issued(3), None, issued(4)]
     );
-    // Every stored domain row, as the commit before the handoff left them.
+    // Every stored domain row, as the commit before the handoff left them,
+    // with the queue counting what waits for each level.
     assert_eq!(
         digest,
-        "272fd9b7a89ba419968bce728508b2545178db75e14f72d4afbfe866d5f0cb00"
+        "f6319e4cdd22706edac776abc73b19f03cf9c5b7cf1a2f989a285d4c25117feb"
     );
 }
 
+const SANDBOX: [u64; 4] = [1000, 1 << 20, 512, 0];
+
+fn sandbox(image: &str) -> EphemeralSpec {
+    EphemeralSpec {
+        image: image.into(),
+        resources: amounts(SANDBOX),
+        ..spec(0)
+    }
+}
+
+/// A host with room for `slots` sandboxes.
+fn sandbox_world(slots: u64) -> (MemoryTransaction, Actor) {
+    let (mut tx, _, owner, _) = world();
+    let mut node = fixture_node(&tx, HOST);
+    node.inventory = inventory([8, 1 << 30, 1 << 30, 0], AT);
+    node.cluster.budgets = NodeBudgets {
+        ephemeral: amounts(SANDBOX.map(|amount| amount * slots)),
+        ..Default::default()
+    };
+    put_node(&mut tx, node);
+    (tx, owner)
+}
+
+fn read_at_ten(tx: &impl Reader, actor: Actor, kind: QueryKind) -> Result<View, ErrorCode> {
+    read_view(
+        tx,
+        Query {
+            actor,
+            at: 10,
+            kind,
+        },
+    )
+    .unwrap()
+    .map(|view| view.value)
+}
+
+fn offer(node: NodeActor, images: &[&str]) -> EphemeralOffer {
+    EphemeralOffer {
+        node,
+        kind: EphemeralKind::LinuxSandbox,
+        workload_kind: WorkloadKind::General,
+        access: BTreeSet::new(),
+        largest: amounts(SANDBOX),
+        images: images
+            .iter()
+            .map(|name| EphemeralImage {
+                project: Some(PROJECT),
+                name: (*name).into(),
+                architecture: "aarch64".into(),
+            })
+            .collect(),
+    }
+}
+
+fn choose_offered(tx: &impl Reader, offers: &[EphemeralOffer]) -> Option<EphemeralAdmission> {
+    match read_at_ten(
+        tx,
+        CONTROL_ACTOR,
+        QueryKind::PlanOfferedEphemeral(offers.to_vec()),
+    ) {
+        Ok(View::EphemeralAdmission(next)) => next,
+        other => panic!("expected an admission: {other:?}"),
+    }
+}
+
+#[test]
+fn an_offered_admission_picks_only_what_a_node_offers() {
+    let (mut tx, owner) = sandbox_world(2);
+    let (first, second) = (id(9_001), id(9_002));
+    for (op, request, image) in [(9_001, first, "elsewhere:1"), (9_002, second, "here:1")] {
+        send(
+            &mut tx,
+            owner,
+            op,
+            10,
+            submit(PROJECT, request, sandbox(image)),
+        );
+    }
+    // From committed state alone the first request is next.
+    assert_eq!(choose(&tx, 10).unwrap().request_id, first);
+    assert_eq!(choose_offered(&tx, &[]), None);
+    assert_eq!(choose_offered(&tx, &[offer(SECOND, &["here:1"])]), None);
+    let replaced = NodeActor {
+        incarnation: HOST.incarnation + 1,
+        ..HOST
+    };
+    assert_eq!(choose_offered(&tx, &[offer(replaced, &["here:1"])]), None);
+    let expected = choose_offered(&tx, &[offer(HOST, &["here:1"])]).unwrap();
+    assert_eq!((expected.request_id, expected.node), (second, HOST));
+
+    // The command that plans from committed state refuses this plan, so a
+    // node of an older version can never apply it in another way.
+    let lease_id = id(9_010);
+    assert_eq!(
+        send(
+            &mut tx,
+            CONTROL_ACTOR,
+            9_003,
+            10,
+            Mutation::AdmitEphemeral { expected, lease_id },
+        ),
+        Applied::Rejected(ErrorCode::EphemeralAdmissionChanged)
+    );
+    let admit = Mutation::AdmitOfferedEphemeral { expected, lease_id };
+    for actor in [owner, HOST_ACTOR] {
+        assert!(matches!(
+            send(&mut tx, actor, 9_004, 10, admit.clone()),
+            Applied::Rejected(_)
+        ));
+    }
+    state(
+        send(&mut tx, CONTROL_ACTOR, 9_005, 10, admit),
+        EphemeralState::Admitted,
+    );
+
+    let on_node = |tx: &MemoryTransaction, node| match read_at_ten(
+        tx,
+        CONTROL_ACTOR,
+        QueryKind::NodeEphemerals { node },
+    ) {
+        Ok(View::NodeEphemerals(found)) => found.iter().map(|value| value.id).collect::<Vec<_>>(),
+        other => panic!("expected requests: {other:?}"),
+    };
+    assert_eq!(on_node(&tx, HOST), [second]);
+    assert!(on_node(&tx, SECOND).is_empty());
+    assert!(on_node(&tx, replaced).is_empty());
+    // An ended lease stays listed until its node confirms the removal.
+    let of = |tx: &MemoryTransaction| request_state(tx, PROJECT, second).generation;
+    let release = Mutation::ReleaseEphemeral {
+        project: PROJECT,
+        request_id: second,
+        generation: of(&tx),
+    };
+    state(
+        send(&mut tx, owner, 9_006, 11, release),
+        EphemeralState::Released,
+    );
+    assert_eq!(on_node(&tx, HOST), [second]);
+    let destroy = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: second,
+        generation: of(&tx),
+        lease_id,
+    };
+    send(&mut tx, HOST_ACTOR, 9_007, 12, destroy);
+    assert!(on_node(&tx, HOST).is_empty());
+}
+
+#[test]
+fn an_offered_admission_uses_the_place_that_was_cleared_for_it() {
+    let (mut tx, owner) = sandbox_world(1);
+    let (victim, urgent) = (id(9_001), id(9_002));
+    let offers = [offer(HOST, &["here:1"])];
+    let admit = |tx: &mut MemoryTransaction, op, lease| {
+        let expected = choose_offered(tx, &offers).unwrap();
+        let admit = Mutation::AdmitOfferedEphemeral {
+            expected,
+            lease_id: id(lease),
+        };
+        state(
+            send(tx, CONTROL_ACTOR, op, 10, admit),
+            EphemeralState::Admitted,
+        );
+        expected.request_id
+    };
+    let low = EphemeralSpec {
+        priority: 0,
+        preemptible: true,
+        ..sandbox("here:1")
+    };
+    send(&mut tx, owner, 9_001, 10, submit(PROJECT, victim, low));
+    assert_eq!(admit(&mut tx, 9_002, 9_010), victim);
+    let high = EphemeralSpec {
+        priority: 7,
+        ..sandbox("here:1")
+    };
+    send(&mut tx, owner, 9_003, 10, submit(PROJECT, urgent, high));
+    let trigger = EphemeralPreemption::HigherPriority {
+        project: PROJECT,
+        request_id: urgent,
+        generation: LIVE,
+    };
+    let notice = Mutation::NoticeEphemeralPreemption { trigger };
+    let noticed = notices(send(&mut tx, CONTROL_ACTOR, 9_004, 10, notice));
+    assert_eq!(noticed.len(), 1);
+    let release = Mutation::ReleaseEphemeral {
+        project: PROJECT,
+        request_id: victim,
+        generation: LIVE,
+    };
+    send(&mut tx, owner, 9_005, 10, release);
+    let destroy = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: victim,
+        generation: LIVE,
+        lease_id: id(9_010),
+    };
+    send(&mut tx, HOST_ACTOR, 9_006, 10, destroy);
+    assert_eq!(admit(&mut tx, 9_007, 9_011), urgent);
+}
+
+#[test]
+fn an_offered_admission_is_refused_once_its_plan_no_longer_holds() {
+    let request = id(9_001);
+    type Change = fn(&mut MemoryTransaction, Actor);
+    let changes: [(&str, Change); 4] = [
+        ("the request was cancelled", |tx, owner| {
+            let cancel = Mutation::CancelEphemeral {
+                project: PROJECT,
+                request_id: id(9_001),
+                generation: LIVE,
+            };
+            send(tx, owner, 9_002, 10, cancel);
+        }),
+        ("the node changed its reservations", |tx, owner| {
+            let other = id(9_003);
+            send(
+                tx,
+                owner,
+                9_003,
+                10,
+                submit(PROJECT, other, sandbox("other:1")),
+            );
+            let expected = choose_offered(tx, &[offer(HOST, &["other:1"])]).unwrap();
+            let admit = Mutation::AdmitOfferedEphemeral {
+                expected,
+                lease_id: id(9_011),
+            };
+            state(
+                send(tx, CONTROL_ACTOR, 9_004, 10, admit),
+                EphemeralState::Admitted,
+            );
+        }),
+        ("the node stopped hosting", |tx, _| {
+            let mut node = fixture_node(tx, HOST);
+            node.cluster.roles.host.clear();
+            put_node(tx, node);
+        }),
+        ("the organisation was disabled", |tx, _| {
+            let subject = Subject::Object(obj(Collection::Organisations, PROJECT.organisation_id));
+            let Some(Record::Resource(Resource::Organisation(mut organisation))) =
+                tx.get(&RecordKey::Subject(subject)).unwrap()
+            else {
+                panic!("missing organisation");
+            };
+            organisation.state = OrganisationState::Disabled;
+            put_resource(tx, subject, Resource::Organisation(organisation));
+        }),
+    ];
+    for (reason, change) in changes {
+        let (mut tx, owner) = sandbox_world(3);
+        send(
+            &mut tx,
+            owner,
+            9_001,
+            10,
+            submit(PROJECT, request, sandbox("here:1")),
+        );
+        let expected = choose_offered(&tx, &[offer(HOST, &["here:1"])]).unwrap();
+        change(&mut tx, owner);
+        let admit = Mutation::AdmitOfferedEphemeral {
+            expected,
+            lease_id: id(9_010),
+        };
+        assert_eq!(
+            send(&mut tx, CONTROL_ACTOR, 9_005, 10, admit),
+            Applied::Rejected(ErrorCode::EphemeralAdmissionChanged),
+            "{reason}"
+        );
+    }
+}
+
+#[test]
+fn an_offer_covers_only_whole_sizes_up_to_its_largest() {
+    let offered = offer(HOST, &["here:1"]);
+    assert!(offered.covers(PROJECT, &sandbox("here:1")));
+    for resources in [
+        [999, 1 << 20, 512, 0],
+        [2000, 1 << 20, 512, 0],
+        [1000, (1 << 20) - 1, 512, 0],
+        [1000, 1 << 20, 511, 0],
+        [1000, 1 << 20, 0, 0],
+        [1000, 1 << 20, 512, 1],
+    ] {
+        let spec = EphemeralSpec {
+            resources: amounts(resources),
+            ..sandbox("here:1")
+        };
+        assert!(!offered.covers(PROJECT, &spec), "{resources:?}");
+    }
+    let other = EphemeralSpec {
+        architecture: "x86_64".into(),
+        ..sandbox("here:1")
+    };
+    assert!(!offered.covers(PROJECT, &other));
+    assert!(!offered.covers(project(1, 2), &sandbox("here:1")));
+}
+
+/// A Mac that lends simulators to every project of one organisation.
+fn simulator_world() -> (MemoryTransaction, Actor, EphemeralOffer) {
+    let (mut tx, owner) = sandbox_world(1);
+    let mut node = fixture_node(&tx, HOST);
+    node.inventory.platform = HostPlatform::Macos;
+    node.cluster.roles.host = [HostRole::MobileDevice].into();
+    node.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: PROJECT.organisation_id,
+    };
+    put_node(&mut tx, node);
+    let phone = EphemeralImage {
+        project: None,
+        name: "iPhone-17e@iOS-27-3".into(),
+        architecture: "aarch64".into(),
+    };
+    let offer = EphemeralOffer {
+        node: HOST,
+        kind: EphemeralKind::MobileDevice,
+        workload_kind: WorkloadKind::IosSimulator,
+        access: [NetworkAccess::Internet].into(),
+        largest: SIMULATOR_RESOURCES.add(SIMULATOR_RESOURCES),
+        images: [phone].into(),
+    };
+    (tx, owner, offer)
+}
+
+#[test]
+fn a_simulator_is_offered_to_every_project_but_only_as_what_it_is() {
+    let (_, _, offer) = simulator_world();
+    let simulator = EphemeralSpec {
+        kind: EphemeralKind::MobileDevice,
+        workload_kind: WorkloadKind::IosSimulator,
+        access: [NetworkAccess::Internet].into(),
+        resources: SIMULATOR_RESOURCES,
+        ..sandbox("iPhone-17e@iOS-27-3")
+    };
+    for scope in [PROJECT, project(1, 2)] {
+        assert!(offer.covers(scope, &simulator));
+    }
+    let mut hidden_network = simulator.clone();
+    hidden_network.access.clear();
+    let mut too_small = simulator.clone();
+    too_small.resources.memory_bytes -= 1;
+    let mut elsewhere = simulator.clone();
+    elsewhere.image = "iPhone-17e@iOS-27-2".into();
+    for spec in [hidden_network, too_small, elsewhere] {
+        assert!(!offer.covers(PROJECT, &spec), "{spec:?}");
+    }
+    let mut full = offer;
+    full.largest.memory_bytes = 0;
+    assert!(!full.covers(PROJECT, &simulator));
+}
+
+#[test]
+fn a_project_reads_what_it_can_ask_for_without_the_nodes() {
+    let (mut tx, owner, mut offer) = simulator_world();
+    // Without room now a request waits, so the device still shows.
+    offer.largest.memory_bytes = 0;
+    let choices = |tx: &MemoryTransaction, actor, project| {
+        let offers = vec![offer.clone()];
+        read_at_ten(tx, actor, QueryKind::EphemeralChoices { project, offers })
+    };
+    let images = |view| -> Vec<String> {
+        match view {
+            Ok(View::EphemeralChoices(found)) => {
+                found.into_iter().map(|choice| choice.image).collect()
+            }
+            other => panic!("expected choices: {other:?}"),
+        }
+    };
+    let phone = ["iPhone-17e@iOS-27-3".to_owned()];
+    assert_eq!(images(choices(&tx, owner, PROJECT)), phone);
+    assert!(choices(&tx, HOST_ACTOR, PROJECT).is_err());
+    assert!(choices(&tx, owner, project(77, 78)).is_err());
+
+    let node = fixture_node(&tx, HOST);
+    let mut shared = node.clone();
+    shared.cluster.tenancy = NodeTenancy::Shared;
+    let mut other = node.clone();
+    other.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(77),
+    };
+    let mut no_role = node.clone();
+    no_role.cluster.roles.host.clear();
+    let mut replaced = node;
+    replaced.cluster.incarnation += 1;
+    for changed in [shared, other, no_role, replaced] {
+        put_node(&mut tx, changed);
+        assert_eq!(images(choices(&tx, owner, PROJECT)), [""; 0]);
+    }
+}
+
+#[test]
+fn a_sandbox_explains_that_no_node_has_kvm() {
+    let (mut tx, owner) = sandbox_world(1);
+    let request = id(9_001);
+    send(
+        &mut tx,
+        owner,
+        9_001,
+        10,
+        submit(PROJECT, request, sandbox("here:1")),
+    );
+    let explained = |tx: &MemoryTransaction| {
+        let kind = QueryKind::ExplainEphemeral {
+            project: PROJECT,
+            request_id: request,
+        };
+        match read_at_ten(tx, owner, kind) {
+            Ok(View::EphemeralPlacement(placement)) => (placement.fits, placement.reason),
+            other => panic!("expected an explanation: {other:?}"),
+        }
+    };
+    let report = |tx: &mut MemoryTransaction, actors: &[NodeActor], kvm| {
+        for actor in actors {
+            let mut node = fixture_node(tx, *actor);
+            node.inventory.virtualisation = Some(VirtualisationInventory {
+                kvm,
+                apple_virtualization: None,
+                nested: None,
+                windows_uefi: None,
+                windows_vtpm: None,
+            });
+            put_node(tx, node);
+        }
+    };
+    // Nodes that do not report it may have it.
+    assert_eq!(explained(&tx), (true, None));
+    report(&mut tx, &[CONTROL, HOST, SECOND], Some(false));
+    assert_eq!(explained(&tx), (false, Some(ErrorCode::PlatformMismatch)));
+    // One node with KVM and no room is a matter of waiting, not of KVM.
+    report(&mut tx, &[SECOND], Some(true));
+    assert_eq!(explained(&tx), (false, Some(ErrorCode::Unavailable)));
+    report(&mut tx, &[HOST], Some(true));
+    assert_eq!(explained(&tx), (true, None));
+}
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
+
+/// The node keeps the last version of a request that it saw, and refuses to
+/// end it for an older one.
+#[test]
+fn a_restored_lease_ends_although_its_node_saw_it_renewed() {
+    const MARGIN: u64 = 1 << 40;
+    let (mut tx, _, owner, _) = world();
+    let [running, waiting] = [id(9_701), id(9_702)];
+    for (op, request) in [(1, running), (2, waiting)] {
+        send(&mut tx, owner, op, 10, submit(PROJECT, request, blocker()));
+    }
+    let lease_id = id(9_703);
+    admit_live(&mut tx, 3, 11, lease_id);
+    let ready = Mutation::ReadyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    state(
+        send(&mut tx, HOST_ACTOR, 4, 12, ready),
+        EphemeralState::Ready,
+    );
+
+    // The node before the restore renews the lease after the backup.
+    let mut lost = tx.clone();
+    let renew = Mutation::RenewEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        deadline: 300,
+    };
+    state(send(&mut lost, owner, 5, 13, renew), EphemeralState::Ready);
+    let seen = request_state(&lost, PROJECT, running);
+
+    let before = [running, waiting].map(|request| request_state(&tx, PROJECT, request));
+    let keys = tx.rows().keys().cloned().collect();
+    crate::persistence::supersede_predecessor(&mut tx, keys, MARGIN).unwrap();
+    assert_invariants(&tx, &"a restore with a lease");
+    let restored = request_state(&tx, PROJECT, running);
+    assert!(restored.version > seen.version + MARGIN / 2);
+    assert_eq!(
+        restored,
+        EphemeralRequest {
+            version: before[0].version + MARGIN,
+            ..before[0].clone()
+        }
+    );
+    // No node has a request that waits.
+    assert_eq!(request_state(&tx, PROJECT, waiting), before[1]);
+
+    // It ends at the deadline that was restored, and its room is free again.
+    let deadline = restored.lease.unwrap().deadline;
+    let expire = Mutation::ExpireEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+    };
+    let ended = send(&mut tx, CONTROL_ACTOR, 6, deadline, expire);
+    assert!(state(ended, EphemeralState::Expired).version > restored.version);
+    assert_eq!(choose(&tx, deadline), None);
+    let removed = Mutation::DestroyEphemeral {
+        project: PROJECT,
+        request_id: running,
+        generation: LIVE,
+        lease_id,
+    };
+    send(&mut tx, HOST_ACTOR, 7, deadline, removed);
+    assert_eq!(choose(&tx, deadline).unwrap().request_id, waiting);
+}
+
+#[path = "ephemeral_tests/levels.rs"]
+mod levels;

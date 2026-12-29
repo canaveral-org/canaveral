@@ -79,7 +79,14 @@ impl Fixture {
         image
     }
 
+    /// The files of this fixture come from this machine, also those of projects.
     fn open(&self, limits: Limits) -> NodeImages {
+        let mut images = self.open_guarded(limits);
+        Arc::get_mut(&mut images.0).unwrap().public_downloader = Downloader::new().unwrap();
+        images
+    }
+
+    fn open_guarded(&self, limits: Limits) -> NodeImages {
         let root = self.temp.path().canonicalize().unwrap().join("images");
         NodeImages::open(&root, limits, 0, self.list.clone(), Handle::current()).unwrap()
     }
@@ -203,6 +210,45 @@ async fn an_own_image_is_invisible_to_other_projects() {
     drop(hold(&images, image, VM).unwrap());
     assert_eq!(images.release(OTHER, image, VM), Err(ImageProblem::Unknown));
     assert_eq!(images.stored().unwrap()[0].users.len(), 1);
+}
+
+/// Redirects go through the same check, see the tests of the download.
+#[tokio::test]
+async fn an_own_image_never_comes_from_this_machine_or_its_network() {
+    let fixture = Fixture::new(vec![plain(1), plain(2)]).await;
+    let listed = fixture.add(0, None, Packing::Plain);
+    let own = fixture.add(1, Some(PROJECT), Packing::Plain);
+    let by_name = Uuid::from_u128(200);
+    let mut source = fixture.list.0.lock().unwrap()[&own].clone();
+    source.url = source.url.replace("127.0.0.1", "localhost");
+    source.checksum = Checksum::Sha256([9; 32]);
+    fixture.list.0.lock().unwrap().insert(by_name, source);
+    let images = fixture.open_guarded(Limits::default());
+    for image in [own, by_name] {
+        assert_eq!(
+            settle(&images, PROJECT, image).await,
+            ImageState::Failed(ImageProblem::Download(DownloadError::AddressNotAllowed))
+        );
+    }
+    assert_eq!(fixture.requests(), 0);
+    assert_eq!(settle(&images, PROJECT, listed).await, ImageState::Ready);
+}
+
+#[test]
+fn a_project_id_counts_only_within_its_organisation() {
+    let scopes = [(1, 5), (2, 5), (5, 1), (1, 6)]
+        .map(|(organisation, project)| {
+            project_scope(Uuid::from_u128(organisation), Uuid::from_u128(project))
+        })
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(scopes.len(), 4);
+    assert!(!scopes.contains(&LISTED));
+    // The files of a node are named after it, so a later release needs the same.
+    assert_eq!(
+        project_scope(Uuid::from_u128(1), Uuid::from_u128(5)).to_string(),
+        "fe26ab47-d8f3-8cbb-b2e3-23c23eca255f"
+    );
 }
 
 #[tokio::test]

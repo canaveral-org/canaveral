@@ -42,8 +42,14 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
     let mut request = request;
     request.version = request.version.checked_add(1).ok_or(StoreError::Corrupt)?;
     let object = request_object(request.project, request.id);
-    if request.state != EphemeralState::Waiting && !request.state.running() {
-        plan.lease_generation(LeaseGeneration::Ended { object });
+    match request.state {
+        EphemeralState::Waiting => {}
+        // Its node can pause it without the step in between.
+        EphemeralState::Pausing | EphemeralState::Paused => {
+            plan.lease_generation(LeaseGeneration::Suspended { object });
+        }
+        state if state.running() || state.paused() => {}
+        _ => plan.lease_generation(LeaseGeneration::Ended { object }),
     }
     let subject = Subject::Object(object);
     let resource = Resource::Ephemeral(Box::new(request));
@@ -55,7 +61,7 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
                 Record::Resource(resource.clone()),
             );
             plan.put(
-                priority_key(value.project, value.spec.priority, value.sequence),
+                priority_key(value.project, class(&value.spec), value.sequence),
                 Record::Resource(resource.clone()),
             );
         }
@@ -64,12 +70,42 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
     Ok(())
 }
 
+/// Raise the version of a request that may still run on its node past what the
+/// control node before a restore can have used. The node keeps the last version
+/// it saw and refuses an older one, also to end the lease. `None` when no node
+/// has the request.
+pub(in crate::apply) fn raise_version(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(Record::Resource(Resource::Ephemeral(mut value))) =
+        reader.get(&RecordKey::Subject(Subject::Object(object)))?
+    else {
+        return Ok(None);
+    };
+    if value.lease.is_none() || value.state == EphemeralState::Destroyed {
+        return Ok(None);
+    }
+    value.version = value
+        .version
+        .checked_add(margin)
+        .filter(|version| *version <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    let mut plan = Plan::new(Applied::Empty);
+    plan.upsert(Subject::Object(object), Resource::Ephemeral(value));
+    Ok(Some(plan))
+}
+
 pub(in crate::apply) fn internal_command(mutation: &Mutation) -> bool {
     matches!(
         mutation,
         Mutation::AdmitEphemeral { .. }
+            | Mutation::AdmitOfferedEphemeral { .. }
             | Mutation::ReadyEphemeral { .. }
             | Mutation::FailEphemeral { .. }
+            | Mutation::PausedEphemeral { .. }
+            | Mutation::AdmitResumedEphemeral { .. }
             | Mutation::ExpireEphemeral { .. }
             | Mutation::NoticeEphemeralPreemption { .. }
             | Mutation::CancelEphemeralPreemption { .. }
@@ -89,6 +125,7 @@ pub(in crate::apply) fn guard(
     match *mutation {
         Mutation::ReadyEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
         | Mutation::FailEphemeral { .. } => {
             let Identity::Node(actor) = identity else {
                 return Err(ErrorCode::Unauthenticated.into());
@@ -129,6 +166,13 @@ pub(in crate::apply) fn bind(
             request_id,
             generation,
             lease_id,
+        }
+        | Mutation::PausedEphemeral {
+            project,
+            request_id,
+            generation,
+            lease_id,
+            ..
         } => {
             let Identity::Node(actor) = identity else {
                 return Err(ErrorCode::Unauthenticated.into());
@@ -171,7 +215,7 @@ impl HeldReturn {
             };
             current.held = current
                 .held
-                .remove(value.spec.resources)
+                .remove(value.held())
                 .ok_or(StoreError::Corrupt)?;
         }
         records::stage_prune(plan, AssignmentKey::new(lease_id));
@@ -208,6 +252,27 @@ pub(in crate::apply) fn assigned(
     }
 }
 
+/// Every request that still holds capacity on `node`, ended ones included
+/// until the node confirms that they are gone.
+pub(in crate::apply) fn on_node(
+    reader: &impl Reader,
+    node: NodeActor,
+) -> Decision<Vec<EphemeralRequest>> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    let mut found = Vec::new();
+    for (id, reservation) in &ledger.reservations {
+        if reservation.bucket != Bucket::Ephemeral {
+            continue;
+        }
+        if let Some(value) = assigned(reader, *id)? {
+            if value.lease.is_some_and(|lease| lease.node == node) {
+                found.push(value);
+            }
+        }
+    }
+    Ok(found)
+}
+
 pub(in crate::apply) fn fence_lease(
     plan: &mut Plan,
     returned: &mut HeldReturn,
@@ -236,8 +301,14 @@ pub(in crate::apply) fn prepare(
     reader: &impl Reader,
     identity: Identity,
     command: &CommandV2,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     let at = command.at;
+    let order = if rules.level_order() {
+        Order::Levels
+    } else {
+        Order::Numbers
+    };
     let mut plan = Plan::new(Applied::Empty);
     match &command.mutation {
         Mutation::SetEphemeralCeiling {
@@ -294,8 +365,12 @@ pub(in crate::apply) fn prepare(
                 return Ok(Plan::new(Applied::Resource(Resource::Ephemeral(value))));
             }
             spec.validate(*project)?;
+            if let Some(level) = spec.level.filter(|level| *level != DEFAULT_LEVEL) {
+                let maximum = mutation::levels::project(reader, *project)?.maximum;
+                mutation::levels::levels(reader)?.may_choose(level, maximum)?;
+            }
             let mut queue = queue(reader)?;
-            let scopes = load_scopes(reader, *project, queue)?;
+            let scopes = load_scopes(reader, *project, &queue)?;
             let refusal = if scopes.iter().any(|scope| {
                 !scope.policy.permits(spec)
                     || exceeds_queue_limit(spec.queue_deadline, at, &scope.policy)
@@ -346,6 +421,9 @@ pub(in crate::apply) fn prepare(
                 });
                 index_shape(&mut plan, reader, &value, true)?;
                 queue.waiting = queue.waiting.checked_add(1).ok_or(StoreError::Corrupt)?;
+                if order == Order::Levels {
+                    queue.count(class(&value.spec), value.sequence)?;
+                }
                 for (key, scope) in EphemeralScope::for_project(*project)
                     .into_iter()
                     .zip(scopes)
@@ -366,8 +444,14 @@ pub(in crate::apply) fn prepare(
             records::stage(&mut plan, QueueKey, queue);
             put_request(&mut plan, value)?;
         }
-        Mutation::AdmitEphemeral { expected, lease_id } => {
-            if choose(reader, at)? != Some(*expected) {
+        Mutation::AdmitEphemeral { expected, lease_id }
+        | Mutation::AdmitOfferedEphemeral { expected, lease_id } => {
+            let holds = if matches!(command.mutation, Mutation::AdmitEphemeral { .. }) {
+                choose(reader, at, order)? == Some(*expected)
+            } else {
+                still_admissible(reader, at, expected)?
+            };
+            if !holds {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             let mut value = live(
@@ -377,7 +461,7 @@ pub(in crate::apply) fn prepare(
                 expected.generation,
             )?;
             let queue = queue(reader)?;
-            let max_lifetime = load_scopes(reader, expected.project, queue)?
+            let max_lifetime = load_scopes(reader, expected.project, &queue)?
                 .into_iter()
                 .map(|scope| scope.policy.max_lifetime_seconds)
                 .min()
@@ -395,6 +479,9 @@ pub(in crate::apply) fn prepare(
                 notice_hold: None,
                 ended_as: None,
                 fenced: false,
+                kept_until: None,
+                resumed_until: None,
+                pause_problem: None,
             };
             plan = mutation::ephemeral_assign(
                 reader,
@@ -438,7 +525,21 @@ pub(in crate::apply) fn prepare(
                 } else {
                     EphemeralState::Cancelled
                 };
-            } else if !cancel && value.state.running() && lease_lapsed(&value, at)? {
+            } else if !cancel
+                && value.state == EphemeralState::Admitted
+                && value
+                    .lease
+                    .is_some_and(|lease| lease.resumed_until.is_some())
+                && lease_lapsed(&value, at)?
+            {
+                // It never started again, so its files are still there.
+                value.state = EphemeralState::Pausing;
+            } else if !cancel && pauses_now(reader, &value, at)? {
+                value.state = EphemeralState::Pausing;
+            } else if !cancel
+                && (value.state.running() || value.state.paused())
+                && lease_lapsed(&value, at)?
+            {
                 end(&mut value, EphemeralState::Expired)?;
             } else {
                 return Err(ErrorCode::EphemeralTransition.into());
@@ -458,6 +559,11 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::EphemeralTransition.into());
             }
             value.state = EphemeralState::Ready;
+            value
+                .lease
+                .as_mut()
+                .ok_or(StoreError::Corrupt)?
+                .resumed_until = None;
             put_request(&mut plan, value)?;
         }
         Mutation::RenewEphemeral {
@@ -477,7 +583,7 @@ pub(in crate::apply) fn prepare(
             if at >= lease.deadline || *deadline <= lease.deadline {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
-            let scopes = load_scopes(reader, *project, queue(reader)?)?;
+            let scopes = load_scopes(reader, *project, &queue(reader)?)?;
             if scopes.iter().any(|scope| {
                 !scope.held_total.fits(scope.policy.held) || !scope.policy.permits(&value.spec)
             }) {
@@ -505,11 +611,124 @@ pub(in crate::apply) fn prepare(
             generation,
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
-            if !value.state.running() {
+            if !(value.state.running() || pausing_or_paused(&value)) {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
             let ended = ending(&value, at, EphemeralState::Released)?;
             end(&mut value, ended)?;
+            put_request(&mut plan, value)?;
+        }
+        Mutation::PauseEphemeral {
+            project,
+            request_id,
+            generation,
+        } => {
+            let mut value = live(reader, *project, *request_id, *generation)?;
+            value.state = match value.state {
+                EphemeralState::Ready if !lease_lapsed(&value, at)? => {
+                    if value.spec.kind != EphemeralKind::LinuxSandbox {
+                        return Err(ErrorCode::EphemeralPauseUnsupported.into());
+                    }
+                    if !pause_fits(reader, &value)? {
+                        return Err(ErrorCode::EphemeralPausedDiskFull.into());
+                    }
+                    EphemeralState::Pausing
+                }
+                // It stops waiting for room and stays as it is.
+                EphemeralState::Resuming => EphemeralState::Paused,
+                _ => return Err(ErrorCode::EphemeralTransition.into()),
+            };
+            put_request(&mut plan, value)?;
+        }
+        Mutation::PausedEphemeral {
+            project,
+            request_id,
+            generation,
+            lease_id,
+            files_missing,
+        } => {
+            let mut value = live(reader, *project, *request_id, *generation)?;
+            let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
+            let expected = match value.state {
+                EphemeralState::Pausing => true,
+                // One that is ready was paused before a restore, or was resumed
+                // and stopped just as control heard that it was ready. Its disk
+                // is kept already, so a refusal would only cost the files. At
+                // its end the share decides, as it does when control is first.
+                EphemeralState::Ready => !value.pause_due(at) || pause_fits(reader, &value)?,
+                // A resumed environment that cannot start is paused again.
+                EphemeralState::Admitted => lease.resumed_until.is_some(),
+                _ => false,
+            };
+            if !expected {
+                return Err(ErrorCode::EphemeralTransition.into());
+            }
+            let until = issuer_deadline(
+                at,
+                paused_default(&crate::cluster::settings::PAUSED_MICROVM_RETENTION)? * 86_400,
+            )
+            .ok_or(ErrorCode::InvalidRequest)?;
+            let resumed = lease.resumed_until.take();
+            lease.kept_until = Some(resumed.unwrap_or(until));
+            lease.pause_problem = if *files_missing {
+                Some(PauseProblem::FilesMissing)
+            } else {
+                resumed.map(|_| PauseProblem::StartFailed)
+            };
+            let before = value.held();
+            value.lease = Some(lease);
+            value.state = EphemeralState::Paused;
+            plan = mutation::ephemeral_shrink(reader, lease.node, *lease_id, value.held(), at)?;
+            exchange_held(&mut plan, reader, value.project, before, value.held())?;
+            put_request(&mut plan, value)?;
+        }
+        Mutation::ResumeEphemeral {
+            project,
+            request_id,
+            generation,
+        } => {
+            let mut value = live(reader, *project, *request_id, *generation)?;
+            lease_key::check_owner(
+                reader,
+                identity,
+                *project,
+                request_object(*project, *request_id),
+            )?;
+            if value.state != EphemeralState::Paused || lease_lapsed(&value, at)? {
+                return Err(ErrorCode::EphemeralTransition.into());
+            }
+            value.state = EphemeralState::Resuming;
+            put_request(&mut plan, value)?;
+        }
+        Mutation::AdmitResumedEphemeral {
+            project,
+            request_id,
+            generation,
+        } => {
+            let mut value = live(reader, *project, *request_id, *generation)?;
+            if value.state != EphemeralState::Resuming || lease_lapsed(&value, at)? {
+                return Err(ErrorCode::EphemeralTransition.into());
+            }
+            plan = match resumption(reader, at, &value)? {
+                Ok(plan) => plan,
+                Err(_) => return Err(ErrorCode::EphemeralAdmissionChanged.into()),
+            };
+            let before = value.held();
+            let max_lifetime = load_scopes(reader, *project, &queue(reader)?)?
+                .into_iter()
+                .map(|scope| scope.policy.max_lifetime_seconds)
+                .min()
+                .expect("two scopes");
+            let duration = value.spec.duration_seconds.into();
+            let lease = value.lease.as_mut().ok_or(StoreError::Corrupt)?;
+            lease.admitted_at = at;
+            lease.deadline = issuer_deadline(at, duration).ok_or(ErrorCode::InvalidRequest)?;
+            lease.max_deadline =
+                issuer_deadline(at, max_lifetime.into()).ok_or(ErrorCode::InvalidRequest)?;
+            lease.resumed_until = lease.kept_until.take();
+            lease.pause_problem = None;
+            exchange_held(&mut plan, reader, *project, before, value.held())?;
+            value.state = EphemeralState::Admitted;
             put_request(&mut plan, value)?;
         }
         Mutation::CancelEphemeralPreemption {
@@ -582,7 +801,9 @@ pub(in crate::apply) fn prepare(
             lease_id,
         } => {
             let mut value = live(reader, *project, *request_id, *generation)?;
-            if matches!(command.mutation, Mutation::FailEphemeral { .. }) && value.state.running() {
+            if matches!(command.mutation, Mutation::FailEphemeral { .. })
+                && (value.state.running() || pausing_or_paused(&value))
+            {
                 let ended = ending(&value, at, EphemeralState::Failed)?;
                 end(&mut value, ended)?;
             } else if !matches!(
@@ -726,8 +947,154 @@ fn charge_refusal(
 
 /// Whether the lease deadline has passed at `at`, the committed clock at
 /// apply. Every deadline is inclusive: at the deadline itself it has passed.
+/// A paused environment has only the deadline of its disk.
 pub(super) fn lease_lapsed(value: &EphemeralRequest, at: Timestamp) -> Decision<bool> {
-    Ok(at >= value.lease.ok_or(StoreError::Corrupt)?.deadline)
+    let lease = value.lease.ok_or(StoreError::Corrupt)?;
+    Ok(at >= lease.kept_until.unwrap_or(lease.deadline))
+}
+
+/// Our default for a setting of paused environments. What people choose for
+/// it does not count yet, and the list of settings says so.
+fn paused_default(setting: &crate::cluster::settings::Setting) -> StorageResult<u64> {
+    setting.default_integer().ok_or(StoreError::Corrupt)
+}
+
+fn pausing_or_paused(value: &EphemeralRequest) -> bool {
+    value.state == EphemeralState::Pausing || value.state.paused()
+}
+
+/// Whether `value` is paused now because its time runs out. Without room for
+/// its disk it runs on until its deadline and is then wiped.
+pub(super) fn pauses_now(
+    reader: &impl Reader,
+    value: &EphemeralRequest,
+    at: Timestamp,
+) -> Decision<bool> {
+    Ok(value.pause_due(at) && pause_fits(reader, value)?)
+}
+
+/// Whether the disk of `value` fits in the share of its node's disk that all
+/// paused environments there may use together.
+fn pause_fits(reader: &impl Reader, value: &EphemeralRequest) -> Decision<bool> {
+    let lease = value.lease.ok_or(StoreError::Corrupt)?;
+    let disk = mutation::cluster_view::node_at(reader, lease.node)?
+        .inventory
+        .capacity()
+        .disk_bytes;
+    let limit = u128::from(disk)
+        * u128::from(paused_default(
+            &crate::cluster::settings::PAUSED_MICROVM_DISK_BUDGET,
+        )?)
+        / 100;
+    let paused = on_node(reader, lease.node)?
+        .iter()
+        .filter(|other| {
+            // One that starts again is paused once more if it cannot.
+            let resumed = other
+                .lease
+                .is_some_and(|lease| lease.resumed_until.is_some());
+            pausing_or_paused(other) || resumed
+        })
+        .map(|other| u128::from(other.spec.resources.disk_bytes))
+        .sum::<u128>();
+    Ok(paused + u128::from(value.spec.resources.disk_bytes) <= limit)
+}
+
+/// The paused environments that can start again now, with their node: the first
+/// submitted of each node. This looks at every node, so that a new request
+/// never takes the room that a paused environment already waited for.
+pub(super) fn resuming(
+    reader: &impl Reader,
+    at: Timestamp,
+) -> Decision<Vec<(EphemeralRequest, NodeActor)>> {
+    let mut found = Vec::new();
+    for (node, ledger) in super::queue::nodes(reader)? {
+        let mut waiting = Vec::new();
+        for (id, reservation) in &ledger.reservations {
+            // Only an environment without its programs holds no processor.
+            if reservation.bucket != Bucket::Ephemeral || reservation.resources.cpu_millicores != 0
+            {
+                continue;
+            }
+            waiting.extend(
+                assigned(reader, *id)?.filter(|value| value.state == EphemeralState::Resuming),
+            );
+        }
+        waiting.sort_by_key(|value| value.sequence);
+        for value in waiting {
+            let actor = value.lease.ok_or(StoreError::Corrupt)?.node;
+            if actor.node_id == node.id
+                && !lease_lapsed(&value, at)?
+                && resumption(reader, at, &value)?.is_ok()
+            {
+                found.push((value, actor));
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The assignment that gives a resuming environment its room back, or why its
+/// node or its quota has none now.
+pub(super) fn resumption(
+    reader: &impl Reader,
+    at: Timestamp,
+    value: &EphemeralRequest,
+) -> Decision<Result<Plan, ErrorCode>> {
+    let project = value.project;
+    let lease = value.lease.ok_or(StoreError::Corrupt)?;
+    if !organisation(reader, project.organisation_id)?
+        .is_some_and(|org| org.state == OrganisationState::Active)
+    {
+        return Ok(Err(ErrorCode::Unavailable));
+    }
+    let whole = value.spec.resources;
+    for scope in load_scopes(reader, project, &queue(reader)?)? {
+        let others = scope
+            .held_total
+            .remove(value.held())
+            .ok_or(StoreError::Corrupt)?;
+        if !scope.policy.permits(&value.spec) || !others.add(whole).fits(scope.policy.held) {
+            return Ok(Err(ErrorCode::EphemeralQuota));
+        }
+    }
+    // A node that is cleared for another request lets nobody else in.
+    if active_hold(reader, lease.node.node_id, at)?.is_some() {
+        return Ok(Err(ErrorCode::Unavailable));
+    }
+    let grown = mutation::ephemeral_grow(
+        reader,
+        lease.node,
+        lease.id,
+        &value.spec.placement(project),
+        at,
+    );
+    match grown {
+        Ok(plan) => Ok(Ok(plan)),
+        Err(Failure::Rejected(_)) => Ok(Err(ErrorCode::Unavailable)),
+        Err(error) => Err(error),
+    }
+}
+
+/// Replace what one lease holds of the quota of its scopes.
+fn exchange_held(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    project: ProjectScope,
+    before: Resources,
+    after: Resources,
+) -> Decision<()> {
+    for scope in EphemeralScope::for_project(project) {
+        let mut current = usage(reader, scope)?;
+        current.held = current
+            .held
+            .remove(before)
+            .ok_or(StoreError::Corrupt)?
+            .add(after);
+        records::stage(plan, UsageKey::new(scope), current);
+    }
+    Ok(())
 }
 
 /// The one rule for a running lease that ends at its deadline boundary: the

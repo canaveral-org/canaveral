@@ -90,9 +90,10 @@ impl Published {
     }
 }
 
-/// `published`, with its port open to clients.
+/// `published`, shown to the members and with its port open to clients.
 fn open() -> Published {
     let mut base = published();
+    base.show_app(base.route);
     let applied = base.set_clients(Some(true));
     assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
     base
@@ -109,7 +110,7 @@ fn a_port_is_closed_to_clients_until_it_says_otherwise() {
         base.target(owner, "http"),
         Ok(ClientTarget {
             principal: ClientPrincipal::Account(id(120)),
-            port: SERVICE_PORT,
+            door: ClientDoor::Port(SERVICE_PORT),
             copies: base.works.to_vec(),
         })
     );
@@ -169,6 +170,34 @@ fn only_people_and_keys_that_may_use_the_project_reach_the_port() {
     assert_eq!(base.target(other, "http"), Err(ErrorCode::NotFound));
     // A node carries the stream but may not start one.
     assert!(base.target(Actor::Node(HOST), "http").is_err());
+}
+
+/// A member learns nothing about a service that the project does not show them,
+/// also not from which refusal they get.
+#[test]
+fn a_member_reaches_only_a_service_that_is_shown_to_them() {
+    let mut base = published();
+    let (member, _) = base.person(41, ProjectRole::Member);
+    let (key, _) = base.key(44, vec![KeyAction::ClientConnect]);
+    let hidden = Err(ErrorCode::NotFound);
+    assert_eq!(base.target(member, "http"), hidden);
+    base.set_clients(Some(true));
+    assert_eq!(base.target(member, "http"), hidden);
+    assert_eq!(base.target(member, "https"), hidden);
+    // An admin and a key that an admin made do not need the tile.
+    assert!(base.target(base.owner, "http").is_ok());
+    assert!(base.target(key, "http").is_ok());
+
+    base.show_app(base.route);
+    assert_eq!(base.target(member, "http").unwrap().copies, base.works);
+
+    // A connection asks again at every change, so hiding the app ends it.
+    let hide = Mutation::HideApp {
+        project: base.service.collection.project().unwrap(),
+        service_id: base.service.id,
+    };
+    assert_eq!(base.send(base.owner, None, hide), Applied::Empty);
+    assert_eq!(base.target(member, "http"), hidden);
 }
 
 #[test]

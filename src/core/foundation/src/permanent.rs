@@ -39,18 +39,21 @@ pub struct SecretRef {
 }
 
 pub fn attachments(volumes: &[VolumeRef], secrets: &[SecretRef]) -> bool {
-    attachment_ids(volumes.iter().map(|value| value.id), secrets)
+    attachment_ids(
+        volumes.iter().map(|value| value.id),
+        secrets.iter().map(|value| value.id),
+    )
 }
 
 /// Shared bounds for guest-specific volume references and secrets.
 pub fn attachment_ids(
     mut volumes: impl ExactSizeIterator<Item = Uuid>,
-    secrets: &[SecretRef],
+    mut secrets: impl ExactSizeIterator<Item = Uuid>,
 ) -> bool {
     volumes.len() <= 8
         && secrets.len() <= 8
         && volumes.all(|id| !id.is_nil())
-        && secrets.iter().all(|value| !value.id.is_nil())
+        && secrets.all(|id| !id.is_nil())
 }
 
 pub fn architecture(value: &str) -> bool {
@@ -71,4 +74,32 @@ pub fn label(value: &str) -> bool {
 pub enum PermanentState {
     Desired,
     Deleting,
+}
+
+/// Who a declared resource is changed by. A change by anybody else is drift.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PermanentManager {
+    #[default]
+    Direct,
+    Stack {
+        id: Uuid,
+    },
+    Gitops {
+        id: Uuid,
+    },
+    Terraform {
+        id: Uuid,
+    },
+}
+
+impl PermanentManager {
+    pub fn is_direct(&self) -> bool {
+        *self == Self::Direct
+    }
+
+    /// Whether this manager can be chosen today.
+    pub fn enabled(self) -> bool {
+        matches!(self, Self::Direct) || matches!(self, Self::Stack { id } if !id.is_nil())
+    }
 }

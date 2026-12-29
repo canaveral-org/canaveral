@@ -24,6 +24,7 @@ use crate::{
         live::LiveState,
         look::Kind,
         text::{databases as words, volumes as volume_words},
+        volume_use,
         volumes::{volume_rows, VolumeRow},
     },
 };
@@ -262,7 +263,7 @@ impl DatabasesScreen {
             Box::new(move |values, cx| {
                 let folder = values.text.first();
                 let folder = folder
-                    .map(|text| databases::folder_entry(text))
+                    .map(|text| volume_use::folder_path(text))
                     .transpose()?;
                 let moves = folder != present;
                 let service = databases::binding(values.choices[0], &services, current, moves)?;
@@ -289,6 +290,7 @@ impl DatabasesScreen {
         };
         let dialog = change_dialog::open_versioned(change, form, window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::about(&self.dialog, database.spec.name, cx);
     }
 
     /// Opens the dialog that disconnects database `id` from its service.
@@ -328,6 +330,7 @@ impl DatabasesScreen {
         );
         let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::takes_away(&self.dialog, database.spec.name, cx);
     }
 
     /// Opens the dialog that starts database `id`, or stops it when it was
@@ -402,6 +405,7 @@ impl DatabasesScreen {
         );
         change.describe = errors::describe_database_deletion;
         self.open(&database, change, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog of a change to `database`, which it names.
@@ -412,12 +416,9 @@ impl DatabasesScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let form = Form {
-            note: vec![words::of_database(database)],
-            ..Form::default()
-        };
-        let dialog = change_dialog::open_versioned(change, form, window, cx);
+        let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
+        change_dialog::about(&self.dialog, database.spec.name.clone(), cx);
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

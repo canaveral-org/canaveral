@@ -18,26 +18,33 @@ read -r url digest < <(node -e '
   if (!pin) process.exit(1);
   console.log(pin[1], pin[2]);
 ' "$arch")
-curl --fail --silent --show-error --location --retry 3 -o "$work/engine.tgz" "$url"
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors -o "$work/engine.tgz" "$url"
 printf '%s  %s\n' "$digest" "$work/engine.tgz" | sha256sum --check --quiet
 sudo -n install -m 0444 "$work/engine.tgz" "$fixture/engine.tgz"
 
-rustup target add "$arch-unknown-linux-musl"
+tools/ci/retry.sh rustup target add "$arch-unknown-linux-musl"
 RUSTFLAGS='-C target-feature=+crt-static -C relocation-model=static' \
   cargo build --locked --release --target "$arch-unknown-linux-musl" -p canaveral-agent --bin canaveral-agent
 target=${CARGO_TARGET_DIR:-target}
 sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
   "$target/$arch-unknown-linux-musl/release/canaveral-agent"
 
-cargo test -p canaverald --test microvm_native --locked --no-run
-test_bin=$(
-  cargo test -p canaverald --test microvm_native --locked --no-run --message-format=json 2>/dev/null |
-    node -e '
-      const lines = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      const target = lines.find(line => line.reason === "compiler-artifact" &&
-        line.target.name === "microvm_native" && line.executable);
-      if (!target) process.exit(1);
-      console.log(target.executable);
-    '
-)
-sudo -n env "CNV_MICROVM_FIXTURE=$fixture" "$test_bin" --ignored --nocapture --test-threads=1 "$@"
+# The worker test drives control with the client program.
+cargo build -p canaveral-cli --locked
+cargo test -p canaverald --test microvm_native --test durable --locked --no-run
+test_binary() {
+  # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null > "$work/messages.json"
+  node -e '
+    const lines = require("node:fs").readFileSync(process.argv[2], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const target = lines.find(line => line.reason === "compiler-artifact" &&
+      line.target.name === process.argv[1] && line.executable);
+    if (!target) process.exit(1);
+    console.log(target.executable);
+  ' "$1" "$work/messages.json"
+}
+runner=$(test_binary microvm_native)
+worker=$(test_binary durable)
+run() { sudo -n env "CNV_MICROVM_FIXTURE=$fixture" "$@" --ignored --nocapture --test-threads=1; }
+run "$runner"
+run "$worker" microvm_host::

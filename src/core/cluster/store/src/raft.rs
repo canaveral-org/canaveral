@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();
@@ -1144,7 +1151,7 @@ impl RaftStateMachine<Types> for Backend {
                                         )
                                 }
                             };
-                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
+                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
                                 // A command that needs leader proof applies
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
@@ -1182,13 +1189,14 @@ impl RaftStateMachine<Types> for Backend {
                                 let (_, gate) = database.gate().ok_or(StoreError::Unavailable)?;
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
-                                let single_voter = crate::replication::single_voter_command(gate.as_ref(), &request.command);
-                                if !gate.requires_leader_proof(&request.command) && !single_voter && !renewal && loss.is_none() {
+                                let clock_bound = crate::replication::clock_bound(gate.as_ref(), &request.command);
+                                let single_voter = gate.requires_single_voter(&request.command);
+                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !single_voter && !renewal && loss.is_none() {
                                     return Err(StoreError::Unavailable);
                                 }
                                 if single_voter {
                                     let membership: Membership = raft_state(&tx, MEMBERSHIP)?.ok_or(StoreError::Corrupt)?;
-                                    if !matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1) {
+                                    if !crate::replication::votes_alone(&membership) {
                                         previous = Some(entry.log_id);
                                         responses.push((Some(crate::replication::rejected_leader_command()), responder));
                                         continue;
@@ -1223,6 +1231,7 @@ impl RaftStateMachine<Types> for Backend {
                                     outcome
                                 } else if let Some(subject) = loss {
                                     if !loss_operation || renewal
+                                        || clock_bound
                                         || single_voter
                                         || !crate::replication::loss_history::loss_apply_eligible(&tx, subject, request.authority)?
                                         || !gate.validate_loss_target(subject, &request.command, &rows)
@@ -1576,6 +1585,46 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 88 recognizes an AI model and an HTTP health path in raw service
+    // patches.
+    ServiceModels {
+        service_models: RuleCommand,
+    },
+    // Schema 83 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
+    },
+    // Schema 82 knows settings. An earlier version cannot read the entry.
+    Settings {
+        settings: RuleCommand,
+    },
+    // Admits waiting environments by priority level.
+    LevelOrder {
+        level_order: RuleCommand,
+    },
+    // Schema 78 recognizes the environment variable of a secret in raw service
+    // patches.
+    SecretVariables {
+        secret_variables: RuleCommand,
+    },
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
+    // Before schema 71 a drain of a host with services was refused. Keep
+    // that answer for the entries that were logged then.
+    HostDrain {
+        host_drain: RuleCommand,
+    },
+    // Schema 90 keeps the settings that a service edit replaces.
+    ServiceHistory {
+        service_history: RuleCommand,
+    },
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
+    },
     // Schema 68 checks the secrets a service names. An entry from before may
     // have been answered without that check.
     ServiceSecrets {
@@ -1652,15 +1701,50 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceModels { service_models } => Self::Command {
+                command: Box::new(service_models.command),
+                forwarded_by: service_models.forwarded_by,
+                rules: CommandRules::ServiceModels,
+            },
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            },
+            EncodedCommand::Settings { settings } => Self::Command {
+                command: Box::new(settings.command),
+                forwarded_by: settings.forwarded_by,
+                rules: CommandRules::Settings,
+            },
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
                 rules: CommandRules::ServiceClients,
             },
+            EncodedCommand::ServiceHistory { service_history } => Self::Command {
+                command: Box::new(service_history.command),
+                forwarded_by: service_history.forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::SecretVariables { secret_variables } => Self::Command {
+                command: Box::new(secret_variables.command),
+                forwarded_by: secret_variables.forwarded_by,
+                rules: CommandRules::SecretVariables,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
             },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
@@ -1676,6 +1760,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            },
+            EncodedCommand::HostDrain { host_drain } => Self::Command {
+                command: Box::new(host_drain.command),
+                forwarded_by: host_drain.forwarded_by,
+                rules: CommandRules::HostDrain,
             },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
@@ -1748,6 +1842,46 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::ServiceModels,
+            } => Self::ServiceModels {
+                service_models: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::Settings,
+            } => Self::Settings {
+                settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
@@ -1758,9 +1892,39 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            } => Self::ServiceHistory {
+                service_history: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::SecretVariables,
+            } => Self::SecretVariables {
+                secret_variables: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
@@ -1791,6 +1955,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::HostDrain,
+            } => Self::HostDrain {
+                host_drain: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

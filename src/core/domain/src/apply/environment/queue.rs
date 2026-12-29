@@ -1,15 +1,233 @@
 use super::*;
+use canaveral_domain_cluster::{
+    LevelChoice, LevelId, LevelKind, PriorityLevels, DEFAULT_LEVEL, KEEP_ROOM_AFTER_SECONDS,
+};
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PAGE: usize = 512;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Queue {
     pub(in crate::apply::environment) sequence: u64,
     pub(in crate::apply::environment) waiting: u64,
     pub(in crate::apply::environment) floor: u64,
     pub(in crate::apply::environment) sweep_after: Option<Uuid>,
+    /// How many requests wait in each class, for those from `counted_from`
+    /// on. Older ones were queued before there were levels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::apply::environment) classes: Vec<ClassCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::apply::environment) counted_from: Option<u64>,
+    /// The requests a machine may be kept free for, by their place in the
+    /// queue. A plan takes the first that a machine offers to run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(in crate::apply::environment) kept: Vec<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ClassCount {
+    class: u16,
+    count: u64,
+}
+
+impl Queue {
+    /// Counts a request that starts to wait.
+    pub(super) fn count(&mut self, class: u16, sequence: u64) -> StorageResult<()> {
+        self.counted_from.get_or_insert(sequence);
+        match self.classes.binary_search_by_key(&class, |row| row.class) {
+            Ok(index) => {
+                let count = &mut self.classes[index].count;
+                *count = count.checked_add(1).ok_or(StoreError::Corrupt)?;
+            }
+            Err(index) => self.classes.insert(index, ClassCount { class, count: 1 }),
+        }
+        Ok(())
+    }
+
+    fn uncount(&mut self, class: u16, sequence: u64) -> StorageResult<()> {
+        if self.counted_from.is_none_or(|from| sequence < from) {
+            return Ok(());
+        }
+        let index = self
+            .classes
+            .binary_search_by_key(&class, |row| row.class)
+            .map_err(|_| StoreError::Corrupt)?;
+        self.classes[index].count -= 1;
+        if self.classes[index].count == 0 {
+            self.classes.remove(index);
+        }
+        Ok(())
+    }
+
+    /// The classes a request may wait in now.
+    fn waiting_classes(&self) -> Vec<u16> {
+        let counted: u64 = self.classes.iter().map(|row| row.count).sum();
+        let mut classes: Vec<_> = self.classes.iter().map(|row| row.class).collect();
+        if counted < self.waiting {
+            classes.extend(NUMBERS);
+            classes.sort_unstable();
+            classes.dedup();
+        }
+        classes
+    }
+
+    #[cfg(test)]
+    pub(in crate::apply) fn kept_for(&self) -> &[u64] {
+        &self.kept
+    }
+
+    #[cfg(test)]
+    pub(in crate::apply) fn counted(&self) -> (Option<u64>, BTreeMap<u16, u64>) {
+        let counts = self.classes.iter().map(|row| (row.class, row.count));
+        (self.counted_from, counts.collect())
+    }
+}
+
+/// The classes of requests that gave a number from 0 to 7.
+const NUMBERS: std::ops::RangeInclusive<u16> = 0..=7;
+/// The first class of requests that chose nothing, one for each kind.
+const DEFAULTS: u16 = 8;
+/// The class of level 0. No level has that ID.
+const LEVELS: u16 = 16;
+
+/// The index a waiting request is filed in. All requests of a project in one
+/// class are on the same level, whatever the levels are changed to.
+pub(in crate::apply) fn class(spec: &EphemeralSpec) -> u16 {
+    match spec.level {
+        None => spec.priority.into(),
+        Some(DEFAULT_LEVEL) => {
+            DEFAULTS
+                + match spec.kind {
+                    EphemeralKind::LinuxSandbox => 0,
+                    EphemeralKind::Desktop => 1,
+                    EphemeralKind::MobileDevice => 2,
+                    EphemeralKind::BrowserSession => 3,
+                }
+        }
+        Some(level) => LEVELS.saturating_add(level),
+    }
+}
+
+fn choice(class: u16) -> LevelChoice {
+    match class {
+        0..DEFAULTS => LevelChoice::Number(class as u8),
+        8 => LevelChoice::Default(LevelKind::Sandbox),
+        9 => LevelChoice::Default(LevelKind::Desktop),
+        10 => LevelChoice::Default(LevelKind::Simulator),
+        11..LEVELS => LevelChoice::Default(LevelKind::Browser),
+        LEVELS.. => LevelChoice::Level(class - LEVELS),
+    }
+}
+
+/// The place of the level a request waits on, 0 for the highest.
+pub(in crate::apply) fn level_rank(
+    levels: &PriorityLevels,
+    spec: &EphemeralSpec,
+    maximum: Option<LevelId>,
+) -> usize {
+    levels.resolve(choice(class(spec)), maximum)
+}
+
+/// How admission orders waiting requests. The log entry says which: an
+/// admission chosen by the numbers is replayed by the numbers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) enum Order {
+    Numbers,
+    Levels,
+}
+
+/// The machine kept free for the request that waited too long.
+struct Kept {
+    node: Uuid,
+    project: ProjectScope,
+    request_id: Uuid,
+    rank: usize,
+}
+
+/// One pass over the waiting requests, for one level.
+struct Pass<'a> {
+    levels: &'a PriorityLevels,
+    classes: &'a [u16],
+    rank: usize,
+    kept: Option<&'a Kept>,
+}
+
+/// Which requests of one project take part, and in which order.
+struct Turn<'a> {
+    pass: Option<&'a Pass<'a>>,
+    classes: Vec<u16>,
+    project_turns: u64,
+}
+
+impl<'a> Turn<'a> {
+    fn open(
+        reader: &impl Reader,
+        pass: Option<&'a Pass<'a>>,
+        project: ProjectScope,
+    ) -> StorageResult<Self> {
+        let classes = match pass {
+            None => NUMBERS.collect(),
+            Some(pass) => {
+                let maximum = mutation::levels::project_maximum(reader, project)?;
+                pass.classes
+                    .iter()
+                    .copied()
+                    .filter(|class| pass.levels.resolve(choice(*class), maximum) == pass.rank)
+                    .collect()
+            }
+        };
+        Ok(Self {
+            pass,
+            classes,
+            project_turns: 0,
+        })
+    }
+
+    /// Whether the project has a request that takes part.
+    fn has_any(&self, reader: &impl Reader, project: ProjectScope) -> StorageResult<bool> {
+        if self.pass.is_none() {
+            return Ok(true);
+        }
+        for class in &self.classes {
+            if class_head(reader, project, *class, None)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn includes(&self, value: &EphemeralRequest) -> bool {
+        self.pass.is_none() || self.classes.contains(&class(&value.spec))
+    }
+
+    /// What is served first within the project, lowest first. On one level
+    /// the longest waiting goes first.
+    fn order(&self, value: &EphemeralRequest) -> (Reverse<u64>, u64) {
+        let priority = match self.pass {
+            None => effective_priority(
+                self.project_turns,
+                value.submitted_turn,
+                value.spec.priority,
+            ),
+            Some(_) => 0,
+        };
+        (Reverse(priority), value.sequence)
+    }
+
+    /// The request a machine is kept free for, unless this pass is for a
+    /// higher level: that one may use the machine.
+    fn kept(&self) -> Option<&'a Kept> {
+        let pass = self.pass?;
+        pass.kept.filter(|kept| pass.rank >= kept.rank)
+    }
+
+    /// Whether the node is kept free for another request.
+    fn kept_from(&self, node: Uuid, value: &EphemeralRequest) -> bool {
+        self.kept().is_some_and(|kept| {
+            kept.node == node && (kept.project, kept.request_id) != (value.project, value.id)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -32,9 +250,19 @@ pub(in crate::apply) fn waiting(reader: &impl Reader) -> StorageResult<u64> {
 #[cfg(test)]
 impl Queue {
     /// Sets the counters a test seeds by hand.
-    pub(in crate::apply) fn seed(&mut self, waiting: u64, sequence: u64) {
+    pub(in crate::apply) fn seed(
+        &mut self,
+        waiting: u64,
+        sequence: u64,
+        classes: BTreeMap<u16, u64>,
+    ) {
         self.waiting = waiting;
         self.sequence = sequence;
+        self.counted_from = Some(0);
+        self.classes = classes
+            .into_iter()
+            .map(|(class, count)| ClassCount { class, count })
+            .collect();
     }
 }
 
@@ -83,7 +311,7 @@ pub(in crate::apply) fn rank_key(scope: EphemeralScope, service: Service) -> Opt
 
 pub(in crate::apply) fn priority_key(
     project: ProjectScope,
-    priority: u8,
+    priority: u16,
     sequence: u64,
 ) -> RecordKey {
     RecordKey::Subject(Subject::Object(obj(
@@ -155,7 +383,7 @@ fn load_scope(reader: &impl Reader, scope: EphemeralScope, floor: u64) -> Decisi
 pub(super) fn load_scopes(
     reader: &impl Reader,
     project: ProjectScope,
-    queue: Queue,
+    queue: &Queue,
 ) -> Decision<[ScopeState; 2]> {
     let [org, project] = EphemeralScope::for_project(project);
     let organisation = load_scope(reader, org, queue.floor)?;
@@ -199,14 +427,19 @@ pub(super) fn fit_key(value: &EphemeralRequest) -> StorageResult<ShapeIdKey> {
     // within this group. Keep base priority so each group's FIFO can age.
     let spec = &value.spec;
     let project = value.project;
-    let fit = serde_json::to_string(&(
+    let shape = (
         spec.placement(project),
         spec.priority,
         spec.duration_seconds,
         spec.image_source,
         &spec.access,
         spec.queue_deadline.saturating_sub(value.created_at),
-    ))
+    );
+    // Requests with a number keep the key they were stored under.
+    let fit = match spec.level {
+        None => serde_json::to_string(&shape),
+        Some(_) => serde_json::to_string(&(shape, class(spec))),
+    }
     .map_err(|_| StoreError::Corrupt)?;
     Ok(ShapeIdKey::new(project, fit))
 }
@@ -271,24 +504,308 @@ pub(in crate::apply) fn index_shape(
     Ok(())
 }
 
+/// The next request to admit, and where. By levels, a level is served only
+/// when nothing on a higher one can start. Within a level organisations and
+/// projects take turns, and each project serves its longest waiting first.
 pub(in crate::apply) fn choose(
     reader: &impl Reader,
     at: Timestamp,
+    order: Order,
+) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, order, Offers(None))
+}
+
+/// Like [`choose`], but only among the nodes that offer to run the request.
+/// A request that no node offers to run does not hold up the ones behind it.
+pub(in crate::apply) fn choose_offered(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, Order::Levels, Offers(Some(offers)))
+}
+
+/// Whether a plan from offers may still be committed: the request waits, its
+/// scopes have room, and the node and the holds on it are as planned.
+pub(super) fn still_admissible(
+    reader: &impl Reader,
+    at: Timestamp,
+    expected: &EphemeralAdmission,
+) -> Decision<bool> {
+    let project = expected.project;
+    let object = request_object(project, expected.request_id);
+    let Some(Resource::Ephemeral(value)) = object_resource(reader, object)? else {
+        return Ok(false);
+    };
+    if value.generation != expected.generation
+        || value.state != EphemeralState::Waiting
+        || at >= value.spec.queue_deadline
+        || !organisation(reader, project.organisation_id)?
+            .is_some_and(|org| org.state == OrganisationState::Active)
+        || !load_scopes(reader, project, &queue(reader)?)?
+            .iter()
+            .all(|scope| admission_fits(scope, &value))
+    {
+        return Ok(false);
+    }
+    let nodes = nodes(reader)?;
+    let mut held = None;
+    for (node, _) in &nodes {
+        if let Some(hold) = active_hold(reader, node.id, at)? {
+            if triggered_by(&hold.trigger, &value) {
+                held = Some(node.id);
+            } else if node.id == expected.node.node_id {
+                return Ok(false);
+            }
+        }
+    }
+    if held.is_some_and(|id| id != expected.node.node_id) {
+        return Ok(false);
+    }
+    let node: Vec<_> = nodes
+        .iter()
+        .filter(|(node, _)| node.id == expected.node.node_id)
+        .map(|(node, ledger)| PlacementNode { node, ledger })
+        .collect();
+    Ok(matches!(
+        place(PlacementSnapshot {
+            request: &value.spec.placement(project),
+            nodes: &node,
+            assignment_reserved: false,
+        }),
+        PlacementDecision::Place { node, expected_revision, .. }
+            if node == expected.node && expected_revision == expected.expected_revision
+    ))
+}
+
+/// The nodes' offers, or `None` to plan from committed state alone.
+#[derive(Clone, Copy)]
+struct Offers<'a>(Option<&'a [EphemeralOffer]>);
+
+impl Offers<'_> {
+    fn include(self, node: &Node, value: &EphemeralRequest) -> bool {
+        self.0.is_none_or(|offers| {
+            offers.iter().any(|offer| {
+                offer.node.node_id == node.id
+                    && offer.node.incarnation == node.cluster.incarnation
+                    && offer.covers(value.project, &value.spec)
+            })
+        })
+    }
+
+    /// The nodes among these that offer to run the request.
+    fn among<'n>(
+        self,
+        nodes: &[PlacementNode<'n>],
+        value: &EphemeralRequest,
+    ) -> Vec<PlacementNode<'n>> {
+        let nodes = nodes.iter().copied();
+        nodes
+            .filter(|host| self.include(host.node, value))
+            .collect()
+    }
+}
+
+fn plan(
+    reader: &impl Reader,
+    at: Timestamp,
+    order: Order,
+    offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let queue = queue(reader)?;
     if queue.waiting == 0 {
         return Ok(None);
     }
     let nodes = nodes(reader)?;
+    let holds = holds(reader, &nodes, at)?;
+    if nodes.is_empty() {
+        return Ok(None);
+    }
+    if order == Order::Numbers {
+        return pick(reader, at, &queue, &nodes, &holds, None, offers);
+    }
+    let levels = mutation::levels::levels(reader)?;
+    let classes = queue.waiting_classes();
+    let mut kept = None;
+    for (rank, value) in ranked(reader, &levels, kept_requests(reader, &queue)?)? {
+        if let Some(node) = machine_for(reader, at, &queue, &nodes, &holds, &value, offers)? {
+            kept = Some(Kept {
+                node,
+                project: value.project,
+                request_id: value.id,
+                rank,
+            });
+            break;
+        }
+    }
+    // A project's own maximum only ever moves a request down, so no level
+    // above the highest of these has anything waiting.
+    let first = classes
+        .iter()
+        .map(|class| levels.resolve(choice(*class), levels.levels.first().map(|level| level.id)))
+        .min()
+        .unwrap_or_default();
+    for rank in first..levels.levels.len() {
+        let pass = Pass {
+            levels: &levels,
+            classes: &classes,
+            rank,
+            kept: kept.as_ref(),
+        };
+        let chosen = pick(reader, at, &queue, &nodes, &holds, Some(&pass), offers)?;
+        if chosen.is_some() {
+            return Ok(chosen);
+        }
+    }
+    Ok(None)
+}
+
+/// How many requests the queue remembers to keep a machine free for.
+const KEPT_REQUESTS: usize = 8;
+
+/// Which requests a machine may be kept free for from now on, by their place
+/// in the queue: of the ones so far and `seen`, those that waited longer than
+/// [`KEEP_ROOM_AFTER_SECONDS`]. Without this, smaller requests on the same level
+/// could take all room that frees, for as long as they keep coming. The sweep
+/// decides this as it goes round the queue, so an admission never has to
+/// search for it.
+///
+/// What the nodes offer is not committed state, so the sweep cannot know
+/// whether any runs the request. It therefore remembers several, one of each
+/// project, and every organisation gets a place before one gets a second.
+pub(super) fn keep(
+    reader: &impl Reader,
+    at: Timestamp,
+    mut seen: Vec<EphemeralRequest>,
+) -> Decision<Vec<u64>> {
+    let queue = queue(reader)?;
+    seen.extend(kept_requests(reader, &queue)?);
+    seen.retain(|value| waited_too_long(at, value));
+    if seen.is_empty() {
+        return Ok(Vec::new());
+    }
+    let levels = mutation::levels::levels(reader)?;
+    let nodes = nodes(reader)?;
+    let holds = holds(reader, &nodes, at)?;
+    let mut projects = BTreeSet::new();
+    let mut places = BTreeMap::<Uuid, usize>::new();
+    let mut kept = Vec::new();
+    for (rank, value) in ranked(reader, &levels, seen)? {
+        if projects.contains(&value.project)
+            || machine_for(reader, at, &queue, &nodes, &holds, &value, Offers(None))?.is_none()
+        {
+            continue;
+        }
+        projects.insert(value.project);
+        let place = places.entry(value.project.organisation_id).or_default();
+        kept.push((*place, rank, value.sequence));
+        *place += 1;
+    }
+    kept.sort_unstable();
+    kept.truncate(KEPT_REQUESTS);
+    Ok(kept.into_iter().map(|(_, _, sequence)| sequence).collect())
+}
+
+/// These requests with the place of their level, the highest level first and
+/// on one level the longest waiting.
+fn ranked(
+    reader: &impl Reader,
+    levels: &PriorityLevels,
+    requests: Vec<EphemeralRequest>,
+) -> Decision<Vec<(usize, EphemeralRequest)>> {
+    let mut ranked = Vec::with_capacity(requests.len());
+    for value in requests {
+        let maximum = mutation::levels::project_maximum(reader, value.project)?;
+        ranked.push((level_rank(levels, &value.spec, maximum), value));
+    }
+    ranked.sort_unstable_by_key(|(rank, value)| (*rank, value.sequence));
+    Ok(ranked)
+}
+
+fn waited_too_long(at: Timestamp, value: &EphemeralRequest) -> bool {
+    at.saturating_sub(value.created_at) >= KEEP_ROOM_AFTER_SECONDS
+}
+
+/// The requests a machine may be kept free for that still wait.
+fn kept_requests(reader: &impl Reader, queue: &Queue) -> StorageResult<Vec<EphemeralRequest>> {
+    let mut waiting = Vec::with_capacity(queue.kept.len());
+    for sequence in &queue.kept {
+        match reader.get(&waiting_key(*sequence))? {
+            None => {}
+            Some(Record::Resource(Resource::Ephemeral(value))) => waiting.push(*value),
+            Some(_) => return Err(StoreError::Corrupt),
+        }
+    }
+    Ok(waiting)
+}
+
+/// The machine to keep free for `value`: the first that could hold it without
+/// other environments, so it is the same one each time. Every environment
+/// ends, so the machine empties. Apps and virtual machines do not, so their
+/// room counts as taken. A request over a limit of its project or
+/// organisation keeps nothing free.
+fn machine_for(
+    reader: &impl Reader,
+    at: Timestamp,
+    queue: &Queue,
+    nodes: &Nodes,
+    holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    value: &EphemeralRequest,
+    offers: Offers<'_>,
+) -> Decision<Option<Uuid>> {
+    if at >= value.spec.queue_deadline
+        || !organisation(reader, value.project.organisation_id)?
+            .is_some_and(|org| org.state == OrganisationState::Active)
+        || !load_scopes(reader, value.project, queue)?
+            .iter()
+            .all(|scope| admission_fits(scope, value))
+    {
+        return Ok(None);
+    }
+    let request = value.spec.placement(value.project);
+    Ok(nodes
+        .iter()
+        .filter(|(node, ledger)| {
+            if holds.contains_key(&node.id) || !offers.include(node, value) {
+                return false;
+            }
+            let mut ledger = ledger.clone();
+            ledger
+                .reservations
+                .retain(|_, reservation| reservation.bucket != Bucket::Ephemeral);
+            let candidate = PlacementNode {
+                node,
+                ledger: &ledger,
+            };
+            crate::cluster::allocation(&request, candidate).is_ok()
+        })
+        .map(|(node, _)| node.id)
+        .min())
+}
+
+fn holds(
+    reader: &impl Reader,
+    nodes: &Nodes,
+    at: Timestamp,
+) -> StorageResult<BTreeMap<Uuid, EphemeralPreemption>> {
     let mut holds = BTreeMap::new();
-    for (node, _) in &nodes {
+    for (node, _) in nodes {
         if let Some(hold) = active_hold(reader, node.id, at)? {
             holds.insert(node.id, hold.trigger);
         }
     }
-    if nodes.is_empty() {
-        return Ok(None);
-    }
+    Ok(holds)
+}
+
+fn pick(
+    reader: &impl Reader,
+    at: Timestamp,
+    queue: &Queue,
+    nodes: &Nodes,
+    holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    pass: Option<&Pass<'_>>,
+    offers: Offers<'_>,
+) -> Decision<Option<EphemeralAdmission>> {
     let mut chosen = None;
     rank_rows(reader, None, |scope| {
         let EphemeralScope::Organisation { organisation_id } = scope else {
@@ -309,33 +826,33 @@ pub(in crate::apply) fn choose(
             let EphemeralScope::Project { project } = scope else {
                 return Err(StoreError::Corrupt.into());
             };
+            let mut turn = Turn::open(reader, pass, project)?;
+            if !turn.has_any(reader, project)? {
+                return Ok(false);
+            }
             let child = load_scope(reader, scope, org.service.floor)?;
+            turn.project_turns = child.service.turns;
             if !child.usage.waiting.fits(child.policy.waiting)
                 || child.held_total.count >= child.policy.held.count
             {
                 return Ok(false);
             }
             if shape_count(reader, project)? == child.usage.waiting.count {
-                chosen = fit_indexed_project(reader, at, project, &org, &child, &nodes, &holds)?;
+                chosen = fit_indexed_project(
+                    reader, at, project, &org, &child, nodes, holds, &turn, offers,
+                )?;
                 return Ok(chosen.is_some());
             }
-            let mut heads = (0..=7)
-                .map(|priority| priority_head(reader, project, priority, None))
+            let mut heads = turn
+                .classes
+                .iter()
+                .map(|class| class_head(reader, project, *class, None))
                 .collect::<StorageResult<Vec<_>>>()?;
-            while let Some((priority, value)) = heads
+            while let Some((index, value)) = heads
                 .iter()
                 .enumerate()
                 .filter_map(|(i, value)| value.as_ref().map(|value| (i, value)))
-                .min_by_key(|(_, value)| {
-                    (
-                        Reverse(effective_priority(
-                            child.service.turns,
-                            value.submitted_turn,
-                            value.spec.priority,
-                        )),
-                        value.sequence,
-                    )
-                })
+                .min_by_key(|(_, value)| turn.order(value))
             {
                 if at < value.spec.queue_deadline
                     && admission_fits(&org, value)
@@ -347,10 +864,12 @@ pub(in crate::apply) fn choose(
                     let placements = nodes
                         .iter()
                         .filter(|(node, _)| {
-                            reserved.map_or_else(
-                                || !holds.contains_key(&node.id),
-                                |held| node.id == held,
-                            )
+                            offers.include(node, value)
+                                && reserved.map_or_else(
+                                    || !holds.contains_key(&node.id),
+                                    |held| node.id == held,
+                                )
+                                && !turn.kept_from(node.id, value)
                         })
                         .map(|(node, ledger)| PlacementNode { node, ledger })
                         .collect::<Vec<_>>();
@@ -373,10 +892,10 @@ pub(in crate::apply) fn choose(
                         return Ok(true);
                     }
                 }
-                heads[priority] = priority_head(
+                heads[index] = class_head(
                     reader,
                     project,
-                    priority as u8,
+                    turn.classes[index],
                     Some(Uuid::from_u128(value.sequence.into())),
                 )?;
             }
@@ -386,6 +905,7 @@ pub(in crate::apply) fn choose(
     Ok(chosen)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fit_indexed_project(
     reader: &impl Reader,
     at: Timestamp,
@@ -394,6 +914,8 @@ fn fit_indexed_project(
     child: &ScopeState,
     nodes: &Nodes,
     holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    turn: &Turn<'_>,
+    offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let generic = nodes
         .iter()
@@ -401,16 +923,7 @@ fn fit_indexed_project(
         .map(|(node, ledger)| PlacementNode { node, ledger })
         .collect::<Vec<_>>();
     let mut best = None;
-    let order = |value: &EphemeralRequest| {
-        (
-            Reverse(effective_priority(
-                child.service.turns,
-                value.submitted_turn,
-                value.spec.priority,
-            )),
-            value.sequence,
-        )
-    };
+    let order = |value: &EphemeralRequest| turn.order(value);
     let placement =
         |value: &EphemeralRequest, hosts: &[PlacementNode<'_>]| match place(PlacementSnapshot {
             request: &value.spec.placement(project),
@@ -444,6 +957,7 @@ fn fit_indexed_project(
             }
             let value = request(reader, project, *request_id)?;
             if !triggered_by(trigger, &value)
+                || !turn.includes(&value)
                 || value.state != EphemeralState::Waiting
                 || at >= value.spec.queue_deadline
                 || !admission_fits(org, &value)
@@ -451,8 +965,32 @@ fn fit_indexed_project(
             {
                 continue;
             }
-            if let Some((node, ledger)) = nodes.iter().find(|(node, _)| node.id == *node_id) {
+            if let Some((node, ledger)) = nodes
+                .iter()
+                .find(|(node, _)| node.id == *node_id && offers.include(node, &value))
+            {
                 if let Some(candidate) = placement(&value, &[PlacementNode { node, ledger }]) {
+                    let rank = order(&value);
+                    if best.as_ref().is_none_or(|(current, _)| rank < *current) {
+                        best = Some((rank, candidate));
+                    }
+                }
+            }
+        }
+    }
+    // The machine that is kept free is open to one request alone, so that one
+    // is judged apart from the others of its shape.
+    let mut shared = generic.clone();
+    if let Some(kept) = turn.kept() {
+        shared.retain(|host| host.node.id != kept.node);
+        if kept.project == project {
+            let value = request(reader, project, kept.request_id)?;
+            if turn.includes(&value)
+                && !reserved(&value)
+                && admission_fits(org, &value)
+                && admission_fits(child, &value)
+            {
+                if let Some(candidate) = placement(&value, &offers.among(&generic, &value)) {
                     let rank = order(&value);
                     if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                         best = Some((rank, candidate));
@@ -468,12 +1006,18 @@ fn fit_indexed_project(
             let Record::Resource(Resource::Ephemeral(value)) = row else {
                 return Err(StoreError::Corrupt.into());
             };
-            if !admission_fits(org, &value) || !admission_fits(child, &value) {
+            if !turn.includes(&value)
+                || !admission_fits(org, &value)
+                || !admission_fits(child, &value)
+            {
                 return Ok(false);
             }
-            let Some(mut candidate) = placement(&value, &generic) else {
+            let Some(anywhere) = placement(&value, &shared) else {
                 return Ok(false);
             };
+            // Requests of one shape can name different images, which not
+            // every node offers.
+            let mut by_image = BTreeMap::new();
             let group = Collection::EphemeralShapeQueue {
                 project,
                 shape: shape.id,
@@ -487,6 +1031,17 @@ fn fit_indexed_project(
                     after = Some(head.id);
                     continue;
                 }
+                let placed = if offers.0.is_none() {
+                    Some(anywhere)
+                } else {
+                    *by_image
+                        .entry(value.spec.image.clone())
+                        .or_insert_with(|| placement(&value, &offers.among(&shared, &value)))
+                };
+                let Some(mut candidate) = placed else {
+                    after = Some(head.id);
+                    continue;
+                };
                 let rank = order(&value);
                 if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                     candidate.request_id = value.id;
@@ -530,10 +1085,10 @@ fn rank_rows(
     }
 }
 
-fn priority_head(
+fn class_head(
     reader: &impl Reader,
     project: ProjectScope,
-    priority: u8,
+    priority: u16,
     after: Option<Uuid>,
 ) -> StorageResult<Option<Box<EphemeralRequest>>> {
     match reader
@@ -548,6 +1103,57 @@ fn priority_head(
         Some(_) => Err(StoreError::Corrupt),
         None => Ok(None),
     }
+}
+
+/// Nodes of an older version do not report whether they have KVM.
+fn may_have_kvm(node: &Node) -> bool {
+    let reported = node.inventory.virtualisation.as_ref();
+    node.inventory.platform == HostPlatform::Linux
+        && reported.is_none_or(|found| found.kvm != Some(false))
+}
+
+/// What a request of this project may name. The offers live outside committed
+/// state, so the caller passes them. The answer names no node.
+pub(in crate::apply) fn choices(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    offers: &[EphemeralOffer],
+) -> Decision<View> {
+    let _grant: identity::Grant<'_> = identity::authorize(
+        reader,
+        identity,
+        Action::ReadEphemeral,
+        Target::Project(project),
+    )?;
+    let nodes = nodes(reader)?;
+    let mut found = Vec::new();
+    for offer in offers {
+        // A node without room now still counts: a request for it waits.
+        let usable = nodes.iter().any(|(node, _)| {
+            node.id == offer.node.node_id
+                && node.cluster.incarnation == offer.node.incarnation
+                && node.cluster.state == NodeState::Active
+                && node.cluster.roles.host.contains(&offer.kind.role())
+                && node
+                    .cluster
+                    .tenancy
+                    .permits(Some(project.organisation_id), offer.workload_kind)
+        });
+        if usable {
+            found.extend(offer.images_for(project).map(|image| EphemeralChoice {
+                kind: offer.kind,
+                workload_kind: offer.workload_kind,
+                image: image.name.clone(),
+                architecture: image.architecture.clone(),
+                access: offer.access.clone(),
+                minimum: offer.minimum(),
+            }));
+        }
+    }
+    found.sort_by(|a, b| a.key().cmp(&b.key()));
+    found.dedup();
+    Ok(View::EphemeralChoices(found))
 }
 
 pub(in crate::apply) fn explain(
@@ -565,16 +1171,33 @@ pub(in crate::apply) fn explain(
         Target::Object(request_object(project, id)),
     )?;
     let value = request(reader, project, id)?;
-    let reason = if value.state != EphemeralState::Waiting || at >= value.spec.queue_deadline {
+    let reason = if value.state == EphemeralState::Resuming {
+        if lease_lapsed(&value, at)? {
+            Some(ErrorCode::EphemeralTransition)
+        } else {
+            resumption(reader, at, &value)?.err()
+        }
+    } else if value.state != EphemeralState::Waiting || at >= value.spec.queue_deadline {
         Some(ErrorCode::EphemeralTransition)
-    } else if load_scopes(reader, project, queue(reader)?)?
+    } else if load_scopes(reader, project, &queue(reader)?)?
         .iter()
         .any(|scope| !admission_fits(scope, &value))
     {
         Some(ErrorCode::EphemeralQuota)
     } else {
+        let mut nodes = nodes(reader)?;
+        // A microVM needs KVM. Say so when every node reports that it has none.
+        if value.spec.kind == EphemeralKind::LinuxSandbox && !nodes.is_empty() {
+            nodes.retain(|(node, _)| may_have_kvm(node));
+            if nodes.is_empty() {
+                return Ok(View::EphemeralPlacement(EphemeralPlacement {
+                    fits: false,
+                    reason: Some(ErrorCode::PlatformMismatch),
+                }));
+            }
+        }
         let mut available = Vec::new();
-        for (node, ledger) in nodes(reader)? {
+        for (node, ledger) in nodes {
             let allowed = active_hold(reader, node.id, at)?
                 .is_none_or(|hold| triggered_by(&hold.trigger, &value));
             if allowed {
@@ -611,6 +1234,8 @@ pub(in crate::apply) fn open_to(
 /// One waiting request, at its place in line.
 pub(in crate::apply) struct InLine {
     pub(in crate::apply) request: EphemeralRequest,
+    /// The place of its level, 0 for the highest.
+    pub(in crate::apply) rank: usize,
     /// Its project or organisation already uses all it may.
     pub(in crate::apply) limited: bool,
 }
@@ -619,52 +1244,65 @@ pub(in crate::apply) struct InLine {
 struct Lane {
     project: ProjectScope,
     service: Service,
-    heads: Vec<Option<Box<EphemeralRequest>>>,
+    heads: Vec<LaneHead>,
+}
+
+/// The longest waiting request of one class, and the place of its level.
+struct LaneHead {
+    class: u16,
+    rank: usize,
+    value: Option<Box<EphemeralRequest>>,
 }
 
 impl Lane {
-    fn open(reader: &impl Reader, project: ProjectScope) -> StorageResult<Self> {
+    fn open(
+        reader: &impl Reader,
+        levels: &PriorityLevels,
+        classes: &[u16],
+        project: ProjectScope,
+    ) -> StorageResult<Self> {
+        let maximum = mutation::levels::project_maximum(reader, project)?;
         Ok(Self {
             project,
             service: service(reader, EphemeralScope::Project { project })?.unwrap_or_default(),
-            heads: (0..=7)
-                .map(|priority| priority_head(reader, project, priority, None))
+            heads: classes
+                .iter()
+                .map(|&class| {
+                    Ok(LaneHead {
+                        class,
+                        rank: levels.resolve(choice(class), maximum),
+                        value: class_head(reader, project, class, None)?,
+                    })
+                })
                 .collect::<StorageResult<_>>()?,
         })
     }
 
-    fn take(&mut self, reader: &impl Reader) -> StorageResult<Option<EphemeralRequest>> {
-        let turns = self.service.turns;
-        let Some((priority, value)) = self
+    fn take(
+        &mut self,
+        reader: &impl Reader,
+        rank: usize,
+    ) -> StorageResult<Option<EphemeralRequest>> {
+        let Some(head) = self
             .heads
-            .iter()
-            .enumerate()
-            .filter_map(|(priority, head)| Some((priority, head.as_ref()?)))
-            .min_by_key(|(_, value)| {
-                (
-                    Reverse(effective_priority(
-                        turns,
-                        value.submitted_turn,
-                        value.spec.priority,
-                    )),
-                    value.sequence,
-                )
-            })
-            .map(|(priority, value)| (priority, EphemeralRequest::clone(value)))
+            .iter_mut()
+            .filter(|head| head.rank == rank && head.value.is_some())
+            .min_by_key(|head| head.value.as_ref().map(|value| value.sequence))
         else {
             return Ok(None);
         };
-        self.heads[priority] = priority_head(
-            reader,
-            self.project,
-            priority as u8,
-            Some(Uuid::from_u128(value.sequence.into())),
-        )?;
-        Ok(Some(value))
+        let Some(value) = head.value.take() else {
+            return Ok(None);
+        };
+        let after = Some(Uuid::from_u128(value.sequence.into()));
+        head.value = class_head(reader, self.project, head.class, after)?;
+        Ok(Some(*value))
     }
 
-    fn waits(&self) -> bool {
-        self.heads.iter().any(Option::is_some)
+    fn waits(&self, rank: usize) -> bool {
+        self.heads
+            .iter()
+            .any(|head| head.rank == rank && head.value.is_some())
     }
 }
 
@@ -688,11 +1326,14 @@ pub(in crate::apply) fn line(
     limit: usize,
 ) -> Decision<(Vec<InLine>, bool)> {
     let queue = queue(reader)?;
+    let levels = mutation::levels::levels(reader)?;
+    let classes = queue.waiting_classes();
+    let lane = |project| Lane::open(reader, &levels, &classes, project);
     let mut floor = queue.floor;
     let mut rotation = queue.sequence;
     let mut organisations: Vec<(Service, Vec<Lane>)> = Vec::new();
     if let Some(project) = only {
-        organisations.push((Service::default(), vec![Lane::open(reader, project)?]));
+        organisations.push((Service::default(), vec![lane(project)?]));
     } else {
         rank_rows(reader, None, |scope| {
             let EphemeralScope::Organisation { organisation_id } = scope else {
@@ -708,7 +1349,7 @@ pub(in crate::apply) fn line(
                 let EphemeralScope::Project { project } = scope else {
                     return Err(StoreError::Corrupt.into());
                 };
-                lanes.push(Lane::open(reader, project)?);
+                lanes.push(lane(project)?);
                 Ok(false)
             })?;
             organisations.push((service(reader, scope)?.unwrap_or_default(), lanes));
@@ -717,35 +1358,38 @@ pub(in crate::apply) fn line(
     }
     let mut line = Vec::new();
     let turn = |service: &Service| (service.work, service.active);
-    while let Some((organisation, lanes)) = organisations
-        .iter_mut()
-        .filter(|(_, lanes)| lanes.iter().any(Lane::waits))
-        .min_by_key(|(service, _)| turn(service))
-    {
-        if line.len() == limit {
-            return Ok((line, true));
-        }
-        let lane = lanes
+    for rank in 0..levels.levels.len() {
+        while let Some((organisation, lanes)) = organisations
             .iter_mut()
-            .filter(|lane| lane.waits())
-            .min_by_key(|lane| turn(&lane.service))
-            .ok_or(StoreError::Corrupt)?;
-        let request = lane.take(reader)?.ok_or(StoreError::Corrupt)?;
-        let resources = request.spec.resources;
-        let project_floor = organisation.floor;
-        organisation.floor = project_floor.max(lane.service.work.max(project_floor));
-        lane.service.served(project_floor, resources, rotation);
-        let organisation_floor = floor;
-        floor = floor.max(organisation.work);
-        organisation.served(organisation_floor, resources, rotation);
-        rotation = rotation.saturating_add(1);
-        if at < request.spec.queue_deadline {
-            line.push(InLine {
-                limited: load_scopes(reader, request.project, queue)?
-                    .iter()
-                    .any(|scope| !admission_fits(scope, &request)),
-                request,
-            });
+            .filter(|(_, lanes)| lanes.iter().any(|lane| lane.waits(rank)))
+            .min_by_key(|(service, _)| turn(service))
+        {
+            if line.len() == limit {
+                return Ok((line, true));
+            }
+            let lane = lanes
+                .iter_mut()
+                .filter(|lane| lane.waits(rank))
+                .min_by_key(|lane| turn(&lane.service))
+                .ok_or(StoreError::Corrupt)?;
+            let request = lane.take(reader, rank)?.ok_or(StoreError::Corrupt)?;
+            let resources = request.spec.resources;
+            let project_floor = organisation.floor;
+            organisation.floor = project_floor.max(lane.service.work.max(project_floor));
+            lane.service.served(project_floor, resources, rotation);
+            let organisation_floor = floor;
+            floor = floor.max(organisation.work);
+            organisation.served(organisation_floor, resources, rotation);
+            rotation = rotation.saturating_add(1);
+            if at < request.spec.queue_deadline {
+                line.push(InLine {
+                    limited: load_scopes(reader, request.project, &queue)?
+                        .iter()
+                        .any(|scope| !admission_fits(scope, &request)),
+                    request,
+                    rank,
+                });
+            }
         }
     }
     Ok((line, false))
@@ -759,7 +1403,8 @@ pub(super) fn remove_waiting(
     admit: bool,
 ) -> Decision<()> {
     queue.waiting = queue.waiting.checked_sub(1).ok_or(StoreError::Corrupt)?;
-    let scopes = load_scopes(reader, value.project, queue)?;
+    queue.uncount(class(&value.spec), value.sequence)?;
+    let scopes = load_scopes(reader, value.project, &queue)?;
     let project_work = scopes[1].service.work;
     // An admitted scope that keeps waiting work moves behind every peer with
     // the same work. Work saturates, so once peers saturate this rotation is
@@ -804,7 +1449,7 @@ pub(super) fn remove_waiting(
     index_shape(plan, reader, value, false)?;
     plan.put(waiting_key(value.sequence), Record::Pruned);
     plan.put(
-        priority_key(value.project, value.spec.priority, value.sequence),
+        priority_key(value.project, class(&value.spec), value.sequence),
         Record::Pruned,
     );
     Ok(())
@@ -850,6 +1495,7 @@ mod tests {
         lines[start + 1..]
             .iter()
             .take_while(|line| **line != "}")
+            .filter(|line| !line.starts_with("///") && !line.starts_with("#["))
             .copied()
             .collect()
     }
@@ -860,7 +1506,7 @@ mod tests {
     // or write the stored queue and service counters.
     #[test]
     fn stored_counters_are_private_to_environment() {
-        for (name, count) in [("Queue", 4), ("Service", 4)] {
+        for (name, count) in [("Queue", 7), ("Service", 4)] {
             let fields = fields(name);
             assert_eq!(fields.len(), count, "{name}: {fields:?}");
             for line in fields {

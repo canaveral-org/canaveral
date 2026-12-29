@@ -288,6 +288,7 @@ fn qemu_driver(
         root: root.into(),
         qemu_system: PathBuf::from(format!("/usr/bin/qemu-system-{}", std::env::consts::ARCH)),
         qemu_img: "/usr/bin/qemu-img".into(),
+        qemu_bundle: None,
         helper,
         cgroup_subtree: None,
         limits: Limits {
@@ -361,6 +362,8 @@ mod tests {
             },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         };
         let staged = media.stage(&spec, &private).unwrap().0;
         assert_eq!(staged.network, Network::None);

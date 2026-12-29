@@ -290,6 +290,110 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause:
+    put:
+      operationId: pauseEphemeral
+      x-domain-binding: Mutation::PauseEphemeral
+      summary: Pause an ephemeral environment
+      description: Only a ready Linux sandbox can be paused. Its programs stop and its lease key ends. Its node keeps its disk until keptUntil and then wipes it. The disk still counts for the quota; processors and memory are returned. Pausing a resuming environment stops its wait.
+      x-authorization:
+        - action: use_ephemeral
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EphemeralGeneration'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EphemeralRequest'}
+          headers:
+            Canaveral-Logical-Time: {$ref: '#/components/headers/LogicalTime'}
+            Canaveral-Expires-At: {$ref: '#/components/headers/LogicalExpiry'}
+            Canaveral-Remaining-Seconds: {$ref: '#/components/headers/RemainingSeconds'}
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume:
+    put:
+      operationId: resumeEphemeral
+      x-domain-binding: Mutation::ResumeEphemeral
+      summary: Resume a paused ephemeral environment
+      description: Only the actor who submitted the request can resume it. It starts again on the node that keeps its disk, with the same files and a new deadline. Until that node and the quota have room it stays resuming, and its placement says why.
+      x-authorization:
+        - action: use_ephemeral
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: requestId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EphemeralGeneration'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EphemeralRequest'}
+          headers:
+            Canaveral-Logical-Time: {$ref: '#/components/headers/LogicalTime'}
+            Canaveral-Expires-At: {$ref: '#/components/headers/LogicalExpiry'}
+            Canaveral-Remaining-Seconds: {$ref: '#/components/headers/RemainingSeconds'}
+            ETag:
+              description: Strong, quoted resource version.
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement:
     get:
       operationId: explainEphemeral
@@ -313,6 +417,41 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/EphemeralPlacement'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-choices:
+    get:
+      operationId: listEphemeralChoices
+      x-domain-binding: QueryKind::EphemeralChoices
+      summary: List what an ephemeral request can name
+      x-authorization:
+        - action: read_ephemeral
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/EphemeralChoices'}
         "400": {$ref: '#/components/responses/Problem400'}
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
@@ -577,7 +716,7 @@ components:
     EphemeralKind:
       enum: [linux_sandbox, desktop, mobile_device, browser_session]
     EphemeralState:
-      enum: [waiting, admitted, ready, released, expired, preemption_notice, preempted, destroyed, cancelled, deadline_passed, refused]
+      enum: [waiting, admitted, ready, released, expired, preemption_notice, preempted, pausing, paused, resuming, destroyed, cancelled, deadline_passed, refused]
     EphemeralSpec:
       type: object
       additionalProperties: false
@@ -591,13 +730,15 @@ components:
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
         durationSeconds: {type: integer, minimum: 1, maximum: 4294967295}
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
-        priority: {type: integer, minimum: 0, maximum: 7}
+        priority: {type: integer, minimum: 0, maximum: 7, description: 'A number from before there were levels. It counts when level is absent.'}
+        level: {type: integer, minimum: 0, maximum: 10000, description: 'The chosen priority level, or 0 for the default level of its kind.'}
         preemptible: {type: boolean}
+        pauseAtEnd: {type: boolean, description: Present and true when it is paused instead of wiped when its time runs out.}
         queueDeadline: {$ref: '#/components/schemas/Timestamp'}
     EphemeralSubmit:
       type: object
       additionalProperties: false
-      required: [kind, image, imageSource, architecture, workloadKind, resources, durationSeconds, access, priority, preemptible]
+      required: [kind, image, imageSource, architecture, workloadKind, resources, durationSeconds, access, preemptible]
       properties:
         kind: {$ref: '#/components/schemas/EphemeralKind'}
         image: {type: string, minLength: 1, maxLength: 512}
@@ -607,8 +748,10 @@ components:
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
         durationSeconds: {type: integer, minimum: 1, maximum: 4294967295}
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
-        priority: {type: integer, minimum: 0, maximum: 7}
+        priority: {type: integer, minimum: 0, maximum: 7, deprecated: true, description: 'Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.'}
+        level: {type: integer, minimum: 1, maximum: 10000, description: 'A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.'}
         preemptible: {type: boolean}
+        pauseAtEnd: {type: boolean, description: 'Pause it instead of wiping it when its time runs out, up to 30 seconds before its deadline. Only for a Linux sandbox. Without room for one more paused disk on its node it is wiped. Defaults to false.'}
         queueTtlSeconds: {type: integer, minimum: 1, maximum: 86400, description: Defaults to the effective queue lifetime limit.}
     EphemeralImageSource:
       enum: [installation, registry]
@@ -675,6 +818,21 @@ components:
           anyOf: [{$ref: '#/components/schemas/Timestamp'}, {type: "null"}]
         endedAs: {enum: [released, expired, preempted, failed, null]}
         fenced: {type: boolean}
+        keptUntil:
+          description: When the disk of a paused environment is wiped. Present while it is paused or resuming.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        resumedUntil:
+          description: Present while a resumed environment starts. If it cannot start, it is paused again until this time.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        pauseProblem:
+          description: >-
+            Why a paused environment did not start, or could not keep its files. files_missing means that its node does not
+            find its disk now. start_failed means that it was resumed and did not start in time. Resuming it tries again.
+          enum: [files_missing, start_failed]
     EphemeralRenew:
       type: object
       additionalProperties: false
@@ -692,7 +850,7 @@ components:
     EphemeralGenerationNumber:
       description: >-
         Identifies one request among all the project has submitted under any request ID.
-        Generations start at 1 and are never reused. A cancel, renew or release naming another
+        Generations start at 1 and are never reused. A cancel, renew, pause, resume or release naming another
         generation than the request's current one returns ephemeral_transition and changes nothing.
       type: integer
       minimum: 1
@@ -715,6 +873,32 @@ components:
       properties:
         fits: {type: boolean}
         reason: {enum: [ephemeral_transition, ephemeral_quota, unavailable, null]}
+    EphemeralChoices:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          description: >-
+            What machines offer to this project now, such as an iPhone model with an iOS version.
+            A machine without room still counts: a request for its images waits.
+          type: array
+          items: {$ref: '#/components/schemas/EphemeralChoice'}
+    EphemeralChoice:
+      type: object
+      additionalProperties: false
+      required: [kind, workloadKind, image, architecture, access, minimum]
+      properties:
+        kind: {$ref: '#/components/schemas/EphemeralKind'}
+        workloadKind: {enum: [general, macos_guest, ios_simulator]}
+        minimum:
+          description: The least resources that a request for this image may ask for.
+          $ref: '#/components/schemas/ResourceAmounts'
+        image: {type: string, minLength: 1, maxLength: 512}
+        architecture: {type: string, minLength: 1, maxLength: 64}
+        access:
+          description: The network access that this image always has. A request has to name exactly this.
+          $ref: '#/components/schemas/EphemeralNetworkAccess'
     EphemeralQueue:
       type: object
       additionalProperties: false

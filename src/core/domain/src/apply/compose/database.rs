@@ -8,7 +8,9 @@ use super::*;
 use crate::apply::{
     container::placement::supported, ports::ClusterReservations, storage::database as records,
 };
-use crate::{DatabaseLaunch, DatabaseMount, DatabaseStart, DatabaseStatus, ServiceImages};
+use crate::{
+    DatabaseLaunch, DatabaseMount, DatabaseStart, DatabaseStatus, ServiceChange, ServiceImages,
+};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
 use canaveral_domain_container::eligible;
 
@@ -80,7 +82,8 @@ fn choose_node(
                 continue;
             }
             // Earlier software would not know that this is a database.
-            let Some(request) = service(&node).filter(|request| supported(&node, request)) else {
+            let Some(request) = service(&node).filter(|request| supported(&node, request, true))
+            else {
                 continue;
             };
             let request = request
@@ -220,6 +223,7 @@ pub(in crate::apply) fn bind(
     expected: Option<Version>,
     service_id: Option<Uuid>,
     mount: Option<&DatabaseMount>,
+    change_of_service: ServiceChange,
 ) -> Decision<Plan> {
     let mut database = records::row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
@@ -227,7 +231,14 @@ pub(in crate::apply) fn bind(
     }
     let sqlite = database.spec.engine == DatabaseEngine::Sqlite;
     if sqlite && (mount.is_some() || database.data.is_some()) {
-        return file::bind(reader, object, database, service_id, mount);
+        return file::bind(
+            reader,
+            object,
+            database,
+            service_id,
+            mount,
+            change_of_service,
+        );
     }
     if mount.is_some_and(|mount| mount.path.is_some() || mount.container.is_some()) {
         return Err(ErrorCode::InvalidRequest.into());
@@ -332,6 +343,7 @@ pub(in crate::apply) fn delete(
         plan.absorb(Owner::Storage, record);
         return Ok(plan);
     };
+    storage::snapshots::ensure_idle(reader, volume_object(project, object.id))?;
     let service = service_object(project, runtime.service_id);
     let Some(retired) = permanent::retire_engine(reader, service)? else {
         // Asked again while only the data is left, which is leaving already.

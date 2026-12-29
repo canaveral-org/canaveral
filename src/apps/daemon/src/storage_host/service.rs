@@ -1,9 +1,9 @@
 use super::{HostResult, StorageHost, VolumeAuthority, VolumeDriver, VolumeFault, VolumeHold};
 use canaveral_domain::{
-    volume_engine_id, volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object,
-    PermanentKind, PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View,
-    VolumeAccess, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure,
-    VolumeOperation, VolumeReport, VolumeState,
+    volume_object, Applied, Collection, ErrorCode, Mutation, NodeActor, Object, PermanentKind,
+    PermanentWork, QueryKind, ServiceVolumeCopy, Store, StoreError, Version, View, VolumeAccess,
+    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEvent, VolumeExposure, VolumeOperation,
+    VolumeReport, VolumeState,
 };
 use uuid::Uuid;
 
@@ -11,10 +11,14 @@ use uuid::Uuid;
 mod bindings;
 #[cfg(target_os = "linux")]
 pub(super) mod enrolled;
+#[cfg(target_os = "linux")]
+mod pause;
 #[cfg(any(test, target_os = "linux"))]
 pub use bindings::{
     ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet,
 };
+#[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
+pub(super) use pause::Pauses;
 
 /// The executor's volume effects. Only the live holder can mount or release
 /// a writer. Release must flush and unmount before giving up the disk lock.
@@ -39,6 +43,15 @@ pub trait ServiceVolumeDriver: VolumeDriver {
 
     fn verify_mount(&self, holder: &Self::Holder) -> Result<(), VolumeFault>;
 
+    /// Grow the volume and its filesystem in place. Returns the new size.
+    fn grow_writer(
+        &self,
+        node: NodeActor,
+        holder: &mut Self::Holder,
+        copy: &VolumeCopy,
+        floor: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault>;
+
     fn release_writer(
         &self,
         node: NodeActor,
@@ -53,13 +66,16 @@ pub trait ServiceVolumeDriver: VolumeDriver {
 pub struct ServiceVolumeSlot<H> {
     work: PermanentWork,
     object: Object,
-    // Discovery pins the store generation, distinct from the engine's
-    // generation held by a live writer.
+    // Discovery pins the copy and its epoch. The store generation can rise
+    // under a live writer, when its volume grows.
     expected: Option<ServiceVolumeCopy>,
     writer: Option<Writer<H>>,
 }
 
 struct Writer<H> {
+    /// The engine's name for the volume, which a move changes.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    volume: Uuid,
     copy: (Uuid, Version, Version),
     holder: H,
     state: WriterState,
@@ -76,7 +92,7 @@ impl<H> ServiceVolumeSlot<H> {
     pub fn new(work: PermanentWork, volume_id: Uuid) -> Option<Self> {
         let Collection::Permanent {
             project,
-            resource_kind: PermanentKind::Service,
+            resource_kind: PermanentKind::Service | PermanentKind::Vm,
         } = work.object.collection
         else {
             return None;
@@ -88,12 +104,27 @@ impl<H> ServiceVolumeSlot<H> {
             writer: None,
         })
     }
+
+    /// The disk of a virtual machine takes all the room of its volume from the
+    /// first start. Only the guest knows how full it is.
+    #[cfg(target_os = "linux")]
+    fn holds_a_machine(&self) -> bool {
+        matches!(
+            self.work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Vm,
+                ..
+            }
+        )
+    }
 }
 
 /// A prepare call needs the executor's verified mount configuration. A
 /// release call still waits for the domain's committed stop evidence.
 pub enum ServiceVolumeAction<'a, M> {
     Prepare(&'a M),
+    /// Grow the volume under the writer that is using it.
+    Grow,
     Release,
 }
 
@@ -207,8 +238,9 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
         if slot.expected.is_some_and(|expected| {
             expected.object != object
                 || expected.copy_id != copy.id
-                || expected.generation != volume.generation
                 || expected.epoch != copy.epoch
+                // The volume can have grown since, but never went back.
+                || expected.generation > volume.generation
         }) {
             return Ok(Held(VolumeHold::Stale));
         }
@@ -218,13 +250,16 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
         };
         let operation = match &action {
             ServiceVolumeAction::Prepare(_) => {
-                if attachment.held
-                    || volume.state != VolumeState::Desired
-                    || copy.observed_bytes != Some(volume.spec.size_bytes)
+                let attached = attachment.attached && copy.dispatch.is_none();
+                // An attached volume can have been asked to grow since. That
+                // must not hold up the other volumes of its service.
+                // Without room to grow, it starts at the size it has.
+                let current = copy.no_room || copy.observed_bytes == Some(volume.spec.size_bytes);
+                if attachment.held || volume.state != VolumeState::Desired || !(attached || current)
                 {
                     return Ok(Held(VolumeHold::Attachment));
                 }
-                if attachment.attached && copy.dispatch.is_none() {
+                if attached {
                     let Some(writer) = slot
                         .writer
                         .as_ref()
@@ -264,6 +299,16 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 }
                 attach
             }
+            ServiceVolumeAction::Grow => {
+                let mounted = slot
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writer.state == WriterState::Mounted);
+                if attachment.held || !attachment.attached || !mounted {
+                    return Ok(Held(VolumeHold::Attachment));
+                }
+                VolumeOperation::Grow
+            }
             ServiceVolumeAction::Release => {
                 if let Some(dispatch) = copy
                     .dispatch
@@ -290,10 +335,12 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 VolumeOperation::Detach
             }
         };
-        if copy
-            .dispatch
-            .is_some_and(|dispatch| dispatch.operation != operation)
-        {
+        // Releasing replaces a grow that never reported: the next mount
+        // finishes it.
+        if copy.dispatch.is_some_and(|dispatch| {
+            dispatch.operation != operation
+                && !(releasing && dispatch.operation == VolumeOperation::Grow)
+        }) {
             return Ok(Held(VolumeHold::Attachment));
         }
         if !self.open && (attachment.first_dispatch.is_some() || !releasing) {
@@ -407,7 +454,7 @@ impl VolumeAuthority {
             Ok(_) => return Err(StoreError::Corrupt.into()),
             Err(code) => return Ok(Rejected(code)),
         };
-        let volume_id = volume_engine_id(object);
+        let volume_id = copy.engine_volume(object);
         let floor = match self
             .read(store, QueryKind::VolumeEngineFloor { volume_id })
             .await?
@@ -462,6 +509,19 @@ impl VolumeAuthority {
 }
 
 impl<H> ServiceVolumeSlot<H> {
+    /// Whether `job` attaches the same copy for `work` as a later writer than
+    /// the one here. Control does so only once it counts this one as gone.
+    #[cfg(target_os = "linux")]
+    fn lapsed(&self, job: &WriterJob, work: PermanentWork) -> bool {
+        self.object == job.object
+            && self.work.permit.id < work.permit.id
+            && self.writer.as_ref().is_some_and(|writer| {
+                let (copy, generation, epoch) = writer.copy;
+                (copy, generation) == (job.copy.id, job.copy.engine_generation)
+                    && epoch < job.copy.epoch
+            })
+    }
+
     /// The local and enrolled paths share the writer state machine. A
     /// retry may repeat a report but cannot acquire another disk handle.
     pub(super) fn apply_writer<D: ServiceVolumeDriver<Holder = H>>(
@@ -484,7 +544,7 @@ impl<H> ServiceVolumeSlot<H> {
             || copy.stale
             || dispatch.consumer != Some(self.work)
             || copy.attachment.is_none_or(|a| a.work != self.work)
-            || floor.volume_id != volume_engine_id(object)
+            || floor.volume_id != copy.engine_volume(object)
             || floor.deleted
             || (floor.copy_id, floor.generation, floor.epoch) != identity
             || self
@@ -511,6 +571,7 @@ impl<H> ServiceVolumeSlot<H> {
                         .acquire_writer(node, self.work, object, &copy, floor)
                         .map_err(VolumeHold::Fault)?;
                     self.writer = Some(Writer {
+                        volume: floor.volume_id,
                         copy: identity,
                         holder,
                         state: WriterState::Acquired,
@@ -530,6 +591,17 @@ impl<H> ServiceVolumeSlot<H> {
                     WriterState::Released => return Err(VolumeHold::Attachment),
                 }
                 Ok(VolumeEvent::Attached)
+            }
+            ServiceVolumeAction::Grow => {
+                let writer = self
+                    .writer
+                    .as_mut()
+                    .filter(|writer| writer.state == WriterState::Mounted)
+                    .ok_or(VolumeHold::Attachment)?;
+                driver
+                    .grow_writer(node, &mut writer.holder, &copy, floor)
+                    .map(|size_bytes| VolumeEvent::Grown { size_bytes })
+                    .map_err(VolumeHold::Fault)
             }
             ServiceVolumeAction::Release => {
                 let (Some(writer), Some(proof_id)) = (self.writer.as_mut(), dispatch.proof_id)

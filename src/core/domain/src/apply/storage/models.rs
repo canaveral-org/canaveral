@@ -188,12 +188,90 @@ pub(in crate::apply) fn forget_node(
     }
 }
 
+/// The models with a copy on this node, also one that must go.
+pub(in crate::apply) fn on_node(
+    reader: &impl Reader,
+    node: Uuid,
+    mut after: Option<Uuid>,
+    limit: usize,
+) -> Decision<Page> {
+    let mut items = Vec::new();
+    loop {
+        let rows = reader.objects(Collection::Models, after, 128)?;
+        let Some((last, _)) = rows.last() else {
+            return Ok(Page {
+                items,
+                next_after: None,
+                watch: None,
+            });
+        };
+        after = Some(last.id);
+        for (object, record) in rows {
+            let value = match record {
+                Record::Tombstone => continue,
+                Record::Resource(Resource::Model(value)) => value,
+                _ => return Err(StoreError::Corrupt.into()),
+            };
+            if value.copies.iter().any(|copy| copy.node_id == node) {
+                items.push(Resource::Model(value));
+                if items.len() == limit {
+                    return Ok(Page {
+                        items,
+                        next_after: Some(object.id),
+                        watch: None,
+                    });
+                }
+            }
+        }
+    }
+}
+
 fn wanted(nodes: &[Uuid]) -> Decision<BTreeSet<Uuid>> {
     let wanted: BTreeSet<_> = nodes.iter().copied().collect();
     if wanted.len() != nodes.len() || !(1..=MAX_MODEL_NODES).contains(&wanted.len()) {
         return Err(ErrorCode::InvalidRequest.into());
     }
     Ok(wanted)
+}
+
+/// Refuses a service that names a model this installation does not have or is
+/// about to delete.
+pub(in crate::apply) fn require(
+    reader: &impl Reader,
+    models: impl IntoIterator<Item = Uuid>,
+) -> Decision<()> {
+    for id in models {
+        match view(reader).get(&ModelKey(id))?.flatten() {
+            Some(Resource::Model(model)) if model.removing => {
+                return Err(ErrorCode::ModelRemoving.into())
+            }
+            Some(Resource::Model(_)) => {}
+            Some(_) => return Err(StoreError::Corrupt.into()),
+            None => return Err(ErrorCode::ModelUnresolved.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the node has a complete copy of every model and keeps it.
+pub(in crate::apply) fn ready_on(
+    reader: &impl Reader,
+    models: &BTreeSet<Uuid>,
+    node_id: Uuid,
+) -> StorageResult<bool> {
+    for &id in models {
+        let ready = match view(reader).get(&ModelKey(id))?.flatten() {
+            Some(Resource::Model(model)) => model.copies.iter().any(|copy| {
+                copy.node_id == node_id && copy.progress == ModelProgress::Ready && !copy.removing
+            }),
+            Some(_) => return Err(StoreError::Corrupt),
+            None => false,
+        };
+        if !ready {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn require_node(reader: &impl Reader, id: Uuid) -> Decision<()> {

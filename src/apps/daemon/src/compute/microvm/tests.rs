@@ -2,7 +2,7 @@ use super::*;
 use canaveral_domain::{EphemeralLease, EphemeralSpec, NetworkAccess, Resources};
 use canaveral_vm::{
     testing::{Injection, MemoryDriver, Operation},
-    BootDisk, ErrorCode, Limits,
+    BootDisk, Limits,
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -16,7 +16,20 @@ struct FakeProvider {
     agent: Arc<AtomicBool>,
     /// How long preparing the disk takes.
     staging: Duration,
+    /// How long the next look at the engine takes.
+    late: Arc<Mutex<Duration>>,
     preparation: Arc<Mutex<Option<(VmSpec, u64, SupervisorToken)>>>,
+    /// How often a guest was asked to end its programs.
+    rested: Arc<Mutex<usize>>,
+    /// What this host lost of the microVM, and whether it still runs then.
+    lost: Arc<Mutex<Lost>>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Lost {
+    directory: bool,
+    disk: bool,
+    runs: bool,
 }
 
 impl Provider for FakeProvider {
@@ -36,6 +49,12 @@ impl Provider for FakeProvider {
     }
 
     fn scoped(&self, owner: &SupervisorToken) -> Box<dyn Driver + '_> {
+        self.engine
+            .advance(std::mem::take(&mut *self.late.lock().unwrap()));
+        if self.lost.lock().unwrap().directory {
+            // A driver knows nothing of a microVM without its directory.
+            return Box::new(MemoryDriver::new(Uuid::new_v4()).scoped(owner));
+        }
         self.engine.for_supervisor(owner)
     }
 
@@ -80,6 +99,9 @@ impl Provider for FakeProvider {
         id: Uuid,
         owner: &SupervisorToken,
     ) -> canaveral_vm::Result<Option<InstanceHandle>> {
+        if self.lost.lock().unwrap().directory {
+            return Ok(None);
+        }
         let live = self
             .engine
             .list()?
@@ -106,6 +128,29 @@ impl Provider for FakeProvider {
             }
         }
         Ok(live.map(|p| p.instance))
+    }
+
+    fn rest(&self, _: &InstanceHandle, _: Duration) -> io::Result<()> {
+        *self.rested.lock().unwrap() += 1;
+        Ok(())
+    }
+
+    fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()> {
+        let observed = self.engine.scoped(owner).observe(instance)?;
+        assert_eq!(observed.state, VmState::Stopped);
+        assert!(!self.lost.lock().unwrap().disk, "there is no disk to keep");
+        Ok(())
+    }
+
+    fn remains(&self, id: Uuid) -> canaveral_vm::Result<SandboxRemains> {
+        let lost = *self.lost.lock().unwrap();
+        let prepared = self.engine.list()?;
+        let record = !lost.directory && prepared.iter().any(|one| one.instance.id == id);
+        Ok(SandboxRemains {
+            record,
+            disk: record && !lost.disk,
+            processes: lost.runs,
+        })
     }
 
     fn connect_agent(&self, _: &InstanceHandle, _: Duration) -> io::Result<UnixStream> {
@@ -136,7 +181,10 @@ impl Fixture {
                 kvm: true,
                 agent: Arc::new(AtomicBool::new(true)),
                 staging: Duration::ZERO,
+                late: Default::default(),
                 preparation: Default::default(),
+                rested: Default::default(),
+                lost: Default::default(),
             },
             request: EphemeralRequest {
                 id: Uuid::new_v4(),
@@ -160,7 +208,9 @@ impl Fixture {
                     duration_seconds: 10,
                     access: Default::default(),
                     priority: 1,
+                    level: None,
                     preemptible: true,
+                    pause_at_end: false,
                     queue_deadline: 100,
                 },
                 created_at: 1,
@@ -180,6 +230,9 @@ impl Fixture {
                     notice_hold: None,
                     ended_as: None,
                     fenced: false,
+                    kept_until: None,
+                    resumed_until: None,
+                    pause_problem: None,
                 }),
             },
         }
@@ -313,6 +366,67 @@ fn validates_project_image_resources_and_kvm_before_provisioning() {
         panic!("a microVM boots a kernel directly");
     };
     assert_eq!(*command_line, sandbox_command_line(lease));
+}
+
+#[test]
+fn a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried() {
+    let refuse = |fx: &Fixture, code| {
+        let refusal = DriverError::Refused(code);
+        fx.provider
+            .engine
+            .inject(Operation::Prepare, Injection::Before, refusal);
+        apply(&fx.runtime(), &fx.request, 10)
+    };
+    let fx = Fixture::new();
+    assert!(matches!(
+        refuse(&fx, ErrorCode::BaseImageVerificationFailed),
+        Err(LeaseError::Unstartable(
+            ErrorCode::BaseImageVerificationFailed
+        ))
+    ));
+    // Control may not have heard of it yet. It is not started after all.
+    assert_eq!(
+        apply(&fx.runtime(), &fx.request, 10).unwrap(),
+        LeaseProgress::Failed
+    );
+    assert!(fx.provider.preparation.lock().unwrap().is_none());
+
+    let fx = Fixture::new();
+    assert!(matches!(
+        refuse(&fx, ErrorCode::FirecrackerIdentityExhausted),
+        Err(LeaseError::Driver(_))
+    ));
+    assert!(matches!(
+        apply(&fx.runtime(), &fx.request, 10),
+        Ok(LeaseProgress::Ready { .. })
+    ));
+}
+
+#[test]
+fn a_start_that_keeps_failing_is_given_up_after_its_limit() {
+    let mut fx = Fixture::new();
+    let lease = fx.request.lease.as_mut().unwrap();
+    lease.deadline = 10 + 10 * PREPARE_LIMIT.as_secs();
+    lease.max_deadline = lease.deadline;
+    let code = ErrorCode::CannotStageInstanceDiskOrBootFiles;
+    let fail = |at| {
+        let failure = DriverError::Failed(code);
+        fx.provider
+            .engine
+            .inject(Operation::Prepare, Injection::Before, failure);
+        apply(&fx.runtime(), &fx.request, at)
+    };
+    let second = Duration::from_secs(1);
+    assert!(matches!(fail(10), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(PREPARE_LIMIT - second);
+    let last = 10 + PREPARE_LIMIT.as_secs();
+    assert!(matches!(fail(last - 1), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(second);
+    assert!(matches!(fail(last), Err(LeaseError::Unstartable(found)) if found == code));
+    assert_eq!(
+        apply(&fx.runtime(), &fx.request, last).unwrap(),
+        LeaseProgress::Failed
+    );
 }
 
 #[test]
@@ -609,4 +723,385 @@ fn watchdog_expires_a_paused_launch_with_a_lost_reply() {
         LeaseProgress::Removed
     );
     assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+impl Fixture {
+    fn change(&mut self, state: EphemeralState, change: impl FnOnce(&mut EphemeralLease)) {
+        self.request.version += 1;
+        self.request.state = state;
+        change(self.request.lease.as_mut().unwrap());
+    }
+
+    /// Runs the microVM and asks to pause it.
+    fn pausing() -> Self {
+        let mut fx = Self::new();
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Pausing, |_| ());
+        fx
+    }
+
+    /// Runs the microVM and pauses it.
+    fn paused() -> Self {
+        let mut fx = Self::pausing();
+        let kept = apply(&fx.runtime(), &fx.request, 11);
+        assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+        fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+        fx
+    }
+
+    fn lose(&self, lost: Lost) {
+        *self.provider.lost.lock().unwrap() = lost;
+    }
+
+    /// What the node makes of the request now.
+    fn now(&self, at: Timestamp) -> LeaseProgress {
+        apply(&self.runtime(), &self.request, at).unwrap()
+    }
+
+    /// Gives it its room back at `at`.
+    fn resume(&mut self, at: Timestamp) {
+        self.change(EphemeralState::Admitted, |lease| {
+            lease.resumed_until = lease.kept_until.take();
+            lease.admitted_at = at;
+            lease.deadline = at + 10;
+            lease.max_deadline = at + 100;
+        });
+    }
+}
+
+#[test]
+fn a_paused_microvm_keeps_its_disk_and_starts_again_after_its_first_deadline() {
+    let mut fx = Fixture::paused();
+    assert_eq!(*fx.provider.rested.lock().unwrap(), 1);
+    let instance = fx.instance();
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    // The node process starts anew, and the first deadline passes.
+    fx.provider.engine.advance(Duration::from_secs(60));
+    let kept = apply(&fx.runtime(), &fx.request, 70);
+    assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(
+        *fx.provider.rested.lock().unwrap(),
+        1,
+        "it was stopped twice"
+    );
+    fx.resume(70);
+    let ready = apply(&fx.runtime(), &fx.request, 70);
+    assert!(
+        matches!(ready, Ok(LeaseProgress::Ready { .. })),
+        "{ready:?}"
+    );
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(fx.observe().state, VmState::Running);
+}
+
+#[test]
+fn a_resumed_microvm_that_does_not_start_keeps_its_disk() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    fx.provider.agent.store(false, Ordering::Relaxed);
+    fx.resume(20);
+    fx.request.lease.as_mut().unwrap().deadline = 110;
+    let booting = apply(&fx.runtime(), &fx.request, 20);
+    assert!(matches!(booting, Ok(LeaseProgress::Pending)), "{booting:?}");
+    fx.provider.engine.advance(BOOT_LIMIT);
+    let at = 20 + BOOT_LIMIT.as_secs();
+    let kept = apply(&fx.runtime(), &fx.request, at);
+    assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+    assert_eq!(fx.instance(), instance);
+    assert_eq!(fx.observe().state, VmState::Stopped);
+}
+
+#[test]
+fn a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one() {
+    let mut fx = Fixture::paused();
+    fx.change(EphemeralState::Released, |_| ());
+    let removed = apply(&fx.runtime(), &fx.request, 30);
+    assert!(matches!(removed, Ok(LeaseProgress::Removed)), "{removed:?}");
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+
+    // Its journal and its disk are lost.
+    let mut fx = Fixture::paused();
+    let runtime = fx.runtime();
+    runtime.forget(fx.request.lease.unwrap().id).unwrap();
+    fx.resume(20);
+    assert_eq!(fx.now(20), LeaseProgress::Lost);
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// Control can be away when the guest of a resumed microVM answers. Until it
+/// has heard that, a stop of the microVM must not cost the files.
+#[test]
+fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
+    let resumed = || {
+        let mut fx = Fixture::paused();
+        let instance = fx.instance();
+        fx.resume(20);
+        assert!(matches!(fx.now(20), LeaseProgress::Ready { .. }));
+        (fx, instance)
+    };
+    let halt = |fx: &Fixture| {
+        let run = RunRef {
+            instance: fx.instance(),
+            generation: fx.observe().generation.unwrap(),
+        };
+        let owner = fx.provider.preparation.lock().unwrap().as_ref().unwrap().2;
+        let stopped = fx.provider.engine.scoped(&owner).force_stop(&run);
+        assert_eq!(stopped, Ok(StopOutcome::Stopped));
+    };
+    // It stops by itself.
+    let (mut fx, instance) = resumed();
+    halt(&fx);
+    assert_eq!(fx.now(21), LeaseProgress::Kept);
+    // Control still wants it to run, so it starts again.
+    assert!(matches!(fx.now(22), LeaseProgress::Ready { .. }));
+    halt(&fx);
+    assert_eq!(fx.now(23), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+    // Control heard that it was ready after all, and nothing runs any more.
+    fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
+    assert_eq!(fx.now(24), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+
+    // Its time runs out.
+    let (fx, instance) = resumed();
+    fx.provider.engine.advance(Duration::from_secs(10));
+    assert_eq!(fx.now(30), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+
+    // Control has heard it, so this is a stop like any other.
+    let (mut fx, _) = resumed();
+    fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
+    halt(&fx);
+    assert_eq!(fx.now(21), LeaseProgress::Failed);
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// The backup is from before the pause, so the restored control node believes
+/// that the microVM runs.
+#[test]
+fn a_restore_from_before_a_pause_does_not_cost_the_disk() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    fx.change(EphemeralState::Ready, |lease| lease.kept_until = None);
+    fx.request.version += 1 << 40;
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+    assert_eq!(fx.now(12), LeaseProgress::Kept, "control missed the report");
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    assert!(matches!(fx.now(30), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+}
+
+/// The node has not seen the renewal when the pause arrives.
+#[test]
+fn a_pause_right_after_a_renewal_can_be_repeated() {
+    let renewed = |lease: &mut EphemeralLease| lease.deadline += 5;
+    let mut fx = Fixture::pausing();
+    renewed(fx.request.lease.as_mut().unwrap());
+    assert_eq!(fx.now(11), LeaseProgress::Kept);
+    assert_eq!(fx.now(11), LeaseProgress::Kept, "control missed the report");
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+
+    // The disk is away when a resume with its new deadline arrives.
+    fx.lose(Lost {
+        disk: true,
+        ..Lost::default()
+    });
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    assert_eq!(fx.now(30), LeaseProgress::Lost, "control missed the report");
+}
+
+/// The journals went away while it ran, so its pause ended without its files.
+/// They come back just after control gave it its room for a resume.
+#[test]
+fn a_journal_that_comes_back_after_a_resume_does_not_cost_the_disk() {
+    let mut fx = Fixture::pausing();
+    let instance = fx.instance();
+    let journals = fx.directory.path().join("leases");
+    let away = fx.directory.path().join("away");
+    fs::rename(&journals, &away).unwrap();
+    fx.provider.engine.advance(Duration::from_secs(10));
+    assert_eq!(fx.now(20), LeaseProgress::Lost);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    fs::remove_dir_all(&journals).unwrap();
+    fs::rename(&away, &journals).unwrap();
+    assert_eq!(fx.now(30), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+    // The next resume finds them.
+    fx.change(EphemeralState::Paused, |lease| {
+        lease.kept_until = lease.resumed_until.take();
+    });
+    fx.resume(31);
+    assert!(matches!(fx.now(31), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+}
+
+/// The disk with the node's state is not mounted for a while.
+#[test]
+fn a_paused_microvm_outlives_a_time_without_its_journal() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    let journals = fx.directory.path().join("leases");
+    let away = fx.directory.path().join("away");
+    fs::rename(&journals, &away).unwrap();
+    assert_eq!(fx.now(30), LeaseProgress::Pending);
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    fx.change(EphemeralState::Paused, |lease| {
+        lease.kept_until = lease.resumed_until.take();
+    });
+    assert_eq!(fx.now(31), LeaseProgress::Pending);
+
+    fs::remove_dir_all(&journals).unwrap();
+    fs::rename(&away, &journals).unwrap();
+    assert_eq!(fx.now(32), LeaseProgress::Kept);
+    fx.resume(33);
+    assert!(matches!(fx.now(33), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+
+    // A pause ends without the journal too, once nothing runs any more.
+    let fx = Fixture::pausing();
+    fs::remove_dir_all(fx.directory.path().join("leases")).unwrap();
+    let running = Lost {
+        runs: true,
+        ..Lost::default()
+    };
+    fx.lose(running);
+    assert_eq!(fx.now(11), LeaseProgress::Pending);
+    fx.lose(Lost::default());
+    assert_eq!(fx.now(20), LeaseProgress::Lost);
+}
+
+#[test]
+fn a_pause_ends_when_the_files_of_the_microvm_are_lost() {
+    let mut fx = Fixture::pausing();
+    let gone = Lost {
+        directory: true,
+        ..Lost::default()
+    };
+    fx.lose(Lost { runs: true, ..gone });
+    // Its watchdog ends it at the deadline. Until then it holds its room.
+    assert_eq!(fx.now(11), LeaseProgress::Pending);
+    fx.lose(gone);
+    assert_eq!(fx.now(20), LeaseProgress::Lost);
+    assert_eq!(fx.now(20), LeaseProgress::Lost, "control missed the report");
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    fx.change(EphemeralState::Released, |_| ());
+    fx.lose(Lost { runs: true, ..gone });
+    assert!(matches!(
+        apply(&fx.runtime(), &fx.request, 31),
+        Err(LeaseError::OwnershipUnconfirmed)
+    ));
+    fx.lose(gone);
+    assert_eq!(fx.now(31), LeaseProgress::Removed);
+
+    // Only its disk is lost.
+    let mut fx = Fixture::pausing();
+    fx.lose(Lost {
+        disk: true,
+        ..Lost::default()
+    });
+    assert_eq!(fx.now(11), LeaseProgress::Lost);
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    assert_eq!(fx.observe().state, VmState::Stopped, "it started again");
+    fx.change(EphemeralState::Released, |_| ());
+    assert_eq!(fx.now(31), LeaseProgress::Removed);
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_microvm_that_pauses_at_its_end_waits_for_control_with_its_disk() {
+    for (ended, renewed) in [(false, false), (false, true), (true, false)] {
+        let mut fx = Fixture::new();
+        fx.request.spec.pause_at_end = true;
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Ready, |_| ());
+        let instance = fx.instance();
+        // Its deadline passes while control is away.
+        fx.provider.engine.advance(Duration::from_secs(60));
+        for _ in 0..2 {
+            let waits = apply(&fx.runtime(), &fx.request, 70);
+            assert!(matches!(waits, Ok(LeaseProgress::Kept)), "{waits:?}");
+        }
+        assert_eq!(fx.instance(), instance);
+        assert_eq!(fx.observe().state, VmState::Stopped);
+        if renewed {
+            // Control had renewed it before that, and says so only now.
+            fx.change(EphemeralState::Ready, |lease| lease.deadline = 80);
+            assert_eq!(fx.now(71), LeaseProgress::Kept);
+            assert_eq!(fx.instance(), instance);
+        }
+        if ended {
+            fx.change(EphemeralState::Expired, |_| ());
+            let removed = apply(&fx.runtime(), &fx.request, 71);
+            assert!(matches!(removed, Ok(LeaseProgress::Removed)), "{removed:?}");
+            assert!(fx.provider.engine.list().unwrap().is_empty());
+        } else {
+            fx.change(EphemeralState::Pausing, |_| ());
+            let kept = apply(&fx.runtime(), &fx.request, 71);
+            assert!(matches!(kept, Ok(LeaseProgress::Kept)), "{kept:?}");
+            assert_eq!(fx.instance(), instance);
+        }
+    }
+}
+
+#[test]
+fn a_deadline_during_a_step_does_not_cost_the_disk() {
+    for pause_at_end in [true, false] {
+        let mut fx = Fixture::new();
+        fx.request.spec.pause_at_end = pause_at_end;
+        let first = apply(&fx.runtime(), &fx.request, 10);
+        assert!(matches!(first, Ok(LeaseProgress::Ready { .. })));
+        fx.change(EphemeralState::Ready, |_| ());
+        fx.provider.engine.advance(Duration::from_secs(9));
+        *fx.provider.late.lock().unwrap() = Duration::from_secs(1);
+        let ended = if pause_at_end {
+            LeaseProgress::Kept
+        } else {
+            LeaseProgress::Failed
+        };
+        assert_eq!(fx.now(19), ended);
+        assert_eq!(
+            fx.provider.engine.list().unwrap().len(),
+            usize::from(pause_at_end)
+        );
+    }
+}
+
+/// A restored control node knows the request from before a renewal. It raises
+/// the version, because this node refuses an older one, also to end the lease.
+#[test]
+fn a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows() {
+    let mut fx = Fixture::new();
+    let runtime = fx.runtime();
+    apply(&runtime, &fx.request, 10).unwrap();
+    let mut restored = fx.request.clone();
+    fx.request.state = EphemeralState::Ready;
+    fx.request.version += 1;
+    fx.request.lease.as_mut().unwrap().deadline = 90;
+    apply(&runtime, &fx.request, 11).unwrap();
+
+    restored.state = EphemeralState::Expired;
+    restored.version += 1;
+    assert!(matches!(
+        apply(&runtime, &restored, 20),
+        Err(LeaseError::StaleRequest)
+    ));
+    restored.version += 1 << 40;
+    assert_eq!(
+        apply(&runtime, &restored, 20).unwrap(),
+        LeaseProgress::Removed
+    );
 }
