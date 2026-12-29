@@ -98,7 +98,7 @@ fn database_roles_scope_and_watch() {
         Applied::Resource(Resource::ProjectKey(_))
     ));
     let key = Actor::ProjectKey(verifier);
-    let scopes = [f.viewer, key].map(|actor| {
+    let scopes = [f.owner, f.viewer, key].map(|actor| {
         let watch = WatchScope::Project { project: f.project };
         let point = read_view(
             &f.tx,
@@ -156,12 +156,12 @@ fn database_roles_scope_and_watch() {
 
     let get = QueryKind::Get(Subject::Object(object));
     assert_eq!(
-        read_as(&f.tx, f.viewer, get.clone()),
+        read_as(&f.tx, f.owner, get.clone()),
         Ok(View::Resource(Resource::Database(Box::new(
             created.clone()
         ))))
     );
-    for actor in [f.other, key] {
+    for actor in [f.member, f.viewer, f.other, key] {
         assert_eq!(read_as(&f.tx, actor, get.clone()), Err(ErrorCode::NotFound));
     }
     let list = QueryKind::List {
@@ -169,15 +169,20 @@ fn database_roles_scope_and_watch() {
         after: None,
         limit: 1,
     };
-    let View::Page(page) = read_as(&f.tx, f.viewer, list.clone()).unwrap() else {
+    let View::Page(page) = read_as(&f.tx, f.owner, list.clone()).unwrap() else {
         panic!("expected database page");
     };
     assert_eq!(page.items, [Resource::Database(Box::new(created))]);
     assert_eq!(page.next_after, Some(object.id));
-    assert_eq!(read_as(&f.tx, key, list), Err(ErrorCode::Forbidden));
+    for actor in [f.member, f.viewer, key] {
+        assert_eq!(
+            read_as(&f.tx, actor, list.clone()),
+            Err(ErrorCode::Forbidden)
+        );
+    }
     for (scope, cursor) in scopes {
         let batch = scan_changes(&f.tx, scope, cursor).unwrap().unwrap();
-        if scope.actor == key {
+        if scope.actor != f.owner {
             assert!(batch.records.is_empty());
         } else {
             assert_eq!(batch.records.len(), 2);
@@ -290,7 +295,7 @@ fn database_binding_requires_current_version_and_live_service_in_project() {
     for actor in [f.member, f.viewer] {
         assert_eq!(
             f.send(actor, Some(1), bind(Some(service.id))),
-            Applied::Rejected(ErrorCode::Forbidden)
+            Applied::Rejected(ErrorCode::NotFound)
         );
     }
     for unavailable in [foreign_service.id, id(794)] {
