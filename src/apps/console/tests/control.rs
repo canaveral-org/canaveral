@@ -107,7 +107,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     retype(cx, window, &fields[0], "vm, container");
     retype(cx, window, &fields[2], "many");
     common::press(cx, window, &["enter"]);
-    assert!(spoken(cx, window).contains("Room for permanent work — Memory needs a size"));
+    assert!(spoken(cx, window).contains("Type the memory for permanent work as a size"));
     for (field, value) in fields[1..4]
         .iter()
         .zip(["8", "16 GB", "214748364801 bytes"])

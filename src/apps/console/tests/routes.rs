@@ -410,6 +410,7 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
         stage(cx, &claim),
         Stage::Editing(Some(errors::NODES_MISSING))
     );
+    assert_eq!(common::focused(cx, window), words::NODES);
     retype(cx, window, &nodes, NODE_ONE);
     fixture.api.reply(
         "claimHostname",
@@ -548,6 +549,7 @@ async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
         stage(cx, &publish),
         Stage::Editing(Some(errors::BINDS_INVALID))
     );
+    assert_eq!(common::focused(cx, window), words::BINDS);
     retype(
         cx,
         window,
@@ -597,6 +599,11 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     click(cx, window, "listener-tcp");
     click(cx, window, "backend-environment");
     click(cx, window, "audience-project_members");
+    let port = field(cx, &dialog, 3);
+    retype(cx, window, &port, "unknown");
+    click(cx, window, "submit");
+    assert_eq!(common::focused(cx, window), words::PORT);
+    retype(cx, window, &port, "22");
     fixture
         .api
         .reply("createRoute", FakeResponse::new(201, common::database()));
@@ -688,6 +695,12 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
         assert!(!manage.read(cx).is_destructive());
         assert_eq!(manage.read(cx).note()[0], "Example Database");
     });
+    click(cx, window, "manager-stack");
+    click(cx, window, "submit");
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::permanent::STACK_ID
+    );
     click(cx, window, "manager-direct");
     fixture
         .api

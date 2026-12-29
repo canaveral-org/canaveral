@@ -327,9 +327,13 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
 async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_placement(cx, &fixture).await;
-    for (values, wording) in [
-        (["two", "0", "0", "0"], errors::CPU_INVALID),
-        (["1", "4 G", "0", "0"], errors::invalid_amount("Memory")),
+    for (values, wording, focused) in [
+        (["two", "0", "0", "0"], errors::CPU_INVALID, cluster::CPU),
+        (
+            ["1", "0", "0", "many"],
+            errors::invalid_amount("GPU memory"),
+            cluster::GPU_MEMORY,
+        ),
     ] {
         fill(cx, window, &shell, &values);
         click_far(cx, window, "explain");
@@ -339,6 +343,7 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
             Some(wording.clone())
         );
         assert!(spoken(cx, window).contains(wording.what.as_ref()));
+        assert_eq!(common::focused(cx, window), focused);
     }
     assert!(!operations(&fixture).contains(&"explainPlacement".to_owned()));
 }

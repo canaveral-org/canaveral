@@ -17,7 +17,7 @@ use common::{
     click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, BUILDER,
     IMAGE, LAB, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::json;
 
 const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
@@ -223,6 +223,15 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
     }
+    let volumes = field(cx, &dialog, 7);
+    retype(cx, window, &volumes, "nope");
+    let name = field(cx, &dialog, 0);
+    cx.update_window(window, |_, window, cx| name.focus(window, cx))
+        .unwrap();
+    common::press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), words::VOLUMES);
+    assert!(spoken(cx, window).contains("A volume ID is invalid."));
+    retype(cx, window, &volumes, "");
     click(cx, window, "platform-windows");
     fixture
         .api

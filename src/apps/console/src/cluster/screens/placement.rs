@@ -183,8 +183,9 @@ impl PlacementScreen {
                 self.answer = Some((answer, observing));
             }
             Err(wording) => {
+                let field = wording.field.unwrap_or_default();
                 self.problem = Some(wording);
-                if let Some(first) = form.fields.first() {
+                if let Some(first) = form.fields.get(field) {
                     first.focus(window, cx);
                 }
             }

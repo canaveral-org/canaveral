@@ -83,7 +83,7 @@ pub struct VmEntry {
 
 /// Checks the form of a virtual machine.
 pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
-    let name = forms::name(form.name)?;
+    let name = forms::name(form.name).map_err(|error| error.at(0))?;
     let architecture = form
         .architecture
         .and_then(|index| ARCHITECTURES.get(index).cloned())
@@ -92,15 +92,21 @@ pub fn vm(form: &VmForm<'_>) -> Result<VmEntry, Wording> {
         .platform
         .and_then(|index| PLATFORMS.get(index).copied())
         .ok_or(errors::CHOICE_MISSING)?;
-    let image = Id::parse_str(form.image.trim()).map_err(|_| errors::IMAGE_ID_INVALID)?;
+    let image = Id::parse_str(form.image.trim()).map_err(|_| errors::IMAGE_ID_INVALID.at(1))?;
     Ok(VmEntry {
         name,
         architecture,
         platform,
         image,
-        resources: forms::placement_amounts(form.resources)?,
-        secrets: ids(form.secrets)?,
-        volumes: ids(form.volumes)?,
+        resources: forms::placement_amounts(form.resources).map_err(|error| error.after(2))?,
+        secrets: ids(form.secrets).map_err(|mut error| {
+            error.what = "A secret ID is invalid.".into();
+            error.at(6)
+        })?,
+        volumes: ids(form.volumes).map_err(|mut error| {
+            error.what = "A volume ID is invalid.".into();
+            error.at(7)
+        })?,
     })
 }
 
@@ -214,27 +220,27 @@ fn port(text: &str, wording: Wording) -> Result<u64, Wording> {
 
 /// Checks the form of a route. The API checks the hostname itself.
 pub fn route(form: &RouteForm<'_>) -> Result<RouteEntry, Wording> {
-    let name = forms::name(form.name)?;
+    let name = forms::name(form.name).map_err(|error| error.at(0))?;
     let listener = match form.listener {
         Some(0) => match form.address.trim() {
-            "" => return Err(errors::HOSTNAME_MISSING),
+            "" => return Err(errors::HOSTNAME_MISSING.at(1)),
             hostname => Listener::Https(hostname.to_owned()),
         },
-        Some(1) => Listener::Tcp(port(form.address, errors::PORT_INVALID)?),
+        Some(1) => Listener::Tcp(port(form.address, errors::PORT_INVALID.at(1))?),
         _ => return Err(errors::CHOICE_MISSING),
     };
     let target = |wording| Id::parse_str(form.target.trim()).map_err(|_| wording);
     let backend = match form.backend {
         Some(0) => match form.port.trim() {
-            "" => return Err(errors::BACKEND_PORT_INVALID),
+            "" => return Err(errors::BACKEND_PORT_INVALID.at(3)),
             port => Backend::Service {
-                id: target(errors::SERVICE_UNKNOWN)?,
+                id: target(errors::SERVICE_UNKNOWN.at(2))?,
                 port: port.to_owned(),
             },
         },
         Some(1) => Backend::Environment {
-            id: target(errors::REQUEST_ID_INVALID)?,
-            port: port(form.port, errors::BACKEND_PORT_INVALID)?,
+            id: target(errors::REQUEST_ID_INVALID.at(2))?,
+            port: port(form.port, errors::BACKEND_PORT_INVALID.at(3))?,
         },
         _ => return Err(errors::CHOICE_MISSING),
     };
@@ -356,7 +362,7 @@ pub fn manager(choice: Option<usize>, stack: &str) -> Result<Manager, Wording> {
         Some(0) => Ok(Manager::Direct),
         Some(1) => Id::parse_str(stack.trim())
             .map(Manager::Stack)
-            .map_err(|_| errors::STACK_ID_INVALID),
+            .map_err(|_| errors::STACK_ID_INVALID.at(0)),
         _ => Err(errors::CHOICE_MISSING),
     }
 }
@@ -400,10 +406,9 @@ mod tests {
             refused(vm_form(IMAGE, ["2", "1 GB", "x", "0"], "")),
             errors::invalid_amount("Disk")
         );
-        assert_eq!(
-            refused(vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], "one, two")),
-            errors::IDS_INVALID
-        );
+        let error = refused(vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], "one, two"));
+        assert_eq!(error.field, Some(6));
+        assert_eq!(error.what, "A secret ID is invalid.");
         let mut unchosen = vm_form(IMAGE, ["2", "4 GB", "20 GB", "0"], "");
         unchosen.platform = None;
         assert_eq!(refused(unchosen), errors::CHOICE_MISSING);

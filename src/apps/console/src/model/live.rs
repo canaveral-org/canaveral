@@ -63,6 +63,7 @@ mod tests {
 
     fn wording() -> Wording {
         Wording {
+            field: None,
             what: "What.".into(),
             then: "Then.".into(),
         }

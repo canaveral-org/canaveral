@@ -20,9 +20,9 @@ const VALUE_MAX: usize = 32 * 1024;
 pub fn entry(name: &str, typed: &str) -> Result<(String, Secret), Wording> {
     let name = name.trim();
     if !is_label(name) {
-        return Err(errors::SECRET_NAME_INVALID);
+        return Err(errors::SECRET_NAME_INVALID.at(0));
     }
-    Ok((name.to_owned(), value(typed)?))
+    Ok((name.to_owned(), value(typed).map_err(|error| error.at(1))?))
 }
 
 /// The value of a secret that a person typed or pasted.

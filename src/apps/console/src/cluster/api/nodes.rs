@@ -191,8 +191,8 @@ pub fn create_join_token(
     cx: &mut App,
 ) -> Result<(MutationId, Secret), Wording> {
     let name = forms::optional_name(name);
-    let roles = forms::optional_roles(roles)?;
-    let lifetime = forms::lifetime(lifetime)?;
+    let roles = forms::optional_roles(roles).map_err(|error| error.at(0))?;
+    let lifetime = forms::lifetime(lifetime).map_err(|error| error.at(1))?;
     let state = material.read(cx).state().clone();
     let material = match state {
         LiveState::Loaded(material) => material,

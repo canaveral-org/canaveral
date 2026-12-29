@@ -227,7 +227,7 @@ pub struct ChangeDialog {
     fields: Vec<Field>,
     field_kinds: Vec<FieldKind>,
     problem_field: Option<usize>,
-    reveal_problem: Rc<Cell<bool>>,
+    reveal_field: Rc<Cell<Option<usize>>>,
     scroll: ScrollHandle,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
@@ -394,7 +394,13 @@ impl ChangeDialog {
             fields,
             field_kinds: change.fields.iter().map(|spec| spec.kind).collect(),
             problem_field: None,
-            reveal_problem: Rc::default(),
+            reveal_field: Rc::new(Cell::new(
+                change
+                    .fields
+                    .first()
+                    .filter(|field| field.kind == FieldKind::Multiline)
+                    .map(|_| 0),
+            )),
             scroll: ScrollHandle::new(),
             choices: form.choices,
             choice_help: form.choice_help,
@@ -479,33 +485,42 @@ impl ChangeDialog {
                     .flex_col()
                     .gap_1()
                     .when(self.problem_field == Some(field_index), |field| {
+                        field.col_span_full().children(
+                            self.problem()
+                                .map(|wording| kit::problem("problem", &wording, cx)),
+                        )
+                    })
+                    .when(self.reveal_field.get() == Some(field_index), |field| {
                         let scroll = self.scroll.clone();
-                        let reveal = self.reveal_problem.clone();
-                        field
-                            .col_span_full()
-                            .children(
-                                self.problem()
-                                    .map(|wording| kit::problem("problem", &wording, cx)),
-                            )
-                            .on_children_prepainted(move |children, window, cx| {
-                                if !reveal.replace(false) {
-                                    return;
-                                }
-                                let Some(bounds) = children.into_iter().reduce(|a, b| a.union(&b))
-                                else {
-                                    return;
+                        let reveal = self.reveal_field.clone();
+                        let problem = self.problem_field == Some(field_index);
+                        field.on_children_prepainted(move |children, window, cx| {
+                            if reveal.take() != Some(field_index) {
+                                return;
+                            }
+                            let Some(bounds) = children.into_iter().reduce(|a, b| a.union(&b))
+                            else {
+                                return;
+                            };
+                            let top = bounds.top() - scroll.offset().y;
+                            let bottom = bounds.bottom() - scroll.offset().y;
+                            let scroll = scroll.clone();
+                            window.defer(cx, move |window, _| {
+                                let area = scroll.bounds();
+                                let mut offset = scroll.offset();
+                                let y = if problem || top + offset.y < area.top() {
+                                    area.top() - top
+                                } else {
+                                    offset.y.min(area.bottom() - bottom)
                                 };
-                                let scroll = scroll.clone();
-                                let offset = scroll.offset();
-                                let top = bounds.top() - offset.y;
-                                window.defer(cx, move |window, _| {
-                                    let mut offset = scroll.offset();
-                                    offset.y = (scroll.bounds().top() - top)
-                                        .clamp(-scroll.max_offset().y, gpui_kit::px(0.));
+                                let y = y.clamp(-scroll.max_offset().y, gpui_kit::px(0.));
+                                if offset.y != y {
+                                    offset.y = y;
                                     scroll.set_offset(offset);
                                     window.refresh();
-                                });
-                            })
+                                }
+                            });
+                        })
                     })
                     .child(input)
                     .into_any_element()
@@ -575,8 +590,11 @@ impl ChangeDialog {
                 self.stage = Stage::Stale;
             }
             Err(wording) => {
-                self.problem_field = self.validation_field(&wording, &values);
-                self.reveal_problem.set(self.problem_field.is_some());
+                self.problem_field = wording.field;
+                self.reveal_field.set(
+                    self.problem_field
+                        .filter(|&index| index < self.fields.len()),
+                );
                 self.stage = Stage::Editing(Some(wording));
                 self.refused(window, cx);
             }
@@ -628,6 +646,11 @@ impl ChangeDialog {
                         self.stage = Stage::Editing(Some(wording));
                     }
                     _ => {
+                        self.problem_field = self.refused_field(&error);
+                        self.reveal_field.set(
+                            self.problem_field
+                                .filter(|&index| index < self.fields.len()),
+                        );
                         self.stage = Stage::Editing(Some(wording));
                         self.refused(window, cx);
                     }
@@ -669,60 +692,75 @@ impl ChangeDialog {
                 field.clear(window, cx);
             }
         }
-        if let Some(field) = self.problem_field.and_then(|index| self.fields.get(index)) {
+        let mut fields = self.inputs();
+        if let Some(field) = fields.nth(self.problem_field.unwrap_or_default()) {
             field.focus(window, cx);
-        } else if self.clear_on_refusal {
-            if let Some(first) = self.fields.first() {
-                first.focus(window, cx);
-            }
         }
     }
-    fn validation_field(&self, wording: &Wording, values: &Values) -> Option<usize> {
-        if wording == &errors::CHANGE_NOT_JSON || wording == &errors::SPEC_NOT_JSON {
-            return self
-                .field_kinds
-                .iter()
-                .position(|kind| *kind == FieldKind::Multiline);
-        }
-        let mut index = 0;
-        for group in self.field_kinds.chunk_by(|a, b| a == b) {
-            if let (FieldKind::Grouped(title), [cpu, memory, disk, gpu]) =
-                (group[0], &values[index..index + group.len()])
-            {
-                for (offset, value) in [cpu, memory, disk, gpu].into_iter().enumerate() {
-                    if let Err(mut problem) = forms::amount_at(offset, value) {
-                        let ungrouped = &problem == wording;
-                        problem.what = format!("{title} — {}", problem.what).into();
-                        if ungrouped || &problem == wording {
-                            return Some(index + offset);
-                        }
-                        break;
-                    }
-                }
-            }
-            index += group.len();
-        }
-        let ends_with = if [
-            &errors::NAME_MISSING,
-            &errors::SECRET_NAME_INVALID,
-            &errors::VOLUME_NAME_INVALID,
-            &errors::DATABASE_NAME_INVALID,
-        ]
-        .contains(&wording)
-        {
-            "-name"
-        } else if wording == &errors::ROLES_INVALID {
-            "-roles"
-        } else if wording == &errors::IMAGE_ID_INVALID {
-            "-image"
-        } else if wording == &errors::VOLUME_SIZE_INVALID {
-            "-size"
-        } else {
-            return None;
-        };
+
+    fn inputs(&self) -> impl Iterator<Item = &Field> {
         self.fields
             .iter()
-            .position(|field| field.id().ends_with(ends_with))
+            .chain(self.content.iter().flat_map(|content| &content.fields))
+    }
+
+    fn refused_field(&self, error: &Error) -> Option<usize> {
+        let pointer = error
+            .api_error()?
+            .problem
+            .field
+            .as_deref()?
+            .strip_prefix('/')?;
+        let group = pointer.split('/').find_map(|part| match part {
+            "permanent" => Some(0),
+            "ephemeral" => Some(1),
+            "headroom" => Some(2),
+            _ => None,
+        });
+        let container = pointer
+            .split_once("containers/")
+            .and_then(|(_, tail)| tail.split('/').next()?.parse().ok());
+        for component in pointer.rsplit('/') {
+            let name = match component {
+                "minimum" => "setting-minimum",
+                "maximum" => "setting-maximum",
+                "sizeBytes" => "volume-size",
+                "valueBase64" => "secret-value",
+                "meshPublicKey" => "mesh-key",
+                "imageId" => "vm-image",
+                "port" if pointer.contains("/listener/") => "route-address",
+                "port" if pointer.contains("/healthCheck/") => "service-check",
+                "cpuMillicores" => "cpu",
+                "memoryBytes" => "memory",
+                "diskBytes" => "disk",
+                "gpuMemoryBytes" => "gpu-memory",
+                "hostname" => "route-address",
+                "serviceId" | "requestId" => "route-target",
+                "ttlSeconds" => "renew-lifetime",
+                "stackId" => "stack-id",
+                "intervalSeconds" => "service-interval",
+                "timeoutSeconds" => "service-timeout",
+                "failureThreshold" => "service-failures",
+                "successThreshold" => "service-successes",
+                field => field,
+            };
+            let mut matching = self.inputs().enumerate().filter(|(_, field)| {
+                let id = field.id();
+                id == name
+                    || id
+                        .strip_suffix(name)
+                        .is_some_and(|prefix| prefix.ends_with('-'))
+            });
+            let position = match name {
+                "cpu" | "memory" if self.content.is_some() => container.unwrap_or_default(),
+                "cpu" | "memory" | "disk" | "gpu-memory" => group.unwrap_or_default(),
+                _ => 0,
+            };
+            if let Some((index, _)) = matching.nth(position) {
+                return Some(index);
+            }
+        }
+        None
     }
 
     fn problem(&self) -> Option<Wording> {
@@ -772,12 +810,16 @@ impl ChangeDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .when(self.problem_field.is_none(), |footer| {
-                footer.children(
-                    self.problem()
-                        .map(|wording| kit::problem("problem", &wording, cx)),
-                )
-            })
+            .when(
+                self.problem_field
+                    .is_none_or(|index| index >= self.fields.len()),
+                |footer| {
+                    footer.children(
+                        self.problem()
+                            .map(|wording| kit::problem("problem", &wording, cx)),
+                    )
+                },
+            )
             .child(kit::row("actions", vec![primary, cancel]))
             .into_any_element()
     }

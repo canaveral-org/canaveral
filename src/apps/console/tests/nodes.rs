@@ -254,6 +254,9 @@ async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut T
     let node = screen(cx, &shell);
     let gpu = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[13].clone());
     retype(cx, window, &gpu, "many");
+    let name = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[0].clone());
+    cx.update_window(window, |_, window, cx| name.focus(window, cx))
+        .unwrap();
     press(cx, window, &["enter"]);
     assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
     cx.update_window(window, |_, window, cx| {
@@ -278,7 +281,7 @@ async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut T
     assert_eq!(
         common::said_aloud(cx, window)
             .iter()
-            .filter(|text| text.contains("GPU memory needs a size"))
+            .filter(|text| text.contains("Type the GPU memory for headroom as a size"))
             .count(),
         1
     );

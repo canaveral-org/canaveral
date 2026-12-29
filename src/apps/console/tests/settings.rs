@@ -16,7 +16,7 @@ use common::{
     click_far, click_far_in_panel, dialog_open, open, operations, retype, settle, spoken, visit,
     Fixture, LAB, NODE_ONE, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
 
 const CLUSTER: (&str, Option<&str>) = ("listSettings", Some("listSettingChanges"));
@@ -93,15 +93,26 @@ async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContex
     let (fixture, window, shell) = as_operator(cx).await;
     click_far(cx, window, "change-example.days");
     let screen = screen(cx, &shell);
-    let field = cx.update(|cx| {
-        let dialog = screen.read(cx).dialog().unwrap();
-        let field = dialog.read(cx).fields()[0].clone();
-        field
-    });
-    assert_eq!(common::value(cx, &field), "30");
+    let fields = cx.update(|cx| screen.read(cx).dialog().unwrap().read(cx).fields().to_vec());
+    let [field, smallest, largest] = fields.as_slice() else {
+        panic!("expected value and limits")
+    };
+    retype(cx, window, largest, "x");
+    cx.update_window(window, |_, window, cx| smallest.focus(window, cx))
+        .unwrap();
+    common::press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), words::PROJECT_MAXIMUM);
+    retype(cx, window, largest, "61");
+    let mut refusal = FakeResponse::problem(422, "setting_out_of_range");
+    refusal.body["field"] = json!("/limits/maximum");
+    fixture.api.reply("changeSetting", refusal);
+    common::click(cx, window, "submit");
+    assert_eq!(common::focused(cx, window), words::PROJECT_MAXIMUM);
+    retype(cx, window, largest, "60");
+    assert_eq!(common::value(cx, field), "30");
     assert!(spoken(cx, window).contains("Allowed: 1 to 365 days."));
 
-    retype(cx, window, &field, "a month");
+    retype(cx, window, field, "a month");
     common::click(cx, window, "submit");
     assert_eq!(
         stage(cx, &shell),
@@ -112,13 +123,14 @@ async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContex
         "changeSetting",
         FakeResponse::problem(422, "setting_out_of_range"),
     );
-    retype(cx, window, &field, "900");
+    retype(cx, window, field, "900");
     common::click(cx, window, "submit");
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::code(&ErrorCode::SettingOutOfRange)))
     );
 
+    assert_eq!(common::focused(cx, window), words::DAYS);
     let mut after = common::settings();
     after["version"] = json!(8);
     after["items"][0]["value"] = json!(45);
@@ -133,7 +145,7 @@ async fn a_change_sends_only_what_changed_and_reads_again(cx: &mut TestAppContex
         "listSettingChanges",
         FakeResponse::new(200, common::setting_changes()),
     );
-    retype(cx, window, &field, "45");
+    retype(cx, window, field, "45");
     common::click(cx, window, "submit");
     assert_eq!(
         sent(&fixture, "changeSetting"),
@@ -167,7 +179,7 @@ async fn setting_a_budget_keeps_exact_amounts_and_names_bad_fields(cx: &mut Test
     assert_eq!(common::value(cx, &fields[1]), "8589934593 bytes");
     retype(cx, window, &fields[11], "many");
     common::press(cx, window, &["enter"]);
-    assert!(spoken(cx, window).contains("Headroom — GPU memory needs a size"));
+    assert!(spoken(cx, window).contains("Type the GPU memory for headroom as a size"));
     assert!(!operations(&fixture).contains(&"changeSetting".to_owned()));
 
     retype(cx, window, &fields[11], "0");

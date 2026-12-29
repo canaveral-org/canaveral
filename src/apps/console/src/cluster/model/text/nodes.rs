@@ -433,12 +433,14 @@ pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped he
 /// while it can have protected virtual machines that not every control node can
 /// move.
 pub const EMPTY_UNAVAILABLE: Wording = Wording {
+    field: None,
     what: Cow::Borrowed("The installation did not confirm this."),
     then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
 };
 /// An earlier version empties only machines that have nothing but virtual
 /// machines.
 pub const EMPTY_NEEDS_UPDATE: Wording = Wording {
+    field: None,
     what: Cow::Borrowed("This installation cannot empty a machine with apps yet."),
     then: Cow::Borrowed("Update the installation, then try again."),
 };

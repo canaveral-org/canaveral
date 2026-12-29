@@ -241,6 +241,7 @@ pub fn dropped(service: &str, why: &str) -> String {
 /// What the canvas refuses, as what the API refuses is worded.
 pub fn refused(why: &Refusal) -> Wording {
     Wording {
+        field: None,
         what: why.reason.clone().into(),
         then: "Review the changes again.".into(),
     }

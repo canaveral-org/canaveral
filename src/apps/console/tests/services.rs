@@ -664,13 +664,16 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
         [0, 1].map(|field| value(cx, &fields[field]))
     };
     assert_eq!(own(cx), ["0.5", "512 MB"]);
-    let field = cx.update(|cx| open.read(cx).inside()[1].clone());
-    retype(cx, window, &field, "much");
+    let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+    retype(cx, window, &fields[1], "much");
+    cx.update_window(window, |_, window, cx| fields[0].focus(window, cx))
+        .unwrap();
     press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &open),
         Stage::Editing(Some(errors::MEMORY_INVALID))
     );
+    assert_eq!(focused(cx, window), form::MEMORY_FIELD);
     assert!(sent(&fixture, "editService").is_empty());
     click(cx, window, "medium");
 

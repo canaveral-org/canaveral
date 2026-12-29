@@ -152,12 +152,14 @@ fn limit(text: &str) -> Result<Option<u64>, Wording> {
 /// allowed.
 fn typed(setting: &Setting, texts: &[String]) -> Result<Value, Wording> {
     Ok(match (&setting.r#type, texts) {
-        (SettingType::Integer, [text, ..]) => json!(whole(text)?),
+        (SettingType::Integer, [text, ..]) => json!(whole(text).map_err(|error| error.at(0))?),
         (SettingType::PublicAddresses, [text, ..]) => json!(text
             .split(|character: char| character == ',' || character.is_whitespace())
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>()),
-        (SettingType::NodeRoles, [text, ..]) => json!(forms::roles(text)?),
+        (SettingType::NodeRoles, [text, ..]) => {
+            json!(forms::roles(text).map_err(|error| error.at(0))?)
+        }
         (SettingType::NodeBudgets, fields) => {
             let form = BudgetForm::from_fields(fields)?;
             let current = setting.chosen.as_ref().unwrap_or(&setting.value);
@@ -181,7 +183,10 @@ pub fn patch(
         serde_json::from_value(value).map_err(|_| errors::SETTING_NUMBER_INVALID)?;
     let limits = match texts {
         [_, smallest, largest] if takes_limits(setting, place) => {
-            let typed = (limit(smallest)?, limit(largest)?);
+            let typed = (
+                limit(smallest).map_err(|error| error.at(1))?,
+                limit(largest).map_err(|error| error.at(2))?,
+            );
             (typed != limits(setting)).then_some(SettingLimits {
                 minimum: Some(typed.0),
                 maximum: Some(typed.1),

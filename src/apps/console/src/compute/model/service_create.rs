@@ -441,8 +441,11 @@ pub fn typed((cpu, memory): (u64, u64)) -> [String; 2] {
 
 /// The CPUs and the memory that a person typed for each copy.
 pub fn size(cpu: &str, memory: &str) -> Result<(u64, u64), Wording> {
-    let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID)?;
-    Ok((cpu, memory_bytes(memory).ok_or(errors::MEMORY_INVALID)?))
+    let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID.at(0))?;
+    Ok((
+        cpu,
+        memory_bytes(memory).ok_or(errors::MEMORY_INVALID.at(1))?,
+    ))
 }
 
 /// The same for a container that has `kept`: an amount that reads as it did
@@ -457,8 +460,8 @@ pub fn resized(kept: (u64, u64), [cpu, memory]: &[String; 2]) -> Result<(u64, u6
         true => Some(kept.1),
         false => memory_bytes(memory),
     };
-    let cpu = cpu.ok_or(errors::CPUS_INVALID)?;
-    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID)?))
+    let cpu = cpu.ok_or(errors::CPUS_INVALID.at(0))?;
+    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID.at(1))?))
 }
 
 /// Checks the form for `platform` of the image that was found. Everything that

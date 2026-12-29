@@ -114,7 +114,7 @@ pub fn container(
     spec: &ServiceSpec,
     index: usize,
 ) -> Result<ContainerEntry, Wording> {
-    let ports = ports(form.ports)?;
+    let ports = ports(form.ports).map_err(|error| error.at(0))?;
     let others = spec.workload.config.containers.iter().enumerate();
     let mut taken: Vec<_> = others
         .filter(|(other, _)| *other != index)
@@ -123,14 +123,14 @@ pub fn container(
         .collect();
     for (name, port) in &ports {
         if taken.iter().any(|(known, at)| known == name || at == port) {
-            return Err(errors::PORTS_TWICE);
+            return Err(errors::PORTS_TWICE.at(0));
         }
         taken.push((name, *port));
     }
     let check = match form.check.trim() {
         "" => None,
         name if !ports.iter().any(|(port, _)| port == name) => {
-            return Err(errors::CHECK_PORT_UNKNOWN);
+            return Err(errors::CHECK_PORT_UNKNOWN.at(1));
         }
         name => {
             let within = |text: &str, most: u64| {
@@ -138,13 +138,14 @@ pub fn container(
                     .filter(|number| (1..=most).contains(number))
                     .ok_or(errors::CHECK_INVALID)
             };
-            let interval_seconds = within(form.interval, 3600)?;
+            let interval_seconds = within(form.interval, 3600).map_err(|error| error.at(2))?;
             Some(CheckEntry {
                 port: name.to_owned(),
                 interval_seconds,
-                timeout_seconds: within(form.timeout, interval_seconds)?,
-                failure_threshold: within(form.failures, 20)?,
-                success_threshold: within(form.successes, 20)?,
+                timeout_seconds: within(form.timeout, interval_seconds)
+                    .map_err(|error| error.at(3))?,
+                failure_threshold: within(form.failures, 20).map_err(|error| error.at(4))?,
+                success_threshold: within(form.successes, 20).map_err(|error| error.at(5))?,
             })
         }
     };

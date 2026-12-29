@@ -9,14 +9,37 @@ use canaveral_sdk::{
 };
 
 /// What happened, and what the person can do about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Wording {
+    /// Index among the form’s text fields, when this message describes one.
+    pub field: Option<usize>,
     pub what: Cow<'static, str>,
     pub then: Cow<'static, str>,
 }
 
+// Wording comparisons identify the message independently of where it is displayed.
+impl PartialEq for Wording {
+    fn eq(&self, other: &Self) -> bool {
+        self.what == other.what && self.then == other.then
+    }
+}
+impl Eq for Wording {}
+
+impl Wording {
+    pub fn at(mut self, field: usize) -> Self {
+        self.field = Some(field);
+        self
+    }
+
+    pub fn after(mut self, offset: usize) -> Self {
+        self.field = self.field.map(|field| field + offset);
+        self
+    }
+}
+
 const fn w(what: &'static str, then: &'static str) -> Wording {
     Wording {
+        field: None,
         what: Cow::Borrowed(what),
         then: Cow::Borrowed(then),
     }
@@ -301,6 +324,7 @@ pub const VARIABLES_TOO_LARGE: Wording = w(
 /// A variable with a name that the contract does not take.
 pub fn variable_name(name: &str) -> Wording {
     Wording {
+        field: None,
         what: match name {
             "" => "A variable has a value but no name.".into(),
             name => format!("{name} cannot be the name of a variable.").into(),
@@ -312,6 +336,7 @@ pub fn variable_name(name: &str) -> Wording {
 /// Two variables with one name.
 pub fn variable_twice(name: &str) -> Wording {
     Wording {
+        field: None,
         what: format!("The variable {name} is there twice.").into(),
         then: "Remove one of them.".into(),
     }
@@ -320,6 +345,7 @@ pub fn variable_twice(name: &str) -> Wording {
 /// A variable with a value that the contract does not take.
 pub fn variable_value(name: &str) -> Wording {
     Wording {
+        field: None,
         what: format!("The value of {name} is too long.").into(),
         then: "Use at most 4096 bytes.".into(),
     }
@@ -483,6 +509,7 @@ pub const GROWTH_INVALID: Wording = w(
 /// A new size of a volume that is not larger than `now`.
 pub fn growth_too_small(now: &str) -> Wording {
     Wording {
+        field: None,
         what: "A volume can only become larger.".into(),
         then: format!("Enter more than the {now} that it has now.").into(),
     }
@@ -611,6 +638,7 @@ pub const CPU_INVALID: Wording = w(
 /// The byte field that could not be read, with the supported units.
 pub fn invalid_amount(field: &str) -> Wording {
     Wording {
+        field: None,
         what: format!("{field} needs a size the Console can read.").into(),
         then: "Enter bytes or a size such as 8 GB.".into(),
     }
@@ -943,6 +971,7 @@ pub fn describe_invitation(error: &Error) -> Wording {
 /// does not depend on the answer.
 pub fn setup_uncertain(account_id: &str) -> Wording {
     Wording {
+        field: None,
         what: "Setup may have finished.".into(),
         then: format!("Your account ID is {account_id}; try signing in.").into(),
     }
@@ -1158,6 +1187,7 @@ pub fn store(error: StoreError) -> Option<Wording> {
 /// The text for a refusal of the API.
 pub fn code(code: &ErrorCode) -> Wording {
     known(code).unwrap_or_else(|| Wording {
+        field: None,
         what: format!("The installation refused the request ({code}).").into(),
         then: "The Console does not know this refusal yet. Check that it is up to date.".into(),
     })

@@ -81,7 +81,7 @@ pub fn replace(
         vec![value_field()],
         words::SAVE,
         Box::new(move |values, cx| {
-            let value = secrets::value(&values.text[0])?;
+            let value = secrets::value(&values.text[0]).map_err(|error| error.at(0))?;
             let reload = reload.clone();
             api::replace_secret(place, version, &value, move |cx| reload(cx), cx)
         }),

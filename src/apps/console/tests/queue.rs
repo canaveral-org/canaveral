@@ -344,6 +344,7 @@ async fn a_lease_is_renewed_and_released(cx: &mut TestAppContext) {
         stage(cx, &renew),
         Stage::Editing(Some(errors::SECONDS_INVALID))
     );
+    assert_eq!(common::focused(cx, window), words::LIFETIME);
     retype(cx, window, &lifetime, "600");
     fixture.api.reply(
         "renewEphemeral",

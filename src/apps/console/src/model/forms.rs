@@ -82,7 +82,7 @@ pub fn amounts_entry(amounts: &ResourceAmounts) -> [String; 4] {
 pub fn identity(mesh_public_key: &str, endpoints: &str) -> Result<(String, Vec<String>), Wording> {
     let key = mesh_public_key.trim();
     if key.is_empty() {
-        return Err(errors::MESH_KEY_MISSING);
+        return Err(errors::MESH_KEY_MISSING.at(0));
     }
     Ok((
         key.to_owned(),
@@ -158,9 +158,10 @@ pub(super) fn budgets(
     form: &BudgetForm<'_>,
 ) -> Result<NodeBudgets, Wording> {
     Ok(NodeBudgets {
-        permanent: budget_amounts(BUDGET_HEADINGS[0], form.permanent)?,
-        ephemeral: budget_amounts(BUDGET_HEADINGS[1], form.ephemeral)?,
-        headroom: budget_amounts(BUDGET_HEADINGS[2], form.headroom)?,
+        permanent: budget_amounts("permanent work", form.permanent)?,
+        ephemeral: budget_amounts("temporary work", form.ephemeral)
+            .map_err(|error| error.after(4))?,
+        headroom: budget_amounts("headroom", form.headroom).map_err(|error| error.after(8))?,
         failover_reserve: current.failover_reserve.clone(),
         volume_bytes: current.volume_bytes,
     })
@@ -174,10 +175,10 @@ pub fn node_edit(
     roles: &str,
     form: &BudgetForm<'_>,
 ) -> Result<NodePatch, Wording> {
-    let name = self::name(name)?;
-    let roles = self::roles(roles)?;
+    let name = self::name(name).map_err(|error| error.at(0))?;
+    let roles = self::roles(roles).map_err(|error| error.at(1))?;
     let current = &node.cluster;
-    let budgets = budgets(&current.budgets, form)?;
+    let budgets = budgets(&current.budgets, form).map_err(|error| error.after(2))?;
     let patch = NodePatch {
         name: (name != node.name).then_some(name),
         roles: (roles != current.roles).then_some(roles),
@@ -192,7 +193,15 @@ pub fn node_edit(
 
 fn budget_amounts(group: &str, values: [&str; 4]) -> Result<ResourceAmounts, Wording> {
     placement_amounts(values).map_err(|mut wording| {
-        wording.what = format!("{group} — {}", wording.what).into();
+        let field =
+            ["CPU count", "memory", "disk", "GPU memory"][wording.field.expect("amount field")];
+        let example = if wording.field == Some(0) {
+            "as a number, such as 2 or 0.5"
+        } else {
+            "as a size, such as 8 GB"
+        };
+        wording.what = format!("Type the {field} for {group} {example}.").into();
+        wording.then = "".into();
         wording
     })
 }
@@ -205,8 +214,8 @@ pub fn defaults_patch(
     form: &BudgetForm<'_>,
 ) -> Result<NodeDefaultsPatch, Wording> {
     Ok(NodeDefaultsPatch {
-        roles: self::roles(roles)?,
-        budgets: budgets(&current.budgets, form)?,
+        roles: self::roles(roles).map_err(|error| error.at(0))?,
+        budgets: budgets(&current.budgets, form).map_err(|error| error.after(1))?,
     })
 }
 
@@ -252,10 +261,10 @@ pub fn placement_amounts(
 
 pub fn amount_at(index: usize, value: &str) -> Result<u64, Wording> {
     if index == 0 {
-        return format::parse_cpus(value).ok_or(errors::CPU_INVALID);
+        return format::parse_cpus(value).ok_or(errors::CPU_INVALID.at(index));
     }
     let field = ["Memory", "Disk", "GPU memory"][index - 1];
-    format::parse_bytes(value).ok_or_else(|| errors::invalid_amount(field))
+    format::parse_bytes(value).ok_or_else(|| errors::invalid_amount(field).at(index))
 }
 
 /// The account ID that a person typed, as `canaveral login` reads it.

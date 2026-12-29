@@ -60,9 +60,9 @@ pub fn create(place: (Id, Id), machine: Machine, made: Made, window: &mut Window
         Box::new(move |values, cx| {
             let name = match values.text[0].trim() {
                 "" => None,
-                name => Some(new_name(name)?),
+                name => Some(new_name(name).map_err(|error| error.at(0))?),
             };
-            let size = volume_use::size(&values.text[1])?;
+            let size = volume_use::size(&values.text[1]).map_err(|error| error.at(1))?;
             let machine = match &machine {
                 Machine::Known(id, _) => *id,
                 Machine::Choose(machines) => {
