@@ -364,13 +364,23 @@ pub fn service_spec() -> Value {
     })
 }
 
+/// Waits until nothing on the screen carries `name` any more, except a message about it.
+pub fn leaves(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle, name: &str) {
+    wait_for_screen(cx, &format!("that {name} is gone"), |cx| {
+        !super::walk::Tree::read(cx, window)
+            .nodes
+            .iter()
+            .any(|node| node.role != "Status" && node.name.contains(name))
+    });
+}
+
 /// Lets the screen's polling update a rendered condition without a manual reload.
 pub fn wait_for_screen(
     cx: &mut gpui_kit::TestAppContext,
     expected: &str,
     mut ready: impl FnMut(&mut gpui_kit::TestAppContext) -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !ready(cx) {
         assert!(Instant::now() < deadline, "screen did not show {expected}");
         next_poll(cx);

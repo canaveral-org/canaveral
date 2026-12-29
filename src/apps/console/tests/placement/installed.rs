@@ -16,7 +16,7 @@ async fn placement_explains_that_a_control_only_installation_cannot_run_a_vm(
     visit(cx, window, &shell, Route::Placement);
     common::choose(cx, window, "role", "A virtual machine");
     common::choose(cx, window, "architecture", "ARM, 64-bit");
-    fill(cx, window, &shell, &["1000", "1 GB", "1 GB", "0"]);
+    fill(cx, window, &shell, &["1", "1 GB", "1 GB", "0"]);
     common::click_far(cx, window, "explain");
 
     let explanation = installation

@@ -5,7 +5,7 @@ use canaveral_sdk::{
 use serde_json::json;
 
 use super::{click, common, field, list_dialog, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, wait_for_screen, Installation};
+use common::daemon::{leaves, next_poll, shows, Installation};
 
 #[gpui_kit::test]
 async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut TestAppContext) {
@@ -36,9 +36,9 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
     let dialog = list_dialog(cx, &shell);
     let input = field(cx, &dialog, 0);
     let mut spec = json!({
-        "name": "Name with spaces", "schemaVersion": 1,
+        "name": "fixture-vm", "schemaVersion": 1,
         "workload": { "kind": "vm", "config": {
-            "architecture": "aarch64", "boot": { "platform": "linux", "image": { "id": image } },
+            "architecture": "aarch64", "boot": { "platform": "linux", "image": { "id": Uuid::nil() } },
             "resources": { "cpuMillicores": 1000, "memoryBytes": 1073741824, "diskBytes": 2147483648_u64, "gpuMemoryBytes": 0 },
             "secrets": [], "volumes": []
         }}
@@ -52,7 +52,7 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
             .what
             .as_ref(),
     );
-    spec["name"] = json!("fixture-vm");
+    spec["workload"]["config"]["boot"]["image"]["id"] = json!(image);
     retype(cx, window, &input, &spec.to_string());
     click(cx, window, "submit");
     let vms = installation
@@ -120,11 +120,5 @@ async fn vm_specs_can_be_created_edited_and_deleted_without_booting(cx: &mut Tes
         ),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
-    let name = "sdk-vm";
-    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
-        !common::walk::Tree::read(cx, window)
-            .nodes
-            .iter()
-            .any(|node| node.role != "Status" && node.name.contains(name))
-    });
+    leaves(cx, window, "sdk-vm");
 }

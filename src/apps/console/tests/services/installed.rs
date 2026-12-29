@@ -4,7 +4,7 @@ use canaveral_sdk::{
 };
 
 use super::{change, click, common, errors, retype, visit, Route, TestAppContext};
-use common::daemon::{next_poll, shows, wait_for_screen, Installation};
+use common::daemon::{leaves, next_poll, shows, Installation};
 
 #[gpui_kit::test]
 async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
@@ -21,8 +21,9 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
         list.dialog().unwrap().read(cx).fields()[0].clone()
     });
     let mut spec = common::daemon::service_spec();
-    let valid_name = spec["name"].clone();
-    spec["name"] = serde_json::json!("Invalid service name");
+    let valid = spec.clone();
+    // The Console leaves the name of a container to the API.
+    spec["workload"]["config"]["containers"][0]["name"] = "Invalid container name".into();
     retype(cx, window, &field, &spec.to_string());
     click(cx, window, "submit");
     shows(
@@ -32,8 +33,7 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
             .what
             .as_ref(),
     );
-    spec["name"] = valid_name;
-    retype(cx, window, &field, &spec.to_string());
+    retype(cx, window, &field, &valid.to_string());
     click(cx, window, "submit");
     let list = || {
         installation
@@ -138,13 +138,7 @@ async fn service_changes_persist_without_an_executor(cx: &mut TestAppContext) {
         ),
         Err(error) => assert_eq!(error.code(), Some(&ErrorCode::NotFound)),
     }
-    let name = "fixture-web";
-    wait_for_screen(cx, &format!("{name} to disappear"), |cx| {
-        !common::walk::Tree::read(cx, window)
-            .nodes
-            .iter()
-            .any(|node| node.role != "Status" && node.name.contains(name))
-    });
+    leaves(cx, window, "fixture-web");
 }
 
 // Reconciliation can update the service between reading it and confirming a change.
