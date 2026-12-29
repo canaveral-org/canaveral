@@ -256,8 +256,11 @@ impl Request<'_> {
                 .is_none_or(|refusal| refusal.code == ErrorCode::CapabilityUnavailable),
             _ => false,
         };
-        // A broken connection can be noticed before control calls the machine silent.
-        let _ = tokio::time::timeout(Duration::from_secs(16), async {
+        if connection_lost {
+            say!("The connection broke off. Checking whether its machine still answers…");
+        }
+        // Control calls a machine silent only after 15 seconds.
+        let _ = tokio::time::timeout(Duration::from_secs(17), async {
             while let Ok(request) = self.read().await {
                 if let Some(warning) = render::lost_environment(&request) {
                     say!("{warning}");

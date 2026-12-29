@@ -233,19 +233,20 @@ fn stops(request: &EphemeralRequest) -> bool {
     matches!(request.state, Released | Expired | Preempted)
 }
 
+fn silent(since: u64) -> String {
+    format!(
+        "Control last heard from its machine {} and the environment may be gone.",
+        format::moment(since)
+    )
+}
+
 /// How a request does.
 pub fn standing(request: &EphemeralRequest) -> (Tone, String) {
     use EphemeralState::*;
     let how = request.lease.as_ref().and_then(|it| it.ended_as.as_ref());
     if let Some(lease) = &request.lease {
         if let Some(since) = lease.silent_since {
-            return (
-                Tone::Warning,
-                format!(
-                    "Control last heard from its machine {} and the environment may be gone.",
-                    format::moment(since)
-                ),
-            );
+            return (Tone::Warning, silent(since));
         }
         if request.state == Destroyed && lease.fenced {
             return (
@@ -343,8 +344,12 @@ pub fn card_name(request: &EphemeralRequest) -> String {
 /// Every part of a request, under a plain label.
 pub fn details(request: &EphemeralRequest) -> Vec<(&'static str, String)> {
     let spec = &request.spec;
+    let mut standing = state(&request.state);
+    if let Some(since) = request.lease.as_ref().and_then(|it| it.silent_since) {
+        standing = format!("{standing}. {}", silent(since));
+    }
     let mut details = vec![
-        (permanent::STATE, state(&request.state)),
+        (permanent::STATE, standing),
         (KIND, kind(&spec.kind)),
         (WORKLOAD, workload(&spec.workload_kind)),
         (
@@ -678,6 +683,7 @@ mod tests {
         let (tone, text) = standing(&ready);
         assert!(matches!(tone, Tone::Warning));
         assert_eq!(text, "Control last heard from its machine 1 January 1970, 00:01 UTC and the environment may be gone.");
+        assert_eq!(details(&ready)[0].1, format!("Ready. {text}"));
         let mut destroyed = request("destroyed");
         destroyed.lease.as_mut().unwrap().fenced = true;
         assert!(standing(&destroyed).1.contains("environment and its files"));

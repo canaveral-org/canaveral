@@ -90,6 +90,11 @@ pub(super) fn requires_clock(endpoint: Endpoint, protected: bool) -> bool {
     ) || (matches!(endpoint, Endpoint::EphemeralRequest) && protected)
 }
 
+/// Whether a read of the endpoint carries timing headers.
+pub(super) fn times_list(endpoint: Endpoint) -> bool {
+    matches!(endpoint, Endpoint::EphemeralRequests)
+}
+
 /// Whether a command on the endpoint answers 200 and not 201: these act on a
 /// request that exists.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
@@ -264,14 +269,9 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
     })
 }
 
-/// Add the local observation to HTTP reads only.
-pub(super) fn annotate(
-    resource: &Resource,
-    body: &mut serde_json::Value,
-    offers: Option<&Offers>,
-    at: Timestamp,
-    now: std::time::Instant,
-) {
+/// Says on a read that the machine of a request is silent. The time is that of
+/// this machine's own clock: the committed one stands still while control is off.
+pub(super) fn annotate(resource: &Resource, body: &mut serde_json::Value, offers: Option<&Offers>) {
     let (Resource::Ephemeral(request), Some(offers)) = (resource, offers) else {
         return;
     };
@@ -280,8 +280,8 @@ pub(super) fn annotate(
     };
     if request.state.running() || request.state.paused() || request.state == EphemeralState::Pausing
     {
-        if let Some(elapsed) = offers.silence(lease.node, now) {
-            body["lease"]["silentSince"] = at.saturating_sub(elapsed.as_secs()).into();
+        if let Some(elapsed) = offers.silence(lease.node, std::time::Instant::now()) {
+            body["lease"]["silentSince"] = crate::now().saturating_sub(elapsed.as_secs()).into();
         }
     }
 }
