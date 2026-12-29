@@ -176,6 +176,27 @@ async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_volume_that_a_service_is_about_to_get_is_not_removed(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    drawing.at_volume(cx);
+    let removes = |cx: &mut TestAppContext| {
+        let tree = drawing.says(cx);
+        let waits = tree.contains(volume_words::IN_USE);
+        assert_ne!(tree.contains("Remove web-data"), waits, "{tree}");
+        !waits
+    };
+    assert!(removes(cx));
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    drawing.at_volume(cx);
+    assert!(!removes(cx));
+    click(cx, drawing.window, "take-back");
+    drawing.at_volume(cx);
+    assert!(removes(cx));
+}
+
+#[gpui_kit::test]
 async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |_, _| {}).await;
     let window = drawing.window;

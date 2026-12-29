@@ -46,6 +46,13 @@ pub struct Waiting {
     kept: Option<Option<String>>,
 }
 
+impl Waiting {
+    /// Whether a line to this volume waits, or is on its way.
+    pub(super) fn attaches(&self, volume: Id) -> bool {
+        self.changes.attaches(volume)
+    }
+}
+
 impl ProjectCanvas {
     /// Changes what is on the canvas, once it is drawn.
     fn on_blocks<R>(
