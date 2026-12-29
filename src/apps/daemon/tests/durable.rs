@@ -1459,6 +1459,35 @@ fn state_format_version_is_a_standalone_probe() {
 }
 
 #[test]
+fn only_a_mac_that_joined_as_a_worker_lends_simulators() {
+    let state = tempfile::tempdir().unwrap();
+    let run = |action: &[&str]| {
+        std::process::Command::new(BIN)
+            .args(["--output", "json", "simulators", "--state-dir"])
+            .arg(state.path())
+            .args(action)
+            .output()
+            .unwrap()
+    };
+    let refusal = if cfg!(target_os = "macos") {
+        "has to join a cluster as a worker first"
+    } else {
+        "simulators need a Mac with Xcode"
+    };
+    // Accepting the risk does not replace the enrolment.
+    for action in [&["enable", "--accept-risk"][..], &["status"]] {
+        let output = run(action);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{action:?}");
+        assert!(said.contains(refusal), "{action:?}: {said}");
+    }
+    // The owner may always turn them off, also without a cluster.
+    let output = run(&["disable"]);
+    assert_eq!(output.status.success(), cfg!(target_os = "macos"));
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn version_is_a_standalone_probe() {
     let output = std::process::Command::new(BIN)
         .arg("--version")

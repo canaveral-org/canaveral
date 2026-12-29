@@ -59,6 +59,34 @@ extended:
   - test: durable::durable_request_latency
     job: core/foundation
     reason: Local release-mode measurement against SQLite
+  - test: durable::microvm_host::a_node_without_kvm_never_gets_a_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_person_runs_one_command_in_a_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm
+    job: core/foundation
+    platform: Linux
+    reason: Needs root and KVM; core/microvm-native runs it
+  - test: durable::simulator_host::a_worker_lends_a_simulator_and_leaves_nothing_behind
+    job: core/foundation
+    platform: macOS
+    reason: Needs a Mac with Xcode and a simulator of its own; run by hand
+  - test: durable::simulator_host::an_agent_controls_the_simulator_it_borrowed
+    job: core/foundation
+    platform: macOS
+    reason: Needs a Mac with Xcode and a simulator of its own; run by hand
   - test: http::request_latency
     job: core/foundation
     reason: Local release-mode measurement against the in-memory daemon
