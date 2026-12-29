@@ -253,6 +253,7 @@ pub(in crate::apply) fn preview(
     let value = row(reader, object)?;
     let current = copy(reader, object)?;
     let block = start_obstacle(reader, object, &value, current, target)?;
+    let readable = !identity.write_only();
     let mut services = Vec::new();
     for consumer in consumers(reader, value.project, value.id)? {
         if !permanent::row(reader, consumer)?.spec.stopped() {
@@ -261,8 +262,8 @@ pub(in crate::apply) fn preview(
     }
     Ok(View::VolumeMovePreview(VolumeMovePreview {
         block,
-        size_bytes: value.spec.size_bytes,
-        services,
+        size_bytes: readable.then_some(value.spec.size_bytes),
+        services: readable.then_some(services),
         copy_seconds: value.spec.size_bytes.div_ceil(COPY_BYTES_PER_SECOND),
         downtime_seconds: expected_downtime(value.spec.size_bytes),
     }))

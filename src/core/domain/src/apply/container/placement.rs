@@ -416,6 +416,8 @@ pub(in crate::apply) fn host_request(
         Some(MeshAdmissionMissing)
     } else if !internet_ready(node, &value.spec) {
         Some(InternetAccessUnavailable)
+    } else if !storage::models::ready_on(reader, &value.spec.model_ids(), node.id)? {
+        Some(ModelNotReady)
     } else {
         None
     };

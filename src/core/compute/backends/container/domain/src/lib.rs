@@ -29,7 +29,8 @@ pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
     RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
     INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, POSTGRESQL_FEATURE,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_HTTP_CHECK_FEATURE,
+    SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE, SERVICE_MODEL_FEATURE,
     SERVICE_SECRETS_FEATURE, SERVICE_SECRET_ENVIRONMENT_FEATURE,
 };
 pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
@@ -78,6 +79,9 @@ impl ServicePort {
 #[serde(rename_all = "camelCase")]
 pub struct HealthCheck {
     pub port: String,
+    /// Ask this path over HTTP and expect a 2xx answer. Absent only connects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     pub interval_seconds: u16,
     pub timeout_seconds: u16,
     pub failure_threshold: u8,
@@ -173,6 +177,13 @@ pub struct ServiceVolumeRef {
     pub destination: Option<String>,
 }
 
+/// An AI model of the installation whose files a container reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceModelRef {
+    pub id: Uuid,
+}
+
 /// A secret that a container reads as a file, and as an environment variable
 /// if it names one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -213,6 +224,9 @@ pub struct ServiceContainer {
     /// value given here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<Vec<EnvironmentVariable>>,
+    /// Its files are in a read-only directory of the container.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ServiceModelRef>,
     /// Folders in memory, for an image that writes outside its volumes. They
     /// are empty again after every start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +250,16 @@ pub fn absolute_guest_path(value: &str) -> bool {
                 !segment.is_empty() && segment != "." && segment != ".." && !segment.contains('\0')
             })
         })
+}
+
+/// The path of an HTTP health check: visible ASCII, so it is one request line
+/// and nothing after it.
+pub fn health_check_path_valid(path: &str) -> bool {
+    path.len() <= GUEST_PATH_MAX_BYTES
+        && path.starts_with('/')
+        && path
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'#')
 }
 
 /// Bounds shared by every list of process arguments: count, each item and
@@ -538,6 +562,7 @@ impl ServiceSpec {
                     .environment
                     .as_deref()
                     .is_none_or(image::environment_valid)
+                && container.model.is_none_or(|model| !model.id.is_nil())
                 && image::secret_variables_valid(container)
                 && container.health_check.as_ref().is_none_or(|check| {
                     (1..=3600).contains(&check.interval_seconds)
@@ -545,6 +570,7 @@ impl ServiceSpec {
                         && (1..=20).contains(&check.failure_threshold)
                         && (1..=20).contains(&check.success_threshold)
                         && container.ports.iter().any(|port| port.name == check.port)
+                        && check.path.as_deref().is_none_or(health_check_path_valid)
                 })
         }))
     }

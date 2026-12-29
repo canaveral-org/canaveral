@@ -2748,6 +2748,7 @@ fn create(
     {
         return Err(ErrorCode::AlreadyExists.into());
     }
+    storage::models::require(reader, spec.model_ids())?;
     update_quota(plan, reader, quota, project, None, Some(&spec))?;
     storage::update_references(plan, object, project, &BTreeSet::new(), &spec.volume_ids());
     plan.put(reconcile_key(object), Record::PermanentObject(object));
@@ -2858,6 +2859,9 @@ fn respec(
     spec: PermanentSpec,
     images: Option<ServiceImages>,
 ) -> Decision<()> {
+    // A service whose model is gone can still be stopped or edited.
+    let known = value.spec.model_ids();
+    storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
     let project = value.project;
     let cluster_vm = value.spec.kind() == PermanentKind::Vm
         && protection(reader, object)? == PermanentProtection::FailoverProtected;
@@ -3204,6 +3208,16 @@ pub(super) fn prepare_under(
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.names_image_or_environment())
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for an AI model or an HTTP health path before schema 88.
+            if !rules.service_models()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                if service.containers.iter().any(|member| {
+                    member.model.is_some()
+                        || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
+                }))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

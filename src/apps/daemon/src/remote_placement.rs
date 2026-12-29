@@ -1,6 +1,7 @@
 mod images;
 mod lost;
 mod routes;
+pub(crate) mod volume_moves;
 
 use crate::{local, local_cli::Failure};
 use canaveral_domain::*;
@@ -1299,11 +1300,16 @@ pub(crate) async fn run(
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
     let mut turns = ScanTurns::new();
+    let mut moves = volume_moves::Moves::default();
     loop {
         turns.next(signal).await;
         // The other voters cannot place anything.
         if replicated && store.leader_command_authority().await.is_err() {
+            moves = volume_moves::Moves::default();
             continue;
+        }
+        if let Err(error) = moves.step(store, controller, replicated, signal).await {
+            tracing::debug!(?error, "volume moves are held");
         }
         for _ in 0..64 {
             if !matches!(
@@ -1667,6 +1673,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             stopped: false,

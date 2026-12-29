@@ -307,6 +307,18 @@ static int has_secret(void) {
         && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
 }
 
+/* The files of the service's model can be read, and nothing there changes. */
+static int has_model(void) {
+    const char expected[] = "fixture-model-marker\n";
+    const char path[] = "/run/model/tiny.gguf";
+    char actual[sizeof expected];
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || read(fd, actual, sizeof actual) != (ssize_t)(sizeof expected - 1) ||
+        memcmp(actual, expected, sizeof expected - 1) || close(fd)) return 0;
+    return open(path, O_WRONLY) < 0 && unlink(path) &&
+        open("/run/model/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps writing to the volume until it is killed. */
 /* With `term`, it ends on SIGTERM and the next run needs what it left. */
@@ -314,6 +326,7 @@ static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
     if (!has_secret()) return 88;
+    if (!has_model()) return 87;
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;

@@ -13809,6 +13809,31 @@ coverage:
         tests:
           - contract_lint::contract_lint
   - capabilities:
+      - cli:model serve
+      - error:model_unresolved
+      - feature:service-names-an-installation-model
+      - feature:service-http-health-check
+      - feature:service-placed-where-its-model-is-complete
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::serve::tests::the_service_reads_the_model_and_asks_for_the_projects_keys
+          - canaveral-bin::cli::serve::tests::the_first_file_is_chosen_only_when_there_is_one
+          - canaveral-bin::cli::serve::tests::memory_counts_the_file_it_starts_with_and_its_later_parts
+          - canaveral-bin::cli::serve::tests::machines_of_two_architectures_need_a_choice
+          - canaverald-bin::node_enrolment::executor::probes::tests::an_http_check_asks_for_its_path_and_wants_a_success
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - canaveral_domain_container::tests::a_health_path_is_one_request_line_and_a_model_has_an_id
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_names_a_model_that_is_there_to_stay
+          - canaveral_domain::apply::cluster_tests::model_tests::a_service_whose_model_is_gone_still_takes_other_edits
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::every_placement_block_reason_is_reachable_and_shown
+          - canaveral_store::tests::old_readers::service_health_path_edits_replay_the_rule_of_the_original_entry
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_member_with_a_model_needs_exactly_its_own_directory
+  - capabilities:
       - command:AddModel
       - command:SetModelNodes
       - command:RemoveModel
@@ -13888,6 +13913,29 @@ coverage:
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint
+  - capabilities:
+      - api:previewVolumeMove
+      - api:startVolumeMove
+      - api:cancelVolumeMove
+      - api:removeVolumeMoveCopy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::a_volume_moves_and_its_previous_copy_is_removed_over_http
+          - http::volume_move::a_volume_move_is_for_those_who_may_change_the_volume
+          - http::volume_move::every_volume_move_state_is_in_the_contract
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume move-preview
+      - cli:volume move
+      - cli:volume cancel-move
+      - cli:volume remove-previous-copy
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_move::volume_move_cli_previews_moves_and_removes_the_previous_copy
   - capabilities:
       - cli:volume
       - cli:volume list
@@ -15096,6 +15144,14 @@ coverage:
     checks:
       - job: core/container-native
         tests: [containerd_native::pinned_containerd_replica_lifecycle]
+
+  - capabilities:
+      - container-operation:Runtime.bind_model_directory
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
 
   - capabilities:
       - container-operation:Runtime.bind_directory
@@ -18788,6 +18844,7 @@ coverage:
           - canaverald-bin::remote_placement::tests::copies_that_keep_ending_do_not_keep_the_controller_scanning
           - canaverald-bin::node_enrolment::placement::tests::replacements_are_quick_at_first_and_never_speed_up_the_host_for_long
           - canaverald::storage_host::member::disk::tests::extra_requests_end_and_come_back_slowly
+          - canaverald::storage_host::member::disk::tests::moves_wait_longer_while_a_volume_changes_hands
           - canaverald::storage_host::member::disk::tests::extra_requests_leave_room_for_every_container
           - canaverald::storage_host::member::writer::tests::a_receipt_finds_its_run_behind_one_that_got_a_step_meanwhile
           - canaverald-bin::node_enrolment::placement::tests::host_budget::all_senders_of_a_busy_host_stay_within_its_limit_while_containers_are_replaced
@@ -20332,6 +20389,27 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
 
+  - capabilities:
+      - feature:volume-move-between-hosts
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::moving::tests::a_volume_reaches_the_other_node_and_both_name_the_same_content
+          - canaverald::storage_host::member::moving::tests::a_restored_volume_keeps_the_id_of_its_filesystem_when_it_moves
+          - canaverald::storage_host::member::moving::tests::either_node_can_restart_at_any_turn
+          - canaverald::storage_host::member::moving::tests::a_caller_without_the_secret_learns_nothing
+          - canaverald::storage_host::member::moving::tests::only_the_address_of_the_target_is_heard
+          - canaverald::storage_host::member::moving::tests::a_slow_caller_holds_the_port_only_for_a_moment
+          - canaverald::storage_host::member::moving::tests::a_source_does_not_wait_on_a_port_that_closed
+          - canaverald::storage_host::member::moving::tests::a_half_that_cannot_stop_yet_holds_up_only_its_own_volume
+          - canaverald::storage_host::member::moving::tests::a_moved_volume_gets_its_writer_only_after_the_last_half_ended
+          - canaverald::storage_host::member::moving::tests::the_engine_gets_a_copy_back_from_a_half_that_waits
+          - canaverald::storage_host::member::moving::tests::an_unfinished_filesystem_is_not_copied
+          - canaverald::storage_host::member::moving::tests::only_a_nodes_own_disk_counts_against_the_move
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_between_enrolled_hosts_and_keeps_its_data
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_volume_moves_over_the_cluster_network
   - capabilities:
       - feature:enrolled-host-local-volume
     checks:

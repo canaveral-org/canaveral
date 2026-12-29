@@ -218,15 +218,23 @@ mod tests {
 
     #[test]
     fn a_clean_end_is_bounded_by_its_time_and_by_the_lease() {
-        let may_end_cleanly =
-            |began, now, due| super::may_end_cleanly(EndRequest::PROGRAM, began, now, due);
+        let (_, mut dispatch) = super::super::tests::fixture();
+        let program = EndRequest::of(&dispatch.spec.workload);
+        let PermanentConfig::Service(service) = &mut dispatch.spec.workload else {
+            panic!("not a service");
+        };
+        service.engine = Some(ServiceEngine::Postgresql);
+        let postgresql = EndRequest::of(&dispatch.spec.workload);
+        // SIGTERM and SIGINT.
+        assert_eq!((program.signal, postgresql.signal), (15, 2));
+        let may_end_cleanly = |began, now, due| super::may_end_cleanly(program, began, now, due);
         let began = Instant(100 * SEC);
         let long = Instant(190 * SEC);
         assert!(may_end_cleanly(began, began, long));
         assert!(may_end_cleanly(began, Instant(110 * SEC - 1), long));
         assert!(!may_end_cleanly(began, Instant(110 * SEC), long));
         // A database gets a minute to write its last pages.
-        let database = |now, due| super::may_end_cleanly(EndRequest::POSTGRESQL, began, now, due);
+        let database = |now, due| super::may_end_cleanly(postgresql, began, now, due);
         assert!(database(Instant(160 * SEC - 1), long));
         assert!(!database(Instant(160 * SEC), long));
         assert!(!database(Instant(103 * SEC), Instant(103 * SEC)));

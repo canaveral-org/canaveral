@@ -1318,6 +1318,7 @@ fn samples() -> Golden {
                         timeout_seconds: 2,
                         failure_threshold: 3,
                         success_threshold: 2,
+                        path: None,
                     }),
                     restart_policy: RestartPolicy::OnFailure,
                     volumes: vec![],
@@ -1325,6 +1326,7 @@ fn samples() -> Golden {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 },
                 ServiceContainer {
@@ -1346,6 +1348,7 @@ fn samples() -> Golden {
                         "http://svc.cvl:8080/".into(),
                     ]),
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 },
             ],

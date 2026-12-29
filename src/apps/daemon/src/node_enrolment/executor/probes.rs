@@ -210,6 +210,30 @@ fn postgresql_ready(reply: &[u8]) -> Option<bool> {
     }
 }
 
+/// One HTTP request for a health path. The path was checked when the service
+/// was accepted, so it cannot end the request line.
+#[cfg(any(target_os = "linux", test))]
+fn http_question(target: std::net::SocketAddr, path: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: canaveral-health-check\r\n\
+         Accept: */*\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// Whether an HTTP answer has a 2xx status. `None` asks for more bytes.
+#[cfg(any(target_os = "linux", test))]
+fn http_healthy(reply: &[u8]) -> Option<bool> {
+    const FORM: &[u8] = b"HTTP/1.x 2xx";
+    let fits = FORM.iter().zip(reply).all(|(form, byte)| match form {
+        b'x' => byte.is_ascii_digit(),
+        form => form == byte,
+    });
+    if !fits {
+        return Some(false);
+    }
+    (reply.len() >= FORM.len()).then_some(true)
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -221,10 +245,14 @@ mod linux {
         thread::JoinHandle,
     };
 
+    /// Whether an answer says that it serves. `None` asks for more bytes.
+    type Serves = fn(&[u8]) -> Option<bool>;
+
     struct Check {
         ordinal: u16,
         port: u16,
         engine: Option<ServiceEngine>,
+        path: Option<String>,
         interval: Duration,
         timeout: Duration,
         next: Instant,
@@ -273,6 +301,7 @@ mod linux {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
                     engine,
+                    path: check.path.clone(),
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
                     next: Instant(0),
@@ -370,6 +399,7 @@ mod linux {
                 let namespace = Arc::clone(&self.namespace);
                 let target = SocketAddr::from((self.address, check.port));
                 let timeout = check.timeout;
+                let path = check.path.clone();
                 let container = check.ordinal;
                 let engine = check.engine;
                 check.next = Instant(now.0.saturating_add(check.interval.as_nanos() as u64));
@@ -389,9 +419,9 @@ mod linux {
                             runtime.block_on(async {
                                 tokio::select! {
                                     _ = cancelled => Err(("cancelled", None)),
-                                    connected = tokio::time::timeout(timeout, answers(target, engine)) => {
-                                        connected.map_err(|_| ("connect_timeout", None))?
-                                            .map_err(|error| ("tcp_connect", error.raw_os_error()))
+                                    answered = tokio::time::timeout(timeout, answers(target, engine, path.as_deref())) => {
+                                        answered.map_err(|_| ("answer_timeout", None))?
+                                            .map_err(|error| ("no_answer", error.raw_os_error()))
                                     }
                                 }
                             })
@@ -399,7 +429,7 @@ mod linux {
                         let passed = match connect() {
                             Ok(_) => true,
                             Err((stage, errno)) => {
-                                tracing::debug!(container, stage, errno, "service TCP probe failed");
+                                tracing::debug!(container, stage, errno, "service health check failed");
                                 false
                             }
                         };
@@ -415,20 +445,26 @@ mod linux {
         }
     }
 
-    /// Connects, and for a database server also waits until it says that it
-    /// takes connections.
-    async fn answers(target: SocketAddr, engine: Option<ServiceEngine>) -> std::io::Result<()> {
+    /// Connects. For a database server, or with a path, also waits until the
+    /// answer says that it serves.
+    async fn answers(
+        target: SocketAddr,
+        engine: Option<ServiceEngine>,
+        path: Option<&str>,
+    ) -> std::io::Result<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let mut stream = tokio::net::TcpStream::connect(target).await?;
-        let Some(ServiceEngine::Postgresql) = engine else {
-            return Ok(());
+        let (question, serves): (_, Serves) = match (engine, path) {
+            (Some(ServiceEngine::Postgresql), _) => (postgresql_hello(), postgresql_ready),
+            (None, Some(path)) => (http_question(target, path).into_bytes(), http_healthy),
+            (None, None) => return Ok(()),
         };
-        stream.write_all(&postgresql_hello()).await?;
+        stream.write_all(&question).await?;
         let mut reply = Vec::new();
         loop {
-            match postgresql_ready(&reply) {
+            match serves(&reply) {
                 Some(true) => return Ok(()),
-                Some(false) => return Err(std::io::ErrorKind::NotConnected.into()),
+                Some(false) => return Err(std::io::ErrorKind::InvalidData.into()),
                 None if stream.read_buf(&mut reply).await? == 0 => {
                     return Err(std::io::ErrorKind::UnexpectedEof.into())
                 }
@@ -498,6 +534,27 @@ mod tests {
     }
 
     #[test]
+    fn an_http_check_asks_for_its_path_and_wants_a_success() {
+        let target = "10.0.0.2:8080".parse().unwrap();
+        let question = http_question(target, "/health?full=1");
+        assert!(question.starts_with("GET /health?full=1 HTTP/1.1\r\nHost: 10.0.0.2:8080\r\n"));
+        assert!(question.ends_with("\r\n\r\n") && question.matches("\r\n\r\n").count() == 1);
+
+        for (reply, healthy) in [
+            ("HTTP/1.1 200 OK\r\n", Some(true)),
+            ("HTTP/1.0 204", Some(true)),
+            // The port is open while the program still loads.
+            ("HTTP/1.1 503 Service Unavailable\r\n", Some(false)),
+            ("HTTP/1.1 301 Moved\r\n", Some(false)),
+            ("SSH-2.0-server\r\n", Some(false)),
+            ("", None),
+            ("HTTP/1.1 2", None),
+        ] {
+            assert_eq!(http_healthy(reply.as_bytes()), healthy, "{reply:?}");
+        }
+    }
+
+    #[test]
     fn durable_probe_waits_for_started_and_does_not_repeat_after_restart_or_unknown() {
         let (subject, mut dispatch) = super::super::tests::fixture();
         let work = dispatch.work;
@@ -522,6 +579,7 @@ mod tests {
                 timeout_seconds: 1,
                 failure_threshold: 1,
                 success_threshold: 2,
+                path: None,
             }),
             restart_policy: RestartPolicy::Never,
             volumes: Vec::new(),
@@ -529,6 +587,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
@@ -640,6 +699,7 @@ mod tests {
                 timeout_seconds: 1,
                 failure_threshold: 1,
                 success_threshold: 2,
+                path: None,
             }),
             restart_policy: RestartPolicy::Never,
             volumes: Vec::new(),
@@ -647,6 +707,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         });
         let path = crate::node_enrolment::private_scratch();
@@ -733,6 +794,7 @@ mod tests {
                     timeout_seconds: *timeout,
                     failure_threshold: 1,
                     success_threshold: 2,
+                    path: None,
                 }),
                 restart_policy: RestartPolicy::Never,
                 volumes: Vec::new(),
@@ -740,6 +802,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             });
         }
