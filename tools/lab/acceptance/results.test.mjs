@@ -32,3 +32,12 @@ test('three-node summary distinguishes observed checks from checks never reached
   assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
   assert.equal((summary.match(/\| not run \|/g) ?? []).length, 45);
 });
+
+test('guest diagnostics redact secrets and prefix guest output', async () => {
+  const { safeTail } = await import('./diagnostics.mjs');
+  const log = safeTail(['old', 'cloud-init step failed', 'password: demo', '::warning::guest message',
+    '-----BEGIN OPENSSH PRIVATE KEY-----', 'a'.repeat(65)].join('\n'), 4);
+  assert.match(log, /\| ::warning::guest message/);
+  assert.doesNotMatch(log, /demo|BEGIN|a{32}/);
+  assert.ok(log.split('\n').every(line => line.startsWith('| ')));
+});

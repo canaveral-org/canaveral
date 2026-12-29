@@ -39,7 +39,7 @@ for name in authority registry; do
   openssl x509 -req -in "$world/$name.csr" -CA "$world/ca.pem" -CAkey "$world/ca.key" -days 2 \
     -extfile <(printf 'subjectAltName=DNS:%s.example.com\n' "$name") -out "$world/$name.pem" 2>/dev/null
 done
-if [[ ${CVL_CHOICE:-all} == E || ${CVL_CHOICE:-all} == all ]]; then
+if [[ ${CVL_CHOICE:-all} == E || ${CVL_CHOICE:-all} == applications ]]; then
   pg=/usr/lib/postgresql/16
   mkdir -p "$world/root/usr/lib/postgresql" "$world/root/usr/share/postgresql" "$world/root/etc"
   cp -a "$pg" "$world/root/usr/lib/postgresql/"

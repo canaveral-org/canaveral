@@ -18,10 +18,11 @@ jobs:
   installed-linux:
     if: github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 90
     env:
       CARGO_BUILD_JOBS: '2'
-      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -32,8 +33,14 @@ jobs:
           node-version: '24.22.3'
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin postgresql-16 postgresql-client-16
-      - run: cargo build --locked -p canaverald -p canaveral-cli --features lab-acme-authority
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
+      - if: ${{ !endsWith(github.ref_name, '-guests') }}
+        uses: ./.github/actions/cargo-cache
+        with:
+          platform: ubuntu-24.04
+          build: daemon-binary
+      - if: ${{ !endsWith(github.ref_name, '-guests') }}
+        run: cargo build --locked -p canaverald -p canaveral-cli --features lab-acme-authority
       - run: bash tools/lab/acceptance/hosted.sh
         env:
           CVL_CHOICE: ${{ inputs.group }}

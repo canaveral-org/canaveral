@@ -10,9 +10,8 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd -P)
 : "${RUNNER_TEMP:?}"
 report=$RUNNER_TEMP/cvl-acceptance-results.jsonl
-scratch=$(mktemp -d "$RUNNER_TEMP/cvl-acceptance.XXXXXXXX")
-: >"$report"
-exec 3>>"$report"
+quick=false
+[[ ${CVL_BRANCH:-} != *-guests ]] || quick=true
 choice=${CVL_CHOICE:-}
 if [[ -z $choice ]]; then
   case "${CVL_BRANCH:-}" in
@@ -21,8 +20,21 @@ if [[ -z $choice ]]; then
     *) choice=all ;;
   esac
 fi
-case "$choice" in all|A|B|C|D|E|F|G|H|promotion) ;; *) exit 2 ;; esac
+case "$choice" in all|applications|A|B|C|D|E|F|G|H|promotion) ;; *) exit 2 ;; esac
+if [[ $choice == all ]] && ! $quick; then
+  # The loss, HTTPS configuration and upgrade all mutate their clusters.
+  # Use fresh guests for the upgrade and promotion, with the same two builds.
+  : >"$report"
+  result=0
+  for batch in applications H promotion; do
+    CVL_CHOICE=$batch CVL_APPEND=1 bash "$0" || result=1
+  done
+  exit "$result"
+fi
 export CVL_CHOICE=$choice
+scratch=$(mktemp -d "$RUNNER_TEMP/cvl-acceptance.XXXXXXXX")
+if [[ ${CVL_APPEND:-0} == 0 ]]; then : >"$report"; fi
+exec 3>>"$report" 4>&1
 phase=kvm
 bridge=cvlacc0
 subnet=172.30.57
@@ -32,21 +44,40 @@ forward_saved=
 wan=
 taps=()
 pids=()
+vms=()
+waiters=()
+failed_guest=
 # shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
-  local status=$? pid tap guest
+  local status=$? pid tap
   trap - EXIT
   set +e
   if ((status != 0)); then
     printf '{"preflight":"%s","status":"fail","exit":%d}\n' "$phase" "$status" >&3
-    echo "Hosted acceptance stopped in phase $phase." >&2
+    echo "Hosted acceptance stopped in phase $phase${failed_guest:+ at $failed_guest}." >&2
+    for slot in 1 2 3 4 5 6; do
+      guest=$scratch/n$slot
+      [[ -d $guest ]] || continue
+      alive=false
+      if [[ -n ${vms[slot]:-} ]] && kill -0 "${vms[slot]}" 2>/dev/null; then alive=true; fi
+      step=not-started
+      if [[ -s $guest/step ]]; then step=$(cat "$guest/step"); fi
+      printf 'guest=%s.%d step=%s qemu_alive=%s\n' "$subnet" "$((slot+10))" "$step" "$alive" >&2
+      node "$here/diagnostics.mjs" "$guest"/{qemu,serial,ssh,cloud-init,apt}.log >&2
+    done
+    node "$here/diagnostics.mjs" "$scratch"/{registry,cluster}.log "$scratch"/group-*.log >&2
   fi
+  for pid in ${waiters[@]+"${waiters[@]}"}; do kill "$pid" 2>/dev/null; done
   for pid in ${pids[@]+"${pids[@]}"}; do kill "$pid" 2>/dev/null; done
   for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" 2>/dev/null; done
   for guest in "$scratch"/n*/qemu.pid; do
-    if [[ -f $guest ]]; then kill "$(cat "$guest")" 2>/dev/null; fi
+    if [[ -f $guest ]]; then
+      pid=$(cat "$guest")
+      if [[ $(ps -p "$pid" -o comm=) == *qemu-system-x86* ]]; then kill "$pid" 2>/dev/null; fi
+    fi
   done
   if $made_bridge; then
+    sudo -n iptables -D FORWARD -i "$bridge" -o "$bridge" -s "$subnet.0/24" -d "$subnet.0/24" -j ACCEPT 2>/dev/null
     sudo -n iptables -D FORWARD -i "$bridge" -o "$wan" -s "$subnet.0/24" -j ACCEPT 2>/dev/null
     sudo -n iptables -D FORWARD -i "$wan" -o "$bridge" -d "$subnet.0/24" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT 2>/dev/null
     sudo -n iptables -D FORWARD -o "$bridge" ! -i "$bridge" -j DROP 2>/dev/null
@@ -61,7 +92,8 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-[[ -c /dev/kvm && -x target/debug/canaverald && -x target/debug/canaveral ]]
+[[ -c /dev/kvm ]]
+if ! $quick; then [[ -x target/debug/canaverald && -x target/debug/canaveral ]]; fi
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then sudo -n setfacl -m "u:$(id -un):rw" /dev/kvm; fi
 [[ -r /dev/kvm && -w /dev/kvm ]]
 
@@ -71,8 +103,10 @@ curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 --max-time 240 \
   "https://cloud-images.ubuntu.com/releases/noble/release-20261017/$image" -o "$scratch/$image"
 ( cd "$scratch" && printf '%s  %s\n' 04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94 "$image" | sha256sum -c --status )
 ssh-keygen -q -t ed25519 -N '' -f "$scratch/key"
+export CVL_MASK=$here/mask.sh
+bash "$CVL_MASK" <"$scratch/key"
 export CVL_SSH_KEY=$scratch/key CVL_SSH_HOSTS=$scratch/known-hosts
-export CVL_POWER=$here/power.sh CVL_SSH=$here/ssh.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
+export CVL_SSH=$here/ssh.sh CVL_POWER=$here/power.sh CVL_TEST_TMP=$scratch CVL_RESULTS=$report
 export CVL_NODES="$subnet.11 $subnet.12 $subnet.13 $subnet.14 $subnet.15 $subnet.16"
 export CVL_CLI=$PWD/target/debug/canaveral CVL_DAEMON=$PWD/target/debug/canaverald
 
@@ -89,12 +123,23 @@ sudo -n sysctl -qw net.ipv4.ip_forward=1
 sudo -n iptables -I FORWARD -o "$bridge" ! -i "$bridge" -j DROP
 sudo -n iptables -I FORWARD -i "$wan" -o "$bridge" -d "$subnet.0/24" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 sudo -n iptables -I FORWARD -i "$bridge" -o "$wan" -s "$subnet.0/24" -j ACCEPT
+sudo -n iptables -I FORWARD -i "$bridge" -o "$bridge" -s "$subnet.0/24" -d "$subnet.0/24" -j ACCEPT
 sudo -n iptables -t nat -A POSTROUTING -s "$subnet.0/24" -o "$wan" -j MASQUERADE
 
+if ! $quick; then
+  if [[ $choice == H || $choice == promotion ]]; then
+    phase='build upgrade'
+    if [[ ! -x $RUNNER_TEMP/cvl-upgrade-build/canaverald-next ]]; then node "$here/build-next.mjs"; fi
+  fi
+  if [[ $choice == E || $choice == applications ]]; then
+    phase='PostgreSQL packages'
+    sudo -n apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+  fi
 phase=registry
 export CVL_REGISTRY=$scratch/registry
 export CVL_IMAGE
 CVL_IMAGE=$(bash "$here/registry.sh" "$CVL_REGISTRY")
+for key in ca authority registry; do bash "$CVL_MASK" <"$CVL_REGISTRY/$key.key"; done
 # The fixture also binds DNS on port 53. Keep its process unprivileged.
 cp -- "$(command -v node)" "$scratch/fixture-node"
 sudo -n setcap cap_net_bind_service=ep "$scratch/fixture-node"
@@ -106,6 +151,7 @@ for attempt in {1..20}; do
   ((attempt < 20)) || exit 1
   sleep 1
 done
+fi
 
 phase=guests
 slot=0
@@ -113,6 +159,8 @@ for address in $CVL_NODES; do
   slot=$((slot + 1))
   guest=$scratch/n$slot
   mkdir "$guest"
+  memory=3072
+  if ((slot <= 3)); then memory=1100; fi
   tap=cvlacc$slot
   sudo -n ip tuntap add "$tap" mode tap user "$(id -un)"
   taps+=("$tap")
@@ -130,6 +178,7 @@ ethernets:
     nameservers: {addresses: [1.1.1.1, 8.8.8.8]}
 NETWORK
   ssh-keygen -q -t ed25519 -N '' -f "$guest/host-key"
+  bash "$CVL_MASK" <"$guest/host-key"
   printf '%s %s\n' "$address" "$(cut -d' ' -f1-2 "$guest/host-key.pub")" >>"$CVL_SSH_HOSTS"
   {
     cat <<CLOUD
@@ -146,29 +195,48 @@ ssh_keys:
 CLOUD
     sed 's/^/    /' "$guest/host-key"
     printf '  ed25519_public: "%s"\n' "$(cat "$guest/host-key.pub")"
-    cat <<'CLOUD'
-package_update: true
-packages: [ca-certificates, jq, iproute2, iputils-arping, wireguard-tools, conntrack, nftables, e2fsprogs, util-linux]
-CLOUD
   } >"$guest/user-data"
   cloud-localds --network-config="$guest/network-config" "$guest/seed.img" "$guest/user-data" "$guest/meta-data" >"$guest/seed.log" 2>&1
   qemu-img create -q -f qcow2 -F qcow2 -b "$scratch/$image" "$guest/root.qcow2" 16G
-  bash "$CVL_POWER" on "$slot"
+  qemu-system-x86_64 -enable-kvm -cpu host -smp 1 -m "$memory" -display none -monitor none -serial "file:$guest/serial.log" \
+    -drive "file=$guest/root.qcow2,if=virtio,format=qcow2,discard=unmap" \
+    -drive "file=$guest/seed.img,if=virtio,format=raw,readonly=on" \
+    -netdev "tap,id=nic,ifname=$tap,script=no,downscript=no" -device "virtio-net-pci,netdev=nic,mac=$mac" >"$guest/qemu.log" 2>&1 &
+  pids+=("$!")
+  vms[slot]=$!
+  printf '%d\n' "${vms[slot]}" >"$guest/qemu.pid"
+  bash "$here/guest-ready.sh" "$address" "$slot" "$guest" &
+  waiters[slot]=$!
 done
-for address in $CVL_NODES; do
-  for attempt in {1..90}; do
-    if "$CVL_SSH" "$address" true > /dev/null 2>&1; then break; fi
-    ((attempt < 90)) || exit 1
-    sleep 2
+while :; do
+  complete=0
+  for slot in 1 2 3 4 5 6; do
+    failed_guest="$subnet.$((slot+10))"
+    if ! kill -0 "${vms[slot]}" 2>/dev/null; then
+      printf 'QEMU exited while waiting for guest %s.\n' "$failed_guest" >&2
+      exit 1
+    fi
+    if ! kill -0 "${waiters[slot]}" 2>/dev/null; then
+      wait "${waiters[slot]}"
+      complete=$((complete + 1))
+    fi
   done
-  "$CVL_SSH" "$address" timeout 300 sudo -n cloud-init status --wait >"$scratch/cloud-init.log" 2>&1
+  ((complete == 6)) && break
+  sleep 1
+done
+printf '{"preflight":"guests","status":"pass","controls":3,"hosts":3}\n' >&3
+failed_guest=
+if $quick; then exit 0; fi
+phase='guest network'
+for address in $CVL_NODES; do
+  failed_guest=$address
   "$CVL_SSH" "$address" sudo -n tee /usr/local/share/ca-certificates/cvl-acceptance.crt <"$CVL_REGISTRY/ca.pem" >/dev/null
   "$CVL_SSH" "$address" sudo -n update-ca-certificates >/dev/null 2>&1
   printf '%s registry.example.com\n' "$registry" | "$CVL_SSH" "$address" sudo -n tee -a /etc/hosts >/dev/null
   "$CVL_SSH" "$address" sudo -n sysctl -qw net.ipv4.ip_forward=1
   printf 'net.ipv4.ip_forward = 1\n' | "$CVL_SSH" "$address" sudo -n tee /etc/sysctl.d/90-cvl-acceptance.conf >/dev/null
 done
-printf '{"preflight":"guests","status":"pass","controls":3,"hosts":3}\n' >&3
+failed_guest=
 
 phase=cluster
 export CVL_PORT=19440 CVL_SESSION=$scratch/session.json
@@ -180,8 +248,8 @@ bash "$here/cluster.sh" >"$scratch/cluster.log" 2>&1
 printf '{"preflight":"installed cluster","status":"pass","voters":3,"containerHosts":3}\n' >&3
 phase=groups
 status=0
-groups=(A B C D E F G H promotion)
-if [[ $choice != all ]]; then groups=("$choice"); fi
+groups=(A B C D E F G)
+if [[ $choice != applications ]]; then groups=("$choice"); fi
 for group in "${groups[@]}"; do
   bash "$here/groups.sh" "$group" >"$scratch/group-$group.log" 2>&1 || status=1
 done

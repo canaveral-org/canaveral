@@ -47,7 +47,7 @@ SYSTEMD
   "$CVL_SSH" "$first" sudo -n rm -f /etc/systemd/system/service.d/95-acceptance-fault.conf || return 1
   "$CVL_SSH" "$first" sudo -n systemctl daemon-reload || return 1
   upgrade_stop
-  ((returned == 0)) && grep -iq 'rolled back\|previous release restored' "$scratch/rollback.log" || return 1
+  ((returned == 0)) && grep -iq 'the previous service was restored' "$scratch/rollback.log" || return 1
   local slot
   for slot in 0 1 2 3 4 5; do wait_for 35 version_is "${nodes[slot]}" "$old" || return 1; done
   printf 'rolled_back_nodes=1 nodes_on_old_version=6'

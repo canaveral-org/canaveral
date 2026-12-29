@@ -43,11 +43,15 @@ network() {
 "$CVL_SSH" "$seed" sudo -n "$base/canaverald" install --mode bootstrap --managed-mesh --network-config "$(network "$seed")" >/dev/null
 services_active "$seed" canaveral-core.service canaveral-mesh.service
 "$CVL_SSH" "$seed" sudo -n install -d -m 0700 -o canaveral-core "$base/operator"
-"$CVL_SSH" "$seed" sudo -n -u canaveral-core sh -c 'umask 077; openssl rand -hex 32 > "$1"' sh "$base/operator/password"
+openssl rand -hex 32 >"$CVL_TEST_TMP/bootstrap-password"
+bash "${CVL_MASK:?}" <"$CVL_TEST_TMP/bootstrap-password"
+"$CVL_SSH" "$seed" sudo -n -u canaveral-core sh -c 'umask 077; tee "$1" >/dev/null' sh "$base/operator/password" <"$CVL_TEST_TMP/bootstrap-password"
+rm -f -- "$CVL_TEST_TMP/bootstrap-password"
 account=$(cli setup --credential-file "$state/operator-setup.token" --password-file "$base/operator/password" \
   --recovery-key-file "$base/operator/recovery" --display-name 'Acceptance operator' | jq -er .id)
 cli login "$account" --password-file "$base/operator/password" >/dev/null
 "$CVL_SSH" "$seed" sudo -n cat "$base/operator/session.json" >"$CVL_SESSION"
+jq -er .token "$CVL_SESSION" | bash "$CVL_MASK"
 note bootstrap
 
 # The CLI accepts membership change documents from disk. Give every request a
@@ -67,6 +71,7 @@ source "$(dirname "$0")/membership.sh"
 join() {
   local address=$1 slot=$2 roles=$3 offer
   offer=$(request join-token create --name "acceptance-$slot" --roles-file <<<"$roles" | jq -er .joinString)
+  printf '%s\n' "$offer" | bash "$CVL_MASK"
   # The offer is passed only on stdin and never goes to the result report.
   printf '%s\n' "$offer" | "$CVL_SSH" "$address" sudo -n -u canaveral-core "$installed" --output json join --system --name "acceptance-$slot" | jq -er .nodeId
 }

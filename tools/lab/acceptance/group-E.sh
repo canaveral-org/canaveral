@@ -3,7 +3,7 @@
 keyfile() {
   local file=$1
   shift
-  cli key create "acceptance-${file##*/}" --project-read "$@" | jq -er .token >"$file"
+  cli key create "acceptance-${file##*/}" --project-read "$@" | jq -er .token >"$file" && bash "${CVL_MASK:?}" <"$file"
 }
 page_answer() { [[ $(visit /) == acceptance ]]; }
 connect_refused() {

@@ -50,6 +50,7 @@ wait_for() {
 }
 make_secret() {
   openssl rand -hex 32 | tr -d '\n' >"$1"
+  { read -r value <"$1" || true; printf '%s\n' "$value"; } | bash "${CVL_MASK:?}"
 }
 app=$scratch/app.json
 app_start='mkdir -p /tmp/www; printf "acceptance\n" >/tmp/www/index.html; exec httpd -f -p 8080 -h /tmp/www'
