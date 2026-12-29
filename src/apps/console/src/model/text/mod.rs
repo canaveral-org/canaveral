@@ -38,6 +38,8 @@ pub mod routes;
 pub mod secrets;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
+#[path = "../../cluster/model/text/settings.rs"]
+pub mod settings;
 #[path = "../../access/model/text/start.rs"]
 pub mod start;
 #[path = "../../update/model/text.rs"]

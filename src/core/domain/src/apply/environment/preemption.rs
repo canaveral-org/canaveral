@@ -126,7 +126,9 @@ pub(super) fn victims(
                 continue;
             };
             let lease = value.lease.ok_or(StoreError::Corrupt)?;
-            if lease.deadline <= at
+            // A paused lease keeps its disk past its deadline.
+            let kept = value.state == EphemeralState::Pausing || value.state.paused();
+            if (lease.deadline <= at && !kept)
                 || matches!(
                     value.state,
                     EphemeralState::PreemptionNotice
@@ -139,6 +141,8 @@ pub(super) fn victims(
             } else if value.state.running()
                 && lease.deadline > at
                 && value.spec.preemptible
+                // It would lose the files from before its pause.
+                && lease.resumed_until.is_none()
                 && permits_priority_preemption(priority, &value)
             {
                 candidates.push((value.spec.priority, id, value));

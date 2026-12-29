@@ -86,6 +86,8 @@ pub enum Admission {
     NoOffer,
     CandidateChanged,
     Admitted,
+    /// A paused environment starts again. New requests wait for the next step.
+    Resumed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,7 +110,8 @@ impl From<StoreError> for Failure {
 }
 
 impl Scheduler {
-    /// Read one committed page of expiry work and consider one fair admission.
+    /// Read one committed page of expiry work and consider one admission: a
+    /// paused environment that can start again, or else a fair new one.
     /// On uncertain expiry submission, rescan the page on the next step.
     pub async fn step(&mut self, control: &impl Control) -> Result<Iteration, Failure> {
         control.check().await?.map_err(Failure::Rejected)?;
@@ -120,7 +123,11 @@ impl Scheduler {
         };
         let expired = expire(control, actor, &page.due).await?;
         self.expiry = page.next;
-        let admission = admit(control, actor).await?;
+        let admission = if resume(control, actor, &page.resuming).await? {
+            Admission::Resumed
+        } else {
+            admit(control, actor).await?
+        };
         Ok(Iteration {
             examined: page.examined,
             expired,
@@ -148,9 +155,12 @@ async fn expire(
         .await?
         {
             Applied::Resource(Resource::Ephemeral(request))
+                // A resumed environment that never started is paused again.
                 if matches!(
                     request.state,
-                    EphemeralState::DeadlinePassed | EphemeralState::Expired
+                    EphemeralState::DeadlinePassed
+                        | EphemeralState::Expired
+                        | EphemeralState::Pausing
                 ) =>
             {
                 expired += 1;
@@ -161,6 +171,43 @@ async fn expire(
         }
     }
     Ok(expired)
+}
+
+/// Starts the first of `targets` again whose node takes work now.
+async fn resume(
+    control: &impl Control,
+    actor: Actor,
+    targets: &[(EphemeralExpiryTarget, NodeActor)],
+) -> Result<bool, Failure> {
+    if targets.is_empty() {
+        return Ok(false);
+    }
+    let offers = control.offers();
+    for (target, _) in targets
+        .iter()
+        .filter(|(_, node)| offers.iter().any(|offer| offer.node == *node))
+    {
+        let resumed = Mutation::AdmitResumedEphemeral {
+            project: target.project,
+            request_id: target.request_id,
+            generation: target.generation,
+        };
+        match commit(control, actor, resumed).await? {
+            Applied::Resource(Resource::Ephemeral(request))
+                if request.state == EphemeralState::Admitted =>
+            {
+                return Ok(true);
+            }
+            Applied::Rejected(
+                ErrorCode::EphemeralAdmissionChanged
+                | ErrorCode::EphemeralTransition
+                | ErrorCode::NotFound,
+            ) => {}
+            Applied::Rejected(code) => return Err(Failure::Rejected(code)),
+            _ => return Err(StoreError::Corrupt.into()),
+        }
+    }
+    Ok(false)
 }
 
 async fn admit(control: &impl Control, actor: Actor) -> Result<Admission, Failure> {

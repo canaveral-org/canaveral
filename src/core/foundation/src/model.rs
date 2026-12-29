@@ -57,6 +57,10 @@ pub enum Collection {
     Secrets {
         project: ProjectScope,
     },
+    /// The system images a project added itself.
+    OwnImages {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -183,6 +187,7 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -202,6 +207,7 @@ impl Collection {
             | Self::VolumeSnapshots { project }
             | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
+            | Self::OwnImages { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -244,6 +250,8 @@ errors! {
     VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SystemImageQuota => ("system_image_quota", 409, "Project system image limit reached"),
+    SystemImageInUse => ("system_image_in_use", 409, "A virtual machine still uses this system image"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
@@ -332,14 +340,16 @@ errors! {
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
-    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
-    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
-    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
-    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine it runs on did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The connection was not accepted"),
     ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
+    EphemeralPauseUnsupported => ("ephemeral_pause_unsupported", 409, "This kind of environment cannot be paused"),
+    EphemeralPausedDiskFull => ("ephemeral_paused_disk_full", 409, "Paused environments use all the disk they may use on this machine"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
     PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),

@@ -143,6 +143,16 @@ impl FakeApi {
         FakeNetworkStream(self.accept("connectService"))
     }
 
+    /// Answer the next connection to the screen of a virtual machine.
+    pub fn accept_vm_screen(&self) -> FakeNetworkStream {
+        FakeNetworkStream(self.accept("openVmScreen"))
+    }
+
+    /// Answer the next connection to the SSH server of a virtual machine.
+    pub fn accept_vm_ssh(&self) -> FakeNetworkStream {
+        FakeNetworkStream(self.accept("openVmSsh"))
+    }
+
     /// Answer the next request of an operation when the test says so.
     pub fn reply_later(&self, operation: &str) -> FakeReply {
         let (sender, receiver) = oneshot::channel();

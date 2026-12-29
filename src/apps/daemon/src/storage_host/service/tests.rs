@@ -175,6 +175,7 @@ impl Fixture {
             protection: self.work.permit.protection,
             runs: vec![],
             restart_blocked: false,
+            stranded: false,
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,

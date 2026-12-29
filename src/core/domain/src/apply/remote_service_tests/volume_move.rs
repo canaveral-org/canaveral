@@ -271,7 +271,8 @@ impl Model {
         )
     }
 
-    /// The node comes back as another one, without what it had.
+    /// The node comes back as another one, without what it had. While the
+    /// service still holds room on it, it can only be removed.
     fn replace(&mut self, node: NodeActor) {
         let copies: Vec<_> = [Some(self.current()), self.other()]
             .into_iter()
@@ -290,7 +291,13 @@ impl Model {
             self.f.tx.put(key, record).unwrap();
         }
         let mut next = fixture_node(&self.f.tx, node);
-        next.cluster.incarnation += 1;
+        let ledger =
+            mutation::cluster_view::ledger(&OwnerView::reader(&self.f.tx), node.node_id).unwrap();
+        if ledger.reservations.is_empty() {
+            next.cluster.incarnation += 1;
+        } else {
+            next.cluster.state = NodeState::Removed;
+        }
         put_node(&mut self.f.tx, next);
         self.away.insert(node.node_id);
         self.check();
@@ -612,6 +619,7 @@ impl Model {
                 node: permit.node,
             },
             VisitAction::Release { .. } => RemotePlacement::Release { object, replica: 0 },
+            VisitAction::Replace => RemotePlacement::Replace { object, replica: 0 },
             VisitAction::Reserve {
                 node,
                 ledger_revision,

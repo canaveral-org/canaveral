@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 33);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 37);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP71");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP75");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/59");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/63");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -242,7 +242,11 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// schema 79 and
 /// `CNVSNP68` at schema 80,
 /// then `CNVSNP69` at schema 81,
-/// `CNVSNP70` at schema 82.
+/// then `CNVSNP70` at schema 82,
+/// then `CNVSNP71` at schema 83,
+/// then `CNVSNP72` at schema 84,
+/// then `CNVSNP73` at schema 85,
+/// `CNVSNP74` at schema 86.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -254,7 +258,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82] =
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59, sealed_schema_60, sealed_schema_61, sealed_schema_62, sealed_schema_63, sealed_schema_64, sealed_schema_65, sealed_schema_66, sealed_schema_67, sealed_schema_68, sealed_schema_69, sealed_schema_70, sealed_schema_71, sealed_schema_72, sealed_schema_73, sealed_schema_74, sealed_schema_75, sealed_schema_76, sealed_schema_77, sealed_schema_78, sealed_schema_79, sealed_schema_80, sealed_schema_81, sealed_schema_82, sealed_schema_83, sealed_schema_84, sealed_schema_85, sealed_schema_86] =
         [
             "CNVSNP43",
             "CNVSNP44",
@@ -282,6 +286,10 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_volume_schedule::SNAPSHOT_FORMAT,
             crate::format::before_priority_levels::SNAPSHOT_FORMAT,
             crate::format::before_settings::SNAPSHOT_FORMAT,
+            crate::format::before_service_folders::SNAPSHOT_FORMAT,
+            crate::format::before_own_images::SNAPSHOT_FORMAT,
+            crate::format::before_paused_environments::SNAPSHOT_FORMAT,
+            crate::format::before_replaced_copies::SNAPSHOT_FORMAT,
             crate::format::before_volume_moves::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
@@ -331,6 +339,10 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         (80, "", &sealed_schema_80),
         (81, "", &sealed_schema_81),
         (82, "", &sealed_schema_82),
+        (83, "", &sealed_schema_83),
+        (84, "", &sealed_schema_84),
+        (85, "", &sealed_schema_85),
+        (86, "", &sealed_schema_86),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");
@@ -459,6 +471,10 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP68",
         b"CNVSNP69",
         b"CNVSNP70",
+        b"CNVSNP71",
+        b"CNVSNP72",
+        b"CNVSNP73",
+        b"CNVSNP74",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",
