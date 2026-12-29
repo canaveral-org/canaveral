@@ -17,6 +17,8 @@ pub const ONE_COPY: &str =
 pub const NEW: &str = "New volume";
 pub const NEW_INTRO: &str =
     "Room on a machine that stays when the app is replaced. After this, you give it to the service.";
+/// A volume without a name goes by its folder.
+pub const NAME_FIELD: &str = "Name, such as uploads (you can leave it empty)";
 pub const SIZE_FIELD: &str = "Size in GB";
 /// The size that is proposed.
 pub const SIZE: &str = "10";

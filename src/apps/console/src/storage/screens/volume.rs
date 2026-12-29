@@ -1,9 +1,10 @@
 //! What every place that shows one volume has of it: how full it is, what to
-//! do when it fills up, and the dialog that makes it larger.
+//! do when it fills up, and the dialogs that make it larger, rename it and
+//! remove it.
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{VolumeCondition, VolumeResource};
+use canaveral_sdk::types::{VolumeCondition, VolumeEdit, VolumeResource};
 use gpui_kit::{div, AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window};
 
 use super::{
@@ -11,9 +12,10 @@ use super::{
     permanent::{field, Reload},
 };
 use crate::{
-    api, kit,
+    api::{self, MutationId},
+    kit,
     model::{
-        errors,
+        errors::{self, Wording},
         look::Kind,
         text::volumes as words,
         volumes::{self, Space},
@@ -55,44 +57,115 @@ pub fn space(volume: &VolumeResource, cx: &App) -> Option<AnyElement> {
     Some(content.into_any_element())
 }
 
-/// Opens the dialog that makes `volume`, called `name`, larger. It is sent on
-/// the version that `newest` has by then: each report of its machine is a new
-/// version, and no reason to refuse. Another size or manager is one.
-pub fn grow(
-    volume: &VolumeResource,
-    name: &str,
-    newest: Newest,
-    reload: Reload,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let read = volume.clone();
-    let place = (
-        read.project.organisation_id,
-        read.project.project_id,
-        read.id,
-    );
-    let note = words::growing(name, volume);
-    let size = volumes::larger(volume).to_string();
+/// The volume that a dialog changes. Another size or name is sent on the
+/// version that `newest` has by then: each report of its machine is a new
+/// version, and no reason to refuse. Another size, name or manager is one.
+#[derive(Clone)]
+pub struct Subject {
+    pub volume: VolumeResource,
+    pub name: String,
+    pub newest: Newest,
+    pub reload: Reload,
+}
+
+impl Subject {
+    fn place(&self) -> api::Place {
+        let volume = &self.volume;
+        let project = &volume.project;
+        (project.organisation_id, project.project_id, volume.id)
+    }
+
+    /// The version to change, when it is still what the person has read.
+    fn version(&self, cx: &App) -> Result<u64, Wording> {
+        let now = (self.newest)(cx).ok_or(errors::REOPEN_CHANGED)?;
+        let same = now.spec == self.volume.spec && now.managed_by == self.volume.managed_by;
+        match same && volumes::changes(&now) {
+            true => Ok(now.version),
+            false => Err(errors::REOPEN_CHANGED),
+        }
+    }
+
+    fn edit(&self, edit: VolumeEdit, cx: &mut App) -> Result<MutationId, Wording> {
+        let (version, reload) = (self.version(cx)?, self.reload.clone());
+        api::edit_volume(self.place(), version, edit, move |cx| reload(cx), cx)
+    }
+}
+
+fn open(change: Change, note: Vec<String>, window: &mut Window, cx: &mut App) {
+    let form = Form {
+        note,
+        ..Form::default()
+    };
+    change_dialog::open_form(change, form, None, window, cx);
+}
+
+/// Opens the dialog that makes a volume larger.
+pub fn grow(of: Subject, window: &mut Window, cx: &mut App) {
+    let note = words::growing(&of.name, &of.volume);
+    let size = volumes::larger(&of.volume).to_string();
     let mut change = Change::new(
         words::GROW_TITLE,
         words::GROW_INTRO,
         vec![field("volume-size", words::GROW_FIELD, size)],
         words::GROW,
         Box::new(move |values, cx| {
-            let bytes = volumes::growth(&values.text[0], &read)?;
-            let now = newest(cx).ok_or(errors::REOPEN_CHANGED)?;
-            if now.spec != read.spec || now.managed_by != read.managed_by || !volumes::grows(&now) {
-                return Err(errors::REOPEN_CHANGED);
-            }
-            let reload = reload.clone();
-            api::grow_volume(place, now.version, bytes, move |cx| reload(cx), cx)
+            let edit = VolumeEdit {
+                manager: None,
+                name: None,
+                size_bytes: Some(volumes::growth(&values.text[0], &of.volume)?),
+            };
+            of.edit(edit, cx)
         }),
     );
-    change.describe = errors::describe_volume_growth;
+    change.describe = errors::describe_volume_change;
+    open(change, note, window, cx);
+}
+
+/// Opens the dialog that gives a volume another name.
+pub fn rename(of: Subject, window: &mut Window, cx: &mut App) {
+    let now = volumes::given_name(&of.volume).unwrap_or_default();
+    let mut change = Change::new(
+        words::RENAME_TITLE,
+        words::RENAME_INTRO,
+        vec![field("volume-name", words::NAME_FIELD, now.into())],
+        words::RENAME,
+        Box::new(move |values, cx| {
+            let edit = VolumeEdit {
+                manager: None,
+                name: Some(volumes::new_name(&values.text[0])?),
+                size_bytes: None,
+            };
+            of.edit(edit, cx)
+        }),
+    );
+    change.describe = errors::describe_volume_change;
+    open(change, Vec::new(), window, cx);
+}
+
+/// Opens the dialog that removes a volume with everything in it. It removes
+/// only the version that was read: with any other, something may have used the
+/// volume and saved more in it than the dialog says. `newest` has to give none
+/// for a volume that something uses by now.
+pub fn remove(of: Subject, window: &mut Window, cx: &mut App) {
+    let note = words::removing(&of.name, &of.volume);
+    let mut change = Change::new(
+        words::REMOVE_TITLE,
+        words::REMOVE_INTRO,
+        Vec::new(),
+        words::REMOVE,
+        Box::new(move |_, cx| {
+            let (version, reload) = (of.version(cx)?, of.reload.clone());
+            if version != of.volume.version {
+                return Err(errors::REOPEN_CHANGED);
+            }
+            api::delete_volume(of.place(), version, move |cx| reload(cx), cx)
+        }),
+    );
+    change.describe = errors::describe_volume_removal;
     let form = Form {
         note,
         ..Form::default()
     };
-    change_dialog::open_form(change, form, None, window, cx);
+    let dialog = change_dialog::open_versioned(change, form, window, cx);
+    change_dialog::destructive(&Some(dialog.downgrade()), cx);
 }
