@@ -370,6 +370,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ClearAppReport { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }

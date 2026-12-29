@@ -319,6 +319,21 @@ pub(super) fn image_process_with_mounts(
     mounts: &[crate::VolumeMount],
     temporary: &[String],
 ) -> Result<ImageProcess, ImageProcessRefusal> {
+    decode_process(bytes, Some((mounts, temporary)))
+}
+
+pub(super) fn image_process_without_defaults(
+    bytes: &[u8],
+) -> Result<ImageProcess, ImageProcessRefusal> {
+    decode_process(bytes, None)
+}
+
+/// `honored` carries the mounts and temporary folders that must answer the
+/// volumes the image declares. Without it those declarations are ignored.
+fn decode_process(
+    bytes: &[u8],
+    honored: Option<(&[crate::VolumeMount], &[String])>,
+) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
     #[derive(Deserialize)]
@@ -369,7 +384,7 @@ pub(super) fn image_process_with_mounts(
     {
         return Err(Refusal::WorkingDirectory);
     }
-    if let Some(volumes) = config.volumes {
+    if let (Some((mounts, temporary)), Some(volumes)) = (honored, config.volumes) {
         for (destination, options) in volumes {
             let mut writable = mounts
                 .iter()

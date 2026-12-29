@@ -74,7 +74,8 @@ pub enum VolumeMoveBlock {
     SnapshotInProgress,
     /// The volume is not whole, is being deleted or is not on a node yet.
     VolumeNotReady,
-    /// Only a volume pinned to one worker node can move.
+    /// Only a volume pinned to one worker node can move, and not one that
+    /// holds a database's data.
     PlacementUnsupported,
     SameNode,
     NodeNotFound,

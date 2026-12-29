@@ -67,7 +67,9 @@ fn create(object: Object, name: &str, engine: DatabaseEngine) -> Mutation {
         spec: DatabaseSpec {
             name: name.into(),
             engine,
+            server: None,
         },
+        launch: None,
     }
 }
 
@@ -153,6 +155,15 @@ fn database_roles_scope_and_watch() {
     );
     assert_eq!((created.version, created.service_id), (1, None));
     database_reply(f.send(f.owner, None, second_put));
+    // A read adds what the database does. Writes and changes leave it out.
+    let created = Database {
+        status: Some(DatabaseStatus {
+            phase: DatabasePhase::Declared,
+            reason: None,
+            address: None,
+        }),
+        ..created
+    };
 
     let get = QueryKind::Get(Subject::Object(object));
     assert_eq!(
@@ -341,4 +352,27 @@ fn database_binding_requires_current_version_and_live_service_in_project() {
     );
     let unbound = database_reply(f.send(f.owner, Some(3), bind(None)));
     assert_eq!((unbound.version, unbound.service_id), (4, None));
+}
+
+#[test]
+fn a_project_can_go_once_its_databases_are_deleted() {
+    let mut f = Fixture::new();
+    // Its owner is alone in it, so only the databases are in the way.
+    let delete_project = Mutation::Delete {
+        object: project_object(f.foreign_project),
+    };
+    let databases = [795, 796].map(|value| database_object(f.foreign_project, id(value)));
+    for (object, name) in databases.into_iter().zip(["orders", "cache"]) {
+        let create = create(object, name, DatabaseEngine::Postgresql);
+        database_reply(f.send(f.other, None, create));
+    }
+    for object in databases {
+        assert_eq!(
+            f.send(f.other, Some(1), delete_project.clone()),
+            Applied::Rejected(ErrorCode::ParentNotEmpty)
+        );
+        let delete = Mutation::DeleteDatabase { object };
+        assert_eq!(f.send(f.other, Some(1), delete), Applied::Empty);
+    }
+    assert_eq!(f.send(f.other, Some(1), delete_project), Applied::Empty);
 }

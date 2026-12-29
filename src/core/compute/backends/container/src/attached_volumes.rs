@@ -230,6 +230,7 @@ mod tests {
                 volumes,
                 temporary_folders: temporary.iter().map(|path| (*path).to_owned()).collect(),
                 secrets: Vec::new(),
+                profile: crate::Profile::Standard,
             };
             let bindings: Vec<_> = member
                 .volumes
@@ -758,6 +759,7 @@ mod linux {
                     model: None,
                     temporary_folders: None,
                 }],
+                engine: None,
                 stopped: false,
                 internet_access: false,
             };

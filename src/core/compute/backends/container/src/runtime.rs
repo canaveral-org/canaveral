@@ -290,9 +290,14 @@ pub(crate) trait Engine: Send {
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
     }
-    /// Sends SIGTERM to one running member, or returns false for one that
+    /// Sends `signal` to one running member, or returns false for one that
     /// would not act on it.
-    fn request_exit(&mut self, _: &Target<'_>, _: &MemberName) -> Result<bool, Error> {
+    fn request_exit(
+        &mut self,
+        _: &Target<'_>,
+        _: &MemberName,
+        _signal: u32,
+    ) -> Result<bool, Error> {
         Ok(false)
     }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
@@ -951,10 +956,14 @@ impl Runtime {
         self.engine.fence_execution(&target)
     }
 
-    /// Asks the running members of an execution to end by themselves, and
-    /// names the ones to wait for. It records nothing and proves nothing: the
+    /// Asks the running members of an execution with `signal` to end by
+    /// themselves, and names the ones to wait for. It records nothing and proves nothing: the
     /// caller still has to stop the execution, whatever they do.
-    pub fn request_exit(&mut self, execution: Execution) -> Result<Vec<MemberName>, Error> {
+    pub fn request_exit(
+        &mut self,
+        execution: Execution,
+        signal: u32,
+    ) -> Result<Vec<MemberName>, Error> {
         self.journal.healthy()?;
         let index = self.find(execution).ok_or(Error::NoEffect)?;
         let entry = &self.state.replicas[index];
@@ -969,7 +978,7 @@ impl Runtime {
             if state == EngineMember::Running
                 && self
                     .engine
-                    .request_exit(&target, &member.name)
+                    .request_exit(&target, &member.name, signal)
                     .unwrap_or(false)
             {
                 asked.push(member.name.clone());

@@ -4,7 +4,7 @@
 //! snapshot work anyway, and control then looks for a volume whose time has
 //! come. A node that was off is asked once, not once for each time it missed.
 
-use super::snapshots::{create, data, obstacle, remove};
+use super::snapshots::{create, data, may_copy, obstacle, remove};
 use super::*;
 
 const HOUR: Timestamp = 60 * 60;
@@ -63,6 +63,8 @@ pub(in crate::apply) fn prepare(
 ) -> Decision<Plan> {
     match command.mutation {
         Mutation::SetVolumeSnapshotSchedule { object, times } => {
+            let database = database::of_data(reader, scope(object)?, object.id)?.is_some();
+            may_copy(reader, identity, scope(object)?, database)?;
             set(reader, object, times, command.if_match, command.at)
         }
         Mutation::RunVolumeSnapshotSchedule {

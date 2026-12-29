@@ -235,6 +235,8 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 stopped: None,
                 // Left out it is off.
                 internet_access: entry.internet.then_some(true),
+                // Only Canaveral itself runs an engine as a service.
+                engine: None,
             },
         },
     }

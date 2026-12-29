@@ -35,6 +35,7 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     temporary_folders: None,
                 })
                 .collect(),
+            engine: None,
             stopped: false,
             internet_access: false,
         }),

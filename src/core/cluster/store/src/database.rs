@@ -1517,8 +1517,9 @@ fn migrate(
             // Format 86 gates starting the copies of a removed host elsewhere.
             // Format 87 gates moving a volume to another node.
             // Format 88 gates a service's AI model and HTTP health path.
+            // Format 89 gates databases with a server.
             // None of them changes the SQLite tables.
-            56..=88 => {
+            56..=89 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

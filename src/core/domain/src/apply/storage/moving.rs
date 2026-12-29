@@ -279,6 +279,10 @@ fn start_obstacle(
     if other(reader, object)?.is_some() {
         return Ok(Some(VolumeMoveBlock::MoveInProgress));
     }
+    // Its record names the node that its server runs on.
+    if database::of_data(reader, value.project, value.id)?.is_some() {
+        return Ok(Some(VolumeMoveBlock::PlacementUnsupported));
+    }
     if snapshots::in_progress(reader, object)? {
         return Ok(Some(VolumeMoveBlock::SnapshotInProgress));
     }
