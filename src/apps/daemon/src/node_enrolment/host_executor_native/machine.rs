@@ -465,6 +465,7 @@ impl Case<'_> {
                     node_id: self.subject.node_id,
                 },
             },
+            snapshot_id: None,
         })
         .await;
         self.propose(Mutation::CreatePermanent {
