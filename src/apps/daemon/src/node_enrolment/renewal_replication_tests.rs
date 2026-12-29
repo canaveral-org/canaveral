@@ -2043,7 +2043,9 @@ pub(super) async fn elected(
 #[tokio::test]
 async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() {
     use super::renewal_tests::{fixture_node, settle};
-    use crate::node_enrolment::member::{poll_clients, MemberState};
+    use crate::node_enrolment::member::{
+        client_poll_trust, poll_clients, ClientPollTrust, MemberState,
+    };
     use canaverald::client_stream::{Answer, Offer, Relay};
     use futures_util::StreamExt;
 
@@ -2146,7 +2148,32 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
         let through = stores[leader].leader_barrier().await.unwrap().through.index;
         wait_applied(&stores, through).await;
         let home = tempfile::tempdir().unwrap();
-        let state = MemberState::enrolled_fixture(home.path(), &key, host, &checkpoint, endpoints);
+        let state = MemberState::enrolled_fixture(
+            home.path(),
+            &key,
+            host.clone(),
+            &checkpoint,
+            endpoints.clone(),
+        );
+        assert_eq!(client_poll_trust(&state, &state), ClientPollTrust::Current);
+        let mut renewed_cert = host;
+        renewed_cert.certificate.push_str(" renewed");
+        let renewed_home = tempfile::tempdir().unwrap();
+        let renewed = MemberState::enrolled_fixture(
+            renewed_home.path(),
+            &key,
+            renewed_cert,
+            &checkpoint,
+            endpoints.clone(),
+        );
+        assert_eq!(
+            client_poll_trust(&state, &renewed),
+            ClientPollTrust::Renewed
+        );
+        assert_eq!(
+            client_poll_trust(&state, &renewed.only_at(endpoints[0])),
+            ClientPollTrust::Changed
+        );
         let offer = Offer {
             work: PermanentWork {
                 object: Object {
@@ -2235,6 +2262,24 @@ async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() 
         };
         let (seen, ()) = tokio::join!(seen, open);
         assert_eq!(seen, (0..=count + 1).collect());
+
+        // Recreate the pollers as an executor restart or renewal does. The
+        // old long polls must leave an offer for the freshly opened streams.
+        let relay = &listeners[1].0;
+        let restarted = async {
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            while let Some(response) = polls.next().await {
+                if let Ok(Some((received, mut stream))) = response {
+                    assert_eq!(received, offer);
+                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
+                        .await
+                        .unwrap();
+                    return;
+                }
+            }
+        };
+        let (opened, ()) = tokio::join!(relay.open(offer), restarted);
+        drop(opened.expect("an offer survives replacing the host pollers"));
 
         for (_, server) in listeners {
             if let Some((stop, task)) = server {

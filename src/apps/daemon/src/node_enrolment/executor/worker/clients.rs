@@ -92,7 +92,7 @@ pub(super) async fn serve(
         while connections.try_join_next().is_some() {}
         let trust = identity.member().and_then(|state| {
             let (current, key) = state.local_identity()?;
-            if current != subject {
+            if current != subject || state.endpoints().is_empty() {
                 return Err(crypto_error());
             }
             Ok((state, key))
