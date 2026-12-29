@@ -5939,6 +5939,9 @@ pub(super) mod tests {
                     .await
                     .unwrap();
             }
+            // Each round can use two of a node's 32 placement calls. Pace
+            // rounds below that budget even when all local RPCs finish at once.
+            tokio::time::sleep(MIN_HEARTBEAT / 14).await;
         };
         let drain = |node: NodeActor, draining| async move {
             let nodes = cluster(store).await.unwrap().nodes;
