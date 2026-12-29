@@ -78,7 +78,7 @@ pub use permanent::{
 };
 pub use project_canvas::place_blocks;
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
-pub use volumes::create_volume;
+pub use volumes::{create_volume, grow_volume};
 
 use crate::{
     bridge,

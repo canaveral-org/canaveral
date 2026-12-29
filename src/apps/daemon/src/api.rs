@@ -227,6 +227,7 @@ enum Endpoint {
     Nodes,
     Placement,
     WorkQueue,
+    NodeMaintenance,
     ProjectWorkQueue,
     EphemeralRequests,
     EphemeralRequest,
@@ -256,6 +257,9 @@ enum Endpoint {
     RestartNodeService,
     NodeLog,
     NodeHardware,
+    NodeNetwork,
+    SetNodeNetwork,
+    KeepNodeNetwork,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -860,6 +864,8 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::GoBackNodeSystem
             | Endpoint::ShutDownNode
             | Endpoint::RestartNodeService
+            | Endpoint::SetNodeNetwork
+            | Endpoint::KeepNodeNetwork
     );
     if machine {
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
@@ -1239,6 +1245,7 @@ async fn get<S: Store>(
             Ok(Json(material).into_response())
         }
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
+        View::NodeMaintenance(report) => Ok(Json(report).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralChoices(items) => {

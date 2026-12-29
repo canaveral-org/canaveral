@@ -17,9 +17,9 @@ use super::{
 
 /// What the contract takes in one container.
 pub const PER_CONTAINER: usize = 8;
-const GB: u64 = 1 << 30;
+pub const GB: u64 = 1 << 30;
 /// The largest volume that the contract takes.
-const LARGEST: u64 = 1 << 40;
+pub const LARGEST: u64 = 1 << 40;
 /// The longest name of a folder in the contract, after its slash.
 const FOLDER_MAX: usize = 63;
 /// The folders of the system in a container, which the contract keeps free.
@@ -161,7 +161,7 @@ impl Offer {
     pub fn of(volume: &VolumeResource) -> Self {
         Self {
             id: volume.id,
-            name: super::text::volumes::name(volume),
+            name: volume.spec.name.clone(),
             size: volume.spec.size_bytes,
             machine: machine(volume),
         }

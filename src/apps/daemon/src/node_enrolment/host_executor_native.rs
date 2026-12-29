@@ -327,13 +327,17 @@ impl Drop for FixtureProcess {
     }
 }
 
-fn all_features() -> std::collections::BTreeSet<String> {
+/// Whether the executor has told this daemon what it can run. It then says
+/// all of it, and what it runs itself.
+fn reports_executor(inventory: &NodeInventory) -> bool {
+    let software = NodeSoftware::from_features(&inventory.features);
+    assert!(software.daemon.is_some());
+    let reported = software.executor.is_some();
     let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
-    SERVICE_FEATURES
-        .iter()
-        .chain(&daemon)
-        .map(|name| (*name).to_owned())
-        .collect()
+    for feature in SERVICE_FEATURES.into_iter().chain(daemon) {
+        assert_eq!(inventory.features.contains(feature), reported, "{feature}");
+    }
+    reported
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -627,23 +631,10 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture with the PostgreSQL image"]
-fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
-    // The calls of this case nest deeper than the 2 MiB of a test thread.
-    let case = || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(run(Case::Database));
-    };
-    std::thread::Builder::new()
-        .stack_size(4 << 20)
-        .spawn(case)
-        .unwrap()
-        .join()
-        .unwrap();
+async fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
+    run(Case::Database).await;
 }
 
 #[tokio::test]
@@ -1148,8 +1139,7 @@ impl DatabaseHost<'_> {
         loop {
             assert!(!self.worker.is_finished(), "the database worker stopped");
             let inventory = canaverald::inventory(daemon, true).await.unwrap();
-            if !inventory.features.is_empty() {
-                assert_eq!(inventory.features, all_features());
+            if reports_executor(&inventory) {
                 let report = Mutation::ReportInventory {
                     node_id: self.subject.node_id,
                     incarnation: self.subject.incarnation,
@@ -1801,7 +1791,7 @@ async fn run(case: Case) {
         let mut unreported = true;
         let mut pass = async |host: &mut RestartedHost<'_>| {
             let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-            if unreported && !inventory.features.is_empty() {
+            if unreported && reports_executor(&inventory) {
                 unreported = false;
                 let report = Mutation::ReportInventory {
                     node_id: subject.node_id,
@@ -1975,7 +1965,7 @@ async fn run(case: Case) {
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-                if unreported && !inventory.features.is_empty() {
+                if unreported && reports_executor(&inventory) {
                     unreported = false;
                     let service = fixture
                         .store
@@ -1990,7 +1980,6 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert_eq!(inventory.features, all_features());
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -2594,7 +2583,7 @@ async fn run(case: Case) {
     }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert_eq!(shared.features, all_features());
+    assert!(reports_executor(&shared));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()
