@@ -27,7 +27,7 @@ enum Stage {
     Failed {
         why: String,
         /// What was refused, as far as it could be sent.
-        tried: Option<ServiceEntry>,
+        tried: Option<Box<ServiceEntry>>,
         /// The answer was lost, so it may be in the project all the same.
         lost: bool,
     },
@@ -204,7 +204,7 @@ impl Adding {
         planned.added = true;
         let now = planned.form.read(cx).typed(cx);
         let other = match &planned.stage {
-            Stage::Failed { tried, lost, .. } => !lost && *tried != now,
+            Stage::Failed { tried, lost, .. } => !lost && tried.as_deref() != now.as_ref(),
             _ => false,
         };
         planned.form.update(cx, |form, cx| form.set_added(cx));
@@ -247,7 +247,7 @@ impl Adding {
             return;
         };
         let tried = match planned.stage {
-            Stage::Sending => planned.sent.pop(),
+            Stage::Sending => planned.sent.pop().map(Box::new),
             _ => None,
         };
         let failed = Stage::Failed {
@@ -296,9 +296,6 @@ impl Adding {
                 false => form.set_editing(problem, cx),
             });
             planned.stage = stage;
-            if !locked {
-                planned.block = planned.drawn(cx);
-            }
         }
     }
 
