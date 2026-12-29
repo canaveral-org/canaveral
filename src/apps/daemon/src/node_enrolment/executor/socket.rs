@@ -107,8 +107,9 @@ impl Served {
 
     /// Bind in a directory that only this account can change, then let the
     /// daemon's group connect. The caller's account is checked per call.
-    /// `machines` says whether this executor also runs virtual machines.
-    fn bind(&self, machines: bool) -> std::io::Result<UnixListener> {
+    /// `machines` says whether this executor also runs virtual machines,
+    /// `moves` whether it can move volumes.
+    fn bind(&self, machines: bool, moves: bool) -> std::io::Result<UnixListener> {
         use std::io::ErrorKind;
         let own = rustix::process::geteuid().as_raw();
         own_directory(&self.socket)?;
@@ -125,7 +126,7 @@ impl Served {
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
         // Running containers need this executor more than new ones need the
         // file. Without it the daemon reports no features.
-        if let Err(error) = self.publish_features(false, machines) {
+        if let Err(error) = self.publish_features(false, machines, moves) {
             tracing::warn!(condition = "host_executor_features_unpublished", %error,
                 "executor could not tell its daemon which features it has");
         }
@@ -135,10 +136,15 @@ impl Served {
     /// Tell the daemon which features this executor carries out. The
     /// file gets the socket's time, which ties it to this run: an older
     /// executor leaves the file, but opens a socket with another time.
-    pub(super) fn publish_features(&self, internet: bool, machines: bool) -> std::io::Result<()> {
+    pub(super) fn publish_features(
+        &self,
+        internet: bool,
+        machines: bool,
+        moves: bool,
+    ) -> std::io::Result<()> {
         let directory = own_directory(&self.socket)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut file, &features(internet, machines))?;
+        serde_json::to_writer(&mut file, &features(internet, machines, moves))?;
         let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
         file.as_file().set_modified(opened)?;
         std::os::unix::fs::fchown(file.as_file(), None, Some(self.daemon.group))?;
@@ -152,11 +158,12 @@ impl Served {
     pub(super) fn open(
         self,
         machines: bool,
+        moves: bool,
         io: &tokio::runtime::Runtime,
         queue: Queue,
     ) -> Result<Door, Failure> {
         let _io = io.enter();
-        let listener = self.bind(machines).map_err(|error| {
+        let listener = self.bind(machines, moves).map_err(|error| {
             tracing::error!(condition = "host_executor_socket_unavailable", %error,
                 "executor socket could not open");
             local("host_executor_socket_unavailable")

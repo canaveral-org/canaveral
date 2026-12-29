@@ -124,6 +124,11 @@ struct Tool {
 }
 
 impl Settings {
+    /// A volume moves over the cluster network, from one root to another.
+    fn moves_volumes(&self) -> bool {
+        self.routed_network.is_some() && self.volume_root.is_some()
+    }
+
     fn cgroups(&self) -> containers::CgroupBudget {
         containers::CgroupBudget {
             parent: self.cgroup_parent.clone(),
@@ -606,6 +611,9 @@ fn launch_refused(refusal: containers::launch::LaunchRefusal) -> Failure {
 }
 
 #[cfg(all(test, feature = "native-host-fixture"))]
+pub(crate) use volumes::native::networks as move_networks;
+
+#[cfg(all(test, feature = "native-host-fixture"))]
 #[derive(Default)]
 pub(crate) struct FixtureControl {
     pub(crate) opened: std::sync::atomic::AtomicBool,
@@ -735,7 +743,8 @@ impl Worker {
         );
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root, false, machines.get().is_some())?;
+            let running = machines.get().is_some();
+            super::publish_features(&queue.root, false, running, settings.moves_volumes())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -859,6 +868,7 @@ impl Worker {
                 queue: queue.root.clone(),
                 machines: Arc::clone(&machines),
                 internet: Mutex::default(),
+                moves: settings.moves_volumes(),
             }),
             queue,
             writers: settings
@@ -1043,6 +1053,9 @@ struct Offers {
     queue: PathBuf,
     machines: Arc<std::sync::OnceLock<machine::Machines>>,
     internet: Mutex<bool>,
+    /// Whether this executor can move volumes. That stays the same while it
+    /// runs.
+    moves: bool,
 }
 
 impl Offers {
@@ -1053,9 +1066,9 @@ impl Offers {
         let machines = self.machines.get().is_some();
         match &self.served {
             Some(served) => served
-                .publish_features(*told, machines)
+                .publish_features(*told, machines, self.moves)
                 .map_err(engine_unavailable),
-            None => super::publish_features(&self.queue, *told, machines),
+            None => super::publish_features(&self.queue, *told, machines, self.moves),
         }
     }
 }
@@ -1069,7 +1082,7 @@ impl Host {
             .offers
             .served
             .clone()
-            .map(|served| served.open(machines, &self.io, self.queue.clone()))
+            .map(|served| served.open(machines, self.offers.moves, &self.io, self.queue.clone()))
             .transpose()?;
         if machines || self.settings.virtual_machines.is_none() {
             return Ok((door, None));

@@ -59,10 +59,10 @@ pub(super) struct Intent {
 }
 
 /// Every feature this executor carries out: virtual machines where it can run
-/// them, whether the machine has a checked way to the internet now, and what
-/// the executor runs itself.
+/// them, whether the machine has a checked way to the internet now, whether it
+/// can move volumes, and what the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(internet: bool, machines: bool) -> BTreeSet<String> {
+fn features(internet: bool, machines: bool, moves: bool) -> BTreeSet<String> {
     let follows = traces_disks(std::path::Path::new("/sys/block"));
     #[cfg(target_os = "linux")]
     let follows = follows && !canaveral_volume::linux::locked_down();
@@ -72,6 +72,7 @@ fn features(internet: bool, machines: bool) -> BTreeSet<String> {
         .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
+        .chain(moves.then_some(VOLUME_MOVE_FEATURE))
         .map(String::from)
         .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
@@ -94,10 +95,11 @@ pub(super) fn publish_features(
     queue: &std::path::Path,
     internet: bool,
     machines: bool,
+    moves: bool,
 ) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features(internet, machines),
+        &features(internet, machines, moves),
         true,
     )
 }
@@ -427,10 +429,9 @@ impl Queue {
             match load::<Intent>(&path) {
                 Ok(Some(intent))
                     if self.path(intent.dispatch.work, "intent") == path
-                        && intent
-                            .requires
-                            .iter()
-                            .all(|feature| features(true, true).contains(feature.as_str()))
+                        && intent.requires.iter().all(|feature| {
+                            features(true, true, true).contains(feature.as_str())
+                        })
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -1258,7 +1259,7 @@ mod worker;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use worker::reads_machines;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
-pub(crate) use worker::FixtureControl;
+pub(crate) use worker::{move_networks, FixtureControl};
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -2145,11 +2146,14 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root, false, false).unwrap();
-        let published: BTreeSet<String> = serde_json::from_slice(
-            &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
-        )
-        .unwrap();
+        let published = |moves| -> BTreeSet<String> {
+            publish_features(&queue.root, false, false, moves).unwrap();
+            let file = queue.root.join(canaverald::EXECUTOR_FEATURES_FILE);
+            serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+        };
+        assert!(published(true).contains(VOLUME_MOVE_FEATURE));
+        let published = published(false);
+        assert!(!published.contains(VOLUME_MOVE_FEATURE));
         assert!(matches!(&dispatch.spec.workload,
             PermanentConfig::Service(service) if service.supported_by(&published)));
         // The features file is no work.

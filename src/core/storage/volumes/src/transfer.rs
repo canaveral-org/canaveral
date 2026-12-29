@@ -112,9 +112,6 @@ impl LocalVolumes {
             Ok(opened) => opened,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if pass == Pass::Final {
-            uncached(&file)?;
-        }
         Ok(Ok(CopySource {
             restored: restored(&file)?,
             file,
@@ -149,9 +146,6 @@ impl LocalVolumes {
         if restored(&target.file)?.is_some() {
             return Ok(Err(Refusal::Existing));
         }
-        // An earlier attempt may have left pages that never reached the
-        // disk. Compare with what is stored, not with what is cached.
-        uncached(&target.file)?;
         Ok(Ok(target))
     }
 }
@@ -163,6 +157,8 @@ impl CopySource {
 
     /// Answer one target. `origin` labels the content for it. `stop` ends
     /// the exchange at the next block; the caller also closes the stream.
+    /// A final pass first stores what the disk does not hold yet, which can
+    /// take long.
     pub fn serve(
         &self,
         mut reader: impl Read,
@@ -170,6 +166,9 @@ impl CopySource {
         origin: Option<Uuid>,
         stop: &AtomicBool,
     ) -> Result<Copied, Error> {
+        if self.pass == Pass::Final {
+            uncached(&self.file)?;
+        }
         writer.write_all(&header(self.pass, self.block, self.logical))?;
         writer.write_all(origin.unwrap_or_default().as_bytes())?;
         let mut summary = Summary::new(self.pass, self.logical, origin);
@@ -222,11 +221,12 @@ impl CopyTarget {
     /// Make this copy equal to the source. Success means that every block is
     /// on disk and was read from there, and returns the copy still locked.
     /// `close` must end the stream in both directions; either half calls it
-    /// when the exchange cannot go on.
+    /// when the exchange cannot go on. It first stores what an earlier attempt
+    /// left in the cache, which can take long.
     ///
     /// A failure gives the copy up: a write that the disk refused can stay
-    /// in the cache as if it were stored. Only [`LocalVolumes::fill_copy`]
-    /// starts again from what the disk holds.
+    /// in the cache as if it were stored. Only the next fetch starts again
+    /// from what the disk holds.
     pub fn fetch(
         self,
         mut reader: impl Read,
@@ -234,6 +234,9 @@ impl CopyTarget {
         stop: &AtomicBool,
         close: impl Fn() + Sync,
     ) -> Result<(Self, Copied), Error> {
+        // An earlier attempt may have left pages that never reached the
+        // disk. Compare with what is stored, not with what is cached.
+        uncached(&self.file)?;
         let (hashes, received) = std::thread::scope(|scope| {
             // Hash ahead of the replies: the source hashes at the same time.
             // A block is only written after its own hash was sent.
@@ -434,13 +437,14 @@ fn read_block<'a>(
     Ok((Sha256::digest(&*data).into(), Some(data)))
 }
 
-/// Make a block read as zeros and return its space where that is possible.
+/// Make a block read as zeros. It keeps its space, which is reserved for the
+/// volume.
 fn clear(file: &File, offset: u64, length: usize) -> Result<(), Error> {
     #[cfg(target_os = "linux")]
     {
         use fs::FallocateFlags as Flags;
-        let punch = Flags::PUNCH_HOLE | Flags::KEEP_SIZE;
-        match fs::fallocate(file, punch, offset, length as u64) {
+        let zero = Flags::ZERO_RANGE | Flags::KEEP_SIZE;
+        match fs::fallocate(file, zero, offset, length as u64) {
             Err(Errno::OPNOTSUPP | Errno::NOSYS) => {}
             done => return Ok(done?),
         }
