@@ -1,10 +1,45 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034,SC2154,SC2329 # Sourced by groups.sh.
 hostname_cli() { api --output json ingress project --organisation "$org" --project "$project" hostname "$@"; }
+settled_control_term() {
+  local address index=0 term expected=
+  for address in $CVL_NODES; do
+    index=$((index + 1))
+    ((index <= 3)) || break
+    term=$("$CVL_SSH" "$address" sudo -n /usr/lib/canaveral-core/canaverald --output json status --local --system </dev/null |
+      jq -cer '.raftLeader | select(.status == "known") | [.nodeId,.term]') || return
+    if [[ -z $expected ]]; then expected=$term
+    elif [[ $term != "$expected" ]]; then return 1; fi
+  done
+  [[ -n $expected ]] && printf '%s\n' "$expected"
+}
+settled_control() {
+  local first second
+  first=$(settled_control_term) || return
+  sleep 2
+  second=$(settled_control_term) && [[ $first == "$second" ]]
+}
+ingress_write() {
+  local operation attempt status=0 problem error
+  operation=$(cat /proc/sys/kernel/random/uuid) || return
+  error=$(mktemp "$scratch/ingress-write.XXXXXXXX") || return
+  for attempt in 1 2 3 4; do
+    if "$@" --operation-id "$operation" 2>"$error"; then
+      rm -f -- "$error"
+      return
+    else status=$?; fi
+    problem=$(error_code <"$error") || break
+    [[ $problem == outcome_unknown ]] || break
+    wait_for 45 settled_control || break
+  done
+  cat "$error" >&2
+  rm -f -- "$error"
+  return "$status"
+}
 grant_ingress() {
   local member
   member=$(cli member list | jq -er '.items[0].id') || return
-  api --output json ingress project --organisation "$org" --project "$project" grant "$member" >/dev/null
+  ingress_write api --output json ingress project --organisation "$org" --project "$project" grant "$member" >/dev/null
 }
 outside_dns() {
   curl --fail --silent --max-time 5 --data "$1" http://127.0.0.1:9000/dns >/dev/null
@@ -30,6 +65,7 @@ setup_authority() {
       printf "nameserver 172.30.57.1\n" >/etc/canaveral-core/acceptance-resolv.conf
       systemctl restart canaveral-core.service
     ' <"$wrapping" || return
+    wait_for 60 settled_control || return
   done
   rm -f "$wrapping"
 }
@@ -65,8 +101,8 @@ refuse_duplicate() {
     grant_ingress && apply "$app" >/dev/null && id=$(cli service show web | jq -er .id) || exit 1
     route_spec "$id" second >"$second" || exit 1
     id=$(cat /proc/sys/kernel/random/uuid) || exit 1
-    cli permanent route create "$id" --spec "$second" >/dev/null || exit 1
-    hostname_cli claim "$id" --generation 1 --node "$host_node" >"$scratch/duplicate-claim" 2>"$scratch/duplicate-error" || result=$?
+    ingress_write cli permanent route create "$id" --spec "$second" >/dev/null || exit 1
+    ingress_write hostname_cli claim "$id" --generation 1 --node "$host_node" >"$scratch/duplicate-claim" 2>"$scratch/duplicate-error" || result=$?
     local problem
     problem=$(error_code <"$scratch/duplicate-error") || exit 1
     printf 'cli_exit=%d problem=%s\n' "$result" "$problem"
@@ -76,7 +112,7 @@ refuse_duplicate() {
   printf 'projects=2 conflicting_claims_refused=1'
 }
 withdraw() {
-  hostname_cli withdraw "$route" --generation "$generation" >/dev/null || return
+  ingress_write hostname_cli withdraw "$route" --generation "$generation" >/dev/null || return
   local attempt
   for ((attempt=0;attempt<45;attempt++)); do
     if hostname_cli status "$route" | jq -e '.state == "released" and .readyNodes == []' >/dev/null; then
@@ -103,8 +139,8 @@ scenario() {
   local service txt
   read -r host_address host_node < <(awk 'NR == 4 {print $1, $2}' "$CVL_TEST_TMP/nodes.tsv")
   step='grant ingress and publish the web route'
-  api --output json ingress operator set-addresses "$host_node" --address "$host_address" >/dev/null
-  api --output json ingress operator set-shared-web-listeners "$host_node" --address "$host_address" --port 80 --port 443 >/dev/null
+  ingress_write api --output json ingress operator set-addresses "$host_node" --address "$host_address" >/dev/null
+  ingress_write api --output json ingress operator set-shared-web-listeners "$host_node" --address "$host_address" --port 80 --port 443 >/dev/null
   grant_ingress
   jq -cn --arg image "$CVL_IMAGE" --arg script "$app_start" '{stack:"tls",services:{web:{architecture:"x86_64",replicas:2,
     containers:{web:{image:$image,memory:"32MiB",command:["/bin/sh","-ec"],args:[$script],ports:{http:8080}}}}}}' >"$app"
@@ -112,8 +148,8 @@ scenario() {
   service=$(cli service show web | jq -er .id)
   route_spec "$service" site >"$scratch/route"
   route=$(cat /proc/sys/kernel/random/uuid)
-  cli permanent route create "$route" --spec "$scratch/route" >/dev/null
-  generation=$(hostname_cli claim "$route" --generation 1 --node "$host_node" | jq -er .generation)
+  ingress_write cli permanent route create "$route" --spec "$scratch/route" >/dev/null
+  generation=$(ingress_write hostname_cli claim "$route" --generation 1 --node "$host_node" | jq -er .generation)
   txt=$(hostname_cli txt "$route" | jq -ce --arg address "$host_address" '{(.name):{TXT:[.value]},"acceptance.example.com":{A:[$address]}}')
   outside_dns "$txt"
   step='verify the TXT record'

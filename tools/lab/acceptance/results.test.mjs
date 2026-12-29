@@ -1,6 +1,54 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { unrun } from './results.mjs';
+
+test('disk inspection separates matches, read errors and a vanished file', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-disk-scan-test-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const data = join(tmp, 'data');
+  const bin = join(tmp, 'bin');
+  mkdirSync(data);
+  mkdirSync(bin);
+  const fixture = 'synthetic-fixture-value';
+  const path = join(data, 'matching-file');
+  writeFileSync(path, fixture);
+  writeFileSync(join(bin, 'grep'), `#!/usr/bin/env bash
+file=\${!#}
+case "$file" in
+  */vanished) rm -f -- "$file"; printf 'attempt\\n' >>"$CVL_TEST_ATTEMPTS"; exit 2 ;;
+  */bad) exit 2 ;;
+esac
+exec /usr/bin/grep "$@"
+`, {mode: 0o700});
+  let script = readFileSync(new URL('./scan-disk.sh', import.meta.url), 'utf8')
+    .replace('/dev/shm/cvl-disk-scan.XXXXXXXX', '"$TMPDIR"/cvl-disk-scan.XXXXXXXX');
+  if (process.platform === 'darwin') script = script.replace(' -ignore_readdir_race', '');
+  const attempts = join(tmp, 'attempts');
+  const run = () => spawnSync('bash', ['-c', script, 'bash', data], {
+    encoding: 'utf8',
+    input: fixture + '\n',
+    env: {...process.env, TMPDIR: tmp, CVL_TEST_ATTEMPTS: attempts, PATH: `${bin}:${process.env.PATH}`},
+  });
+  let result = run();
+  assert.equal(result.status, 3, result.stderr);
+  assert.match(result.stdout, /^match path=.*matching-file/);
+  assert.ok(!result.stdout.includes(fixture));
+  rmSync(path);
+  writeFileSync(join(data, 'vanished'), '');
+  result = run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(readFileSync(attempts, 'utf8'), 'attempt\nattempt\n');
+  writeFileSync(join(data, 'bad'), '');
+  result = run();
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stdout, /^read_error path=.*bad/);
+  assert.ok(!result.stdout.includes(fixture));
+});
 
 test('three-node inventory marks every check not run and supports individual groups', () => {
   const results = unrun('all', 'no guests');

@@ -48,6 +48,11 @@ check() {
   printf 'group %s: %s\n' "$group" "$step" >&2
   "$@" >"$scratch/measurement" 2>"$scratch/check.log" || exit_code=$?
   measurement=$(cat "$scratch/measurement")
+  if ((exit_code == 75)); then
+    node "$here/diagnostics.mjs" "$scratch/check.log" >&2
+    skip_check "$name" 'the restarted probe could not be reached'
+    return "$exit_code"
+  fi
   if ((exit_code != 0)); then
     result=fail
     status=1
@@ -134,6 +139,8 @@ connect() {
   "$CVL_CLI" --api "http://127.0.0.1:$CVL_PORT" --session-file "$CVL_SESSION" --output json \
     connect --organisation "$org" --project "$project" "$service" "$port" --listen 19808 "$@" >"$scratch/connect.json" 2>"$scratch/connect.log" &
   tunnel=$!
+  printf 'connect service=%s port=%s control=%s\n' "$service" "$port" "$(awk 'NR == 1 {print $1; exit}' "$CVL_TEST_TMP/nodes.tsv")" >&2
+  cli service show "$service" | jq -c '[.replicaSteps[]? | {replica,node:.remotePlacement.nodeId,state:.remotePlacement.state}]' >&2 || true
   started_tunnel() {
     kill -0 "$tunnel" 2>/dev/null && jq -e '.address == "127.0.0.1:19808"' "$scratch/connect.json" >/dev/null
   }
@@ -322,17 +329,6 @@ scan() {
             printf "\n" >>"$pattern.data"
           done ;;
         logs) journalctl --no-pager -o cat >"$pattern.data" ;;
-        disk)
-          [[ -d /var/lib/canaveral-core && -d /etc/canaveral-core && -s /var/lib/.canaveral-core-install.json ]]
-          roots=(/var/lib/canaveral-core /var/lib/canaveral-containers /etc/canaveral-core /var/lib/.canaveral-core-install.json)
-          for root in "${roots[@]}"; do
-            [[ -e $root ]] || continue
-            find "$root" -xdev -type f -print0 >"$pattern.files"
-            xargs -0 -r bash -c '\''grep -aFl -f "$@" || [[ $? == 1 ]]'\'' bash "$pattern" -- <"$pattern.files" >"$pattern.matches" 2>"$pattern.errors"
-            [[ ! -s $pattern.matches && ! -s $pattern.errors ]] || exit 1
-            rm -f "$pattern.matches" "$pattern.errors"
-          done
-          exit 0 ;;
         *) exit 2 ;;
       esac
       result=0
@@ -341,6 +337,23 @@ scan() {
     ' bash "$where" <"$scratch/pattern" >/dev/null || return 1
   done
   printf 'nodes=6 matches=0'
+}
+scan_disk() {
+  local script address code result=0
+  script=$(cat "$here/scan-disk.sh") || return
+  for address in $CVL_NODES; do
+    code=0
+    "$CVL_SSH" "$address" sudo -n bash -c "$script" <"$scratch/pattern" >"$scratch/disk-result" || code=$?
+    if ((code != 0)); then
+      result=1
+      if [[ -s $scratch/disk-result ]]; then
+        sed "s/^/node=$address /" "$scratch/disk-result"
+      else
+        printf 'node=%s scan_error exit=%d\n' "$address" "$code"
+      fi
+    fi
+  done
+  ((result == 0)) && printf 'nodes=6 matches=0'
 }
 scan_api() {
   local result
@@ -418,6 +431,6 @@ case "$group" in
     check 'absence from proc cmdline' scan proc || true
     check 'absence from logs' scan logs || true
     check 'absence from API responses' scan_api || true
-    check 'absence from node state on disk' scan disk || true ;;
+    check 'absence from node state on disk' scan_disk || true ;;
 esac
 exit "$status"

@@ -15,6 +15,8 @@ case "$QUERY_STRING" in
 esac
 cat /data/value
 CGI
+printf 'acceptance\n' >"$world/root/www/index.html"
+chmod 0644 "$world/root/www/index.html"
 cat >"$world/root/www/cgi-bin/reach" <<'CGI'
 #!/bin/sh
 printf 'Content-Type: text/plain\r\n\r\n'
