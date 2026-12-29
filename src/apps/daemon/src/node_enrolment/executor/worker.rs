@@ -26,7 +26,7 @@ mod volumes;
 use driver::{Engine, ExecutionDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
-use socket::{Daemon, Served};
+use socket::Served;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
@@ -286,7 +286,8 @@ struct Host {
     state_dir: PathBuf,
     config: PathBuf,
     identity: member::host_trust::Identity,
-    daemon: Option<Daemon>,
+    /// The socket for a daemon with an account of its own.
+    served: Option<Served>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
@@ -307,6 +308,7 @@ struct Host {
     project_reads: Arc<Mutex<project_endpoints::Projects>>,
     project_exchange: Arc<project_endpoints::Exchange>,
     mesh_prefixes: routed::Installed,
+    internet: Arc<internet::Access>,
     settings: Arc<Settings>,
     io: Arc<tokio::runtime::Runtime>,
     #[cfg(all(test, feature = "native-host-fixture"))]
@@ -624,15 +626,11 @@ impl Worker {
             (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
             _ => None,
         };
-        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
-        let _door = served
-            .map(|served| {
-                Served {
-                    machines: host.machines.is_some(),
-                    ..served
-                }
-                .open(&host.io, host.queue.clone())
-            })
+        let (host, _owner) = self.build_host(served)?;
+        let _door = host
+            .served
+            .clone()
+            .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
         if let Some(routed) = &host.settings.routed_network {
             routed.keep_bridges_unfiltered()?;
@@ -650,7 +648,7 @@ impl Worker {
         control: Arc<FixtureControl>,
     ) -> Result<(), Failure> {
         // The fixture has one account, so it stands for both sides here.
-        let own = Daemon {
+        let own = socket::Daemon {
             account: nix::unistd::geteuid().as_raw(),
             group: nix::unistd::getegid().as_raw(),
         };
@@ -663,6 +661,11 @@ impl Worker {
                 false,
             )?;
         }
+        let served = socket.map(|socket| Served {
+            socket,
+            daemon: own,
+            machines: false,
+        });
         let (mut host, _owner) = Self {
             state_dir,
             queue,
@@ -670,16 +673,11 @@ impl Worker {
             socket: None,
             daemon_account: None,
         }
-        .build_host(socket.as_ref().map(|_| own))?;
-        let _door = socket
-            .map(|socket| {
-                Served {
-                    socket,
-                    daemon: own,
-                    machines: host.machines.is_some(),
-                }
-                .open(&host.io, host.queue.clone())
-            })
+        .build_host(served)?;
+        let _door = host
+            .served
+            .clone()
+            .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
@@ -689,8 +687,9 @@ impl Worker {
         host.run_loop(|| control.stop.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    /// `daemon` is set when the daemon has an account of its own.
-    fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
+    /// `served` is set when the daemon has an account of its own.
+    fn build_host(self, served: Option<Served>) -> Result<(Host, File), Failure> {
+        let daemon = served.as_ref().map(|served| served.daemon);
         let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
@@ -740,7 +739,7 @@ impl Worker {
             .map(Arc::new);
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root, machines.is_some())?;
+            super::publish_features(&queue.root, false, machines.is_some())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -790,7 +789,7 @@ impl Worker {
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
             // Named in the rules of a project only once a workload of it asks
-            // for the internet, and none can ask yet.
+            // for the internet.
             uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
             upstream: network::PUBLIC_RESOLVERS
@@ -859,7 +858,10 @@ impl Worker {
             state_dir: self.state_dir,
             config: self.config,
             identity,
-            daemon,
+            served: served.map(|served| Served {
+                machines: machines.is_some(),
+                ..served
+            }),
             queue,
             writers: settings
                 .volume_mount
@@ -882,6 +884,7 @@ impl Worker {
             project_reads: Arc::default(),
             project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
+            internet: Arc::default(),
             network: Arc::new(Mutex::new(networks)),
             #[cfg(all(test, feature = "native-host-fixture"))]
             registry_ca: None,
@@ -1906,9 +1909,13 @@ impl Host {
         if let Some(armed) = self.queue.renewed_deadline(&intent) {
             cut.armed_deadline = armed;
         }
+        // Held until this copy has ended, as after a launch.
+        let asking = (internet::egress(&intent.dispatch.spec) == network::Egress::Outbound)
+            .then(|| self.internet.still_asks());
         let ran = self.resume(
             &intent, network_id, assignment, &private, &cut_file, &mut cut, takeover,
         );
+        drop(asking);
         let cleanup = self.cleanup(
             &intent, execution, network_id, assignment, &private, &cut_file, &mut cut, true,
         );
@@ -2052,10 +2059,19 @@ impl Host {
         trust: HostRenewalTrust,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
+        let egress = internet::egress(&intent.dispatch.spec);
+        // Held until this copy has ended.
+        let asking = match egress {
+            network::Egress::Outbound => Some(self.internet.ask()?),
+            network::Egress::None => None,
+        };
         let containers = match driver.machine() {
             Some(_) => None,
             None => Some(self.ready_images(intent, scope, driver.execution, launch)?),
         };
+        if let Some(asking) = &asking {
+            asking.opened(internet::OPENING)?;
+        }
         let work = intent.dispatch.work;
         let op = |offset| driver.operation(offset).operation;
         let attachment = intent.generation.try_into().map_err(engine_unavailable)?;
@@ -2148,7 +2164,7 @@ impl Host {
             replica: format!("svc-{}-{}", work.object.id, work.replica)
                 .try_into()
                 .map_err(engine_unavailable)?,
-            egress: network::Egress::None,
+            egress,
             deadline: Some(installed),
         };
         let attachment = if let Some(binding) = network_binding {

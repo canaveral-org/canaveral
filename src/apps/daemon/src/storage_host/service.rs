@@ -97,6 +97,18 @@ impl<H> ServiceVolumeSlot<H> {
             writer: None,
         })
     }
+
+    /// The disk of a virtual machine takes all the room of its volume from the
+    /// first start. Only the guest knows how full it is.
+    fn holds_a_machine(&self) -> bool {
+        matches!(
+            self.work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Vm,
+                ..
+            }
+        )
+    }
 }
 
 /// A prepare call needs the executor's verified mount configuration. A
@@ -233,7 +245,8 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 let attached = attachment.attached && copy.dispatch.is_none();
                 // An attached volume can have been asked to grow since. That
                 // must not hold up the other volumes of its service.
-                let current = copy.observed_bytes == Some(volume.spec.size_bytes);
+                // Without room to grow, it starts at the size it has.
+                let current = copy.no_room || copy.observed_bytes == Some(volume.spec.size_bytes);
                 if attachment.held || volume.state != VolumeState::Desired || !(attached || current)
                 {
                     return Ok(Held(VolumeHold::Attachment));
