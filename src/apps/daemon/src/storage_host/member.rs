@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+// Only the worker on Linux makes snapshots. The others can fill a volume.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod copies;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
