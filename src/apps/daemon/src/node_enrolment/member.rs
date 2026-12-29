@@ -2626,10 +2626,10 @@ pub(super) fn poll_clients<'a>(
                 let response = tokio::time::timeout(DEADLINE, poll_client(&voter, subject, key))
                     .await
                     .unwrap_or(Err(Failure::Network));
-                let (delay, backoff) = if response.is_ok() {
-                    (Duration::from_millis(50), retry)
-                } else {
-                    (backoff, (backoff * 2).min(DEADLINE))
+                let (delay, backoff) = match &response {
+                    Ok(Some(_)) => (Duration::ZERO, retry),
+                    Ok(None) => (Duration::from_millis(50), retry),
+                    Err(_) => (backoff, (backoff * 2).min(DEADLINE)),
                 };
                 Some((response, (voter, delay, backoff)))
             },
@@ -2637,18 +2637,39 @@ pub(super) fn poll_clients<'a>(
     }))
 }
 
-/// When the member receives new trust, replace the pollers as a set.
-#[cfg(target_os = "linux")]
-pub(super) fn client_poll_trust_matches(previous: &MemberState, current: &MemberState) -> bool {
-    previous.endpoints == current.endpoints
-        && previous.authorities == current.authorities
-        && previous.checkpoint == current.checkpoint
-        && previous.private_key == current.private_key
-        && matches!(
-            (&previous.phase, &current.phase),
-            (Phase::Active { certificate: old }, Phase::Active { certificate: new })
-                if old.subject == new.subject && old.certificate == new.certificate
-        )
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ClientPollTrust {
+    Current,
+    Renewed,
+    Changed,
+}
+
+/// Certificate renewal preserves this host's identity, but the next poll
+/// must use the renewed certificate. Other trust changes invalidate offers.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn client_poll_trust(previous: &MemberState, current: &MemberState) -> ClientPollTrust {
+    let (Phase::Active { certificate: old }, Phase::Active { certificate: new }) =
+        (&previous.phase, &current.phase)
+    else {
+        return ClientPollTrust::Changed;
+    };
+    if old.subject != new.subject
+        || previous.installation_id != current.installation_id
+        || previous.epoch != current.epoch
+        || previous.node_id != current.node_id
+        || previous.endpoints != current.endpoints
+        || previous.authorities != current.authorities
+        || previous.checkpoint != current.checkpoint
+        || previous.private_key != current.private_key
+    {
+        return ClientPollTrust::Changed;
+    }
+    if old.certificate == new.certificate {
+        ClientPollTrust::Current
+    } else {
+        ClientPollTrust::Renewed
+    }
 }
 
 /// Asks control for one client connection to a copy on this host. The
