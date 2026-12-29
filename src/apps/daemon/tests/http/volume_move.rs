@@ -104,6 +104,7 @@ impl Pair {
                         expires_at: clock + 5,
                         observed: boot(1),
                     }),
+                    secret_files: true,
                 },
                 None,
                 time(),
