@@ -6,6 +6,8 @@
 //! Nothing in `serve` calls this module yet. Routing VM dispatch to Compute
 //! and binding the real Storage and Network adapters belong to composition.
 
+#[cfg(target_os = "linux")]
+pub mod engine;
 pub mod ios;
 mod journal;
 #[cfg(target_os = "linux")]

@@ -270,6 +270,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 fixture.answer_machine(count, &id.to_string());
             }
             fixture.answer_cluster(count);
+            fixture.answer_settings("listNodeSettings", None);
             if snapshot.route == Route::Home {
                 // Its project cards read what is in the projects once more.
                 fixture.answer_cluster(count);
@@ -310,6 +311,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_owner_reads();
             fixture.answer_projects();
             fixture.answer_project();
+            fixture.answer_settings("listSettings", Some("listSettingChanges"));
             // The details of a key and of an invitation, once someone opens them.
             for (operation, body) in [
                 ("getProjectKey", &fixture::project_keys()["items"][0]),

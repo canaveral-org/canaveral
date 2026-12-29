@@ -292,11 +292,10 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
     }
     if case == Case::Renewal {
         // This one cannot start, which must not keep containers from running.
-        let missing = private.join("no-hypervisor");
+        let no_folder = path.join("vm-engine");
         config["virtualMachines"] = serde_json::json!({
             "root": private.join("machines"), "imageRoot": private.join("machine-images"),
-            "imageCacheBytes": 1 << 30, "qemu": { "path": missing, "sha256": "0".repeat(64) },
-            "firmwareCode": missing, "firmwareVariables": missing,
+            "imageCacheBytes": 1 << 30, "engineRoot": no_folder,
         });
     }
     if case == Case::Machine {
@@ -1302,9 +1301,10 @@ async fn run(case: Case) {
                                 .into_iter()
                                 .map(|pin| ServiceVolumeRef {
                                     id: pin.id,
-                                    destination: Some("/data".into()),
+                                    destination: Some("/var/lib/data".into()),
                                 })
                                 .collect(),
+                            temporary_folders: None,
                             secrets: secret
                                 .into_iter()
                                 .map(|secret| ServiceSecretRef {
@@ -1497,6 +1497,7 @@ async fn run(case: Case) {
             imports: &imports,
             ca,
             member: placement::Member::open(&daemon, subject).unwrap(),
+            relay: client_relay,
             reported: false,
         }
         .run()
@@ -2449,7 +2450,7 @@ async fn run(case: Case) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let offer = Offer {
             work: dispatch.work,
-            port: 80,
+            door: ClientDoor::Port(80),
         };
         let mut tunnel = client_relay
             .open(offer)
@@ -2462,14 +2463,12 @@ async fn run(case: Case) {
         let mut answer = String::new();
         tunnel.read_to_string(&mut answer).await.unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer:?}");
-        let undeclared = Offer {
-            port: 8081,
-            ..offer
-        };
-        assert_eq!(
-            client_relay.open(undeclared).await.err(),
-            Some(OpenFailure::Gone)
-        );
+        for door in [ClientDoor::Port(8081), ClientDoor::Screen {}] {
+            assert_eq!(
+                client_relay.open(Offer { door, ..offer }).await.err(),
+                Some(OpenFailure::Gone)
+            );
+        }
         let mut replaced = offer;
         replaced.work.permit.id += 1;
         assert_eq!(
@@ -2533,6 +2532,7 @@ async fn run(case: Case) {
                         STEADY_SECONDS.to_string(),
                     ]),
                     environment: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
                 internet_access: false,

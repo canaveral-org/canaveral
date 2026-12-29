@@ -148,6 +148,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // control role.
         Mutation::AdmitEphemeral { .. }
         | Mutation::AdmitOfferedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
@@ -163,11 +164,15 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // to the lease assigned to that node and incarnation.
         Mutation::ReadyEphemeral { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::ReportPermanent { .. } => Some(RelayAuthority::OwnNode),
-        Mutation::AllocateVolume { .. } => Some(RelayAuthority::Voter),
+        Mutation::AllocateVolume { .. } | Mutation::AdvanceVolumeMove { .. } => {
+            Some(RelayAuthority::Voter)
+        }
         Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeMove { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RunVolumeSnapshotSchedule { .. }
@@ -278,6 +283,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::AssignPermanent { .. }
         | Mutation::NoteWaiting { .. }
@@ -294,6 +301,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AllocateVolume { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RunVolumeSnapshotSchedule { .. }
@@ -307,6 +316,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::SetPriorityLevels { .. }
         | Mutation::SetProjectPriorityMaximum { .. }
         | Mutation::SetWorkPriority { .. }
+        | Mutation::ChangeSetting { .. }
+        | Mutation::ChangeJoinDefaults { .. }
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
@@ -344,6 +355,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CancelEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
+        | Mutation::PauseEphemeral { .. }
+        | Mutation::ResumeEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
@@ -361,6 +374,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
+        | Mutation::AddOwnImage { .. }
+        | Mutation::RemoveOwnImage { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::CreateVolumeSnapshot { .. }
         | Mutation::DeleteVolumeSnapshot { .. }
@@ -370,6 +385,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::ClearVolumeHold { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
         | Mutation::ClaimHostname { .. }

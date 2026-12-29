@@ -140,6 +140,21 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the paths, temporary folders and commands that schema 83
+/// allows.
+#[tokio::test]
+async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry() {
+    type Change = fn(&mut canaveral_domain::ServiceSpec);
+    let changes: [Change; 3] = [
+        |service| service.containers[0].volumes[0].destination = Some("/var/lib/data".into()),
+        |service| service.containers[0].temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |service| service.containers[0].command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+    }
+}
+
 /// The same for the ports that schema 67 opens to clients, and closes.
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {
@@ -504,7 +519,7 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 }
 
-/// Schema 81 kept nothing of the settings that an edit replaced. Its entries
+/// Schema 87 kept nothing of the settings that an edit replaced. Its entries
 /// still leave nothing, on a voter that applied them before the upgrade and
 /// on one that replays them after it.
 #[tokio::test]
@@ -545,7 +560,7 @@ async fn service_edits_from_before_versions_replay_without_one() {
         command(operator(), 8200, None, create),
         edit(8201, 1, "earlier"),
     ] {
-        let old = serde_json::json!({"level_order":{"command":entry}});
+        let old = serde_json::json!({"service_folders":{"command":entry}});
         let entry: crate::raft::Prepared = serde_json::from_value(old).unwrap();
         let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
         assert!(matches!(

@@ -88,6 +88,10 @@ pub enum ErrorCode {
     EphemeralClockUnavailable,
     /// `ephemeral_intent_conflict`
     EphemeralIntentConflict,
+    /// `ephemeral_pause_unsupported`
+    EphemeralPauseUnsupported,
+    /// `ephemeral_paused_disk_full`
+    EphemeralPausedDiskFull,
     /// `ephemeral_policy_denied`
     EphemeralPolicyDenied,
     /// `ephemeral_quota`
@@ -326,6 +330,16 @@ pub enum ErrorCode {
     ServiceVersionNotKept,
     /// `service_version_volume_missing`
     ServiceVersionVolumeMissing,
+    /// `setting_level`
+    SettingLevel,
+    /// `setting_out_of_range`
+    SettingOutOfRange,
+    /// `setting_outside_limits`
+    SettingOutsideLimits,
+    /// `setting_type`
+    SettingType,
+    /// `setting_unknown`
+    SettingUnknown,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -334,6 +348,10 @@ pub enum ErrorCode {
     SshHostKeyChanged,
     /// `stale_incarnation`
     StaleIncarnation,
+    /// `system_image_in_use`
+    SystemImageInUse,
+    /// `system_image_quota`
+    SystemImageQuota,
     /// `unauthenticated`
     Unauthenticated,
     /// `unavailable`
@@ -350,6 +368,12 @@ pub enum ErrorCode {
     VolumeContribution,
     /// `volume_detach_held`
     VolumeDetachHeld,
+    /// `volume_move_finished`
+    VolumeMoveFinished,
+    /// `volume_move_refused`
+    VolumeMoveRefused,
+    /// `volume_moving`
+    VolumeMoving,
     /// `volume_name_taken`
     VolumeNameTaken,
     /// `volume_not_ready`
@@ -426,6 +450,8 @@ impl ErrorCode {
         Self::EphemeralAdmissionChanged,
         Self::EphemeralClockUnavailable,
         Self::EphemeralIntentConflict,
+        Self::EphemeralPauseUnsupported,
+        Self::EphemeralPausedDiskFull,
         Self::EphemeralPolicyDenied,
         Self::EphemeralQuota,
         Self::EphemeralTransition,
@@ -545,10 +571,17 @@ impl ErrorCode {
         Self::ServiceClockUnavailable,
         Self::ServiceVersionNotKept,
         Self::ServiceVersionVolumeMissing,
+        Self::SettingLevel,
+        Self::SettingOutOfRange,
+        Self::SettingOutsideLimits,
+        Self::SettingType,
+        Self::SettingUnknown,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
         Self::StaleIncarnation,
+        Self::SystemImageInUse,
+        Self::SystemImageQuota,
         Self::Unauthenticated,
         Self::Unavailable,
         Self::UnsupportedMediaType,
@@ -557,6 +590,9 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VolumeContribution,
         Self::VolumeDetachHeld,
+        Self::VolumeMoveFinished,
+        Self::VolumeMoveRefused,
+        Self::VolumeMoving,
         Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
@@ -616,6 +652,8 @@ impl ErrorCode {
             Self::EphemeralAdmissionChanged => "ephemeral_admission_changed",
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
+            Self::EphemeralPauseUnsupported => "ephemeral_pause_unsupported",
+            Self::EphemeralPausedDiskFull => "ephemeral_paused_disk_full",
             Self::EphemeralPolicyDenied => "ephemeral_policy_denied",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::EphemeralTransition => "ephemeral_transition",
@@ -735,10 +773,17 @@ impl ErrorCode {
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::ServiceVersionNotKept => "service_version_not_kept",
             Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
+            Self::SettingLevel => "setting_level",
+            Self::SettingOutOfRange => "setting_out_of_range",
+            Self::SettingOutsideLimits => "setting_outside_limits",
+            Self::SettingType => "setting_type",
+            Self::SettingUnknown => "setting_unknown",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
             Self::StaleIncarnation => "stale_incarnation",
+            Self::SystemImageInUse => "system_image_in_use",
+            Self::SystemImageQuota => "system_image_quota",
             Self::Unauthenticated => "unauthenticated",
             Self::Unavailable => "unavailable",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -747,6 +792,9 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::VolumeContribution => "volume_contribution",
             Self::VolumeDetachHeld => "volume_detach_held",
+            Self::VolumeMoveFinished => "volume_move_finished",
+            Self::VolumeMoveRefused => "volume_move_refused",
+            Self::VolumeMoving => "volume_moving",
             Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
@@ -809,6 +857,8 @@ impl From<&str> for ErrorCode {
             "ephemeral_admission_changed" => Self::EphemeralAdmissionChanged,
             "ephemeral_clock_unavailable" => Self::EphemeralClockUnavailable,
             "ephemeral_intent_conflict" => Self::EphemeralIntentConflict,
+            "ephemeral_pause_unsupported" => Self::EphemeralPauseUnsupported,
+            "ephemeral_paused_disk_full" => Self::EphemeralPausedDiskFull,
             "ephemeral_policy_denied" => Self::EphemeralPolicyDenied,
             "ephemeral_quota" => Self::EphemeralQuota,
             "ephemeral_transition" => Self::EphemeralTransition,
@@ -928,10 +978,17 @@ impl From<&str> for ErrorCode {
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
             "service_version_not_kept" => Self::ServiceVersionNotKept,
             "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
+            "setting_level" => Self::SettingLevel,
+            "setting_out_of_range" => Self::SettingOutOfRange,
+            "setting_outside_limits" => Self::SettingOutsideLimits,
+            "setting_type" => Self::SettingType,
+            "setting_unknown" => Self::SettingUnknown,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,
             "stale_incarnation" => Self::StaleIncarnation,
+            "system_image_in_use" => Self::SystemImageInUse,
+            "system_image_quota" => Self::SystemImageQuota,
             "unauthenticated" => Self::Unauthenticated,
             "unavailable" => Self::Unavailable,
             "unsupported_media_type" => Self::UnsupportedMediaType,
@@ -940,6 +997,9 @@ impl From<&str> for ErrorCode {
             "version_conflict" => Self::VersionConflict,
             "volume_contribution" => Self::VolumeContribution,
             "volume_detach_held" => Self::VolumeDetachHeld,
+            "volume_move_finished" => Self::VolumeMoveFinished,
+            "volume_move_refused" => Self::VolumeMoveRefused,
+            "volume_moving" => Self::VolumeMoving,
             "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,

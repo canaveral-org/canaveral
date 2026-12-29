@@ -323,6 +323,9 @@ pub struct PermanentExecution {
     pub runnable: bool,
     pub reservation: Option<PermanentReservation>,
     pub reservation_revision: Option<Version>,
+    /// The reservation is on a node that was removed for good, and there is no
+    /// permit. Always false for a VM or a route.
+    pub stranded: bool,
     pub protection: PermanentProtection,
     pub runs: Vec<PermanentRun>,
     pub restart_blocked: bool,
@@ -344,6 +347,22 @@ pub struct PermanentExecution {
     /// whose back-off has passed at the committed clock. An in-process view
     /// only: it is never serialized. Always false for services and routes.
     pub restart_due: bool,
+}
+
+/// How a person gets into a virtual machine from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VmDoor {
+    Screen,
+    Ssh,
+}
+
+impl From<VmDoor> for crate::ClientDoor {
+    fn from(door: VmDoor) -> Self {
+        match door {
+            VmDoor::Screen => Self::Screen {},
+            VmDoor::Ssh => Self::Port(22),
+        }
+    }
 }
 
 impl PermanentSpec {

@@ -15,11 +15,15 @@ use canaveral_domain_cluster::*;
 use canaveral_domain_foundation::*;
 
 mod models;
+mod moving;
+mod own_images;
 mod secrets;
 mod snapshots;
 mod storage;
 
 pub use models::*;
+pub use moving::*;
+pub use own_images::*;
 pub use secrets::*;
 pub use snapshots::*;
 pub use storage::*;

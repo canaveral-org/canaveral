@@ -340,6 +340,77 @@ fn a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk() {
     assert_eq!(f.copy(), disk);
 }
 
+fn door(tx: &MemoryTransaction, actor: Actor, vm: Object) -> Result<ClientTarget, ErrorCode> {
+    let kind = QueryKind::VmTarget {
+        object: vm,
+        door: VmDoor::Screen,
+    };
+    read_as(tx, actor, kind).map(|view| match view {
+        View::ClientTarget(target) => target,
+        other => panic!("{other:?}"),
+    })
+}
+
+#[test]
+fn only_an_admin_of_its_project_enters_a_running_vm() {
+    let (mut f, first) = running_vm();
+    let vm = f.service;
+    let project = vm.collection.project().unwrap();
+    let expected = ClientTarget {
+        principal: ClientPrincipal::Account(id(120)),
+        door: ClientDoor::Screen {},
+        copies: vec![first],
+    };
+    assert_eq!(door(&f.tx, f.owner, vm), Ok(expected.clone()));
+    let ssh = QueryKind::VmTarget {
+        object: vm,
+        door: VmDoor::Ssh,
+    };
+    let View::ClientTarget(ssh) = read_as(&f.tx, f.owner, ssh).unwrap() else {
+        panic!("a client target")
+    };
+    assert_eq!(ssh.door, ClientDoor::Port(22));
+    // A service has no screen.
+    assert_eq!(
+        door(&f.tx, f.owner, f.other_service),
+        Err(ErrorCode::NotFound)
+    );
+
+    let (person, account) = put_person(&mut f.tx, 77, false);
+    let (operator, _) = put_person(&mut f.tx, 78, true);
+    assert_eq!(door(&f.tx, person, vm), Err(ErrorCode::NotFound));
+    assert_eq!(door(&f.tx, operator, vm), Err(ErrorCode::NotFound));
+    for (role, allowed) in [
+        (ProjectRole::Admin, true),
+        (ProjectRole::Member, false),
+        (ProjectRole::Viewer, false),
+    ] {
+        put_tenant(
+            &mut f.tx,
+            project,
+            &[
+                (id(120), OrganisationRole::Owner, ProjectRole::Admin),
+                (account, OrganisationRole::Member, role),
+            ],
+        );
+        let entered = door(&f.tx, person, vm);
+        let expected = if allowed {
+            Ok(ClientTarget {
+                principal: ClientPrincipal::Account(account),
+                ..expected.clone()
+            })
+        } else {
+            // They do not learn that it exists.
+            Err(ErrorCode::NotFound)
+        };
+        assert_eq!(entered, expected, "{role:?}");
+    }
+
+    // A machine that is turned off lets nobody in.
+    stop(&mut f.tx, f.owner, vm, 60);
+    assert_eq!(door(&f.tx, f.owner, vm).unwrap().copies, []);
+}
+
 #[test]
 fn a_restored_linux_vm_starts_again_beside_its_disk() {
     use super::restored_control::{offer_again, restore, MARGIN};
@@ -547,5 +618,77 @@ fn a_linux_vm_that_a_drain_caught_before_its_start_comes_back() {
         }
         set_draining(&mut f, 61, false);
         assert_back(&mut f, first, disk);
+    }
+}
+
+/// Here the host has already attached the disk. Its permit stays until the
+/// host let go of it.
+#[test]
+fn a_linux_vm_that_a_drain_caught_with_its_disk_attached_comes_back() {
+    let mut f = vm_with_disk();
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+    }
+    drive(&mut f.tx, f.service);
+    let first = work(&f.tx, f.service, 0);
+    let disk = f.copy().id;
+    f.attach_to(first);
+    set_draining(&mut f, 60, true);
+    let asked = offer_again(&mut f, first);
+    assert!(!matches!(asked, Applied::Rejected(_)), "{asked:?}");
+    assert_eq!(work(&f.tx, f.service, 0), first, "the disk is still there");
+    f.detach(first);
+    clear_permit(&mut f, first);
+    assert_drained(&mut f, first);
+    set_draining(&mut f, 61, false);
+    assert_back(&mut f, first, disk);
+}
+
+/// The host cannot look an own image up, so it comes with the work.
+#[test]
+fn a_vm_brings_the_address_of_its_own_image_to_its_host() {
+    let mut f = vm_with_disk();
+    let project = f.service.collection.project().unwrap();
+    let elsewhere = ProjectScope {
+        project_id: id(1_411),
+        ..project
+    };
+    let Some(Resource::Permanent(vm)) = object_resource(&f.tx, f.service).unwrap() else {
+        panic!("expected the VM");
+    };
+    let PermanentConfig::Vm(settings) = &vm.spec.workload else {
+        unreachable!()
+    };
+    let image = settings.boot.image().id;
+    let spec = OwnImageSpec {
+        name: "Our base".into(),
+        architecture: "aarch64".into(),
+        source: "https://images.example.com/base.qcow2".into(),
+        checksum: format!("sha256:{}", "ab".repeat(32)),
+        download_bytes: None,
+        format: OwnImageFormat::Qcow2,
+    };
+    for host in [HOST, SECOND] {
+        report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+    }
+    drive(&mut f.tx, f.service);
+    f.attach_to(work(&f.tx, f.service, 0));
+    // The same ID in another project says nothing about this one.
+    for (project, expected) in [(elsewhere, None), (project, Some(&spec))] {
+        put_resource(
+            &mut f.tx,
+            Subject::Object(own_image_object(project, image)),
+            Resource::OwnImage(Box::new(OwnImage {
+                id: image,
+                project,
+                version: 1,
+                spec: spec.clone(),
+            })),
+        );
+        let offered = dispatch(&f.tx, SECOND, None).0.unwrap();
+        assert_eq!(offered.own_image.as_deref(), expected);
+        // An executor from before this field reads the work without it.
+        let written = serde_json::to_value(&offered).unwrap();
+        assert_eq!(written.get("ownImage").is_some(), expected.is_some());
     }
 }

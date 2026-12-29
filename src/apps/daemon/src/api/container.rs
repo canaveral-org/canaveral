@@ -14,6 +14,7 @@ mod logs;
 mod metrics;
 mod output;
 mod restart;
+mod unwritable;
 
 pub(super) use connect::upgrade as connect;
 pub(super) use image::Lookups as ImageLookups;

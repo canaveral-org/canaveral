@@ -1,11 +1,14 @@
 use super::*;
+use socket2::{Domain, Socket, Type};
 use std::ffi::{c_int, c_ulong};
 use std::fs::OpenOptions;
+use std::net::TcpListener;
 use std::os::fd::{AsFd, AsRawFd};
 
 const TUNSETIFF: c_ulong = 0x4004_54ca;
 const IFF_TAP_NO_PI: u16 = 0x1002;
 const LINK: &str = "eth0";
+const PATIENCE: Duration = Duration::from_secs(2);
 
 extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
@@ -18,6 +21,17 @@ fn enter(guest: &str) {
         Some(rustix::thread::LinkNameSpaceType::Network),
     )
     .unwrap();
+}
+
+/// Runs `work` in the namespace. A socket stays in the one it was made in.
+fn inside<T: Send + 'static>(guest: &Guest, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let guest = guest.0;
+    std::thread::spawn(move || {
+        enter(guest);
+        work()
+    })
+    .join()
+    .unwrap()
 }
 
 /// Opens a tap device of the thread's network namespace, or makes it.
@@ -99,6 +113,75 @@ fn hardware_address(system: &Guest, mac: [u8; 6]) {
     ip(&["-n", system.0, "link", "set", LINK, "address", &mac]);
 }
 
+/// Runs `work` where the bridges are: here, or in the namespace of `host`.
+fn beside_bridges<T: Send + 'static>(
+    host: Option<&Guest>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    match host {
+        Some(host) => inside(host, work),
+        None => work(),
+    }
+}
+
+/// The host reaches the SSH server of a machine, but no other port, and the
+/// machine cannot use that way to its host.
+fn enter_a_machine(host: Option<&Guest>, system: &Guest, link: &GuestLink) {
+    let (address, gateway) = (link.address, link.gateway);
+    let dial = move |port| TcpStream::connect_timeout(&SocketAddr::from((address, port)), PATIENCE);
+    let doors = inside(system, move || {
+        [SSH_PORT, 80].map(|port| TcpListener::bind((address, port)).unwrap())
+    });
+    beside_bridges(host, move || dial(SSH_PORT)).expect("this host reaches the SSH server");
+    let other = beside_bridges(host, move || dial(80));
+    assert!(other.is_err(), "this host reached another port");
+    if host.is_some() {
+        assert!(dial(SSH_PORT).is_err(), "the bridges are elsewhere");
+    }
+    drop(doors);
+    // Not even from the port that the answers come from.
+    let listener = beside_bridges(host, move || TcpListener::bind((gateway, 2222)).unwrap());
+    let entered = inside(system, move || {
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket.set_reuse_address(true).unwrap();
+        let from = SocketAddr::from((address, SSH_PORT));
+        socket.bind(&from.into()).unwrap();
+        let to = SocketAddr::from((gateway, 2222));
+        socket.connect_timeout(&to.into(), PATIENCE).is_ok()
+    });
+    assert!(!entered, "a machine opened a connection to its host");
+    drop(listener);
+}
+
+/// The same on an installed host, whose bridges are in the mesh namespace.
+fn enter_a_routed_machine() {
+    let host = routed::host("fixture-vm-host");
+    ip(&["link", "add", routed::TRANSIT, "type", "bridge"]);
+    ip(&["link", "set", routed::TRANSIT, "up"]);
+    routed::connect_transit(&host, "vm", "198.18.1.1/29");
+    let (_journal, mut lab) = routed::controller(&host, None);
+    let project = network(3);
+    let subnet = Subnet {
+        base: Ipv4Addr::new(10, 128, 0, 0),
+        prefix: 26,
+    };
+    assert_eq!(
+        lab.run(Command::EnsureRouted(project, subnet)),
+        Outcome::Ensured(subnet)
+    );
+    let workload = Guest::new("fixture-vm-routed");
+    let system = Guest::new("fixture-vm-inside");
+    let address = Ipv4Addr::new(10, 128, 0, 2);
+    let handle = routed::attach(&mut lab, project, &workload, 24, address, Egress::None);
+    let link = lab.driver.link_guest(handle, &workload.ns()).unwrap();
+    assert_eq!((link.address, link.gateway), (address, subnet.gateway()));
+    boot(&workload, &system, &link);
+    enter_a_machine(Some(&host), &system, &link);
+    println!("native packet proof: an installed host enters a machine from its mesh namespace");
+    lab.detach(handle);
+    assert_eq!(lab.run(Command::Remove(project)), Outcome::Removed);
+}
+
 /// A machine with its own network stack takes the place of a container on a
 /// project network. It reaches its project and is reached by it, finds names
 /// there, stays out of other projects, and can only speak as itself.
@@ -140,6 +223,9 @@ pub(super) fn run() {
     );
     println!("native packet proof: a machine and a container reach each other");
 
+    enter_a_machine(None, &system, &link);
+    println!("native packet proof: this host enters a machine and not the reverse");
+
     // With a route everywhere, only the host keeps it in its project.
     let gateway = link.gateway.to_string();
     ip(&["-n", system.0, "route", "add", "default", "via", &gateway]);
@@ -174,4 +260,5 @@ pub(super) fn run() {
     for network in [a, b] {
         assert_eq!(lab.run(Command::Remove(network)), Outcome::Removed);
     }
+    enter_a_routed_machine();
 }

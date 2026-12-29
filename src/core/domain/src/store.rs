@@ -128,6 +128,8 @@ pub struct EphemeralExpiryTarget {
 pub struct EphemeralExpiryPage {
     pub examined: usize,
     pub due: Vec<EphemeralExpiryTarget>,
+    /// Paused environments that can start again now, at most one for each node.
+    pub resuming: Vec<(EphemeralExpiryTarget, crate::NodeActor)>,
     pub next: EphemeralExpiryCursor,
 }
 
@@ -181,6 +183,18 @@ pub enum QueryKind {
     },
     /// One entry in the calling node's committed volume index.
     VolumeScan {
+        after: Option<Uuid>,
+    },
+    VolumeMovePreview {
+        object: Object,
+        node_id: Uuid,
+    },
+    /// The next part of a move that the calling node can do now.
+    VolumeMoveWork {
+        after: Option<Uuid>,
+    },
+    /// Every move that is not over, for control.
+    VolumeMoves {
         after: Option<Uuid>,
     },
     VolumeEngineFloor {
@@ -255,6 +269,11 @@ pub enum QueryKind {
         object: Object,
         port: String,
     },
+    /// The same for the screen or the SSH server of a virtual machine.
+    VmTarget {
+        object: Object,
+        door: crate::VmDoor,
+    },
     PermanentRunScan {
         after: Option<Uuid>,
     },
@@ -312,6 +331,8 @@ pub enum QueryKind {
     },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
+    /// The settings that can be changed at this place, with the values in use.
+    Settings(crate::settings::SettingsPlace),
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
@@ -468,6 +489,7 @@ pub enum View {
     },
     SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
+    Settings(crate::settings::SettingList),
     HostnameIngressCertificate {
         hostname: String,
         material: Box<crate::HostnameCertificateMaterial>,
@@ -505,6 +527,15 @@ pub enum View {
         next_after: Option<Uuid>,
     },
     VolumeRecovery(crate::VolumeRecovery),
+    VolumeMovePreview(crate::VolumeMovePreview),
+    VolumeMoveWork {
+        work: Option<Box<(Object, crate::VolumeMoveJob)>>,
+        next_after: Option<Uuid>,
+    },
+    VolumeMoves {
+        items: Vec<crate::VolumeMoveStep>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
     VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
     VolumeSnapshotWork {

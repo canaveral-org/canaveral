@@ -223,12 +223,14 @@ enum Endpoint {
     PermanentManagement(PermanentKind),
     ServiceLogs,
     ServiceConnection,
+    VmConnection(VmDoor),
     ServiceMetrics,
     ServiceRestart,
     ImageLookup,
     SystemImages,
     ServiceVersions,
     ServiceRollback,
+    SystemImage,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -245,6 +247,8 @@ enum Endpoint {
     CancelEphemeral,
     RenewEphemeral,
     ReleaseEphemeral,
+    PauseEphemeral,
+    ResumeEphemeral,
     ExplainEphemeral,
     EphemeralChoices,
     LeaseKey,
@@ -276,6 +280,11 @@ enum Endpoint {
     NodeIdentity,
     NodePlacement,
     NodeDefaults,
+    Settings,
+    NodeSettings,
+    ProjectSettings,
+    SettingChanges,
+    ProjectSettingChanges,
     RecoveryKey,
     JoinTokens,
     JoinToken,
@@ -702,6 +711,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
+            Self::VmConnection(_) => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Vm,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -721,8 +734,15 @@ impl Endpoint {
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
+            Self::SystemImage => Collection::OwnImages {
+                project: ids.project()?,
+            },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::SettingChanges => Collection::SettingChanges { project: None },
+            Self::ProjectSettingChanges => Collection::SettingChanges {
+                project: Some(ids.project()?),
+            },
             Self::Models | Self::Model => Collection::Models,
             Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
@@ -766,10 +786,12 @@ impl Endpoint {
             | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
+            | Self::SystemImage
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceLogs
             | Self::ServiceConnection
+            | Self::VmConnection(_)
             | Self::ServiceVersions
             | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
@@ -804,8 +826,11 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
     }
-    if matches!(endpoint, Endpoint::ServiceConnection) {
-        return container::connect(state, parts).await;
+    if matches!(
+        endpoint,
+        Endpoint::ServiceConnection | Endpoint::VmConnection(_)
+    ) {
+        return container::connect(state, endpoint, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -1043,11 +1068,11 @@ async fn timed_resource_response<S: Store>(
     fallback: Option<Timestamp>,
 ) -> ApiResult<Response> {
     let expires_at = match &resource {
-        Resource::Ephemeral(value) => Some(
-            value
-                .lease
-                .map_or(value.spec.queue_deadline, |lease| lease.deadline),
-        ),
+        Resource::Ephemeral(value) => {
+            Some(value.lease.map_or(value.spec.queue_deadline, |lease| {
+                lease.kept_until.unwrap_or(lease.deadline)
+            }))
+        }
         Resource::JoinToken(value) => Some(value.expires_at),
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
@@ -1246,6 +1271,12 @@ async fn get<S: Store>(
         View::ShownApps(apps) => Ok(Json(apps).into_response()),
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
+        View::Settings(list) => {
+            let version = list.version;
+            let mut response = Json(list).into_response();
+            set_etag(&mut response, version);
+            Ok(response)
+        }
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
         View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
@@ -1791,6 +1822,7 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
+                    "addSystemImage",
                     "createVm",
                     "deleteVm",
                     "editVm",
@@ -1798,6 +1830,9 @@ mod tests {
                     "listSystemImages",
                     "listVms",
                     "manageVm",
+                    "openVmScreen",
+                    "openVmSsh",
+                    "removeSystemImage",
                 ],
             ),
             (
@@ -1830,8 +1865,10 @@ mod tests {
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
                     "listEphemeralChoices",
+                    "pauseEphemeral",
                     "releaseEphemeral",
                     "renewEphemeral",
+                    "resumeEphemeral",
                     "setOrganisationEphemeralCeiling",
                     "setOrganisationEphemeralPolicy",
                     "setProjectEphemeralPolicy",

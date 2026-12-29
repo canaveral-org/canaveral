@@ -436,6 +436,33 @@ pub(in crate::apply) fn host_request(
     Ok(Ok(request))
 }
 
+/// Whether `node` could take `value` now if its volumes were there.
+pub(in crate::apply) fn fits_on(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    value: &PermanentResource,
+    node: &Node,
+) -> Decision<bool> {
+    let verdict = host_verdict(
+        reader,
+        holds,
+        node,
+        value,
+        permanent_assignment(permanent::resource_object(value), 0),
+        None,
+        maintenance::clock(reader)?.at,
+        Gate::Committed,
+        true,
+    )?;
+    Ok(matches!(
+        verdict,
+        HostVerdict::Candidate(NodePlacementExplanation {
+            decision: PlacementDecision::Place { .. },
+            ..
+        })
+    ))
+}
+
 /// Scheduler refusals left once every host check has passed.
 fn allocation_refusal(code: ErrorCode) -> PlacementBlockReason {
     match code {
@@ -1672,6 +1699,11 @@ pub(in crate::apply) fn dispatch(
         } else {
             launch_images(reader, work.object, &view.resource.spec, work.generation())?
         };
+        let own_image = if cleanup_only {
+            None
+        } else {
+            own_image(reader, work.object, &view.resource.spec)?
+        };
         let mut spec = view.resource.spec;
         // The desired spec can be newer than this permit. An earlier host
         // that could not read it would never finish cleaning up.
@@ -1686,6 +1718,7 @@ pub(in crate::apply) fn dispatch(
                 assignment_id: permanent_assignment(work.object, work.replica),
                 spec,
                 images,
+                own_image,
                 progress: previous,
             })
         })
@@ -1698,11 +1731,53 @@ pub(in crate::apply) fn dispatch(
     })
 }
 
+/// What the VM's host has to know about an image that its project added. None
+/// for a listed image, or one that nobody knows: the host then refuses it.
+fn own_image(
+    reader: &impl Reader,
+    vm: Object,
+    spec: &PermanentSpec,
+) -> Decision<Option<Box<OwnImageSpec>>> {
+    let (PermanentConfig::Vm(vm_spec), Some(project)) = (&spec.workload, vm.collection.project())
+    else {
+        return Ok(None);
+    };
+    let image = own_image_object(project, vm_spec.boot.image().id);
+    match object_resource(reader, image)? {
+        Some(Resource::OwnImage(image)) => Ok(Some(Box::new(image.spec))),
+        None => Ok(None),
+        Some(_) => Err(StoreError::Corrupt.into()),
+    }
+}
+
 fn nested(command: &CommandV2, mutation: Mutation) -> CommandV2 {
     CommandV2 {
         mutation,
         ..command.clone()
     }
+}
+
+/// Returns the room of a workload on `node` to that host's budget.
+fn give_back(
+    reader: &impl Reader,
+    identity: Identity,
+    command: &CommandV2,
+    node: NodeActor,
+    workload_id: Uuid,
+) -> Decision<Plan> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    mutation::prepare(
+        reader,
+        identity,
+        &nested(
+            command,
+            Mutation::Unassign {
+                node,
+                expected_revision: ledger.revision,
+                workload_id,
+            },
+        ),
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1976,29 +2051,14 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentBusy.into());
             }
             if let Some(reservation) = reservation {
-                let ledger = mutation::cluster_view::ledger(
-                    &OwnerView::reader(reader),
-                    reservation.node.node_id,
-                )?;
-                let mut plan = mutation::prepare(
-                    reader,
-                    identity,
-                    &nested(
-                        command,
-                        Mutation::Unassign {
-                            node: reservation.node,
-                            expected_revision: ledger.revision,
-                            workload_id,
-                        },
-                    ),
-                )?;
+                let mut plan = give_back(reader, identity, command, reservation.node, workload_id)?;
                 if !moved.standin {
                     moves::forget(&mut plan, reader, object, replica)?;
                 }
                 return Ok(plan);
             }
             if moved.standin {
-                return permanent::forget_standin(reader, object, value, replica);
+                return permanent::forget_copy(reader, object, value, replica);
             }
             if retiring {
                 return permanent::prepare(
@@ -2018,6 +2078,38 @@ pub(in crate::apply) fn prepare(
                     &nested(command, Mutation::ConfirmPermanentRemoval { object }),
                 );
             }
+        }
+        Replace { object, replica } => {
+            let value = placed(reader, object)?;
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
+            let retiring = permanent::retiring_replica(reader, object, &value)?
+                .is_some_and(|last| replica == last || (value.spec.stopped() && replica < last));
+            let moved = moves::slot(reader, object, &value, replica)?;
+            // The disk of a VM is on its node, so a wanted one waits.
+            if !permanent::is_service(object)
+                || value.state != PermanentState::Desired
+                || retiring
+                || moved.standin
+                || replica >= slot.visited_slots()
+            {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            let workload_id = permanent_assignment(object, replica);
+            let reservation = value_reservation(reader, workload_id)?;
+            if let Some(held) = reservation {
+                if permanent::stranded(reader, object, replica, reservation)? {
+                    let mut plan = give_back(reader, identity, command, held.node, workload_id)?;
+                    moves::forget(&mut plan, reader, object, replica)?;
+                    return Ok(plan);
+                }
+            }
+            if permanent::lost_permit(reader, object, replica)?.is_none() {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            if reservation.is_some() {
+                return Err(ErrorCode::PermanentBusy.into());
+            }
+            return permanent::forget_copy(reader, object, value, replica);
         }
         Move { object, next } => {
             let (value, _) = service(reader, object)?;

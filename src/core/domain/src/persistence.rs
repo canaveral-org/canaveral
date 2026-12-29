@@ -150,6 +150,27 @@ pub fn check_snapshot_row(
         (RecordKey::InstallationEpoch, _) | (_, Record::InstallationEpoch(_)) => {
             return Err("invalid installation epoch row in snapshot");
         }
+        (RecordKey::Settings(_), Record::Settings(choices)) if choices.valid() => {}
+        (RecordKey::Settings(_), _) | (_, Record::Settings(_)) => {
+            return Err("invalid settings row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                id,
+            })),
+            Record::Resource(Resource::SettingChange(change)),
+        ) if *id == change.id && change.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::SettingChanges { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::SettingChange(_))) => {
+            return Err("invalid setting change row in snapshot");
+        }
         (
             RecordKey::Subject(Subject::Object(Object {
                 collection: Collection::ProjectRoleChanges { project },
@@ -375,6 +396,37 @@ pub fn check_snapshot_row(
         (RecordKey::SecretCount(_), Record::SecretCount(count))
             if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
         (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { project },
+                id,
+            })),
+            Record::Resource(Resource::OwnImage(image)),
+        ) if *project == image.project
+            && *id == image.id
+            && !id.is_nil()
+            && image.version == 1
+            && image.spec.valid() => {}
+        (RecordKey::OwnImageCount(_), Record::OwnImageCount(count))
+            if (1..=crate::MAX_OWN_IMAGES).contains(count) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::OwnImages { .. },
+                ..
+            }))
+            | RecordKey::OwnImageCount(_),
+            _,
+        )
+        | (_, Record::Resource(Resource::OwnImage(_)) | Record::OwnImageCount(_)) => {
+            return Err("invalid system image row in snapshot");
+        }
         (
             RecordKey::SecretValue(_)
             | RecordKey::SecretName(..)

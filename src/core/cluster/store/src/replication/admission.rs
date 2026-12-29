@@ -132,12 +132,14 @@ mod tests {
             | "confirm_control_set" => Some(Relay::OwnNode),
             "begin_volume_operation"
             | "report_volume"
+            | "report_volume_move"
             | "report_volume_usage"
             | "report_volume_snapshot"
             | "run_volume_snapshot_schedule"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
+            | "paused_ephemeral"
             | "fail_ephemeral"
             | "destroy_ephemeral"
             | "update_permanent_run"
@@ -150,8 +152,10 @@ mod tests {
             // The fixture wraps an internal sign-in.
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
+            | "advance_volume_move"
             | "admit_ephemeral"
             | "admit_offered_ephemeral"
+            | "admit_resumed_ephemeral"
             | "expire_ephemeral"
             | "notice_ephemeral_preemption"
             | "cancel_ephemeral_preemption"
@@ -183,6 +187,8 @@ mod tests {
             | "create_secret"
             | "replace_secret"
             | "delete_secret"
+            | "add_own_image"
+            | "remove_own_image"
             | "create_volume"
             | "create_volume_snapshot"
             | "delete_volume_snapshot"
@@ -191,6 +197,9 @@ mod tests {
             | "edit_volume"
             | "manage_volume"
             | "delete_volume"
+            | "start_volume_move"
+            | "cancel_volume_move"
+            | "remove_volume_move_copy"
             | "clear_volume_hold"
             | "set_priority_levels"
             | "set_project_priority_maximum"
@@ -211,6 +220,8 @@ mod tests {
             | "cancel_ephemeral"
             | "configure_node"
             | "create_join_token"
+            | "change_join_defaults"
+            | "change_setting"
             | "create_organisation"
             | "create_organisation_member"
             | "create_permanent"
@@ -233,6 +244,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "pause_ephemeral"
             | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
@@ -240,6 +252,7 @@ mod tests {
             | "remove_node"
             | "remove_operator"
             | "renew_ephemeral"
+            | "resume_ephemeral"
             | "revoke_join_token"
             | "roll_back_service"
             | "rotate_recovery_key"
@@ -528,7 +541,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 140, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 153, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
