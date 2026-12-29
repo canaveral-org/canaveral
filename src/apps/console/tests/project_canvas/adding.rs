@@ -740,6 +740,35 @@ async fn only_an_admin_can_add_a_service_here(cx: &mut TestAppContext) {
     let refused = FakeResponse::problem(403, "forbidden");
     let (window, _, _) = on_canvas(cx, &fixture, &Shop::default(), refused).await;
     let tree = spoken(cx, window);
-    assert!(tree.contains("This project is empty."), "{tree}");
+    assert!(
+        tree.contains("Only project admins can open this project"),
+        "{tree}"
+    );
     assert!(!tree.contains("New service"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn planned_services_return_when_the_admin_role_returns(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    plan(cx, &fixture, window, &screen, "blog");
+    add(cx, window);
+    fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    answer_again(&fixture, &shop);
+    wait(cx);
+    let refused = spoken(cx, window);
+    assert!(refused.contains("Only project admins"), "{refused}");
+    assert!(!refused.contains("blog"), "{refused}");
+    assert!(volume_changes(&fixture, "createService").is_empty());
+
+    answer_again(&fixture, &shop);
+    click(cx, window, "check-access");
+    let restored = spoken(cx, window);
+    assert!(restored.contains("blog"), "{restored}");
+    assert!(restored.contains("not applied yet."), "{restored}");
+    assert!(volume_changes(&fixture, "createService").is_empty());
 }

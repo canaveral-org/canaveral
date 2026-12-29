@@ -31,6 +31,7 @@ fn symbol(thing: Thing) -> Symbol {
         Thing::Service(_) => look::Kind::Service,
         Thing::Vm(_) => look::Kind::Vm,
         Thing::Volume(_) => look::Kind::Volume,
+        Thing::Database(_) => look::Kind::Database,
         Thing::Secret(_) => return Symbol::Secret,
     };
     Symbol::Kind(kind)

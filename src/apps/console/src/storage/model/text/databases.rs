@@ -10,6 +10,7 @@ use crate::model::{databases::ServiceName, format, look::Tone, text::permanent::
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
+pub const DATABASE_GONE: &str = "This database is no longer listed in the project.";
 /// Said while the project has no volume either.
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
@@ -110,7 +111,7 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
 
 /// What the server of a database does now, or nothing for one without a
 /// server.
-pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
+pub(crate) fn server_phase(database: &DatabaseResource) -> Option<(Tone, String)> {
     let status = database.status.as_ref()?;
     let (tone, phase) = match &status.phase {
         DatabaseStatusPhase::Declared => return None,
@@ -124,9 +125,15 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
             return Some((Tone::Idle, format!("Other state ({other})")))
         }
     };
+    Some((tone, phase.into()))
+}
+
+pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
+    let (tone, phase) = server_phase(database)?;
+    let status = database.status.as_ref()?;
     let phase = match &status.address {
         Some(address) => format!("{phase} at {address}"),
-        None => phase.into(),
+        None => phase,
     };
     let words = match status.reason.as_deref().and_then(reason) {
         Some(reason) => format!("{phase} ({reason})"),

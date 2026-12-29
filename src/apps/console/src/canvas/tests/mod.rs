@@ -922,3 +922,62 @@ fn collapsed_group_preserves_crossing_line_without_calling_member_visual() {
         }]
     );
 }
+
+#[test]
+fn lines_leave_a_side_in_the_order_of_their_destinations() {
+    struct Label;
+    impl Provider for Label {
+        fn visual(&self, _: BlockId, _: Zoom) -> BlockVisual {
+            BlockVisual::default()
+        }
+
+        fn action(&self, _: BlockId, action: Action) -> Option<Result<(), Refusal>> {
+            (action == Action::Look).then_some(Ok(()))
+        }
+    }
+
+    let mut registry = Registry::default();
+    counter::register(&mut registry);
+    readout::register(&mut registry);
+    registry
+        .register(
+            BlockKind {
+                name: "label",
+                icon: "",
+                color: PLAIN,
+                ports: &[Port {
+                    name: "text",
+                    side: Side::Left,
+                    kind: PortType("text"),
+                    direction: Direction::Input,
+                    capacity: None,
+                }],
+            },
+            Label,
+        )
+        .unwrap();
+
+    let mut canvas = Canvas::new(registry);
+    let label = BlockId(3);
+    canvas.observe_block(COUNTER, counter::KIND).unwrap();
+    canvas.observe_block(READOUT, readout::KIND).unwrap();
+    canvas.observe_block(label, "label").unwrap();
+    let (total, input) = points();
+    let string = endpoint(COUNTER, counter::OTHER_OUTPUT);
+    canvas.observe_connection(total.clone(), input).unwrap();
+    canvas
+        .observe_connection(string.clone(), endpoint(label, "text"))
+        .unwrap();
+    canvas
+        .place_block(READOUT, BlockPosition { x: 360., y: 120. })
+        .unwrap();
+    let mut scene = scene::Scene::default();
+    for (y, first, second) in [(0., &string, &total), (240., &total, &string)] {
+        canvas
+            .place_block(label, BlockPosition { x: 360., y })
+            .unwrap();
+        scene = scene::Scene::new(&canvas, scene);
+        let y = |end: &Endpoint| scene.dot(scene.tip(end).unwrap()).at.y;
+        assert!(y(first) < y(second));
+    }
+}

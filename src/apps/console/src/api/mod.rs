@@ -87,6 +87,7 @@ pub use permanent::{
 pub use project_canvas::place_blocks;
 pub use secrets::{create_secret, delete_secret, replace_secret};
 pub use simulator_screen::{SimulatorPicture, SimulatorScreen, SimulatorState};
+pub(crate) use volumes::manage_volume;
 pub use volumes::{create_volume, delete_volume, edit_volume};
 
 use crate::{

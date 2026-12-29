@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{DatabaseResource, Id, Node, VolumeResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Render, Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, IntoElement,
+    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -38,7 +38,7 @@ use super::{
 struct Chosen {
     key: (Id, Id),
     databases: Entity<Live<Vec<DatabaseResource>>>,
-    volumes: Entity<Live<Vec<VolumeResource>>>,
+    volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
     services: Entity<Live<Vec<ServiceName>>>,
     /// Only an operator may read these, for the names on the volumes.
     nodes: Option<Entity<Live<Vec<Node>>>>,
@@ -49,6 +49,8 @@ pub struct DatabasesScreen {
     session: Entity<Session>,
     choice: Entity<ProjectChoice>,
     chosen: Option<Chosen>,
+    canvas: Option<((Id, Id), MayChange)>,
+    target: Option<api::Place>,
     dialog: Option<WeakEntity<ChangeDialog>>,
     refresh_focus: FocusHandle,
     _observing: [Subscription; 2],
@@ -56,6 +58,7 @@ pub struct DatabasesScreen {
 
 /// What a change of a database reads again: the project's databases.
 type Reload = Rc<dyn Fn(&mut App)>;
+type MayChange = Rc<dyn Fn(&App) -> bool>;
 
 fn reload_databases(organisation: Id, project: Id) -> Reload {
     Rc::new(move |cx| live::reload_databases(organisation, project, cx))
@@ -63,6 +66,18 @@ fn reload_databases(organisation: Id, project: Id) -> Reload {
 
 impl DatabasesScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        Self::with_project(None, cx)
+    }
+
+    pub(crate) fn beside_canvas(
+        key: (Id, Id),
+        may_change: MayChange,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.new(|cx| Self::with_project(Some((key, may_change)), cx))
+    }
+
+    fn with_project(canvas: Option<((Id, Id), MayChange)>, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let choice = ProjectChoice::shared(cx);
         let mut this = Self {
@@ -73,6 +88,8 @@ impl DatabasesScreen {
             session,
             choice,
             chosen: None,
+            canvas,
+            target: None,
             dialog: None,
             refresh_focus: cx.focus_handle(),
         };
@@ -99,24 +116,47 @@ impl DatabasesScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
+    pub(crate) fn show(&mut self, target: Option<api::Place>, cx: &mut Context<Self>) {
+        if self.target != target {
+            self.target = target;
+            self.follow(cx);
+            cx.notify();
+        }
+    }
+
     /// Reads what the project chosen keeps, once it changes.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let chosen = self.choice.read(cx).chosen();
+        let chosen = self
+            .canvas
+            .as_ref()
+            .map(|(key, _)| *key)
+            .or_else(|| {
+                self.target
+                    .map(|(organisation, project, _)| (organisation, project))
+            })
+            .or_else(|| self.choice.read(cx).chosen());
         if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
             return;
         }
         self.chosen = chosen.map(|key @ (organisation, project)| {
             let databases = live::databases(organisation, project, cx);
-            let volumes = live::volumes(organisation, project, cx);
+            let volumes = self
+                .canvas
+                .is_none()
+                .then(|| live::volumes(organisation, project, cx));
             let services = live::services(organisation, project, cx);
             let me = self.session.read(cx).state().me();
             let operator = me.is_some_and(|me| me.account.operator);
-            let nodes = operator.then(|| live::nodes(cx));
+            let nodes = (operator && volumes.is_some()).then(|| live::nodes(cx));
             let mut observing = vec![
                 cx.observe(&databases, |_, _, cx| cx.notify()),
-                cx.observe(&volumes, |_, _, cx| cx.notify()),
                 cx.observe(&services, |_, _, cx| cx.notify()),
             ];
+            observing.extend(
+                volumes
+                    .iter()
+                    .map(|volumes| cx.observe(volumes, |_, _, cx| cx.notify())),
+            );
             observing.extend(
                 nodes
                     .iter()
@@ -141,7 +181,9 @@ impl DatabasesScreen {
             return;
         };
         chosen.databases.update(cx, |live, cx| live.reload(cx));
-        chosen.volumes.update(cx, |live, cx| live.reload(cx));
+        if let Some(volumes) = &chosen.volumes {
+            volumes.update(cx, |live, cx| live.reload(cx));
+        }
         chosen.services.update(cx, |live, cx| live.reload(cx));
     }
 
@@ -179,6 +221,9 @@ impl DatabasesScreen {
     /// The database `id` as it was read, and the services as they were read,
     /// if they have been.
     fn read(&self, id: Id, cx: &App) -> Option<(DatabaseResource, Option<Vec<ServiceName>>)> {
+        if !self.may_change(cx) {
+            return None;
+        }
         let chosen = self.chosen.as_ref()?;
         let database = chosen
             .databases
@@ -190,6 +235,53 @@ impl DatabasesScreen {
             .clone();
         let services = loaded_services(chosen.services.read(cx).state());
         Some((database, services))
+    }
+
+    fn may_change(&self, cx: &App) -> bool {
+        self.canvas
+            .as_ref()
+            .is_none_or(|(_, may_change)| may_change(cx))
+    }
+
+    fn guarded(&self, change: Change) -> Change {
+        match &self.canvas {
+            Some((_, may_change)) => {
+                let may_change = may_change.clone();
+                change.guarded(move |cx| may_change(cx).then_some(()).ok_or(errors::REOPEN_CHANGED))
+            }
+            None => change,
+        }
+    }
+
+    pub(crate) fn card_for(
+        &self,
+        database: &DatabaseResource,
+        this: &Entity<Self>,
+        may_change: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let Some(chosen) = &self.chosen else {
+            return div().into_any_element();
+        };
+        let names = loaded_services(chosen.services.read(cx).state());
+        let can_connect = names
+            .as_ref()
+            .is_some_and(|names| !ServiceName::offered(names).is_empty());
+        let card = card(
+            database,
+            names.as_deref(),
+            may_change,
+            can_connect,
+            &this.downgrade(),
+            cx,
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(card)
+            .children((!can_connect).then(|| self.services_state(chosen, cx)))
+            .into_any_element()
     }
 
     /// Opens the dialog that creates a database.
@@ -272,7 +364,7 @@ impl DatabasesScreen {
             }],
             ..Form::default()
         };
-        let dialog = change_dialog::open_versioned(change, form, window, cx);
+        let dialog = change_dialog::open_versioned(self.guarded(change), form, window, cx);
         self.dialog = Some(dialog.downgrade());
         change_dialog::about(&self.dialog, database.spec.name, cx);
     }
@@ -306,7 +398,8 @@ impl DatabasesScreen {
                 )
             }),
         );
-        let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
+        let dialog =
+            change_dialog::open_versioned(self.guarded(change), Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
         change_dialog::takes_away(&self.dialog, database.spec.name, cx);
     }
@@ -394,15 +487,20 @@ impl DatabasesScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dialog = change_dialog::open_versioned(change, Form::default(), window, cx);
+        let dialog =
+            change_dialog::open_versioned(self.guarded(change), Form::default(), window, cx);
         self.dialog = Some(dialog.downgrade());
         change_dialog::about(&self.dialog, database.spec.name.clone(), cx);
     }
 
     fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chosen = self.chosen.as_ref()?;
+        if self.target.is_some() {
+            return Some(self.databases_section(chosen, cx));
+        }
         let databases = chosen.databases.read(cx).state();
-        let volumes = chosen.volumes.read(cx).state();
+        let volumes = chosen.volumes.as_ref()?;
+        let volumes = volumes.read(cx).state();
         if matches!((databases, volumes), (LiveState::Empty, LiveState::Empty)) {
             return Some(
                 kit::empty(
@@ -434,7 +532,7 @@ impl DatabasesScreen {
 
     /// Why there are no services to name or to choose, with Try again when they
     /// could not be read.
-    fn services_state(&self, chosen: &Chosen, cx: &Context<Self>) -> AnyElement {
+    fn services_state(&self, chosen: &Chosen, cx: &App) -> AnyElement {
         let services = chosen.services.clone();
         // Services that are all being removed leave nothing to choose.
         let state = match services.read(cx).state() {
@@ -463,20 +561,28 @@ impl DatabasesScreen {
             .as_ref()
             .is_some_and(|names| !ServiceName::offered(names).is_empty());
         let this = cx.weak_entity();
+        let target = self.target.map(|(_, _, id)| id);
         let reload = chosen.databases.clone();
         let list = kit::live(
             "databases-data",
             chosen.databases.read(cx).state(),
             kit::LiveText {
                 loading: words::LOADING,
-                empty: Vec::new(),
+                empty: target
+                    .map(|_| vec![words::DATABASE_GONE.into()])
+                    .unwrap_or_default(),
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |databases| {
-                let cards = databases
+                let cards: Vec<_> = databases
                     .iter()
-                    .map(|database| card(database, names.as_deref(), can_connect, &this, cx))
+                    .filter(|database| target.is_none_or(|id| database.id == id))
+                    .map(|database| card(database, names.as_deref(), true, can_connect, &this, cx))
                     .collect();
+                if cards.is_empty() && target.is_some() {
+                    return kit::paragraphs("database-gone", vec![words::DATABASE_GONE.into()], cx)
+                        .into_any_element();
+                }
                 kit::cards("databases", words::LIST, cards).into_any_element()
             },
             cx,
@@ -497,10 +603,11 @@ impl DatabasesScreen {
         let services = loaded_services(chosen.services.read(cx).state());
         let nodes = chosen.nodes.as_ref();
         let nodes = nodes.and_then(|nodes| nodes.read(cx).state().loaded());
-        let reload = chosen.volumes.clone();
+        let volumes = chosen.volumes.as_ref().expect("Storage reads volumes");
+        let reload = volumes.clone();
         let list = kit::live(
             "volumes-data",
-            chosen.volumes.read(cx).state(),
+            volumes.read(cx).state(),
             kit::LiveText {
                 loading: volume_words::LOADING,
                 empty: Vec::new(),
@@ -604,6 +711,7 @@ fn action(
 fn card(
     database: &DatabaseResource,
     services: Option<&[ServiceName]>,
+    may_change: bool,
     can_connect: bool,
     this: &WeakEntity<DatabasesScreen>,
     cx: &App,
@@ -621,7 +729,7 @@ fn card(
             "connect",
             connect,
             database,
-            can_connect,
+            may_change && can_connect,
             this,
             DatabasesScreen::connect,
         ));
@@ -630,7 +738,7 @@ fn card(
                 "disconnect",
                 words::DISCONNECT,
                 database,
-                true,
+                may_change,
                 this,
                 DatabasesScreen::disconnect,
             ));
@@ -641,7 +749,7 @@ fn card(
                 "run",
                 label,
                 database,
-                true,
+                may_change,
                 this,
                 DatabasesScreen::run,
             ));
@@ -650,7 +758,7 @@ fn card(
             "delete",
             words::DELETE,
             database,
-            true,
+            may_change,
             this,
             DatabasesScreen::delete,
         ));
@@ -659,7 +767,7 @@ fn card(
     let nothing = service.as_ref().err().copied().unwrap_or_default();
     let state = words::server(database).map(|(tone, words)| {
         let id = ElementId::Name(format!("database-state-{id}").into());
-        kit::status(id, tone, words, cx).into_any_element()
+        kit::status(id, tone, words, cx).wraps().into_any_element()
     });
     let mut parts = vec![kit::card_head(
         Symbol::Kind(Kind::Database),
@@ -711,7 +819,12 @@ impl Render for DatabasesScreen {
             .flex()
             .flex_col()
             .gap_6()
-            .children(ProjectChoice::instead(&self.choice, cx))
+            .children(
+                self.target
+                    .is_none()
+                    .then(|| ProjectChoice::instead(&self.choice, cx))
+                    .flatten(),
+            )
             .children(list)
             .into_any_element()
     }

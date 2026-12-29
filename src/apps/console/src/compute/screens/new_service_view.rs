@@ -674,7 +674,7 @@ impl NewServiceScreen {
                     (true, Some(plan)) if plan.added => words::DONE,
                     (true, Some(_)) => words::ADD_TO_CANVAS,
                 };
-                let ready = self.editing() && missing.is_none();
+                let ready = self.editing() && self.canvas_changes && missing.is_none();
                 let create = cx.listener(|this, _, window, cx| this.create(window, cx));
                 kit::main_action("create", label, ready, create).into_any_element()
             }
@@ -686,7 +686,7 @@ impl NewServiceScreen {
                 "drop",
                 words::NOT_WANTED,
                 None,
-                self.editing(),
+                self.editing() && self.canvas_changes,
                 move |_, window, cx| {
                     let drop = drop.clone();
                     window.defer(cx, move |window, cx| drop(window, cx));

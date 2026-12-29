@@ -157,28 +157,17 @@ async fn only_a_secret_that_no_service_uses_is_deleted(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
+async fn a_moved_secret_saves_its_place(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(5).with_secrets();
     let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
     let before = positions(cx, &screen);
-    let note = "does not keep where you put a secret yet";
     choose(cx, window, &screen, mail_key());
     cx.update_window(window, |_, window, cx| {
         let view = screen.read(cx).view().unwrap().clone();
         window.focus(&view.focus_handle(cx), cx);
     })
     .unwrap();
-    assert!(!spoken(cx, window).contains(note));
-    press(cx, window, &["alt-shift-up"]);
-    stop_moving(cx);
-    assert_ne!(positions(cx, &screen), before);
-    assert_eq!(saves(&fixture), Vec::<Value>::new());
-    expect(&spoken(cx, window), &[note]);
-
-    // A service that moves is saved, and the secrets are left out of it.
-    shop.answer_panel(&fixture, 0);
-    choose(cx, window, &screen, web());
     press(cx, window, &["alt-shift-up"]);
     answer_places(&fixture, &json!([]));
     fixture
@@ -186,10 +175,16 @@ async fn a_moved_secret_is_not_saved_and_says_so(cx: &mut TestAppContext) {
         .reply("placeCanvasBlocks", FakeResponse::new(204, Value::Null));
     answer_places(&fixture, &json!([]));
     stop_moving(cx);
+    assert_ne!(positions(cx, &screen), before);
     let saved = &saves(&fixture)[0]["places"];
     let kinds: Vec<_> = saved.as_array().unwrap().iter().collect();
-    assert_eq!(kinds.len(), 5, "{saved}");
-    assert!(!saved.to_string().contains(common::MAIL_KEY), "{saved}");
+    assert_eq!(kinds.len(), 7, "{saved}");
+    assert!(
+        kinds
+            .iter()
+            .any(|place| place["id"] == json!(common::MAIL_KEY) && place["kind"] == "secret"),
+        "{saved}"
+    );
 }
 
 #[gpui_kit::test]

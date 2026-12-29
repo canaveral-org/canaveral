@@ -168,6 +168,33 @@ impl Drawing {
 const WAITS: &str = "1 change is not applied yet.";
 
 #[gpui_kit::test]
+async fn losing_access_blocks_apply_and_keeps_the_local_draft(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    cx.update(|cx| Session::global(cx).update(cx, |session, _| session.follow_places()));
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    click(cx, drawing.window, "review");
+
+    drawing.fixture.api.reply(
+        "listProjectMembers",
+        FakeResponse::problem(403, "forbidden"),
+    );
+    answer_again(&drawing.fixture, &drawing.shop);
+    wait(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains("Only project admins"));
+    assert!(!common::dialog_open(cx, drawing.window));
+    assert!(drawing.edits().is_empty());
+
+    answer_again(&drawing.fixture, &drawing.shop);
+    click(cx, drawing.window, "check-access");
+    assert!(drawing.says(cx).contains(WAITS));
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    assert!(drawing.edits().is_empty());
+}
+
+#[gpui_kit::test]
 async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |_, _| {}).await;
     drawing.draw_from(cx, 0);

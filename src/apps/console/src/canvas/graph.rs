@@ -993,10 +993,8 @@ impl Canvas {
         let from = self.port(start)?;
         let to = self.port(end)?;
         matching(from.port, to.port)?;
-        self.action(start.block, Action::ConnectFrom)?;
-        self.connection_rule(start, &from, to.port, except)?;
-        self.action(end.block, Action::ConnectTo)?;
-        self.connection_rule(end, &to, from.port, except)?;
+        self.connection_rule(start, &from, to.port, Action::ConnectFrom, except)?;
+        self.connection_rule(end, &to, from.port, Action::ConnectTo, except)?;
         self.vacant(start, end, except)?;
         Ok((from, to))
     }
@@ -1022,6 +1020,7 @@ impl Canvas {
         endpoint: &Endpoint,
         local: &ResolvedPort<'_>,
         peer: &Port,
+        action: Action,
         except: Option<ConnectionId>,
     ) -> Result<(), Refusal> {
         let answer = local.block.call(|| {
@@ -1030,6 +1029,7 @@ impl Canvas {
                 .connection(endpoint.block, local.port, peer.kind)
         })?;
         answer.unwrap_or_else(|| Err(Refusal::new("These two cannot be connected.")))?;
+        self.action(endpoint.block, action)?;
         self.room(endpoint, local.port, except)
     }
 
