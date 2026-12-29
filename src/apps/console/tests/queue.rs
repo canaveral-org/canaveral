@@ -295,7 +295,7 @@ async fn a_request_shows_its_lease_and_what_holds_it_back(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-async fn a_waiting_request_says_why_and_is_cancelled(cx: &mut TestAppContext) {
+async fn a_cancel_dialog_names_the_waiting_request(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_request(cx, &fixture, WAITING, common::waiting_request(), false).await;
     let tree = spoken(cx, window);
@@ -306,6 +306,7 @@ async fn a_waiting_request_says_why_and_is_cancelled(cx: &mut TestAppContext) {
 
     click(cx, window, "cancel-request");
     let dialog = dialog(cx, &shell, WAITING);
+    cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "Linux sandbox example/ci"));
     fixture.api.reply(
         "cancelEphemeral",
         FakeResponse::problem(409, "ephemeral_transition"),
@@ -343,6 +344,7 @@ async fn a_lease_is_renewed_and_released(cx: &mut TestAppContext) {
         stage(cx, &renew),
         Stage::Editing(Some(errors::SECONDS_INVALID))
     );
+    assert_eq!(common::focused(cx, window), words::LIFETIME);
     retype(cx, window, &lifetime, "600");
     fixture.api.reply(
         "renewEphemeral",

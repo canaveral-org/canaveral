@@ -188,6 +188,7 @@ impl ProjectScreen {
             vec![FieldSpec {
                 id: "project-name",
                 label: text::NAME,
+                kind: Default::default(),
                 secret: false,
                 value: name,
             }],
@@ -420,6 +421,7 @@ impl ProjectScreen {
             vec![FieldSpec {
                 id: "key-name",
                 label: words::KEY_NAME,
+                kind: Default::default(),
                 secret: false,
                 value: String::new(),
             }],

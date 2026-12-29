@@ -151,7 +151,7 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
-        "Open route Example Web, HTTPS app.example.com, to Example API, port http, \
+        "Open route example-web, HTTPS app.example.com, to Example API, port http, \
          Waiting for its DNS record, Anyone",
         "Open route Example Database, TCP port 5432, to Something on loan, port 5432, Published",
         words::NEW,
@@ -375,7 +375,7 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
         cx.update(|cx| shell.read(cx).route()),
         Route::RouteDetail(id(LAB), id(PROJECT), id(WEB))
     );
-    assert_eq!(common::screen_title(cx, window), "Example Web");
+    assert_eq!(common::screen_title(cx, window), "example-web");
     // An HTTPS route has no TCP publication to read.
     // The cards of the list asked for the one of the other route.
     assert_eq!(count(&fixture, "getIngressPublication"), 1);
@@ -410,6 +410,7 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
         stage(cx, &claim),
         Stage::Editing(Some(errors::NODES_MISSING))
     );
+    assert_eq!(common::focused(cx, window), words::NODES);
     retype(cx, window, &nodes, NODE_ONE);
     fixture.api.reply(
         "claimHostname",
@@ -548,6 +549,7 @@ async fn a_tcp_publication_is_withdrawn_and_published(cx: &mut TestAppContext) {
         stage(cx, &publish),
         Stage::Editing(Some(errors::BINDS_INVALID))
     );
+    assert_eq!(common::focused(cx, window), words::BINDS);
     retype(
         cx,
         window,
@@ -587,7 +589,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     let (window, shell) = on_routes(cx, &fixture).await;
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shell", "2222", LEASED, "22"]
+    for (index, text) in ["example-shell", "2222", LEASED, "22"]
         .into_iter()
         .enumerate()
     {
@@ -597,6 +599,11 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     click(cx, window, "listener-tcp");
     click(cx, window, "backend-environment");
     click(cx, window, "audience-project_members");
+    let port = field(cx, &dialog, 3);
+    retype(cx, window, &port, "unknown");
+    click(cx, window, "submit");
+    assert_eq!(common::focused(cx, window), words::PORT);
+    retype(cx, window, &port, "22");
     fixture
         .api
         .reply("createRoute", FakeResponse::new(201, common::database()));
@@ -608,7 +615,7 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     assert_eq!(
         create.body,
         json!({ "spec": {
-            "name": "Example Shell", "schemaVersion": 1,
+            "name": "example-shell", "schemaVersion": 1,
             "workload": { "kind": "route", "config": {
                 "listener": { "kind": "tcp", "port": 2222 },
                 "backend": { "kind": "environment", "requestId": LEASED, "port": 22 },
@@ -622,6 +629,14 @@ async fn a_route_is_created_from_the_form_and_from_json(cx: &mut TestAppContext)
     let dialog = list_dialog(cx, &shell);
     let spec = common::web()["spec"].clone();
     let json_field = field(cx, &dialog, 0);
+    let mut invalid = spec.clone();
+    invalid["name"] = json!("Example Web");
+    retype(cx, window, &json_field, &invalid.to_string());
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
     // A spec of another kind is refused before sending.
     retype(
         cx,
@@ -688,6 +703,12 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
         assert!(!manage.read(cx).is_destructive());
         assert_eq!(manage.read(cx).note()[0], "Example Database");
     });
+    click(cx, window, "manager-stack");
+    click(cx, window, "submit");
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::permanent::STACK_ID
+    );
     click(cx, window, "manager-direct");
     fixture
         .api
@@ -794,7 +815,7 @@ async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext)
     visit(cx, window, &shell, Route::Routes);
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shop", "shop.example.com", "Example API", "80"]
+    for (index, text) in ["example-shop", "shop.example.com", "Example API", "80"]
         .into_iter()
         .enumerate()
     {
@@ -842,7 +863,7 @@ async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
     let (window, shell) = on_routes(cx, &fixture).await;
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);
-    for (index, text) in ["Example Shop", "shop.example.com", "Example Shop", "http"]
+    for (index, text) in ["example-route", "shop.example.com", "Example Shop", "http"]
         .into_iter()
         .enumerate()
     {

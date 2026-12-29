@@ -264,7 +264,11 @@ impl Sizing {
 
     /// What each container gets, checked.
     pub fn exact(&self, cx: &App) -> Result<Vec<(u64, u64)>, Wording> {
-        self.containers.iter().map(|one| one.exact(cx)).collect()
+        self.containers
+            .iter()
+            .enumerate()
+            .map(|(index, one)| one.exact(cx).map_err(|error| error.after(index * 2)))
+            .collect()
     }
 
     /// What each container has now, when it is there already.

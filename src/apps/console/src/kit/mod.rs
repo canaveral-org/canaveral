@@ -29,7 +29,7 @@ pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::{rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -37,7 +37,9 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         clipboard::Clipboard,
-        input::{Input, InputEvent, InputState},
+        input::{
+            IndentInline, Input, InputEvent, InputState, OutdentInline, Textarea, TextareaState,
+        },
         label::Label,
         radio::{Radio, RadioGroup},
         scroll::{ScrollableElement as _, Scrollbar, ScrollbarHandle, ScrollbarMode},
@@ -45,10 +47,11 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Toggled, Window,
+    px, AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, KeyBinding,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Toggled,
+    Window,
 };
 
 use canaveral_sdk::Secret;
@@ -375,17 +378,26 @@ pub fn danger_action(
     )
 }
 
-/// A one-line text field with a visible label, which is also its name for a
+/// A text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.
 #[derive(Clone)]
 pub struct Field {
     id: &'static str,
     label: &'static str,
-    state: Entity<InputState>,
-    secret: bool,
-    /// A secret that a field of one line cannot hold, as it was pasted.
-    pasted: Entity<Option<Pasted>>,
+    state: FieldState,
+    /// The area to scroll the field into view in, the next time it is drawn.
+    reveal: Rc<RefCell<Option<ScrollHandle>>>,
+}
+
+#[derive(Clone)]
+enum FieldState {
+    Line {
+        input: Entity<InputState>,
+        secret: bool,
+        pasted: Entity<Option<Pasted>>,
+    },
+    Multiline(Entity<TextareaState>),
 }
 
 /// A text with line breaks or tabs for a field of one line. The field leaves
@@ -418,34 +430,80 @@ impl Field {
         Self {
             id,
             label,
-            state,
-            secret,
-            pasted: cx.new(|_| None),
+            state: FieldState::Line {
+                input: state,
+                secret,
+                pasted: cx.new(|_| None),
+            },
+            reveal: Rc::default(),
+        }
+    }
+
+    pub fn multiline(
+        id: &'static str,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let rows = |window: &Window, cx: &App| {
+            ((in_points(window.viewport_size().height, cx) / 80.).floor() as usize).clamp(3, 16)
+        };
+        let state = cx.new(|cx| {
+            cx.observe_window_bounds(window, move |state: &mut TextareaState, window, cx| {
+                state.set_rows(rows(window, cx), cx);
+            })
+            .detach();
+            cx.observe_global_in::<text_size::TextSize>(window, move |state, window, cx| {
+                state.set_rows(rows(window, cx), cx);
+            })
+            .detach();
+            TextareaState::new(window, cx).rows(rows(window, cx))
+        });
+        Self {
+            id,
+            label,
+            state: FieldState::Multiline(state),
+            reveal: Rc::default(),
         }
     }
 
     pub fn value(&self, cx: &App) -> String {
-        match self.whole(cx) {
-            Some(whole) => whole.expose().to_owned(),
-            None => self.state.read(cx).value().to_string(),
+        match &self.state {
+            FieldState::Line { input, pasted, .. } => Self::whole(input, pasted, cx).map_or_else(
+                || input.read(cx).value().to_string(),
+                |whole| whole.expose().to_owned(),
+            ),
+            FieldState::Multiline(input) => input.read(cx).value().to_string(),
         }
     }
 
     /// The pasted text as it was, while the field holds nothing else.
-    fn whole<'a>(&self, cx: &'a App) -> Option<&'a Secret> {
-        let pasted = self.pasted.read(cx).as_ref()?;
-        let same = self.state.read(cx).value() == pasted.line.expose();
+    fn whole<'a>(
+        input: &Entity<InputState>,
+        pasted: &Entity<Option<Pasted>>,
+        cx: &'a App,
+    ) -> Option<&'a Secret> {
+        let pasted = pasted.read(cx).as_ref()?;
+        let same = input.read(cx).value() == pasted.line.expose();
         same.then_some(&pasted.whole)
     }
 
     /// What is said of a pasted text: that it is kept as it was, or that an edit
     /// in the field took its line breaks or tabs away.
     fn note(&self, cx: &App) -> Option<String> {
-        if let Some(whole) = self.whole(cx) {
+        let FieldState::Line {
+            input,
+            pasted: saved,
+            ..
+        } = &self.state
+        else {
+            return None;
+        };
+        if let Some(whole) = Self::whole(input, saved, cx) {
             return Some(pasted(whole.expose()));
         }
-        let pasted = self.pasted.read(cx).as_ref()?;
-        let state = self.state.read(cx);
+        let pasted = saved.read(cx).as_ref()?;
+        let state = input.read(cx);
         is_edited(pasted.line.expose(), &state.value()).then(|| PASTE_LOST.into())
     }
 
@@ -453,6 +511,14 @@ impl Field {
     /// only copied with it. A text with other line breaks or with tabs takes the
     /// place of what the field holds, and is kept as it is.
     fn paste(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let FieldState::Line {
+            input,
+            pasted: saved,
+            ..
+        } = &self.state
+        else {
+            return false;
+        };
         let line = text.trim_end_matches(['\r', '\n']);
         if line.contains(['\r', '\n', '\t']) {
             let several = line.contains(['\r', '\n']);
@@ -461,12 +527,12 @@ impl Field {
             let shown = whole.replace("\r\n", " ").replace(['\r', '\n'], " ");
             self.set(&shown, window, cx);
             // What the field made of it, which is not always what it was given.
-            let held = self.state.read(cx).value().to_string();
+            let held = input.read(cx).value().to_string();
             let pasted = Pasted {
                 whole: Secret::new(whole.to_owned()),
                 line: Secret::new(held),
             };
-            self.pasted.update(cx, |held, cx| {
+            saved.update(cx, |held, cx| {
                 *held = Some(pasted);
                 cx.notify();
             });
@@ -476,17 +542,22 @@ impl Field {
             return false;
         }
         let line = line.to_owned();
-        self.state
-            .update(cx, |state, cx| state.replace(line, window, cx));
+        input.update(cx, |state, cx| state.replace(line, window, cx));
         true
     }
 
     /// Replaces what the field holds, such as a name to edit.
     pub fn set(&self, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
-        self.pasted.update(cx, |pasted, _| *pasted = None);
-        self.state
-            .update(cx, |state, cx| state.set_value(text, window, cx));
+        match &self.state {
+            FieldState::Line { input, pasted, .. } => {
+                pasted.update(cx, |pasted, _| *pasted = None);
+                input.update(cx, |state, cx| state.set_value(text, window, cx));
+            }
+            FieldState::Multiline(input) => {
+                input.update(cx, |state, cx| state.set_value(text, window, cx))
+            }
+        }
     }
 
     /// Empties the field, with its undo history.
@@ -495,21 +566,62 @@ impl Field {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |state, cx| state.focus(window, cx));
+        match &self.state {
+            FieldState::Line { input, .. } => input.update(cx, |state, cx| state.focus(window, cx)),
+            FieldState::Multiline(input) => input.update(cx, |state, cx| state.focus(window, cx)),
+        }
     }
 
-    /// Calls `submit` when Enter is pressed in the field.
+    fn handle(&self, cx: &App) -> FocusHandle {
+        match &self.state {
+            FieldState::Line { input, .. } => input.focus_handle(cx),
+            FieldState::Multiline(input) => input.focus_handle(cx),
+        }
+    }
+
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_focused(window)
+    }
+
+    /// Whether the window shows the field now, in view or not.
+    pub fn is_drawn(&self, window: &Window, cx: &App) -> bool {
+        self.handle(cx).is_rendered(window)
+    }
+
+    /// Scrolls `area` to the field when it is drawn again.
+    pub fn reveal_in(&self, area: &ScrollHandle) {
+        *self.reveal.borrow_mut() = Some(area.clone());
+    }
+
+    /// Calls `submit` on Enter, or on Command/Ctrl+Enter in a multiline field.
     pub fn on_submit<V: 'static>(
         &self,
         window: &mut Window,
         cx: &mut Context<V>,
         submit: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     ) -> Subscription {
-        cx.subscribe_in(&self.state, window, move |view, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                submit(view, window, cx);
+        match &self.state {
+            FieldState::Line { input, .. } => {
+                cx.subscribe_in(input, window, move |view, _, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. }) {
+                        submit(view, window, cx);
+                    }
+                })
             }
-        })
+            FieldState::Multiline(input) => {
+                cx.subscribe_in(input, window, move |view, _, event, window, cx| {
+                    if matches!(
+                        event,
+                        InputEvent::PressEnter {
+                            secondary: true,
+                            ..
+                        }
+                    ) {
+                        submit(view, window, cx);
+                    }
+                })
+            }
+        }
     }
 
     /// Calls `changed` whenever what the field holds changes.
@@ -518,30 +630,73 @@ impl Field {
         cx: &mut Context<V>,
         changed: impl Fn(&mut V, &mut Context<V>) + 'static,
     ) -> Subscription {
-        cx.subscribe(&self.state, move |view, _, event, cx| {
+        let on_change = move |view: &mut V, event: &InputEvent, cx: &mut Context<V>| {
             if matches!(event, InputEvent::Change) {
                 changed(view, cx);
             }
-        })
+        };
+        match &self.state {
+            FieldState::Line { input, .. } => {
+                cx.subscribe(input, move |view, _, event, cx| on_change(view, event, cx))
+            }
+            FieldState::Multiline(input) => {
+                cx.subscribe(input, move |view, _, event, cx| on_change(view, event, cx))
+            }
+        }
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        self.render_in(false, cx)
+    }
+
+    pub fn id(&self) -> &'static str {
+        self.id
+    }
+
+    pub fn render_in(&self, full: bool, cx: &App) -> impl IntoElement {
         let note = self.note(cx);
-        let mut input = Input::new(&self.state).id("input").aria_label(self.label);
-        if self.secret {
-            let field = self.clone();
-            input = input.on_paste(move |pasted, window, cx| {
-                pasted
-                    .text()
-                    .is_some_and(|text| field.paste(&text, window, cx))
-            });
-        }
+        let input = match &self.state {
+            FieldState::Line { input, secret, .. } => Input::new(input)
+                .id("input")
+                .aria_label(self.label)
+                .when(*secret, |input| {
+                    let field = self.clone();
+                    input.on_paste(move |pasted, window, cx| {
+                        pasted
+                            .text()
+                            .is_some_and(|text| field.paste(&text, window, cx))
+                    })
+                })
+                .into_any_element(),
+            FieldState::Multiline(input) => Textarea::new(input)
+                .font_family(theme::mono(cx))
+                .aria_label(self.label)
+                .into_any_element(),
+        };
+        let reveal = self.reveal.clone();
         div()
+            .on_children_prepainted(move |children, window, cx| {
+                if let Some(area) = reveal.take() {
+                    scroll_to(&area, children, false, window, cx);
+                }
+            })
             .id(self.id)
             .flex()
             .flex_col()
             .gap_1()
-            .max_w_96()
+            .min_w_0()
+            .when(!full, |field| field.max_w_96())
+            .when(matches!(self.state, FieldState::Multiline(_)), |field| {
+                field
+                    .capture_action(|_: &IndentInline, window, cx| {
+                        window.focus_next(cx);
+                        cx.stop_propagation();
+                    })
+                    .capture_action(|_: &OutdentInline, window, cx| {
+                        window.focus_prev(cx);
+                        cx.stop_propagation();
+                    })
+            })
             .child(
                 Label::new(self.label)
                     .id("label")
@@ -556,6 +711,41 @@ impl Field {
                     .text_color(cx.theme().muted_foreground)
             }))
     }
+}
+
+/// Scrolls `area` after this frame so that what was drawn at `parts` is in view,
+/// or at the top of it with `first`.
+pub fn scroll_to(
+    area: &ScrollHandle,
+    parts: Vec<Bounds<Pixels>>,
+    first: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(bounds) = parts.into_iter().reduce(|a, b| a.union(&b)) else {
+        return;
+    };
+    let top = bounds.top() - area.offset().y;
+    let bottom = bounds.bottom() - area.offset().y;
+    let area = area.clone();
+    window.defer(cx, move |window, _| {
+        let seen = area.bounds();
+        let mut offset = area.offset();
+        let y = if first || top + offset.y < seen.top() {
+            seen.top() - top
+        } else {
+            offset.y
+        };
+        // The end counts most where not all of it fits: a field is below its
+        // name and what is wrong with it.
+        let y = y.min(seen.bottom() - bottom);
+        let y = y.clamp(-area.max_offset().y, px(0.));
+        if offset.y != y {
+            offset.y = y;
+            area.set_offset(offset);
+            window.refresh();
+        }
+    });
 }
 
 /// More options than this stand side by side.
@@ -1091,6 +1281,18 @@ pub fn open_dialog_while(
     window: &mut Window,
     cx: &mut App,
 ) {
+    open_dialog_with_footer(title, content, dismissable, |_| None, None, window, cx);
+}
+
+pub fn open_dialog_with_footer(
+    title: &'static str,
+    content: gpui_kit::AnyView,
+    dismissable: impl Fn(&App) -> bool + 'static,
+    footer: impl Fn(&App) -> Option<AnyElement> + 'static,
+    scroll: Option<ScrollHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let dismissable = dismissable(cx);
         dialog
@@ -1107,7 +1309,31 @@ pub fn open_dialog_while(
                 cx.propagate();
                 false
             })
-            .child(content.clone())
+            .map(|dialog| match &scroll {
+                Some(scroll) => {
+                    let scroll = scroll.clone();
+                    let view = content.clone();
+                    dialog.content(move |body, _, _| {
+                        body.min_h_0().child(
+                            div()
+                                .id("scroll-area")
+                                .test_support()
+                                .flex()
+                                .flex_col()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                // The scrollbar overlays the body. Put its track in the
+                                // dialog padding so the form keeps its usual right edge.
+                                .mr(-px(12.))
+                                .track_scroll(&scroll)
+                                .vertical_scrollbar(&scroll)
+                                .child(div().pr(px(12.)).child(view.clone())),
+                        )
+                    })
+                }
+                None => dialog.child(content.clone()),
+            })
+            .when_some(footer(cx), |dialog, footer| dialog.footer(footer))
     });
 }
 
@@ -1160,11 +1386,6 @@ pub fn group(
         .flex()
         .flex_col()
         .gap_2()
-        .child(
-            Label::new(name)
-                .id("label")
-                .text_sm()
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(heading(name, cx))
         .children(children)
 }

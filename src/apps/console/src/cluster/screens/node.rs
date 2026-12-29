@@ -89,6 +89,7 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
     FieldSpec {
         id,
         label,
+        kind: Default::default(),
         secret: false,
         value,
     }
@@ -265,36 +266,20 @@ impl NodeScreen {
         let change = Change {
             title: words::EDIT_TITLE,
             intro: words::EDIT_INTRO,
-            fields: vec![
+            fields: [
                 field("node-name", words::NAME, entry(|node| node.name.clone())),
                 field(
                     "node-roles",
                     words::ROLES,
                     entry(|node| forms::roles_entry(&node.cluster.roles)),
                 ),
-                field(
-                    "node-permanent",
-                    words::PERMANENT,
-                    entry(|node| forms::amounts_entry(&node.cluster.budgets.permanent)),
-                ),
-                field(
-                    "node-ephemeral",
-                    words::EPHEMERAL,
-                    entry(|node| forms::amounts_entry(&node.cluster.budgets.ephemeral)),
-                ),
-                field(
-                    "node-headroom",
-                    words::HEADROOM,
-                    entry(|node| forms::amounts_entry(&node.cluster.budgets.headroom)),
-                ),
-            ],
+            ]
+            .into_iter()
+            .chain(change_dialog::budget_fields(&node.cluster.budgets))
+            .collect(),
             submit: words::SAVE,
             send: Box::new(move |values, cx| {
-                let budgets = BudgetForm {
-                    permanent: &values[2],
-                    ephemeral: &values[3],
-                    headroom: &values[4],
-                };
+                let budgets = BudgetForm::from_fields(&values[2..])?;
                 api::edit_node(&live, &usage, &node, &values[0], &values[1], &budgets, cx)
             }),
             describe: change_dialog::describe,

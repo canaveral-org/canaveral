@@ -752,11 +752,14 @@ async fn an_admin_shows_a_service_with_a_preview(cx: &mut TestAppContext) {
     press(cx, window, &["enter"]);
     let stage = cx.update(|cx| dialog.read(cx).stage().clone());
     assert_eq!(stage, Stage::Editing(Some(errors::TILE_INCOMPLETE)));
+    assert_eq!(common::focused(cx, window), words::DESCRIPTION);
 
     // The preview follows what is typed and chosen.
     let fields = cx.update(|cx| dialog.read(cx).fields().to_vec());
     cx.update_window(window, |_, window, cx| fields[0].clear(window, cx))
         .unwrap();
+    press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), words::TILE_NAME);
     type_into(cx, window, &fields[0], "Lunch list");
     type_into(cx, window, &fields[1], "Who eats what today.");
     cx.update(|cx| {

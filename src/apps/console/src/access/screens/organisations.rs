@@ -86,6 +86,7 @@ impl OrganisationsScreen {
             vec![FieldSpec {
                 id: "organisation-name",
                 label: text::NAME,
+                kind: Default::default(),
                 secret: false,
                 value: String::new(),
             }],

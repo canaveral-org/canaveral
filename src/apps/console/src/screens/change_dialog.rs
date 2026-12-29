@@ -11,13 +11,17 @@
 //! one whose outcome stays unknown, never shows a credential that the API may
 //! not know.
 
-use std::{cell::RefCell, ops::Deref, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Deref,
+    rc::Rc,
+};
 
-use canaveral_sdk::{Error, ErrorCode, Secret};
+use canaveral_sdk::{types::NodeBudgets, Error, ErrorCode, Secret};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    Entity, FocusHandle, IntoElement, ParentElement as _, Render, ScrollHandle, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -27,7 +31,7 @@ use crate::{
     kit::{self, Field},
     model::{
         errors::{self, Wording},
-        text,
+        forms, text,
     },
 };
 
@@ -35,10 +39,46 @@ use crate::{
 pub struct FieldSpec {
     pub id: &'static str,
     pub label: &'static str,
+    pub kind: FieldKind,
     /// Hides what is typed, as for a credential.
     pub secret: bool,
     /// What the field holds when the dialog opens, such as the current name.
     pub value: String,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum FieldKind {
+    #[default]
+    Line,
+    Multiline,
+    Grouped(&'static str),
+}
+
+pub fn amount_fields(group: &'static str, values: [String; 4]) -> impl Iterator<Item = FieldSpec> {
+    forms::AMOUNT_FIELDS
+        .into_iter()
+        .zip(values)
+        .map(move |((id, label), value)| grouped_field(group, id, label, value))
+}
+
+pub fn budget_fields(budgets: &NodeBudgets) -> impl Iterator<Item = FieldSpec> {
+    forms::budget_entries(budgets)
+        .map(|(group, id, label, value)| grouped_field(group, id, label, value))
+}
+
+pub fn grouped_field(
+    group: &'static str,
+    id: &'static str,
+    label: &'static str,
+    value: String,
+) -> FieldSpec {
+    FieldSpec {
+        id,
+        label,
+        value,
+        kind: FieldKind::Grouped(group),
+        secret: false,
+    }
 }
 
 /// One choice of the form, such as a role.
@@ -185,6 +225,10 @@ pub struct ChangeDialog {
     clear_on_refusal: bool,
     outcome: Option<Outcome>,
     fields: Vec<Field>,
+    field_kinds: Vec<FieldKind>,
+    problem_field: Option<usize>,
+    reveal_field: Rc<Cell<Option<usize>>>,
+    scroll: ScrollHandle,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
     preview: Option<Preview>,
@@ -252,13 +296,21 @@ pub fn open_form(
     let title = change.title;
     let dialog = cx.new(|cx| ChangeDialog::new(change, form, on_done, window, cx));
     let weak = dialog.downgrade();
-    kit::open_dialog_while(
+    let footer = weak.clone();
+    let scroll = dialog.read(cx).scroll.clone();
+    kit::open_dialog_with_footer(
         title,
         dialog.clone().into(),
         move |cx| {
             weak.upgrade()
                 .is_none_or(|dialog| dialog.read(cx).can_close())
         },
+        move |cx| {
+            footer
+                .upgrade()
+                .map(|dialog| dialog.read(cx).footer(&dialog, cx))
+        },
+        Some(scroll),
         window,
         cx,
     );
@@ -292,7 +344,11 @@ impl ChangeDialog {
             .fields
             .iter()
             .map(|spec| {
-                let field = Field::new(spec.id, spec.label, spec.secret, window, cx);
+                let field = if spec.kind == FieldKind::Multiline {
+                    Field::multiline(spec.id, spec.label, window, cx)
+                } else {
+                    Field::new(spec.id, spec.label, spec.secret, window, cx)
+                };
                 if !spec.value.is_empty() {
                     field.set(&spec.value, window, cx);
                 }
@@ -336,6 +392,16 @@ impl ChangeDialog {
             clear_on_refusal: change.clear_on_refusal,
             outcome: change.outcome,
             fields,
+            field_kinds: change.fields.iter().map(|spec| spec.kind).collect(),
+            problem_field: None,
+            reveal_field: Rc::new(Cell::new(
+                change
+                    .fields
+                    .first()
+                    .filter(|field| field.kind == FieldKind::Multiline)
+                    .map(|_| 0),
+            )),
+            scroll: ScrollHandle::new(),
             choices: form.choices,
             choice_help: form.choice_help,
             preview: form.preview,
@@ -407,6 +473,56 @@ impl ChangeDialog {
         &self.fields
     }
 
+    fn render_fields(&self, cx: &App) -> Vec<AnyElement> {
+        let mut elements = Vec::new();
+        let mut index = 0;
+        for group in self.field_kinds.chunk_by(|a, b| a == b) {
+            let children = (index..index + group.len()).map(|field_index| {
+                let input = self.fields[field_index].render_in(true, cx);
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .when(self.problem_field == Some(field_index), |field| {
+                        field.col_span_full().children(
+                            self.problem()
+                                .map(|wording| kit::problem("problem", &wording, cx)),
+                        )
+                    })
+                    .when(self.reveal_field.get() == Some(field_index), |field| {
+                        let scroll = self.scroll.clone();
+                        let reveal = self.reveal_field.clone();
+                        let problem = self.problem_field == Some(field_index);
+                        field.on_children_prepainted(move |children, window, cx| {
+                            if reveal.take() != Some(field_index) {
+                                return;
+                            }
+                            kit::scroll_to(&scroll, children, problem, window, cx);
+                        })
+                    })
+                    .child(input)
+                    .into_any_element()
+            });
+            if let FieldKind::Grouped(title) = group[0] {
+                let columns = div()
+                    .grid()
+                    .grid_cols(2)
+                    .items_end()
+                    .gap_4()
+                    .children(children);
+                elements.push(
+                    kit::group(title, title, vec![columns.into_any_element()], cx)
+                        .into_any_element(),
+                );
+            } else {
+                elements.extend(children);
+            }
+            index += group.len();
+        }
+        elements
+    }
+
     fn values(&self, cx: &App) -> Values {
         Values {
             text: self.fields.iter().map(|field| field.value(cx)).collect(),
@@ -442,6 +558,7 @@ impl ChangeDialog {
         }
         // The change sent before has settled: a new one replaces it.
         self.forget_settled(cx);
+        self.problem_field = None;
         let values = self.values(cx);
         match (self.send)(&values, cx) {
             Ok(id) => {
@@ -452,6 +569,7 @@ impl ChangeDialog {
                 self.stage = Stage::Stale;
             }
             Err(wording) => {
+                self.problem_field = wording.field;
                 self.stage = Stage::Editing(Some(wording));
                 self.refused(window, cx);
             }
@@ -503,6 +621,7 @@ impl ChangeDialog {
                         self.stage = Stage::Editing(Some(wording));
                     }
                     _ => {
+                        self.problem_field = self.refused_field(&error);
                         self.stage = Stage::Editing(Some(wording));
                         self.refused(window, cx);
                     }
@@ -537,30 +656,120 @@ impl ChangeDialog {
     }
 
     /// After a refusal: empty the fields that should not be sent again, and
-    /// put the focus back in the form.
+    /// start at the first one. Otherwise put the focus in the field that it is
+    /// about. When it is about none, the focus stays in its field, or goes to
+    /// the first one. A field that is not drawn, such as a size of one's own
+    /// while another is chosen, never gets it.
     fn refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.clear_on_refusal {
             for field in &self.fields {
                 field.clear(window, cx);
             }
         }
-        if let Some(first) = self.fields.first() {
-            first.focus(window, cx);
+        let drawn: Vec<_> = self
+            .inputs()
+            .enumerate()
+            .filter(|(_, field)| field.is_drawn(window, cx))
+            .collect();
+        let about = |(index, _): &&(usize, &Field)| Some(*index) == self.problem_field;
+        let current = |(_, field): &&(usize, &Field)| field.is_focused(window, cx);
+        let kept = match self.clear_on_refusal {
+            true => None,
+            false => drawn.iter().find(about).or(drawn.iter().find(current)),
+        };
+        let Some(&(index, field)) = kept.or(drawn.first()) else {
+            return;
+        };
+        field.focus(window, cx);
+        if index < self.fields.len() {
+            self.reveal_field.set(Some(index));
+        } else {
+            field.reveal_in(&self.scroll);
         }
     }
-}
 
-impl Render for ChangeDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let problem = match &self.stage {
+    fn inputs(&self) -> impl Iterator<Item = &Field> {
+        self.fields
+            .iter()
+            .chain(self.content.iter().flat_map(|content| &content.fields))
+    }
+
+    fn refused_field(&self, error: &Error) -> Option<usize> {
+        let pointer = error
+            .api_error()?
+            .problem
+            .field
+            .as_deref()?
+            .strip_prefix('/')?;
+        let group = pointer.split('/').find_map(|part| match part {
+            "permanent" => Some(0),
+            "ephemeral" => Some(1),
+            "headroom" => Some(2),
+            _ => None,
+        });
+        let container = pointer
+            .split_once("containers/")
+            .and_then(|(_, tail)| tail.split('/').next()?.parse().ok());
+        for component in pointer.rsplit('/') {
+            let name = match component {
+                "minimum" => "setting-minimum",
+                "maximum" => "setting-maximum",
+                "sizeBytes" => "volume-size",
+                "valueBase64" => "secret-value",
+                "meshPublicKey" => "mesh-key",
+                "imageId" => "vm-image",
+                "port" if pointer.contains("/listener/") => "route-address",
+                "port" if pointer.contains("/healthCheck/") => "service-check",
+                "cpuMillicores" => "cpu",
+                "memoryBytes" => "memory",
+                "diskBytes" => "disk",
+                "gpuMemoryBytes" => "gpu-memory",
+                "hostname" => "route-address",
+                "serviceId" | "requestId" => "route-target",
+                "ttlSeconds" => "renew-lifetime",
+                "stackId" => "stack-id",
+                "intervalSeconds" => "service-interval",
+                "timeoutSeconds" => "service-timeout",
+                "failureThreshold" => "service-failures",
+                "successThreshold" => "service-successes",
+                field => field,
+            };
+            let mut matching = self.inputs().enumerate().filter(|(_, field)| {
+                let id = field.id();
+                id == name
+                    || id
+                        .strip_suffix(name)
+                        // Memory is not the memory of a GPU.
+                        .is_some_and(|prefix| prefix.ends_with('-') && !prefix.ends_with("gpu-"))
+            });
+            let position = match name {
+                "cpu" | "memory" if self.content.is_some() => container.unwrap_or_default(),
+                "cpu" | "memory" | "disk" | "gpu-memory" => group.unwrap_or_default(),
+                _ => 0,
+            };
+            if let Some((index, _)) = matching.nth(position) {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    fn problem(&self) -> Option<Wording> {
+        match &self.stage {
             Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => Some(wording.clone()),
             Stage::Stale => Some(errors::REOPEN_CHANGED),
             _ => None,
-        };
+        }
+    }
+
+    fn footer(&self, dialog: &Entity<Self>, cx: &App) -> AnyElement {
         let sending = self.stage == Stage::Sending;
+        let dialog = dialog.downgrade();
         let primary = if matches!(self.stage, Stage::Uncertain(_)) {
-            let retry = cx.listener(|this, _, _, cx| this.retry(cx));
-            self.main_action("retry", text::TRY_AGAIN, true, retry)
+            let retry = dialog.clone();
+            self.main_action("retry", text::TRY_AGAIN, true, move |_, _, cx| {
+                let _ = retry.update(cx, |this, cx| this.retry(cx));
+            })
         } else {
             let label = if sending {
                 text::dialogs::SENDING
@@ -568,21 +777,47 @@ impl Render for ChangeDialog {
                 self.submit
             };
             let ready = matches!(self.stage, Stage::Editing(_));
-            let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
-            self.main_action("submit", label, ready, submit)
+            let submit = dialog.clone();
+            self.main_action("submit", label, ready, move |_, window, cx| {
+                let _ = submit.update(cx, |this, cx| this.submit(window, cx));
+            })
         };
         let cancel = kit::focus_action(
             "cancel",
             text::CANCEL,
             self.can_close(),
             &self.cancel,
-            cx.listener(|this, _, window, cx| {
-                if this.can_close() {
+            move |_, window, cx| {
+                if dialog
+                    .upgrade()
+                    .is_some_and(|dialog| dialog.read(cx).can_close())
+                {
                     kit::close_dialog(window, cx);
                 }
-            }),
+            },
         )
         .into_any_element();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(
+                self.problem_field
+                    .is_none_or(|index| index >= self.fields.len()),
+                |footer| {
+                    footer.children(
+                        self.problem()
+                            .map(|wording| kit::problem("problem", &wording, cx)),
+                    )
+                },
+            )
+            .child(kit::row("actions", vec![primary, cancel]))
+            .into_any_element()
+    }
+}
+
+impl Render for ChangeDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let editing = matches!(self.stage, Stage::Editing(_));
         let content = self.content.as_ref().map(|content| content.draw.clone());
         let content = content.map(|draw| draw(editing, cx));
@@ -626,7 +861,7 @@ impl Render for ChangeDialog {
             .when(!self.note.is_empty(), |this| {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
-            .children(self.fields.iter().map(|field| field.render(cx)))
+            .children(self.render_fields(cx))
             .children(content)
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))
@@ -634,10 +869,6 @@ impl Render for ChangeDialog {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
             .children(self.preview.as_ref().map(|draw| draw(&self.values(cx), cx)))
-            .when_some(problem, |this, wording| {
-                this.child(kit::problem("problem", &wording, cx))
-            })
-            .child(kit::row("actions", vec![primary, cancel]))
     }
 }
 

@@ -395,6 +395,7 @@ fn new_value(cx: &mut TestAppContext, window: AnyWindowHandle) -> Entity<ChangeD
         api::replace_secret(place, 1, &value, |_| {}, cx)
     });
     let field = FieldSpec {
+        kind: Default::default(),
         id: "secret-value",
         label: "Value",
         secret: true,

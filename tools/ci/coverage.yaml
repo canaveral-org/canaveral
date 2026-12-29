@@ -8974,6 +8974,8 @@ coverage:
           - live::an_expired_answer_ends_the_session
           - live::a_profile_switch_drops_the_old_result
           - live::a_newer_read_replaces_an_older_one
+          - live::detail_titles_keep_their_name_only_for_the_same_read_scope
+          - live::detail_titles_survive_temporary_failures_but_clear_on_refusal
           - canaveral_console::api::live::tests::refresh_backoff_caps_resets_and_stops_for_permanent_failures
           - canaveral_console::model::live::tests::an_answer_is_loaded_or_empty_by_the_screens_rule
           - canaveral_console::model::live::tests::a_failed_read_keeps_its_wording
@@ -9013,7 +9015,7 @@ coverage:
     checks:
       - job: core/console
         tests:
-          - installation::an_operator_sees_the_settings_and_the_diagnostics
+          - installation::operator_status_is_plain_and_technical_details_are_closed
           - installation::installed::loads_installation_and_recovers_after_daemon_restart
           - installation::only_an_operator_reads_the_installation
           - installation::a_refused_read_says_why_and_reads_again
@@ -9029,6 +9031,7 @@ coverage:
         tests:
           - settings::a_setting_shows_up_with_only_what_the_api_says_of_it
           - settings::a_change_sends_only_what_changed_and_reads_again
+          - settings::setting_a_budget_keeps_exact_amounts_and_names_bad_fields
           - settings::one_action_goes_back_to_our_default
           - settings::only_an_operator_reads_the_settings_of_the_cluster
           - settings::a_machine_changes_only_itself
@@ -9065,6 +9068,8 @@ coverage:
           - nodes::an_operator_lists_the_nodes_and_opens_one
           - nodes::only_an_operator_reads_the_nodes
           - nodes::an_edit_sends_only_what_changed
+          - nodes::a_machine_form_reveals_its_problem_and_actions_at_large_text
+          - nodes::a_refusal_of_a_machine_leaves_the_focus_in_its_field
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
           - nodes::a_machine_is_emptied_and_used_again
@@ -9134,7 +9139,7 @@ coverage:
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
           - canaveral_console::model::format::tests::exact_sizes_read_back
           - canaveral_console::model::forms::tests::roles_are_known_kept_once_and_in_order
-          - canaveral_console::model::forms::tests::amounts_are_millicores_and_three_sizes
+          - canaveral_console::model::forms::tests::each_amount_field_round_trips_exactly
   - capabilities:
       - feature:console-node-defaults
     checks:
@@ -9150,7 +9155,7 @@ coverage:
         tests:
           - control::the_control_set_shows_voters_and_members_awaiting_confirmation
           - control::a_prepare_is_sent_against_the_committed_control_set
-          - control::each_step_of_a_waiting_change_sends_its_own_body
+          - control::withdraw_starts_at_cancel_and_each_step_sends_its_body
           - control::an_open_confirmation_keeps_the_operation_it_showed
           - control::a_refused_step_is_worded
   - capabilities:
@@ -9188,7 +9193,7 @@ coverage:
           - members::a_refused_member_shows_no_credential
           - members::a_role_changed_meanwhile_is_read_again
           - members::the_last_owner_cannot_be_removed
-          - members::a_pending_member_gets_a_new_setup_credential
+          - members::a_setup_credential_dialog_names_its_pending_member
           - members::only_an_operator_issues_the_first_owner_setup
           - members::a_role_is_chosen_from_the_keyboard
           - canaveral_console::model::text::members::tests::a_member_reads_well_set_up_or_not
@@ -9301,8 +9306,8 @@ coverage:
           - vms::a_virtual_machine_is_created_from_the_form
           - vms::a_form_that_does_not_check_out_sends_nothing
           - vms::a_virtual_machine_is_created_from_json
-          - vms::an_edit_keeps_unknown_fields_and_a_conflict_reads_again
-          - vms::management_changes_on_the_version_read
+          - vms::json_edit_keeps_lines_and_unknown_fields_after_a_conflict
+          - vms::management_names_the_vm_and_changes_on_the_version_read
           - vms::a_refused_deletion_is_worded_and_a_deletion_goes_back
           - vms::the_project_is_chosen_from_the_keyboard
           - canaveral_console::model::specs::tests::a_virtual_machine_form_is_checked_before_it_is_sent
@@ -9327,8 +9332,9 @@ coverage:
           - services::the_size_is_changed_on_the_version_read
           - services::a_size_is_held_against_the_machines_only_when_it_changes
           - services::several_containers_are_held_against_the_machines_together
+          - services::a_size_that_cannot_be_read_comes_into_view
           - services::a_service_with_a_volume_stays_at_one_copy
-          - services::a_service_is_stopped_and_started_again
+          - services::stop_names_its_service_and_starts_at_cancel
           - services::internet_access_is_turned_on_and_off_again
           - services::a_service_is_restarted_in_one_step
           - services::a_restart_of_a_service_that_was_stopped_shows_that
@@ -9424,7 +9430,7 @@ coverage:
           - canaveral_console::model::service_create::tests::memory_is_read_in_the_units_that_the_form_says
           - canaveral_console::model::text::new_service::tests::sizes_are_said_as_the_map_of_the_cluster_says_them
           - canaveral_console::model::service_create::tests::a_new_service_is_checked_before_it_is_sent
-          - canaveral_console::model::service_create::tests::a_command_is_split_as_it_was_typed
+          - canaveral_console::model::service_create::tests::a_command_is_split_and_checked_like_the_api
           - canaveral_console::model::service_create::tests::a_size_is_a_step_that_can_be_sent_and_copies_stay_in_bounds
           - canaveral_console::model::service_create::tests::a_port_is_added_beside_the_ones_that_are_there
           - canaveral_console::model::service_create::tests::an_image_is_judged_by_the_problems_that_the_form_leaves
@@ -9468,7 +9474,7 @@ coverage:
           - queue::a_member_of_an_organisation_does_not_read_its_policy
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
-          - queue::a_waiting_request_says_why_and_is_cancelled
+          - queue::a_cancel_dialog_names_the_waiting_request
           - queue::a_lease_is_renewed_and_released
           - canaveral_console::model::text::queue::tests::the_queue_and_its_states_read_well
           - canaveral_console::model::text::queue::tests::a_paused_request_says_when_its_files_are_wiped

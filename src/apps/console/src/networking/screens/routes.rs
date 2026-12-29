@@ -140,7 +140,9 @@ pub(super) fn target_id(
     let id: Option<Id> = typed.parse().ok();
     let read = services.read(cx).state();
     if !read.has_answered() {
-        return id.map(|id| id.to_string()).ok_or(errors::SERVICES_UNREAD);
+        return id
+            .map(|id| id.to_string())
+            .ok_or(errors::SERVICES_UNREAD.at(2));
     }
     let services = read.loaded().map_or(&[][..], Vec::as_slice);
     if services.iter().any(|service| Some(service.id) == id) {
@@ -149,7 +151,7 @@ pub(super) fn target_id(
     // Services that share a name are listed with their IDs behind it.
     let shared = |service: &ServiceName| service.name == format!("{typed} ({})", service.id);
     if services.iter().any(shared) {
-        return Err(errors::SERVICE_NAME_SHARED);
+        return Err(errors::SERVICE_NAME_SHARED.at(2));
     }
     let mut named = services
         .iter()
@@ -530,7 +532,7 @@ mod tests {
             "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
             "ingressRoutes": null,
             "project": { "organisationId": organisation, "projectId": organisation },
-            "spec": { "name": "Example Web", "schemaVersion": 1, "workload": {
+            "spec": { "name": "example-web", "schemaVersion": 1, "workload": {
                 "kind": "route", "config": {
                     "listener": { "kind": "https", "hostname": "app.example.com" },
                     "backend": { "kind": "service", "serviceId": id, "port": "http" },

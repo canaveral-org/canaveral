@@ -33,7 +33,7 @@ pub struct Settings {
 }
 
 /// A field of the form: its id, its label and what it starts with.
-pub type Entry = (&'static str, &'static str, String);
+pub type Entry = (&'static str, &'static str, String, Option<&'static str>);
 
 fn budgets(value: &SettingValue) -> Option<&NodeBudgets> {
     match value {
@@ -76,30 +76,29 @@ pub fn entries(setting: &Setting, place: SettingsPlace) -> Vec<Entry> {
                 _ => words::NUMBER,
             },
             number(value).map_or_else(String::new, |value| value.to_string()),
+            None,
         )],
         (SettingType::PublicAddresses, SettingValue::Variant2(addresses)) => {
-            vec![("setting-value", words::ADDRESSES, addresses.join(", "))]
+            vec![(
+                "setting-value",
+                words::ADDRESSES,
+                addresses.join(", "),
+                None,
+            )]
         }
         (SettingType::NodeRoles, SettingValue::NodeRoles(roles)) => {
-            vec![("setting-value", nodes::ROLES, forms::roles_entry(roles))]
+            vec![(
+                "setting-value",
+                nodes::ROLES,
+                forms::roles_entry(roles),
+                None,
+            )]
         }
-        (SettingType::NodeBudgets, SettingValue::NodeBudgets(budgets)) => vec![
-            (
-                "setting-permanent",
-                nodes::PERMANENT,
-                forms::amounts_entry(&budgets.permanent),
-            ),
-            (
-                "setting-ephemeral",
-                nodes::EPHEMERAL,
-                forms::amounts_entry(&budgets.ephemeral),
-            ),
-            (
-                "setting-headroom",
-                nodes::HEADROOM,
-                forms::amounts_entry(&budgets.headroom),
-            ),
-        ],
+        (SettingType::NodeBudgets, SettingValue::NodeBudgets(budgets)) => {
+            forms::budget_entries(budgets)
+                .map(|(group, id, label, value)| (id, label, value, Some(group)))
+                .collect()
+        }
         // A kind that this version does not know. It is shown, not changed.
         _ => Vec::new(),
     };
@@ -115,6 +114,7 @@ pub fn entries(setting: &Setting, place: SettingsPlace) -> Vec<Entry> {
                 words::MACHINE_MINIMUM
             },
             entry(smallest),
+            None,
         ));
         entries.push((
             "setting-maximum",
@@ -124,6 +124,7 @@ pub fn entries(setting: &Setting, place: SettingsPlace) -> Vec<Entry> {
                 words::MACHINE_MAXIMUM
             },
             entry(largest),
+            None,
         ));
     }
     entries
@@ -151,18 +152,16 @@ fn limit(text: &str) -> Result<Option<u64>, Wording> {
 /// allowed.
 fn typed(setting: &Setting, texts: &[String]) -> Result<Value, Wording> {
     Ok(match (&setting.r#type, texts) {
-        (SettingType::Integer, [text, ..]) => json!(whole(text)?),
+        (SettingType::Integer, [text, ..]) => json!(whole(text).map_err(|error| error.at(0))?),
         (SettingType::PublicAddresses, [text, ..]) => json!(text
             .split(|character: char| character == ',' || character.is_whitespace())
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>()),
-        (SettingType::NodeRoles, [text, ..]) => json!(forms::roles(text)?),
-        (SettingType::NodeBudgets, [permanent, ephemeral, headroom, ..]) => {
-            let form = BudgetForm {
-                permanent,
-                ephemeral,
-                headroom,
-            };
+        (SettingType::NodeRoles, [text, ..]) => {
+            json!(forms::roles(text).map_err(|error| error.at(0))?)
+        }
+        (SettingType::NodeBudgets, fields) => {
+            let form = BudgetForm::from_fields(fields)?;
             let current = setting.chosen.as_ref().unwrap_or(&setting.value);
             let current = budgets(current).ok_or(errors::NOT_LOADED)?;
             json!(forms::budgets(current, &form)?)
@@ -184,7 +183,10 @@ pub fn patch(
         serde_json::from_value(value).map_err(|_| errors::SETTING_NUMBER_INVALID)?;
     let limits = match texts {
         [_, smallest, largest] if takes_limits(setting, place) => {
-            let typed = (limit(smallest)?, limit(largest)?);
+            let typed = (
+                limit(smallest).map_err(|error| error.at(1))?,
+                limit(largest).map_err(|error| error.at(2))?,
+            );
             (typed != limits(setting)).then_some(SettingLimits {
                 minimum: Some(typed.0),
                 maximum: Some(typed.1),
@@ -249,7 +251,7 @@ mod tests {
     #[test]
     fn every_kind_of_value_has_a_form_that_reads_back() {
         let amounts = json!({
-            "cpuMillicores": 500, "memoryBytes": 1 << 30, "diskBytes": 0, "gpuMemoryBytes": 0,
+            "cpuMillicores": 501, "memoryBytes": (1 << 30) + 1, "diskBytes": 7, "gpuMemoryBytes": 3,
         });
         let values = [
             ("integer", json!(14)),

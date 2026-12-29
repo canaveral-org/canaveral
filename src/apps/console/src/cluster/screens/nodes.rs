@@ -73,6 +73,7 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
     FieldSpec {
         id,
         label,
+        kind: Default::default(),
         secret: false,
         value,
     }
@@ -296,35 +297,17 @@ impl NodesScreen {
         let change = Change {
             title: words::DEFAULTS_TITLE,
             intro: words::DEFAULTS_DIALOG_INTRO,
-            fields: vec![
-                field(
-                    "default-roles",
-                    words::ROLES,
-                    entry(|defaults| forms::roles_entry(&defaults.roles)),
-                ),
-                field(
-                    "default-permanent",
-                    words::PERMANENT,
-                    entry(|defaults| forms::amounts_entry(&defaults.budgets.permanent)),
-                ),
-                field(
-                    "default-ephemeral",
-                    words::EPHEMERAL,
-                    entry(|defaults| forms::amounts_entry(&defaults.budgets.ephemeral)),
-                ),
-                field(
-                    "default-headroom",
-                    words::HEADROOM,
-                    entry(|defaults| forms::amounts_entry(&defaults.budgets.headroom)),
-                ),
-            ],
+            fields: [field(
+                "default-roles",
+                words::ROLES,
+                entry(|defaults| forms::roles_entry(&defaults.roles)),
+            )]
+            .into_iter()
+            .chain(change_dialog::budget_fields(&current.budgets))
+            .collect(),
             submit: words::SAVE,
             send: Box::new(move |values, cx| {
-                let budgets = BudgetForm {
-                    permanent: &values[1],
-                    ephemeral: &values[2],
-                    headroom: &values[3],
-                };
+                let budgets = BudgetForm::from_fields(&values[1..])?;
                 api::set_node_defaults(&defaults, &current, &values[0], &budgets, cx)
             }),
             describe: change_dialog::describe,
@@ -423,15 +406,15 @@ impl NodesScreen {
             ),
         };
         let prepare = matches!(step, Membership::Prepare(_));
+        let withdraw = matches!(step, Membership::Withdraw);
         let change = Change {
             title,
             intro,
             fields: if prepare {
-                vec![field(
-                    "membership-change",
-                    cluster::CHANGE_JSON,
-                    String::new(),
-                )]
+                vec![FieldSpec {
+                    kind: crate::screens::change_dialog::FieldKind::Multiline,
+                    ..field("membership-change", cluster::CHANGE_JSON, String::new())
+                }]
             } else {
                 Vec::new()
             },
@@ -454,6 +437,9 @@ impl NodesScreen {
             outcome: None,
         };
         self.open(change, window, cx);
+        if withdraw {
+            change_dialog::destructive(&self.dialog, cx);
+        }
     }
 
     fn defaults_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {

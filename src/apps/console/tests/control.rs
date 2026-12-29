@@ -105,7 +105,15 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     let fields = fields(cx, &shell);
     assert_eq!(common::value(cx, &fields[0]), "container");
     retype(cx, window, &fields[0], "vm, container");
-    retype(cx, window, &fields[1], "8000, 16 GB, 200 GB, 0");
+    retype(cx, window, &fields[2], "many");
+    common::press(cx, window, &["enter"]);
+    assert!(spoken(cx, window).contains("Type the memory for permanent work as a size"));
+    for (field, value) in fields[1..4]
+        .iter()
+        .zip(["8", "16 GB", "214748364801 bytes"])
+    {
+        retype(cx, window, field, value);
+    }
     let mut changed = common::node_defaults();
     changed["version"] = json!(3);
     fixture
@@ -114,13 +122,13 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     fixture
         .api
         .reply("getNodeDefaults", FakeResponse::new(200, changed));
-    click(cx, window, "submit");
+    common::press(cx, window, &["enter"]);
 
     let set = request(&fixture, "setNodeDefaults");
     assert_eq!(set.expected_version, Some(2));
     let mut budgets = common::budgets();
     budgets["permanent"] = json!({
-        "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30, "diskBytes": 200_u64 << 30,
+        "cpuMillicores": 8000, "memoryBytes": 16_u64 << 30, "diskBytes": (200_u64 << 30) + 1,
         "gpuMemoryBytes": 0,
     });
     assert_eq!(
@@ -266,7 +274,7 @@ async fn a_prepare_is_sent_against_the_committed_control_set(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn each_step_of_a_waiting_change_sends_its_own_body(cx: &mut TestAppContext) {
+async fn withdraw_starts_at_cancel_and_each_step_sends_its_body(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_nodes(cx, &fixture, waiting()).await;
     assert!(fixture_has_waiting(&shell, cx));
@@ -289,6 +297,14 @@ async fn each_step_of_a_waiting_change_sends_its_own_body(cx: &mut TestAppContex
     ] {
         click_far(cx, window, step);
         assert!(spoken(cx, window).contains(intro), "{step}");
+        if step == "withdraw" {
+            assert_eq!(common::focused(cx, window), "Cancel");
+            let before = operations(&fixture);
+            common::press(cx, window, &["enter"]);
+            assert!(!dialog_open(cx, window));
+            assert_eq!(operations(&fixture), before);
+            click_far(cx, window, step);
+        }
         fixture.api.reply(
             "manageControlMembership",
             FakeResponse::new(

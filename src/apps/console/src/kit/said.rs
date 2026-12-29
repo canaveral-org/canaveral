@@ -2,7 +2,7 @@
 
 use gpui_kit::{
     component::live_region::LiveRegion, div, App, ElementId, Global, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, Styled as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, TestSupportExt as _,
 };
 
 use crate::model::{errors::Wording, text};
@@ -20,6 +20,7 @@ pub fn problem(id: &'static str, wording: &Wording, cx: &App) -> impl IntoElemen
     let said = format!("{} {}", wording.what, wording.then);
     div()
         .id(id)
+        .test_support()
         .child(super::paragraphs(
             "text",
             text::wording_paragraphs(wording),

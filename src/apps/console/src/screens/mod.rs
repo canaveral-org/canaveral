@@ -451,27 +451,31 @@ impl Screens {
         match route {
             Route::Organisation(id) => {
                 let read = self.organisation(id)?.read(cx).organisation().read(cx);
-                Some(read.state().loaded()?.name.clone())
+                read.detail_name(cx).map(str::to_owned)
             }
             // It is the same map, and the panel has the name of the node.
             Route::Node(_) => Some(Route::Nodes.title().into()),
             Route::Project(organisation, project) => {
                 let screen = self.project(organisation, project)?.read(cx);
-                Some(screen.project().read(cx).state().loaded()?.name.clone())
+                screen.project().read(cx).detail_name(cx).map(str::to_owned)
             }
             Route::Service(organisation, project, id) => {
                 let service = self.service(organisation, project, id)?;
-                let read = service.read(cx).shown(cx)?;
-                Some(read.resource.spec.name.clone())
+                service
+                    .read(cx)
+                    .service()
+                    .read(cx)
+                    .detail_name(cx)
+                    .map(str::to_owned)
             }
             Route::Vm(organisation, project, id) => {
                 let read = self.vm(organisation, project, id)?.read(cx).vm().read(cx);
-                Some(read.state().loaded()?.resource.spec.name.clone())
+                read.detail_name(cx).map(str::to_owned)
             }
             Route::RouteDetail(organisation, project, id) => {
                 let screen = self.route(organisation, project, id)?.read(cx);
                 let read = screen.route().read(cx);
-                Some(read.state().loaded()?.resource.spec.name.clone())
+                read.detail_name(cx).map(str::to_owned)
             }
             Route::ProjectCanvas(organisation, project) => {
                 self.project_canvas(organisation, project)?.read(cx).name()

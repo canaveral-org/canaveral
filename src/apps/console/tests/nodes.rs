@@ -180,14 +180,23 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
         [
             "Node One",
             "control, vm, container",
-            "4000, 8 GB, 100 GB, 0 bytes",
-            "2000, 4 GB, 50 GB, 0 bytes",
-            "500, 1 GB, 10 GB, 0 bytes",
+            "4",
+            "8 GB",
+            "100 GB",
+            "0",
+            "2",
+            "4 GB",
+            "50 GB",
+            "0",
+            "0.5",
+            "1 GB",
+            "10 GB",
+            "0",
         ]
     );
 
     // Nothing changed is refused before anything is sent.
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::NOTHING_CHANGED))
@@ -230,6 +239,95 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_machine_form_reveals_its_problem_and_actions_at_large_text(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        px, size,
+        test::{TestQueryExt as _, TestWindowExt as _},
+        AppContext as _, VisualTestContext,
+    };
+
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "edit");
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    let node = screen(cx, &shell);
+    let gpu = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[13].clone());
+    retype(cx, window, &gpu, "many");
+    let name = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[0].clone());
+    cx.update_window(window, |_, window, cx| name.focus(window, cx))
+        .unwrap();
+    press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let problem = window.find("problem");
+        let body = window
+            .elements()
+            .into_iter()
+            .find(|element| {
+                element.path().last() == Some(&"scroll-area".into())
+                    && problem.path().starts_with(element.path())
+            })
+            .expect("problem is inside the scrolling body");
+        assert!(problem.visible());
+        assert!(problem.bounds().top() >= body.bounds().top() - px(1.));
+        assert!(problem.bounds().bottom() <= body.bounds().bottom() + px(1.));
+        assert!(window.find("submit").visible());
+        assert!(window.find("cancel").visible());
+    })
+    .unwrap();
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
+    assert_eq!(
+        common::said_aloud(cx, window)
+            .iter()
+            .filter(|text| text.contains("Type the GPU memory for headroom as a size"))
+            .count(),
+        1
+    );
+}
+
+#[gpui_kit::test]
+async fn a_refusal_of_a_machine_leaves_the_focus_in_its_field(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, AppContext as _, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "edit");
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    let node = screen(cx, &shell);
+    let gpu = cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[13].clone());
+    for text_size in [100, 200] {
+        cx.update(|cx| canaveral_console::kit::text_size::set(text_size, cx));
+        retype(cx, window, &gpu, &format!("{text_size} GB"));
+        // It is about all the budgets, and names no field of the form.
+        let mut refusal = FakeResponse::problem(422, "budget_gpu_memory_exceeded");
+        refusal.body["field"] = json!("/budgets");
+        fixture.api.reply("editNode", refusal);
+        press(cx, window, &["enter"]);
+        request(&fixture, "editNode");
+        assert!(dialog_open(cx, window));
+        assert_eq!(common::focused(cx, window), "GPU memory, such as 8 GB");
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+    }
+
+    // One amount of one group, whose name is also in that of another amount.
+    for (group, index) in [("permanent", 3), ("ephemeral", 7), ("headroom", 11)] {
+        let mut refusal = FakeResponse::problem(422, "invalid_request");
+        refusal.body["field"] = json!(format!("/budgets/{group}/memoryBytes"));
+        fixture.api.reply("editNode", refusal);
+        click(cx, window, "submit");
+        let memory =
+            cx.update(|cx| node.read(cx).dialog().unwrap().read(cx).fields()[index].clone());
+        cx.update_window(window, |_, window, cx| {
+            assert!(memory.is_focused(window, cx), "{group}");
+        })
+        .unwrap();
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+    }
+}
+
+#[gpui_kit::test]
 async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_node_one(cx, &fixture).await;
@@ -267,7 +365,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     fixture
         .api
         .reply("getNodeUsage", FakeResponse::new(200, common::node_usage()));
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(stage(cx, &shell), Stage::Stale);
     let sent = request(&fixture, "editNode");
     assert_eq!(sent.expected_version, Some(5));
@@ -289,7 +387,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
         "editNode",
         FakeResponse::problem(409, "role_has_reservations"),
     );
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::code(&ErrorCode::RoleHasReservations)))
@@ -297,7 +395,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     // A role the API does not define is refused before anything is sent.
     retype(cx, window, &roles, "control, gpu");
     let sent = operations(&fixture).len();
-    click(cx, window, "submit");
+    press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &shell),
         Stage::Editing(Some(errors::ROLES_INVALID))

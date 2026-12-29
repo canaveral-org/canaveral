@@ -337,7 +337,11 @@ pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
 }
 
 pub fn wording_paragraphs(wording: &Wording) -> Vec<String> {
-    vec![wording.what.to_string(), wording.then.to_string()]
+    [wording.what.as_ref(), wording.then.as_ref()]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Why the application has no window, from GPUI's error, and what to do.
@@ -360,6 +364,7 @@ mod tests {
     #[test]
     fn every_session_says_where_it_stands() {
         let wording = Wording {
+            field: None,
             what: "What.".into(),
             then: "Then.".into(),
         };

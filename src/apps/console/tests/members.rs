@@ -284,12 +284,17 @@ async fn the_last_owner_cannot_be_removed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_pending_member_gets_a_new_setup_credential(cx: &mut TestAppContext) {
+async fn a_setup_credential_dialog_names_its_pending_member(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
-    let (window, _) = on_lab(cx, &fixture).await;
+    let (window, shell) = on_lab(cx, &fixture).await;
     click(cx, window, format!("new-setup-{PENDING}"));
     assert!(spoken(cx, window).contains(words::NEW_SETUP_INTRO));
+    let organisation = screen(cx, &shell, LAB);
+    cx.update(|cx| {
+        let dialog = organisation.read(cx).dialog().unwrap();
+        assert_eq!(dialog.read(cx).note()[0], "Member not set up yet");
+    });
     fixture
         .api
         .reply("issueSetupCredential", FakeResponse::new(204, Value::Null));

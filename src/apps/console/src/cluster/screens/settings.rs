@@ -158,11 +158,15 @@ impl SettingsScreen {
         let place = self.place;
         let fields = settings::entries(setting, place)
             .into_iter()
-            .map(|(id, label, value)| FieldSpec {
-                id,
-                label,
-                secret: false,
-                value,
+            .map(|(id, label, value, group)| match group {
+                Some(group) => change_dialog::grouped_field(group, id, label, value),
+                None => FieldSpec {
+                    id,
+                    label,
+                    value,
+                    kind: Default::default(),
+                    secret: false,
+                },
             })
             .collect();
         self.open(

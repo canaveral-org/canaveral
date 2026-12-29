@@ -278,7 +278,7 @@ impl RouteScreen {
             vec![field("claim-nodes", words::NODES, String::new())],
             words::CLAIM,
             Box::new(move |values, cx| {
-                let nodes = specs::nodes(&values.text[0])?;
+                let nodes = specs::nodes(&values.text[0]).map_err(|error| error.at(0))?;
                 let reload = reload.clone();
                 api::claim_hostname(place, generation, nodes, move |cx| reload(cx), cx)
             }),
@@ -352,7 +352,7 @@ impl RouteScreen {
             vec![field("publish-binds", words::BINDS, String::new())],
             words::PUBLISH,
             Box::new(move |values, cx| {
-                let binds = specs::binds(&values.text[0])?;
+                let binds = specs::binds(&values.text[0]).map_err(|error| error.at(0))?;
                 let reload = reload.clone();
                 api::publish(place, generation, binds, move |cx| reload(cx), cx)
             }),

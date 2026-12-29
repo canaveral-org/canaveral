@@ -40,7 +40,8 @@ pub const INTERNET_HELP: &str = "For example to send mail or fetch data. It stil
 pub const INTERNET_WAITS: &str =
     "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
 pub const COMMAND: &str = "Command";
-pub const COMMAND_FIELD: &str = "Program and what it gets, or empty for what the image starts";
+pub const COMMAND_FIELD: &str =
+    "Program name or path and arguments. Leave empty to use the image command.";
 pub const VARIABLES: &str = "Environment variables";
 pub const VARIABLES_WARNING: &str =
     "Everyone who may read this service can read these, so no passwords or keys.";

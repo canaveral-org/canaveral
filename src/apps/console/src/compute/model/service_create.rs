@@ -23,6 +23,9 @@ const MAX_VARIABLE_VALUE: usize = 4096;
 const MAX_VARIABLES_TOTAL: usize = 16384;
 /// The most parts of a command.
 const MAX_COMMAND: usize = 64;
+const MAX_PROGRAM_BYTES: usize = 256;
+const MAX_ARGUMENT_BYTES: usize = 4096;
+const MAX_COMMAND_BYTES: usize = 16 * 1024;
 
 /// A port's name and number.
 pub type Port = (String, u64);
@@ -334,20 +337,8 @@ pub struct ServiceEntry {
     pub variables: Vec<EnvironmentVariable>,
 }
 
-/// CPUs that a person typed, such as "0.25" or "2", in thousandths.
 fn millicores(text: &str) -> Option<u64> {
-    let text = text.trim();
-    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
-    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    if whole.is_empty() || text.ends_with('.') || part.len() > 3 || !digits(whole) || !digits(part)
-    {
-        return None;
-    }
-    let part: u64 = format!("{part:0<3}").parse().ok()?;
-    let millicores = whole.parse::<u64>().ok()?.checked_mul(1000)? + part;
-    (1..=format::MAX_AMOUNT)
-        .contains(&millicores)
-        .then_some(millicores)
+    format::parse_cpus(text).filter(|amount| *amount > 0)
 }
 
 /// Memory that a person typed, such as "256 MB".
@@ -380,9 +371,31 @@ fn command(text: &str) -> Result<Option<Vec<String>>, Wording> {
     }
     match parts.first() {
         None => Ok(None),
-        Some(program) if program.starts_with('/') && parts.len() <= MAX_COMMAND => Ok(Some(parts)),
+        Some(program)
+            if program_path_valid(program)
+                && parts.len() <= MAX_COMMAND
+                && parts
+                    .iter()
+                    .all(|part| part.len() <= MAX_ARGUMENT_BYTES && !part.contains('\0'))
+                && parts.iter().map(String::len).sum::<usize>() <= MAX_COMMAND_BYTES =>
+        {
+            Ok(Some(parts))
+        }
         Some(_) => Err(errors::COMMAND_INVALID),
     }
+}
+
+// Mirrors the container domain's start_arguments_valid path rule.
+fn program_path_valid(program: &str) -> bool {
+    if program.len() > MAX_PROGRAM_BYTES {
+        return false;
+    }
+    if let Some(path) = program.strip_prefix('/') {
+        return path.split('/').all(|part| !matches!(part, "" | "." | ".."));
+    }
+    !matches!(program, "." | "")
+        && !program.ends_with("/.")
+        && program.split('/').all(|part| !matches!(part, "" | ".."))
 }
 
 /// The variables that a person typed. A row with nothing in it is left out.
@@ -423,18 +436,16 @@ fn variables(rows: &[(String, String)]) -> Result<Vec<EnvironmentVariable>, Word
 /// Thousandths of a CPU and bytes as a person would type them, exactly.
 /// [`size`] reads them back.
 pub fn typed((cpu, memory): (u64, u64)) -> [String; 2] {
-    let part = format!("{:03}", cpu % 1000);
-    let cpu = match part.trim_end_matches('0') {
-        "" => (cpu / 1000).to_string(),
-        part => format!("{}.{part}", cpu / 1000),
-    };
-    [cpu, format::exact_bytes(memory)]
+    [format::exact_cpus(cpu), format::exact_bytes(memory)]
 }
 
 /// The CPUs and the memory that a person typed for each copy.
 pub fn size(cpu: &str, memory: &str) -> Result<(u64, u64), Wording> {
-    let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID)?;
-    Ok((cpu, memory_bytes(memory).ok_or(errors::MEMORY_INVALID)?))
+    let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID.at(0))?;
+    Ok((
+        cpu,
+        memory_bytes(memory).ok_or(errors::MEMORY_INVALID.at(1))?,
+    ))
 }
 
 /// The same for a container that has `kept`: an amount that reads as it did
@@ -449,8 +460,8 @@ pub fn resized(kept: (u64, u64), [cpu, memory]: &[String; 2]) -> Result<(u64, u6
         true => Some(kept.1),
         false => memory_bytes(memory),
     };
-    let cpu = cpu.ok_or(errors::CPUS_INVALID)?;
-    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID)?))
+    let cpu = cpu.ok_or(errors::CPUS_INVALID.at(0))?;
+    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID.at(1))?))
 }
 
 /// Checks the form for `platform` of the image that was found. Everything that
@@ -743,7 +754,7 @@ mod tests {
             Err(vec![(Part::Variables, errors::variable_name("A B"))])
         );
         // One thing that is wrong does not hide another.
-        let mut wrong = form("", &[], "app", &variables);
+        let mut wrong = form("", &[], "../app", &variables);
         wrong.cpu = "0";
         let parts = read(&wrong).unwrap_err().into_iter().map(|(part, _)| part);
         assert_eq!(
@@ -823,7 +834,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_split_as_it_was_typed() {
+    fn a_command_is_split_and_checked_like_the_api() {
         let parts = |text: &str| command(text).unwrap().unwrap();
         assert_eq!(command("  "), Ok(None));
         assert_eq!(parts("/bin/app --port  80"), ["/bin/app", "--port", "80"]);
@@ -831,9 +842,29 @@ mod tests {
             parts(r#"/bin/sh -c "echo 'a b'" '' x"y z""#),
             ["/bin/sh", "-c", "echo 'a b'", "", "xy z"]
         );
-        for wrong in ["app", "/bin/sh -c 'open", "\"\""] {
+        assert_eq!(parts("app --port 80"), ["app", "--port", "80"]);
+        assert_eq!(parts("./bin/app"), ["./bin/app"]);
+        for wrong in [
+            "/bin/sh -c 'open",
+            "\"\"",
+            ".",
+            "../app",
+            "a/.",
+            "/bin/./app",
+            "x//app",
+            "app a\0b",
+        ] {
             assert_eq!(command(wrong), Err(errors::COMMAND_INVALID), "{wrong}");
         }
+        assert!(command(&"é".repeat(128)).is_ok());
+        assert!(command(&"é".repeat(129)).is_err());
+        assert!(command(&format!("app {}", "é".repeat(2049))).is_err());
+        assert!(command(&format!("app{}", " a".repeat(64))).is_err());
+        assert!(command(&format!(
+            "app{}",
+            format!(" {}", "a".repeat(4096)).repeat(4)
+        ))
+        .is_err());
 
         // An image that names no program needs one. Another problem that
         // stops it is nothing the form can solve.

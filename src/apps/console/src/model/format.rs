@@ -193,6 +193,33 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
         .filter(|bytes| *bytes <= MAX_AMOUNT)
 }
 
+/// CPUs that a person typed, such as "0.25" or "2", in thousandths.
+pub fn parse_cpus(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+    let digits = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    if whole.is_empty() || text.ends_with('.') || part.len() > 3 || !digits(whole) || !digits(part)
+    {
+        return None;
+    }
+    let part: u64 = format!("{part:0<3}").parse().ok()?;
+    let millicores = whole
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(part)?;
+    (0..=MAX_AMOUNT).contains(&millicores).then_some(millicores)
+}
+
+/// CPU amount in cores, preserving every thousandth.
+pub fn exact_cpus(cpu: u64) -> String {
+    let part = format!("{:03}", cpu % 1000);
+    match part.trim_end_matches('0') {
+        "" => (cpu / 1000).to_string(),
+        part => format!("{}.{part}", cpu / 1000),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

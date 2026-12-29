@@ -664,15 +664,32 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
         [0, 1].map(|field| value(cx, &fields[field]))
     };
     assert_eq!(own(cx), ["0.5", "512 MB"]);
-    let field = cx.update(|cx| open.read(cx).inside()[1].clone());
-    retype(cx, window, &field, "much");
+    let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+    retype(cx, window, &fields[1], "much");
+    cx.update_window(window, |_, window, cx| fields[0].focus(window, cx))
+        .unwrap();
     press(cx, window, &["enter"]);
     assert_eq!(
         stage(cx, &open),
         Stage::Editing(Some(errors::MEMORY_INVALID))
     );
+    assert_eq!(focused(cx, window), form::MEMORY_FIELD);
     assert!(sent(&fixture, "editService").is_empty());
     click(cx, window, "medium");
+
+    // The fields are gone, so a refusal cannot put the focus in one of them.
+    fixture.api.reply(
+        "editService",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    cx.update_window(window, |_, window, cx| {
+        assert!(!fields[0].is_drawn(window, cx));
+    })
+    .unwrap();
+    let before = focused(cx, window);
+    click(cx, window, "submit");
+    assert_eq!(sent(&fixture, "editService").len(), 1);
+    assert_eq!(focused(cx, window), before);
 
     // A node reported a copy meanwhile, which raises the version: the service
     // is read again, and the same form is sent on the new version.
@@ -700,13 +717,13 @@ async fn the_size_is_changed_on_the_version_read(cx: &mut TestAppContext) {
 
     let edits = sent(&fixture, "editService");
     let versions: Vec<_> = edits.iter().map(|edit| edit.expected_version).collect();
-    assert_eq!(versions, [Some(6), Some(7)]);
+    assert_eq!(versions, [Some(6), Some(6), Some(7)]);
     let mut spec = healthy()["spec"].clone();
     spec["workload"]["config"]["replicas"] = json!(3);
     let resources = &mut spec["workload"]["config"]["containers"][0]["resources"];
     resources["cpuMillicores"] = json!(1000);
     resources["memoryBytes"] = json!(1_073_741_824);
-    assert_eq!(edits[1].body, json!({ "spec": spec }));
+    assert_eq!(edits[2].body, json!({ "spec": spec }));
 }
 
 #[gpui_kit::test]
@@ -806,6 +823,36 @@ async fn several_containers_are_held_against_the_machines_together(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_size_that_cannot_be_read_comes_into_view(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size, VisualTestContext};
+
+    let fixture = Fixture::signed_in();
+    let mut service = healthy();
+    let containers = &mut service["spec"]["workload"]["config"]["containers"];
+    let mut proxy = containers[0].clone();
+    proxy["name"] = json!("proxy");
+    containers.as_array_mut().unwrap().push(proxy);
+    let (window, shell) = on_service(cx, &fixture, vec![ok(service)]).await;
+    VisualTestContext::from_window(window, cx).simulate_resize(size(px(720.), px(480.)));
+    change(cx, window, "change-size");
+    let open = dialog(cx, &shell);
+    let fields = cx.update(|cx| open.read(cx).inside().to_vec());
+    for (from, wrong) in [(0, 3), (3, 0)] {
+        let kept = value(cx, &fields[wrong]);
+        retype(cx, window, &fields[wrong], "much");
+        cx.update_window(window, |_, window, cx| fields[from].focus(window, cx))
+            .unwrap();
+        press(cx, window, &["enter"]);
+        cx.update_window(window, |_, window, cx| {
+            assert!(fields[wrong].is_focused(window, cx));
+        })
+        .unwrap();
+        assert_eq!(common::walk::hidden_focus(cx, window), None);
+        retype(cx, window, &fields[wrong], &kept);
+    }
+}
+
+#[gpui_kit::test]
 async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let mut service = healthy();
@@ -820,7 +867,7 @@ async fn a_service_with_a_volume_stays_at_one_copy(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
+async fn stop_names_its_service_and_starts_at_cancel(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let running = healthy();
     let (window, shell) = on_service(cx, &fixture, vec![ok(running.clone())]).await;
@@ -831,7 +878,17 @@ async fn a_service_is_stopped_and_started_again(cx: &mut TestAppContext) {
     press(cx, window, &["enter"]);
     let kept = "Kept: its settings, its number of copies, and its volumes with their data.";
     expect(&spoken(cx, window), &[words::STOP_INTRO, kept]);
-    assert!(sent(&fixture, "editService").is_empty(), "it asks first");
+    assert_eq!(focused(cx, window), "Cancel");
+    let confirmation = dialog(cx, &shell);
+    cx.update(|cx| assert_eq!(confirmation.read(cx).note()[0], "example-api"));
+    assert!(!cx.update(|cx| confirmation.read(cx).is_destructive()));
+    press(cx, window, &["enter"]);
+    assert!(!dialog_open(cx, window));
+    assert!(
+        sent(&fixture, "editService").is_empty(),
+        "repeating Enter cancels"
+    );
+    press(cx, window, &["enter"]);
 
     let mut stopping = running.clone();
     stopping["spec"]["workload"]["config"]["stopped"] = json!(true);
@@ -1332,6 +1389,19 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     click_far(cx, window, "edit-json");
     let open = dialog(cx, &shell);
     let mut spec = healthy()["spec"].clone();
+    let mut invalid = spec.clone();
+    invalid["name"] = json!("name with a space");
+    fill(cx, window, &open, 0, &invalid.to_string());
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &open),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
+    assert!(sent(&fixture, "editService").is_empty());
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::permanent::SPEC_JSON
+    );
     spec["later"] = json!({ "kept": true });
     // What is taken out has to go, and an edit keeps what it leaves out.
     spec.as_object_mut().unwrap().remove("future");

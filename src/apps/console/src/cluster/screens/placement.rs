@@ -21,7 +21,7 @@ use crate::{
 /// The fields of the form, in order, with what they start with. They are made
 /// on the first draw.
 const FIELDS: [(&str, &str, &str); 4] = [
-    ("cpu", cluster::CPU, "1000"),
+    ("cpu", cluster::CPU, "1"),
     ("memory", cluster::MEMORY, "1 GB"),
     ("disk", cluster::DISK, "0"),
     ("gpu-memory", cluster::GPU_MEMORY, "0"),
@@ -183,8 +183,9 @@ impl PlacementScreen {
                 self.answer = Some((answer, observing));
             }
             Err(wording) => {
+                let field = wording.field.unwrap_or_default();
                 self.problem = Some(wording);
-                if let Some(first) = form.fields.first() {
+                if let Some(first) = form.fields.get(field) {
                     first.focus(window, cx);
                 }
             }

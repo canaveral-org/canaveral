@@ -9,14 +9,37 @@ use canaveral_sdk::{
 };
 
 /// What happened, and what the person can do about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Wording {
+    /// Index among the form’s text fields, when this message describes one.
+    pub field: Option<usize>,
     pub what: Cow<'static, str>,
     pub then: Cow<'static, str>,
 }
 
+// Wording comparisons identify the message independently of where it is displayed.
+impl PartialEq for Wording {
+    fn eq(&self, other: &Self) -> bool {
+        self.what == other.what && self.then == other.then
+    }
+}
+impl Eq for Wording {}
+
+impl Wording {
+    pub fn at(mut self, field: usize) -> Self {
+        self.field = Some(field);
+        self
+    }
+
+    pub fn after(mut self, offset: usize) -> Self {
+        self.field = self.field.map(|field| field + offset);
+        self
+    }
+}
+
 const fn w(what: &'static str, then: &'static str) -> Wording {
     Wording {
+        field: None,
         what: Cow::Borrowed(what),
         then: Cow::Borrowed(then),
     }
@@ -193,12 +216,6 @@ pub const SETTING_NUMBER_INVALID: Wording = w(
     "Enter only the number, without its unit.",
 );
 
-/// Resource amounts that are not CPU millicores and three sizes.
-pub const AMOUNTS_INVALID: Wording = w(
-    "The amounts are not in the expected form.",
-    "Write CPU millicores, memory, disk and GPU memory, separated by commas, such as 4000, 8 GB, 100 GB, 0 bytes.",
-);
-
 /// An edit that changes nothing, which the command line tool refuses too.
 pub const NOTHING_CHANGED: Wording = w(
     "Nothing was changed.",
@@ -268,7 +285,8 @@ pub const IMAGE_RENAMED: Wording = w(
     "Look it up again, to see what it is and fill in the rest.",
 );
 
-/// A name that the contract does not take for a service.
+/// A name that the contract does not take for a service, a virtual machine or
+/// a route.
 pub const SERVICE_NAME_INVALID: Wording = w(
     "The name cannot be used.",
     "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as my-site.",
@@ -289,13 +307,13 @@ pub const MEMORY_INVALID: Wording = w(
 /// A command that the contract does not take.
 pub const COMMAND_INVALID: Wording = w(
     "The command cannot be used.",
-    "Start with the full path of a program, such as /usr/bin/app --port 8080, and close every quote.",
+    "Use a program name or path, such as app --port 8080, and close every quote.",
 );
 
 /// An image that names no program, without a command.
 pub const COMMAND_MISSING: Wording = w(
     "This image needs a command.",
-    "Enter the full path of the program to start, such as /usr/bin/app.",
+    "Enter the name or path of the program to start, such as app or /usr/bin/app.",
 );
 
 /// More variables than one container takes.
@@ -307,6 +325,7 @@ pub const VARIABLES_TOO_LARGE: Wording = w(
 /// A variable with a name that the contract does not take.
 pub fn variable_name(name: &str) -> Wording {
     Wording {
+        field: None,
         what: match name {
             "" => "A variable has a value but no name.".into(),
             name => format!("{name} cannot be the name of a variable.").into(),
@@ -318,6 +337,7 @@ pub fn variable_name(name: &str) -> Wording {
 /// Two variables with one name.
 pub fn variable_twice(name: &str) -> Wording {
     Wording {
+        field: None,
         what: format!("The variable {name} is there twice.").into(),
         then: "Remove one of them.".into(),
     }
@@ -326,6 +346,7 @@ pub fn variable_twice(name: &str) -> Wording {
 /// A variable with a value that the contract does not take.
 pub fn variable_value(name: &str) -> Wording {
     Wording {
+        field: None,
         what: format!("The value of {name} is too long.").into(),
         then: "Use at most 4096 bytes.".into(),
     }
@@ -489,6 +510,7 @@ pub const GROWTH_INVALID: Wording = w(
 /// A new size of a volume that is not larger than `now`.
 pub fn growth_too_small(now: &str) -> Wording {
     Wording {
+        field: None,
         what: "A volume can only become larger.".into(),
         then: format!("Enter more than the {now} that it has now.").into(),
     }
@@ -608,17 +630,21 @@ pub const NO_CHECKPOINT_REQUIRED: Wording = w(
     "Apply the change instead.",
 );
 
-/// A placement query whose CPU is not a whole number of millicores.
-pub const CPU_INVALID: Wording = w(
-    "The CPU is not a whole number of millicores.",
-    "Enter millicores, such as 2000 for two CPUs.",
-);
-
-/// A size that is not a number of bytes, with or without a binary unit.
-pub const SIZE_INVALID: Wording = w(
-    "A size is not one the Console can read.",
-    "Write a whole number of bytes, or a number with KB, MB, GB or TB, such as 8 GB.",
-);
+/// Field `index` of an amount, in the order of [`super::forms::AMOUNT_FIELDS`],
+/// that could not be read. `of` names which amount, where a form has several.
+pub fn invalid_amount(index: usize, of: Option<&str>) -> Wording {
+    let field = ["CPU count", "memory", "disk", "GPU memory"][index];
+    let of = of.map(|of| format!(" for {of}")).unwrap_or_default();
+    let example = match index {
+        0 => "as a number, such as 2 or 0.5",
+        _ => "as a size, such as 8 GB",
+    };
+    Wording {
+        field: Some(index),
+        what: format!("Type the {field}{of} {example}.").into(),
+        then: "".into(),
+    }
+}
 
 /// A new project key that may do nothing.
 pub const KEY_ACTION_MISSING: Wording = w(
@@ -947,6 +973,7 @@ pub fn describe_invitation(error: &Error) -> Wording {
 /// does not depend on the answer.
 pub fn setup_uncertain(account_id: &str) -> Wording {
     Wording {
+        field: None,
         what: "Setup may have finished.".into(),
         then: format!("Your account ID is {account_id}; try signing in.").into(),
     }
@@ -1162,6 +1189,7 @@ pub fn store(error: StoreError) -> Option<Wording> {
 /// The text for a refusal of the API.
 pub fn code(code: &ErrorCode) -> Wording {
     known(code).unwrap_or_else(|| Wording {
+        field: None,
         what: format!("The installation refused the request ({code}).").into(),
         then: "The Console does not know this refusal yet. Check that it is up to date.".into(),
     })

@@ -141,7 +141,7 @@ impl EphemeralScreen {
             vec![field("renew-lifetime", words::LIFETIME, String::new())],
             words::RENEW_SUBMIT,
             Box::new(move |values, cx| {
-                let seconds = specs::lifetime(&values.text[0])?;
+                let seconds = specs::lifetime(&values.text[0]).map_err(|error| error.at(0))?;
                 let reload = reload.clone();
                 api::renew_ephemeral(place, generation, seconds, move |cx| reload(cx), cx)
             }),

@@ -106,6 +106,7 @@ impl ProjectsScreen {
             vec![FieldSpec {
                 id: "project-name",
                 label: text::NAME,
+                kind: Default::default(),
                 secret: false,
                 value: String::new(),
             }],

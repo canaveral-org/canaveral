@@ -821,6 +821,11 @@ async fn a_new_secret_is_given_to_the_service_and_never_shown(cx: &mut TestAppCo
     assert!(!tree.contains(secret_words::USE), "{tree}");
 
     common::click_far(cx, window, "new-secret");
+    typed(cx, window, "database-password");
+    press(cx, window, &["enter"]);
+    expect(&said(cx, window), &[&errors::SECRET_VALUE_MISSING.what]);
+    assert_eq!(common::focused(cx, window), secret_words::VALUE_FIELD);
+    press(cx, window, &["shift-tab", "secondary-a"]);
     typed(cx, window, "Database Password");
     press(cx, window, &["tab"]);
     typed(cx, window, "made up value ");

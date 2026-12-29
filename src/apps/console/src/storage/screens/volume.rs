@@ -112,7 +112,9 @@ pub fn grow(of: Subject, window: &mut Window, cx: &mut App) {
             let edit = VolumeEdit {
                 manager: None,
                 name: None,
-                size_bytes: Some(volumes::growth(&values.text[0], &of.volume)?),
+                size_bytes: Some(
+                    volumes::growth(&values.text[0], &of.volume).map_err(|error| error.at(0))?,
+                ),
             };
             of.edit(edit, cx)
         }),
@@ -132,7 +134,7 @@ pub fn rename(of: Subject, window: &mut Window, cx: &mut App) {
         Box::new(move |values, cx| {
             let edit = VolumeEdit {
                 manager: None,
-                name: Some(volumes::new_name(&values.text[0])?),
+                name: Some(volumes::new_name(&values.text[0]).map_err(|error| error.at(0))?),
                 size_bytes: None,
             };
             of.edit(edit, cx)

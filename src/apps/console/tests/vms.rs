@@ -17,7 +17,7 @@ use common::{
     click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, BUILDER,
     IMAGE, LAB, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::json;
 
 const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
@@ -34,7 +34,7 @@ async fn on_vms(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle,
     (window, shell)
 }
 
-/// Ada Example on the screen of Example Builder.
+/// Ada Example on the screen of example-builder.
 async fn on_builder(
     cx: &mut TestAppContext,
     fixture: &Fixture,
@@ -130,7 +130,7 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Open virtual machine Example Builder, Running, Linux, Intel or AMD, 64-bit, \
+        "Open virtual machine example-builder, Running, Linux, Intel or AMD, 64-bit, \
          Processor 2 CPUs, Memory 4 GB",
         // A block reason is worded, not given as a code.
         "Example Mac, No machine has the processor it needs, macOS, ARM, 64-bit",
@@ -182,18 +182,18 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     let (window, shell) = on_builder(cx, &fixture).await;
     assert_eq!(cx.update(|cx| shell.read(cx).route()), builder_route());
     assert!(request(&fixture, "getVm").path.ends_with(BUILDER));
-    assert_eq!(common::screen_title(cx, window), "Example Builder");
+    assert_eq!(common::screen_title(cx, window), "example-builder");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Virtual machine""#,
-        "Example Builder",
+        "example-builder",
         &format!("Linux from image {IMAGE}"),
         "Copy 1 is ready, after 1 restart.",
         shared::DIRECT,
         BUILDER,
         shared::EDIT_JSON,
         shared::MANAGE,
-        "Edit Example Builder",
+        "Edit example-builder",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -218,11 +218,20 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         common::focused(cx, window),
         canaveral_console::model::text::NAME
     );
-    let typed = ["Example Runner", IMAGE, "1500, 2 GB, 20 GB, 0", "", ""];
+    let typed = ["example-runner", IMAGE, "1.5", "2 GB", "20 GB", "0", "", ""];
     for (index, text) in typed.into_iter().enumerate() {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
     }
+    let volumes = field(cx, &dialog, 7);
+    retype(cx, window, &volumes, "nope");
+    let name = field(cx, &dialog, 0);
+    cx.update_window(window, |_, window, cx| name.focus(window, cx))
+        .unwrap();
+    common::press(cx, window, &["enter"]);
+    assert_eq!(common::focused(cx, window), words::VOLUMES);
+    assert!(spoken(cx, window).contains("A volume ID is invalid."));
+    retype(cx, window, &volumes, "");
     click(cx, window, "platform-windows");
     fixture
         .api
@@ -234,7 +243,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
     let create = request(&fixture, "createVm");
     assert!(create.path.contains(PROJECT));
     let spec = &create.body["spec"];
-    assert_eq!(spec["name"], "Example Runner");
+    assert_eq!(spec["name"], "example-runner");
     assert_eq!(spec["schemaVersion"], 1);
     assert_eq!(spec["workload"]["kind"], "vm");
     let config = &spec["workload"]["config"];
@@ -332,6 +341,16 @@ async fn a_form_that_does_not_check_out_sends_nothing(cx: &mut TestAppContext) {
     retype(cx, window, &name, "Example Runner");
     let image = field(cx, &dialog, 1);
     retype(cx, window, &image, "not an id");
+    press(cx, window, &["enter"]);
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+    );
+    assert_eq!(
+        common::focused(cx, window),
+        canaveral_console::model::text::NAME
+    );
+    retype(cx, window, &name, "example-runner");
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &dialog),
@@ -365,6 +384,22 @@ async fn a_virtual_machine_is_created_from_json(cx: &mut TestAppContext) {
     assert_eq!(count(&fixture, "createVm"), 0);
 
     spec.as_object_mut().unwrap().remove("future");
+    for name in ["with a space", "-edge", "trailing "] {
+        spec["name"] = json!(name);
+        retype(cx, window, &spec_field, &spec.to_string());
+        click(cx, window, "submit");
+        assert_eq!(
+            stage(cx, &dialog),
+            Stage::Editing(Some(errors::SERVICE_NAME_INVALID))
+        );
+        assert_eq!(
+            common::focused(cx, window),
+            canaveral_console::model::text::permanent::SPEC_JSON
+        );
+    }
+    assert_eq!(count(&fixture, "createVm"), 0);
+    spec["name"] = json!("example-builder");
+
     retype(cx, window, &spec_field, &spec.to_string());
     fixture
         .api
@@ -378,7 +413,7 @@ async fn a_virtual_machine_is_created_from_json(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAppContext) {
+async fn json_edit_keeps_lines_and_unknown_fields_after_a_conflict(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "edit");
@@ -391,7 +426,7 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
         Stage::Editing(Some(errors::NOTHING_CHANGED))
     );
     let resources = field(cx, &dialog, 2);
-    retype(cx, window, &resources, "3000, 4 GB, 40 GB, 0");
+    retype(cx, window, &resources, "3");
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));
@@ -422,11 +457,23 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
     click(cx, window, "edit-json");
     let dialog = detail_dialog(cx, &shell);
     let json_field = field(cx, &dialog, 0);
-    let shown: serde_json::Value = serde_json::from_str(&common::value(cx, &json_field)).unwrap();
+    let initial = common::value(cx, &json_field);
+    assert!(initial.starts_with("{\n  "), "{initial}");
+    let shown: serde_json::Value = serde_json::from_str(&initial).unwrap();
     assert_eq!(shown, common::builder()["spec"]);
     let mut changed = shown;
     changed["later"] = json!({ "kept": true });
-    retype(cx, window, &json_field, &changed.to_string());
+    let pasted = serde_json::to_string_pretty(&changed).unwrap();
+    retype(cx, window, &json_field, "");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.clone()));
+    press(cx, window, &["secondary-v"]);
+    assert_eq!(common::value(cx, &json_field), pasted);
+    press(cx, window, &["enter"]);
+    assert_eq!(common::value(cx, &json_field), format!("{pasted}\n"));
+    assert_eq!(count(&fixture, "editVm"), 1);
+    press(cx, window, &["tab"]);
+    assert_eq!(common::focused(cx, window), "Save");
+    press(cx, window, &["shift-tab"]);
     fixture
         .api
         .reply("editVm", FakeResponse::new(200, common::builder()));
@@ -436,17 +483,33 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
     fixture
         .api
         .reply("listVms", FakeResponse::new(200, common::vms()));
-    click(cx, window, "submit");
+    press(cx, window, &["secondary-enter"]);
     assert_eq!(request(&fixture, "editVm").body, json!({ "spec": changed }));
     assert!(!dialog_open(cx, window));
+
+    gpui_kit::VisualTestContext::from_window(window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(480.)));
+    cx.update(|cx| canaveral_console::kit::text_size::set(200, cx));
+    common::click_far(cx, window, "edit-json");
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
+    fixture
+        .api
+        .reply("editVm", FakeResponse::problem(403, "permission_denied"));
+    press(cx, window, &["secondary-enter"]);
+    request(&fixture, "editVm");
+    let dialog = detail_dialog(cx, &shell);
+    let refused = stage(cx, &dialog);
+    assert!(matches!(refused, Stage::Editing(Some(_))), "{refused:?}");
+    assert_eq!(common::walk::hidden_focus(cx, window), None);
 }
 
 #[gpui_kit::test]
-async fn management_changes_on_the_version_read(cx: &mut TestAppContext) {
+async fn management_names_the_vm_and_changes_on_the_version_read(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "manage");
     let dialog = detail_dialog(cx, &shell);
+    cx.update(|cx| assert_eq!(dialog.read(cx).note()[0], "example-builder"));
     click(cx, window, "manager-stack");
     let stack = field(cx, &dialog, 0);
     retype(cx, window, &stack, "not a stack");

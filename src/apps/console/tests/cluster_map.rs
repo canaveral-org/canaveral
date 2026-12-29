@@ -58,7 +58,7 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             "orders data, 10 GB, healthy",
             "render, 2 copies. No machine has enough room left.",
             // A virtual machine is on its machine too.
-            "Runs Example Builder, virtual machine, healthy; api, has a problem",
+            "Runs api, has a problem; example-builder, virtual machine, healthy",
             "1 machine is away · 1 app needs attention · 1 app waits for a machine",
         ],
     );
@@ -292,7 +292,7 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     let tree = spoken(cx, window);
     assert_spoken(&tree, &[nodes_words::EMPTY_INTRO]);
     // The virtual machine on it is known by name.
-    assert_eq!(listed(&tree, nodes_words::RESTARTS), ["Example"]);
+    assert_eq!(listed(&tree, nodes_words::RESTARTS), ["example-builder"]);
     assert!(!tree.contains(nodes_words::VMS_STOP), "{tree}");
     assert!(!tree.contains(nodes_words::STOPS), "{tree}");
     assert!(!tree.contains(nodes_words::ADDRESSES_STAY), "{tree}");
