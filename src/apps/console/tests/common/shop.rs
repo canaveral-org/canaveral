@@ -121,6 +121,43 @@ impl Shop {
         shop
     }
 
+    /// Adds a service without a volume or an address. Answers its ID.
+    pub fn service(&mut self, name: &'static str, copies: u64) -> String {
+        let number = self.services.len() + 1;
+        self.add(number, &part(name, copies, None, None), 1);
+        id(0x2c, number)
+    }
+
+    /// Adds a volume that nothing uses, on the machine of the first service.
+    /// Answers its ID.
+    pub fn free_volume(&mut self) -> String {
+        let mut volume = Self::new(3).volumes.remove(0);
+        let id = id(0x3c, 100 + self.volumes.len());
+        volume["id"] = json!(id);
+        volume["observed"]["attached"] = json!(false);
+        self.volumes.push(volume);
+        id
+    }
+
+    /// Puts the first copy of a service on this machine.
+    pub fn runs_on(&mut self, service: usize, node: &str) {
+        let copy = &mut self.services[service]["replicaSteps"][0];
+        copy["remotePlacement"]["nodeId"] = json!(node);
+    }
+
+    /// Puts a volume on this machine.
+    pub fn keeps_on(&mut self, volume: usize, node: &str) {
+        self.volumes[volume]["spec"]["placement"]["nodeId"] = json!(node);
+    }
+
+    /// Gives a service these volumes, as an edit of it does.
+    pub fn attach(&mut self, service: usize, volumes: Value) {
+        let service = &mut self.services[service];
+        let version = service["version"].as_u64().unwrap();
+        service["version"] = json!(version + 1);
+        service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    }
+
     /// Adds a virtual machine in this state, with the volume of this number if
     /// it has one.
     pub fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {
@@ -199,7 +236,8 @@ impl Shop {
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "spec": { "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": part.name, "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },

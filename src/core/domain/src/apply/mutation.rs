@@ -246,14 +246,27 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         CreateVolume { object, .. } => {
             return storage::access(object, route(OperationId::CreateVolume), true)
         }
-        GrowVolume { object, .. } => {
-            return storage::access(object, route(OperationId::GrowVolume), false)
+        GrowVolume { object, .. } | EditVolume { object, .. } => {
+            return storage::access(object, route(OperationId::EditVolume), false)
+        }
+        ManageVolume { object, .. } => {
+            return storage::access(object, route(OperationId::ManageVolume), false)
         }
         DeleteVolume { object } => {
             return storage::access(object, route(OperationId::DeleteVolume), false)
         }
+        CreateVolumeSnapshot { object, .. } => {
+            let route = route(OperationId::CreateVolumeSnapshot);
+            return storage::snapshots::access(object, route, true);
+        }
+        DeleteVolumeSnapshot { object } => {
+            let route = route(OperationId::DeleteVolumeSnapshot);
+            return storage::snapshots::access(object, route, false);
+        }
+        ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
+        ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
         BeginVolumeOperation { object, .. } => return storage::internal_access(object, "dispatch"),
         ClearVolumeHold { object, .. } => {
             return storage::access(object, route(OperationId::ClearVolumeHold), false)
@@ -692,12 +705,20 @@ pub(super) fn prepare_under(
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::ReportVolumeSnapshot { .. } => {
+            storage::snapshots::prepare(reader, identity, command)
+        }
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::BeginVolumeOperation { .. }
@@ -884,6 +905,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             mutation,
+            rules,
         ),
     }
 }
@@ -975,6 +997,7 @@ fn tenant(
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || storage::snapshots::project_has_snapshots(reader, project)?
                 || secrets::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse

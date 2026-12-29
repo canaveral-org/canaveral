@@ -71,6 +71,7 @@ pub struct NewServiceScreen {
     port_number: Field,
     port_problem: Option<Wording>,
     check: bool,
+    internet: bool,
     command: Field,
     variables: Vec<Variable>,
     next_row: usize,
@@ -149,6 +150,7 @@ impl NewServiceScreen {
             port_number,
             port_problem: None,
             check: true,
+            internet: false,
             command,
             variables: Vec::new(),
             next_row: 0,
@@ -180,9 +182,11 @@ impl NewServiceScreen {
         }
     }
 
-    /// Whether the service was asked for, and nobody knows yet what came of it.
-    pub fn is_sending(&self) -> bool {
-        matches!(self.stage, Stage::Sending)
+    /// Whether a service may still come of the form: it was asked for, or made
+    /// without anyone being told.
+    pub fn is_coming(&self) -> bool {
+        let made = self.made.or(self.unseen);
+        made.is_some() || matches!(self.stage, Stage::Sending)
     }
 
     /// The service that was made while nobody saw the form, once.
@@ -463,6 +467,7 @@ impl NewServiceScreen {
             memory: &memory,
             ports: &self.all_ports(cx),
             check: self.check,
+            internet: self.internet,
             command: &self.command.value(cx),
             variables: &variables,
         };

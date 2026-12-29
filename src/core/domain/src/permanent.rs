@@ -11,32 +11,12 @@ pub use crate::cluster::{
     PermanentRunUpdate, ReportPermit,
 };
 use canaveral_domain_foundation::label;
-pub use canaveral_domain_foundation::{ImageRef, PermanentState, SecretRef, VolumeRef};
+pub use canaveral_domain_foundation::{
+    ImageRef, PermanentManager, PermanentState, SecretRef, VolumeRef,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PermanentManager {
-    #[default]
-    Direct,
-    Stack {
-        id: Uuid,
-    },
-    Gitops {
-        id: Uuid,
-    },
-    Terraform {
-        id: Uuid,
-    },
-}
-
-impl PermanentManager {
-    pub(crate) fn enabled(self) -> bool {
-        matches!(self, Self::Direct) || matches!(self, Self::Stack { id } if !id.is_nil())
-    }
-}
 
 pub use crate::network::route::{RouteAudience, RouteBackend, RouteListener, RouteSpec};
 
@@ -163,8 +143,8 @@ pub struct PermanentResource {
     pub drift: Option<PermanentManager>,
     pub observed: Vec<ReplicaReport>,
     pub conditions: Vec<PermanentCondition>,
-    /// Derived from committed state when a service is read, one entry per
-    /// desired replica slot. Never stored: publishing clears it.
+    /// Derived from committed state when a service or VM is read, one entry
+    /// per desired replica slot. Never stored: publishing clears it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub replica_steps: Vec<ReplicaSteps>,
     /// Derived publication state on single-resource reads only.
@@ -230,6 +210,7 @@ pub enum PlacementBlockReason {
     HostNotEnrolled,
     HostOutdated,
     MeshAdmissionMissing,
+    InternetAccessUnavailable,
     ProjectNetworkPoolExhausted,
     ProjectHostSlicesExhausted,
     ProjectHostAddressesExhausted,
@@ -245,7 +226,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -257,6 +238,7 @@ impl PlacementBlockReason {
         Self::HostNotEnrolled,
         Self::HostOutdated,
         Self::MeshAdmissionMissing,
+        Self::InternetAccessUnavailable,
         Self::ProjectNetworkPoolExhausted,
         Self::ProjectHostSlicesExhausted,
         Self::ProjectHostAddressesExhausted,
@@ -284,6 +266,7 @@ impl PlacementBlockReason {
             Self::HostNotEnrolled => "host_not_enrolled",
             Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
+            Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::VolumeHostMismatch => "volume_host_mismatch",
             Self::CapacityHeld => "capacity_held",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
@@ -300,11 +283,16 @@ impl PlacementBlockReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PermanentReconcileItem {
     pub object: Object,
     pub replicas: u16,
     pub retiring: Option<u16>,
+    /// The slots of a service's extra copies.
+    pub standins: Vec<u16>,
+    /// A copy may have to move: the service has extra copies, or one of its
+    /// copies is on a draining host.
+    pub moving: bool,
 }
 
 /// The permanent replica slot a placement is for. A permanent `Assign` names
@@ -341,6 +329,10 @@ pub struct PermanentExecution {
     pub restart_reserved: bool,
     pub refresh_service_readiness: bool,
     pub retiring_replica: Option<u16>,
+    /// This slot is an extra copy, outside the desired slots.
+    pub standin: bool,
+    /// Control told this slot's copy to stop and give up its reservation.
+    pub withdrawn: bool,
     pub volumes: crate::VolumeRequirements,
     /// Outstanding grants for the service permit held by the querying node.
     /// These can outlive the desired spec that named them. In-process only.
@@ -504,13 +496,18 @@ impl PermanentSpec {
                 _ => true,
             }
         }
-        // `false` is how a patch starts a service or VM. One that runs is
-        // stored without the field.
-        if (value["workload"]["kind"] == "service" || value["workload"]["kind"] == "vm")
-            && value["workload"]["config"]["stopped"] == false
-        {
-            if let Some(config) = value["workload"]["config"].as_object_mut() {
-                config.remove("stopped");
+        // `false` is how a patch starts a service or VM, or takes the internet
+        // access of a service away. The default is stored without the field.
+        let optional: &[&str] = match value["workload"]["kind"].as_str() {
+            Some("service") => &["stopped", "internetAccess"],
+            Some("vm") => &["stopped"],
+            _ => &[],
+        };
+        for field in optional {
+            if value["workload"]["config"][field] == false {
+                if let Some(config) = value["workload"]["config"].as_object_mut() {
+                    config.remove(*field);
+                }
             }
         }
         let spec: Self =

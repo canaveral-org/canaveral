@@ -14,6 +14,7 @@ use canaveral_sdk::{
     types::{
         HostnameStatus, Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem,
         PermanentRouteConfigListener, Project, RouteResource, ServiceMetrics, ServiceResource,
+        VmResource,
     },
     Call, CanaveralClient, Error, ErrorCode, GetNodeMetricsOptions, GetServiceMetricsOptions,
     GetServiceOptions, ListNodeMetricsOptions, ListOptions,
@@ -36,7 +37,7 @@ fn typed<T>(value: Value, status: u16, read: fn(Value) -> Option<T>) -> Result<T
     read(value).ok_or_else(|| invalid(status))
 }
 
-async fn one<T, R: Send + 'static>(
+pub(super) async fn one<T, R: Send + 'static>(
     call: Call<R>,
     read: fn(Value) -> Option<T>,
 ) -> Result<T, Error> {
@@ -75,7 +76,7 @@ pub(super) fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
 
 /// Reads each of `items`, a few at a time, and keeps their order. The first
 /// failure ends it, and so does dropping it.
-async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
+pub(super) async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
 where
     F: Future<Output = Result<T, Error>>,
 {
@@ -252,16 +253,22 @@ async fn project_work(
     let lists = client.clone();
     let vms = all(
         move |page| lists.list_vms(organisation, project, page),
-        |value| serde_json::from_value(value).ok(),
+        |value| serde_json::from_value::<VmResource>(value).ok(),
     );
-    let vms = visible(vms.await)?.unwrap_or_default();
+    let known_vms = visible(vms.await)?.unwrap_or_default();
     let lists = client.clone();
     let volumes = all(
         move |page| lists.list_volumes(organisation, project, page),
         |value| serde_json::from_value(value).ok(),
     );
     let volumes = visible(volumes.await)?.unwrap_or_default();
-    // Only the read of one service says where its copies are.
+    // Only the read of one of them says where it is.
+    let mut vms = Vec::new();
+    for vm in known_vms {
+        let call = client.get_vm(organisation, project, vm.id);
+        let read = one(call, |value| serde_json::from_value(value).ok());
+        vms.extend(visible(read.await)?);
+    }
     let mut services = Vec::new();
     for service in listed {
         let call = client.get_service(

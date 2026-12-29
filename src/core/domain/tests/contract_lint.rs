@@ -169,8 +169,8 @@ fn string_set(value: &Value) -> BTreeSet<&str> {
 
 /// Codes only internal protocols return. `node_not_active`, `node_fenced`
 /// and `no_role` are placement refusals too, but public routes also return
-/// them (`setNodePlacement` refuses a fenced or non-VM node), so they stay in
-/// the public `Problem409`.
+/// them (`setNodePlacement` refuses a fenced node and one with no host role),
+/// so they stay in the public `Problem409`.
 fn internal_problem(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::UntrustedCertificateIssuer => Some("EnrolmentProblem"),
@@ -372,6 +372,7 @@ fn contract_lint() {
                     || matches!(
                         id,
                         "manageVm"
+                            | "manageVolume"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"
@@ -777,6 +778,13 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
             ),
+            Resource::VolumeSnapshot(value) => (
+                "VolumeSnapshotResource",
+                Subject::Object(canaveral_domain::volume_snapshot_object(
+                    value.project,
+                    value.id,
+                )),
+            ),
             Resource::Account(value) => {
                 let me = Me {
                     account: value.clone(),
@@ -851,6 +859,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ModelResource",
             "SecretResource",
             "VolumeResource",
+            "VolumeSnapshotResource",
             "ServiceResource",
             "RouteResource",
             "Installation",

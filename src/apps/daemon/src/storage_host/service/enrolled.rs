@@ -5,18 +5,19 @@ use super::{
 };
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
-    member::WriterReceipt,
+    member::{UsageReport, WriterReceipt},
     VolumeFault, VolumeHold,
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
-    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec,
-    VolumeOperation,
+    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version,
+    VolumeOperation, VolumeUsage,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -27,6 +28,54 @@ pub struct ServiceWriters {
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
     held: Mutex<BTreeMap<Uuid, VolumeHold>>,
+    usage: Mutex<Measured>,
+}
+
+/// How often this worker looks at the space in its mounted volumes, and the
+/// shortest time between two reports about one of them.
+const MEASURE_EVERY: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct Measured {
+    due: Option<Instant>,
+    /// What control has per volume, for which attachment, and since when.
+    told: BTreeMap<Uuid, (Version, VolumeUsage, Instant)>,
+    /// When a report about a volume was last sent, also one that was refused.
+    sent: BTreeMap<Uuid, Instant>,
+}
+
+impl Measured {
+    /// Start with the volume that was reported longest ago, so that one whose
+    /// use keeps changing does not hide the others.
+    fn in_turn(&self, volumes: impl Iterator<Item = Uuid>) -> Vec<Uuid> {
+        let mut volumes: Vec<_> = volumes.collect();
+        volumes.sort_by_key(|volume| self.sent.get(volume).copied());
+        volumes
+    }
+
+    fn answered(&mut self, report: &UsageReport, accepted: bool, now: Instant) {
+        self.sent.insert(report.volume, now);
+        if accepted {
+            let told = (report.epoch, report.usage, now);
+            self.told.insert(report.volume, told);
+        } else {
+            self.due = Some(now + MEASURE_EVERY);
+        }
+    }
+
+    fn wants(&self, volume: Uuid, epoch: Version, usage: &VolumeUsage, now: Instant) -> bool {
+        self.told.get(&volume).is_none_or(|(told, last, at)| {
+            *told != epoch || (now >= *at + MEASURE_EVERY && is_news(last, usage))
+        })
+    }
+}
+
+/// Every report is a committed change. Send one only when it tells people
+/// something new: another size, a hundredth of the space, or nearly full.
+fn is_news(told: &VolumeUsage, now: &VolumeUsage) -> bool {
+    told.total_bytes != now.total_bytes
+        || told.nearly_full() != now.nearly_full()
+        || told.used_bytes.abs_diff(now.used_bytes) >= now.total_bytes.div_ceil(100)
 }
 
 impl ServiceWriters {
@@ -50,7 +99,49 @@ impl ServiceWriters {
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
+            usage: Mutex::default(),
         })
+    }
+
+    /// One mounted volume whose usage control does not know yet.
+    pub(crate) fn measure(&self, now: Instant) -> Option<UsageReport> {
+        let mut measured = self.usage.lock().ok()?;
+        if measured.due.is_some_and(|due| now < due) {
+            return None;
+        }
+        let slots = self.slots.lock().ok()?;
+        measured.told.retain(|volume, _| slots.contains_key(volume));
+        measured.sent.retain(|volume, _| slots.contains_key(volume));
+        let turns = measured.in_turn(slots.keys().copied());
+        let news = turns.into_iter().find_map(|volume| {
+            let slot = slots.get(&volume)?;
+            if slot.holds_a_machine() {
+                return None;
+            }
+            let writer = slot.writer.as_ref()?;
+            let (copy, _, epoch) = writer.copy;
+            let usage = (writer.state == WriterState::Mounted)
+                .then(|| writer.holder.usage().ok())
+                .flatten()?;
+            let wanted = measured.wants(volume, epoch, &usage, now);
+            wanted.then_some(UsageReport {
+                volume,
+                copy,
+                epoch,
+                usage,
+            })
+        });
+        if news.is_none() {
+            measured.due = Some(now + MEASURE_EVERY);
+        }
+        news
+    }
+
+    /// A control on an earlier version refuses the report. Ask again later.
+    pub(crate) fn measured(&self, report: UsageReport, accepted: bool, now: Instant) {
+        if let Ok(mut measured) = self.usage.lock() {
+            measured.answered(&report, accepted, now);
+        }
     }
 
     /// Let writes to volumes that a lost executor left paused continue.
@@ -97,7 +188,12 @@ impl ServiceWriters {
             unpin(&mut runtime, work)
         };
         let releasing = dispatch.operation == VolumeOperation::Detach;
-        let slot = if releasing {
+        let growing = dispatch.operation == VolumeOperation::Grow;
+        let slot = if growing {
+            // A restarted executor has no writer. It cannot grow under the
+            // old one, which control stops and detaches first.
+            slots.get_mut(&key).ok_or(HELD)?
+        } else if releasing {
             let Some(slot) = slots.get_mut(&key) else {
                 driver
                     .recover_service_writer(self.host, job, before_release, |file| {
@@ -140,17 +236,25 @@ impl ServiceWriters {
         }
         let action = if releasing {
             ServiceVolumeAction::Release
+        } else if growing {
+            ServiceVolumeAction::Grow
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
         if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
+            let full = growing && reason == VolumeHold::Fault(VolumeFault::Full);
             // The next sweep attaches once the disk lock is free.
-            if !releasing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+            if !releasing && !growing && reason == VolumeHold::Fault(VolumeFault::Busy) {
                 if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
                     reason = VolumeHold::Fault(fault);
                 }
             }
-            return Err(self.hold(job.object.id, reason));
+            let held = self.hold(job.object.id, reason);
+            return if full {
+                Ok(receipt.without_room())
+            } else {
+                Err(held)
+            };
         }
         self.free(job.object.id);
         Ok(receipt)
@@ -239,5 +343,69 @@ impl ServiceWriters {
             holder.bind(&mut runtime, &member, path).map_err(|_| HELD)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_news, Measured, UsageReport, VolumeUsage, MEASURE_EVERY};
+    use std::time::{Duration, Instant};
+    use uuid::Uuid;
+
+    fn used(used_bytes: u64) -> VolumeUsage {
+        VolumeUsage {
+            total_bytes: 10_000,
+            used_bytes,
+            available_bytes: 10_000 - used_bytes,
+        }
+    }
+
+    fn report(volume: Uuid, used_bytes: u64) -> UsageReport {
+        UsageReport {
+            volume,
+            copy: Uuid::nil(),
+            epoch: 1,
+            usage: used(used_bytes),
+        }
+    }
+
+    #[test]
+    fn a_volume_that_keeps_changing_does_not_hide_the_others() {
+        let [busy, quiet] = [1, 2].map(Uuid::from_u128);
+        let start = Instant::now();
+        let mut measured = Measured::default();
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
+        assert!(measured.wants(busy, 1, &used(500), start));
+        measured.answered(&report(busy, 500), true, start);
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [quiet, busy]);
+        // It is reported again after a while, or at once for a new attachment.
+        let soon = start + MEASURE_EVERY - Duration::from_secs(1);
+        assert!(!measured.wants(busy, 1, &used(9_500), soon));
+        assert!(measured.wants(busy, 2, &used(500), soon));
+        let later = start + MEASURE_EVERY;
+        assert!(measured.wants(busy, 1, &used(9_500), later));
+        assert!(!measured.wants(busy, 1, &used(501), later));
+        measured.answered(&report(quiet, 500), true, soon);
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [busy, quiet]);
+        // One whose report is refused, because it is being detached, waits its
+        // turn as well.
+        measured.answered(&report(busy, 9_500), false, later);
+        assert_eq!(measured.in_turn([busy, quiet].into_iter()), [quiet, busy]);
+        assert!(measured.wants(busy, 1, &used(9_500), later));
+    }
+
+    #[test]
+    fn usage_is_news_only_when_it_tells_people_something() {
+        assert!(!is_news(&used(500), &used(599)));
+        assert!(is_news(&used(500), &used(600)));
+        assert!(is_news(&used(600), &used(500)));
+        // The last bytes before nearly full, and back.
+        assert!(is_news(&used(9_000), &used(9_001)));
+        assert!(is_news(&used(9_001), &used(9_000)));
+        let larger = VolumeUsage {
+            total_bytes: 20_000,
+            ..used(500)
+        };
+        assert!(is_news(&used(500), &larger));
     }
 }

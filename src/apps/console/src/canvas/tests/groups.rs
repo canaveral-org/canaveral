@@ -38,6 +38,42 @@ impl Stage {
         window.render_frame(cx);
     }
 
+    /// A collapsed group with a counter and the readout. Each has a line to a
+    /// block outside it, and that of the readout ends at this port.
+    fn mixed_shelf(&self, port: &str, window: &mut Window, cx: &mut App) {
+        let other = BlockId(8);
+        self.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                let place = BlockPosition { x: 400., y: 300. };
+                canvas
+                    .observe_block_at(other, readout::KIND, place)
+                    .unwrap();
+                canvas.create_group(SHELF, "Shelf").unwrap();
+                for block in [COUNTER, READOUT] {
+                    canvas.set_block_group(block, Some(SHELF)).unwrap();
+                }
+                for (from, end) in [
+                    (COUNTER, endpoint(other, readout::INPUT)),
+                    (OTHER_COUNTER, endpoint(READOUT, port)),
+                ] {
+                    let start = endpoint(from, counter::OUTPUT);
+                    canvas.observe_connection(start, end).unwrap();
+                }
+            });
+            view.fold(SHELF, true, cx);
+        });
+        window.render_frame(cx);
+    }
+
+    /// The block that the line being drawn starts at.
+    fn starts_from(&self, cx: &App) -> Option<BlockId> {
+        let view = self.view.read(cx);
+        match &view.gesture {
+            Gesture::Connect(connect) => Some(view.scene.dot(connect.from).block),
+            _ => None,
+        }
+    }
+
     fn collapse(&self, window: &mut Window, cx: &mut App) {
         self.view.update(cx, |view, cx| view.fold(SHELF, true, cx));
         window.render_frame(cx);
@@ -113,34 +149,10 @@ fn a_collapsed_group_stands_for_its_blocks(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_line_starts_at_the_block_of_a_group_that_allows_it(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
-        let other = BlockId(8);
-        stage.view.update(cx, |view, cx| {
-            view.update(cx, |canvas| {
-                let place = BlockPosition { x: 400., y: 300. };
-                canvas
-                    .observe_block_at(other, readout::KIND, place)
-                    .unwrap();
-                canvas.create_group(SHELF, "Shelf").unwrap();
-                for block in [COUNTER, READOUT] {
-                    canvas.set_block_group(block, Some(SHELF)).unwrap();
-                }
-                for (from, to) in [(COUNTER, other), (OTHER_COUNTER, READOUT)] {
-                    let start = endpoint(from, counter::OUTPUT);
-                    canvas
-                        .observe_connection(start, endpoint(to, readout::INPUT))
-                        .unwrap();
-                }
-            });
-            view.fold(SHELF, true, cx);
-        });
-        window.render_frame(cx);
-        let start = |keys_pressed: &[&str], window: &mut Window, cx: &mut App| {
-            keys(keys_pressed, window, cx);
-            let view = stage.view.read(cx);
-            match &view.gesture {
-                Gesture::Connect(connect) => Some(view.scene.dot(connect.from).block),
-                _ => None,
-            }
+        stage.mixed_shelf(readout::MULTIPLE_INPUT, window, cx);
+        let start = |pressed: &[&str], window: &mut Window, cx: &mut App| {
+            keys(pressed, window, cx);
+            stage.starts_from(cx)
         };
         // The readout is on the left, so it comes first.
         assert_eq!(start(&["c"], window, cx), Some(READOUT));
@@ -160,6 +172,47 @@ fn a_line_starts_at_the_block_of_a_group_that_allows_it(cx: &mut TestAppContext)
         stage.refresh(cx);
         assert_eq!(start(&["c"], window, cx), None);
         assert_eq!(stage.notice(cx).as_deref(), Some("Not now."));
+    });
+}
+
+#[gpui_kit::test]
+fn a_line_from_a_group_passes_a_full_port_and_names_its_block(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.mixed_shelf(readout::INPUT, window, cx);
+        for _ in 0..2 {
+            keys(&["c"], window, cx);
+            assert_eq!(stage.starts_from(cx), Some(COUNTER));
+            let words = format!("Drawing a line from Counter 1, {}. ", counter::OUTPUT);
+            let spoken = stage.spoken(cx);
+            assert!(spoken.starts_with(&words), "{spoken}");
+        }
+        keys(&["escape"], window, cx);
+
+        // When nothing else is free, it says that the port is full.
+        let full = "This port has reached its connection limit.";
+        let refusal = Err(Refusal::new("Not now."));
+        let not_now = Some((Action::ConnectFrom, Some(refusal)));
+        stage.counter.action_override.replace(not_now);
+        stage.refresh(cx);
+        keys(&["c"], window, cx);
+        assert_eq!(stage.starts_from(cx), None);
+        assert_eq!(stage.notice(cx).as_deref(), Some(full));
+
+        // The end of a line has the name of the block as well.
+        stage.counter.action_override.take();
+        stage.refresh(cx);
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(OTHER_COUNTER), cx));
+        keys(&["c"], window, cx);
+        assert_eq!(stage.starts_from(cx), Some(OTHER_COUNTER));
+        let mut ends = Vec::new();
+        for _ in 0..8 {
+            keys(&["shift-down"], window, cx);
+            ends.push(stage.spoken(cx));
+        }
+        let end = format!("Shelf, Readout, {}. {full}", readout::INPUT);
+        assert!(ends.contains(&end), "{ends:?}");
     });
 }
 

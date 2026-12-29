@@ -6,7 +6,10 @@ use std::time::Duration;
 
 use canaveral_console::{
     api::Session,
-    model::{route::Route, text::map as words},
+    model::{
+        route::Route,
+        text::{map as words, nodes as nodes_words},
+    },
     shell::Shell,
 };
 use canaveral_sdk::testing::FakeResponse;
@@ -54,9 +57,8 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             words::NO_ROOM_SET,
             "orders data, 10 GB, healthy",
             "render, 2 copies. No machine has enough room left.",
-            // The API does not say where a virtual machine is.
-            // It may be on the one that is away.
-            "Example Builder, virtual machine, state not known",
+            // A virtual machine is on its machine too.
+            "Runs Example Builder, virtual machine, healthy; api, has a problem",
             "1 machine is away · 1 app needs attention · 1 app waits for a machine",
         ],
     );
@@ -278,6 +280,72 @@ async fn a_failed_read_of_the_last_hour_can_be_repeated(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, _) = on_map(cx, &fixture).await;
+    // Everything on this one moves.
+    fixture.answer_machine(5, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    spoken(cx, window);
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO]);
+    // The virtual machine on it is known by name.
+    assert_eq!(listed(&tree, nodes_words::RESTARTS), ["Example"]);
+    assert!(!tree.contains(nodes_words::VMS_STOP), "{tree}");
+    assert!(!tree.contains(nodes_words::STOPS), "{tree}");
+    assert!(!tree.contains(nodes_words::ADDRESSES_STAY), "{tree}");
+    assert_eq!(listed(&tree, nodes_words::MOVES), ["web"]);
+    // Nothing promises that an app that is down keeps running.
+    assert_eq!(listed(&tree, nodes_words::MOVES_UNWELL), ["api"]);
+    click(cx, window, "cancel");
+    cx.executor().advance_clock(Duration::from_secs(1));
+
+    // The data of one app is on this one, so that app cannot go. This one has
+    // public addresses too.
+    fixture.answer_machine(5, &machine_id(2));
+    click(cx, window, format!("open-{}", machine_id(2)));
+    spoken(cx, window);
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert_eq!(listed(&tree, nodes_words::MOVES), ["mailer"]);
+    assert_eq!(listed(&tree, nodes_words::STOPS), ["orders"]);
+    assert_spoken(&tree, &[nodes_words::ADDRESSES_STAY]);
+}
+
+#[gpui_kit::test]
+async fn a_virtual_machine_with_a_disk_is_not_promised_another_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    fixture.answer_machine(40, &machine_id(1));
+    click(cx, window, format!("open-{}", machine_id(1)));
+    spoken(cx, window);
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &[nodes_words::VMS_WITH_DISKS_STOP]);
+    assert!(!tree.contains(nodes_words::VMS_STOP), "{tree}");
+}
+
+/// The first word of each item in the list `name`.
+fn listed(tree: &str, name: &str) -> Vec<String> {
+    let tree: serde_json::Value = serde_json::from_str(tree).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    let is =
+        |node: &&serde_json::Value| node["aria"]["label"] == name && node["aria"]["role"] == "List";
+    let list = nodes
+        .values()
+        .find(is)
+        .unwrap_or_else(|| panic!("no {name}: {tree}"));
+    let items = list["children"].as_array().unwrap().iter();
+    items
+        .filter_map(|id| nodes[id.as_str()?]["aria"]["label"].as_str())
+        .map(|label| label.split([' ', ',']).next().unwrap().to_owned())
+        .collect()
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
@@ -350,18 +418,23 @@ fn focused_card(cx: &mut TestAppContext, window: AnyWindowHandle) -> (Point<Pixe
     .unwrap()
 }
 
+/// Goes past all that is above the map with the keyboard.
+fn to_the_first_machine(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    for _ in 0..60 {
+        press(cx, window, &["tab"]);
+        if common::focused(cx, window).starts_with("Birch.") {
+            return;
+        }
+    }
+    panic!("the keyboard does not come to the first machine");
+}
+
 #[gpui_kit::test]
 async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(40);
     let (window, shell) = on_map(cx, &fixture).await;
-    // To the first machine, past all that is above the map.
-    for _ in 0..60 {
-        press(cx, window, &["tab"]);
-        if common::focused(cx, window).starts_with("Birch.") {
-            break;
-        }
-    }
+    to_the_first_machine(cx, window);
     let (first, name) = focused_card(cx, window);
     assert_eq!(name, "Birch");
     press(cx, window, &["right"]);
@@ -390,6 +463,30 @@ async fn the_arrow_keys_go_from_machine_to_machine(cx: &mut TestAppContext) {
     press(cx, window, &["enter"]);
     let open = Route::Node(NODE_ONE.parse().unwrap());
     assert_eq!(cx.update(|cx| shell.read(cx).route()), open);
+}
+
+#[gpui_kit::test]
+async fn a_row_of_cards_does_not_break_early_with_larger_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(40);
+    let (window, _) = on_map(cx, &fixture).await;
+    cx.update(|cx| canaveral_console::kit::text_size::set(110, cx));
+    to_the_first_machine(cx, window);
+    // At these widths the cards leave next to nothing of the row.
+    for width in [866., 899., 1_524., 1_579.] {
+        let size = gpui_kit::size(gpui_kit::px(width), gpui_kit::px(800.));
+        gpui_kit::VisualTestContext::from_window(window, cx).simulate_resize(size);
+        settle(cx);
+        spoken(cx, window);
+        settle(cx);
+        press(cx, window, &["home"]);
+        let (first, name) = focused_card(cx, window);
+        assert_eq!(name, "Birch");
+        press(cx, window, &["down"]);
+        let (under, name) = focused_card(cx, window);
+        assert_ne!(name, "Birch");
+        assert_eq!(under.x, first.x, "{name} at {width}");
+    }
 }
 
 #[gpui_kit::test]

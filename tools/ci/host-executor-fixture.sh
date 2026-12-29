@@ -28,13 +28,30 @@ test_bins=$(
 sudo install -d -m 0700 -- "$fixture/service-mounts"
 sudo mount --bind "$fixture/service-mounts" "$fixture/service-mounts"
 sudo mount --make-private "$fixture/service-mounts"
+# An upgrade stops the engine and starts the new one while containers run. A
+# case asks for that with a file, and waits until the file is gone.
+restart_engine_on_request() {
+  while grep -qx "$1" <<<"$(jobs -pr)"; do
+    if sudo test -e "$fixture/restart-engine"; then
+      sudo -n kill -TERM "$engine"
+      wait "$engine" || true
+      start_container_engine
+      sudo rm -- "$fixture/restart-engine"
+    fi
+    sleep 0.2
+  done
+  wait "$1"
+}
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -48,15 +65,24 @@ do
       namespace=org-00000000000000000000000000000005 ;;
     *::enrolled_container_that_its_keeper_ended_reports_no_exit)
       namespace=org-00000000000000000000000000000006 ;;
+    *::enrolled_container_goes_on_when_its_executor_restarts)
+      namespace=org-00000000000000000000000000000007 ;;
+    *::enrolled_container_sees_its_managed_volume_grow)
+      namespace=org-00000000000000000000000000000008 ;;
+    *::enrolled_container_fills_its_managed_volume_and_goes_on)
+      namespace=org-00000000000000000000000000000009 ;;
   esac
-  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
+  # A case runs on one thread, whose usual 2 MiB is too little without
+  # optimisation.
+  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" "RUST_MIN_STACK=$((16 << 20))" unshare --net -- sh -ec '
     ip link set lo up
     sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0
     if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then
       sysctl -qw net.bridge.bridge-nf-call-iptables=0
     fi
     exec "$1" --exact "$2" --ignored --nocapture
-  ' fixture "$test_bin" "$case_name"
+  ' fixture "$test_bin" "$case_name" &
+  restart_engine_on_request "$!"
   check_container_fixture_cleanup
 done
 

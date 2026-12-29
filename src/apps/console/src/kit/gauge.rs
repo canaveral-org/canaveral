@@ -1,6 +1,10 @@
 //! A ring for what is in use, with a mark on it for what is reserved.
 
-use std::{f32::consts::TAU, sync::Arc, time::Duration};
+use std::{
+    f32::consts::TAU,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     canvas, component::ActiveTheme as _, div, ease_in_out, point, px, Animation, AnimationExt as _,
@@ -43,32 +47,56 @@ struct Moving {
 /// What is in use and what is reserved.
 type Parts = [Option<f32>; 2];
 
-/// Where a ring comes from and goes to, and how often it changed.
+/// How long a ring is on its way.
+const TIME: Duration = Duration::from_millis(400);
+
+/// Where a ring comes from and goes to, since when, and how often it changed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Way {
     from: Parts,
     to: Parts,
+    since: Instant,
     changes: usize,
 }
 
 impl Way {
     /// A ring that is new is where it should be.
-    fn new(to: Parts) -> Self {
+    fn new(to: Parts, now: Instant) -> Self {
         Self {
             from: to,
             to,
+            since: now,
             changes: 0,
         }
     }
 
-    fn turn(&mut self, to: Parts) {
+    /// Goes to `to` from where the ring is now. What is in use and what is
+    /// reserved come one after the other, so it can still be on its way.
+    fn turn(&mut self, to: Parts, now: Instant) {
         if self.to != to {
             *self = Self {
-                from: self.to,
+                from: self.at(self.done(now)),
                 to,
+                since: now,
                 changes: self.changes + 1,
             };
         }
+    }
+
+    /// As [`Self::turn`], or without a way when rings stay `still`. Then
+    /// nothing is left to repeat when motion is wanted again.
+    fn follow(&mut self, to: Parts, now: Instant, still: bool) {
+        if still {
+            *self = Self::new(to, now);
+        } else {
+            self.turn(to, now);
+        }
+    }
+
+    /// How much of the way is done.
+    fn done(&self, now: Instant) -> f32 {
+        let passed = now.saturating_duration_since(self.since);
+        ease_in_out((passed.as_secs_f32() / TIME.as_secs_f32()).min(1.))
     }
 
     /// Where the ring is when so much of the way is `done`. It does not grow
@@ -85,9 +113,11 @@ impl Way {
 impl RenderOnce for Moving {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let to = self.to;
-        let way = window.use_keyed_state(self.id.clone(), cx, |_, _| Way::new(to));
+        let now = Instant::now();
+        let still = cx.reduce_motion();
+        let way = window.use_keyed_state(self.id.clone(), cx, |_, _| Way::new(to, now));
         let way = way.update(cx, |way, _| {
-            way.turn(to);
+            way.follow(to, now, still);
             *way
         });
         let color = self.color;
@@ -112,11 +142,11 @@ impl RenderOnce for Moving {
             this.child(layer(band)).child(ring(used)).child(layer(mark))
         };
         let gauge = div().relative().flex_none().size(super::points(self.size));
-        if way.changes == 0 || cx.reduce_motion() {
+        if way.changes == 0 {
             return draw(gauge, 1.).into_any_element();
         }
         let id = ElementId::NamedChild(Arc::new(self.id), format!("change-{}", way.changes).into());
-        let change = Animation::new(Duration::from_millis(400)).with_easing(ease_in_out);
+        let change = Animation::new(TIME).with_easing(ease_in_out);
         gauge.with_animation(id, change, draw).into_any_element()
     }
 }
@@ -165,11 +195,12 @@ mod tests {
 
     #[test]
     fn a_ring_moves_from_where_it_was_to_where_it_is() {
-        let mut way = Way::new([Some(0.2), Some(0.4)]);
+        let now = Instant::now();
+        let mut way = Way::new([Some(0.2), Some(0.4)], now);
         // The same numbers again are no change.
-        way.turn([Some(0.2), Some(0.4)]);
+        way.turn([Some(0.2), Some(0.4)], now);
         assert_eq!(way.changes, 0);
-        way.turn([Some(0.6), Some(0.4)]);
+        way.turn([Some(0.6), Some(0.4)], now);
         assert_eq!(way.changes, 1);
         assert_eq!(way.at(0.), [Some(0.2), Some(0.4)]);
         assert_eq!(way.at(1.), [Some(0.6), Some(0.4)]);
@@ -178,11 +209,40 @@ mod tests {
     }
 
     #[test]
+    fn a_ring_that_is_still_on_its_way_goes_on_from_there() {
+        let start = Instant::now();
+        let mut way = Way::new([Some(0.2), Some(0.4)], start);
+        way.turn([Some(0.6), Some(0.4)], start);
+        // What is reserved comes when half the time is over.
+        way.turn([Some(0.6), Some(0.8)], start + TIME / 2);
+        let [used, reserved] = way.at(0.);
+        assert!((used.unwrap() - 0.4).abs() < 1e-3, "{used:?}");
+        assert_eq!(reserved, Some(0.4));
+        assert_eq!(way.at(1.), [Some(0.6), Some(0.8)]);
+        // Once it has arrived, it starts from there.
+        way.turn([Some(0.1), Some(0.8)], start + TIME * 3);
+        assert_eq!(way.at(0.), [Some(0.6), Some(0.8)]);
+    }
+
+    #[test]
+    fn a_ring_repeats_nothing_after_less_motion() {
+        let now = Instant::now();
+        let mut way = Way::new([Some(0.2), None], now);
+        way.follow([Some(0.6), None], now, false);
+        assert_eq!(way.changes, 1);
+        way.follow([Some(0.8), None], now, true);
+        assert_eq!((way.changes, way.at(0.)), (0, [Some(0.8), None]));
+        way.follow([Some(0.8), None], now, false);
+        assert_eq!(way.changes, 0);
+    }
+
+    #[test]
     fn a_ring_does_not_move_out_of_what_was_not_known() {
-        let mut way = Way::new([None, Some(0.4)]);
-        way.turn([Some(0.6), None]);
+        let now = Instant::now();
+        let mut way = Way::new([None, Some(0.4)], now);
+        way.turn([Some(0.6), None], now);
         assert_eq!(way.at(0.), [Some(0.6), None]);
-        way.turn([None, None]);
+        way.turn([None, None], now);
         assert_eq!(way.at(0.), [None, None]);
     }
 }

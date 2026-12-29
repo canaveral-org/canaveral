@@ -194,8 +194,11 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         id: Uuid::from_u128(1_010),
     };
     let created = Mutation::CreateVolume {
+        snapshot_id: None,
+        manager: Default::default(),
         object: volume,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4_096,
             placement: VolumePlacement::Scheduled,
         },

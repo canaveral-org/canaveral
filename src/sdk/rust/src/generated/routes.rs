@@ -478,6 +478,36 @@ pub(crate) const READ_NODE_LOG: Route = Route {
     body: false,
 };
 
+/// `getNodeNetwork`: `GET /nodes/{nodeId}/system/network`
+pub(crate) const GET_NODE_NETWORK: Route = Route {
+    operation_id: "getNodeNetwork",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/network",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setNodeNetwork`: `PUT /nodes/{nodeId}/system/network`
+pub(crate) const SET_NODE_NETWORK: Route = Route {
+    operation_id: "setNodeNetwork",
+    method: "PUT",
+    path: "/nodes/{nodeId}/system/network",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `keepNodeNetwork`: `POST /nodes/{nodeId}/system/network/keep`
+pub(crate) const KEEP_NODE_NETWORK: Route = Route {
+    operation_id: "keepNodeNetwork",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/network/keep",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
 pub(crate) const RESTART_NODE: Route = Route {
     operation_id: "restartNode",
@@ -1408,6 +1438,16 @@ pub(crate) const CONNECT_SERVICE: Route = Route {
     body: false,
 };
 
+/// `restartService`: `POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart`
+pub(crate) const RESTART_SERVICE: Route = Route {
+    operation_id: "restartService",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
 pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
     operation_id: "listSystemImages",
@@ -1498,6 +1538,46 @@ pub(crate) const OPEN_VM_SSH: Route = Route {
     body: false,
 };
 
+/// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
+pub(crate) const LIST_VOLUME_SNAPSHOTS: Route = Route {
+    operation_id: "listVolumeSnapshots",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const GET_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "getVolumeSnapshot",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createVolumeSnapshot`: `PUT /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const CREATE_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "createVolumeSnapshot",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `deleteVolumeSnapshot`: `DELETE /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const DELETE_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "deleteVolumeSnapshot",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`
 pub(crate) const LIST_VOLUMES: Route = Route {
     operation_id: "listVolumes",
@@ -1528,9 +1608,9 @@ pub(crate) const CREATE_VOLUME: Route = Route {
     body: true,
 };
 
-/// `growVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const GROW_VOLUME: Route = Route {
-    operation_id: "growVolume",
+/// `editVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
+pub(crate) const EDIT_VOLUME: Route = Route {
+    operation_id: "editVolume",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
     query: &[],
@@ -1568,11 +1648,31 @@ pub(crate) const DISCARD_VOLUME_COPY: Route = Route {
     body: true,
 };
 
+/// `manageVolume`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management`
+pub(crate) const MANAGE_VOLUME: Route = Route {
+    operation_id: "manageVolume",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`
 pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `previewVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview`
+pub(crate) const PREVIEW_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "previewVolumeSnapshot",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview",
     query: &[],
     versioned: false,
     body: false,
@@ -1707,6 +1807,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GO_BACK_NODE_SYSTEM,
     GET_NODE_HARDWARE,
     READ_NODE_LOG,
+    GET_NODE_NETWORK,
+    SET_NODE_NETWORK,
+    KEEP_NODE_NETWORK,
     RESTART_NODE,
     RESTART_NODE_SERVICE,
     LIST_NODE_SERVICES,
@@ -1800,6 +1903,7 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
+    RESTART_SERVICE,
     LIST_SYSTEM_IMAGES,
     LIST_VMS,
     GET_VM,
@@ -1809,14 +1913,20 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_VM,
     OPEN_VM_SCREEN,
     OPEN_VM_SSH,
+    LIST_VOLUME_SNAPSHOTS,
+    GET_VOLUME_SNAPSHOT,
+    CREATE_VOLUME_SNAPSHOT,
+    DELETE_VOLUME_SNAPSHOT,
     LIST_VOLUMES,
     GET_VOLUME,
     CREATE_VOLUME,
-    GROW_VOLUME,
+    EDIT_VOLUME,
     DELETE_VOLUME,
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
+    MANAGE_VOLUME,
     GET_VOLUME_RECOVERY,
+    PREVIEW_VOLUME_SNAPSHOT,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,

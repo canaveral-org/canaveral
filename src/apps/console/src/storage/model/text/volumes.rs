@@ -1,6 +1,6 @@
 //! What the Storage screen says of the volumes of a project.
 
-use canaveral_sdk::types::{VolumeCondition, VolumeResource, VolumeState};
+use canaveral_sdk::types::{Id, VolumeCondition, VolumeResource, VolumeState};
 
 use crate::model::{format, look::Tone, volumes::VolumeRow};
 
@@ -13,7 +13,12 @@ pub const SERVICES_UNKNOWN: &str = "Services not read";
 
 /// The name a volume gets when nothing else names it.
 pub fn name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
+    unnamed(volume.id)
+}
+
+/// The same, for one that is not read yet.
+pub fn unnamed(id: Id) -> String {
+    let id = id.to_string();
     format!("volume-{}", &id[id.len() - 12..])
 }
 
@@ -62,7 +67,7 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
     if volume.state == VolumeState::Deleting {
         return (Tone::Busy, REMOVING.into());
     }
-    let worst = volume.conditions.iter().map(condition);
+    let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
         return (tone, words);
     }
@@ -80,20 +85,25 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
 pub const NOT_ATTACHED: &str = "Not attached";
 const REMOVING: &str = "Being removed";
 
-fn condition(condition: &VolumeCondition) -> (u8, Tone, String) {
+fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
     use VolumeCondition::*;
     let (rank, tone, words) = match condition {
         AllocationPending => (1, Tone::Busy, "Choosing a machine"),
         ProvisionPending => (1, Tone::Busy, "Being made"),
         AttachmentPending => (1, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
+        RestorePending => (2, Tone::Busy, "Being filled from a snapshot"),
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
+        NearlyFull => (4, Tone::Warning, "Nearly full"),
+        NodeFull => (4, Tone::Warning, "Its machine is full"),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The machine refused it"),
+        // Who manages it says nothing about how it does.
+        ManagementDrift => return None,
         // A newer cluster can say more than this Console knows.
-        Unknown(other) => return (0, Tone::Idle, format!("Other state ({other})")),
+        Unknown(other) => return Some((0, Tone::Idle, format!("Other state ({other})"))),
     };
-    (rank, tone, words.into())
+    Some((rank, tone, words.into()))
 }

@@ -187,7 +187,7 @@ pub(super) fn report_permit(
     }
 }
 
-fn replica_span(
+pub(super) fn replica_span(
     reader: &impl Reader,
     object: Object,
     value: &PermanentResource,
@@ -395,6 +395,50 @@ fn ensure_unbound(
     Ok(())
 }
 
+/// Forgets an extra copy that has given its reservation back.
+pub(super) fn forget_standin(
+    reader: &impl Reader,
+    object: Object,
+    mut value: PermanentResource,
+    slot: u16,
+) -> Decision<Plan> {
+    let mut plan = Plan::new(Applied::Empty);
+    let mut runs = runs(reader, object)?;
+    if prune_runs(&mut plan, reader, object, &value, &mut runs, |run| {
+        run.work.replica == slot
+    })? {
+        project_run_conditions(&mut value, &runs);
+    }
+    if !confirmed(reader, object, &value, slot)?
+        || runs.values().any(|run| run.work.replica == slot)
+    {
+        return Err(ErrorCode::PermanentBusy.into());
+    }
+    if let Some(permit) = report_permit(reader, object, slot)? {
+        storage::ensure_detached(reader, permit)?;
+        plan.put(
+            RecordKey::PermanentExecutionFence(permit.id),
+            Record::Pruned,
+        );
+        plan.put(RecordKey::PermanentPermit(object, slot), Record::Pruned);
+    }
+    plan.stage(container::stage_progress(object, slot, None));
+    put_restart(&mut plan, object, slot, None);
+    put_restart_streak(&mut plan, object, slot);
+    container::moves::forget(&mut plan, reader, object, slot)?;
+    if value.spec.stopped() {
+        let span = replica_span(reader, object, &value)?;
+        let span = (span > value.spec.replica_count()).then_some(span);
+        let mut left = container::moves::standin_slots(reader, object)?;
+        left.retain(|standin| *standin != slot);
+        project_retiring(&mut plan, reader, object, &mut value, span, &left)?;
+    }
+    value.observed.retain(|report| report.replica != slot);
+    publish(&mut plan, object, value)?;
+    plan.outcome = Applied::Empty;
+    Ok(plan)
+}
+
 fn validate_spec(
     kind: PermanentKind,
     spec: &PermanentSpec,
@@ -468,6 +512,29 @@ fn reservation_for_permit(
     Ok(None)
 }
 
+/// Whether an extra copy makes up for a desired one that is stopping or
+/// starting: as many copies are ready as the service asks for. Only a report
+/// from above the desired slots without a scale-down comes from an extra copy.
+fn covered(value: &PermanentResource) -> bool {
+    let desired = value.spec.replica_count();
+    value
+        .observed
+        .iter()
+        .any(|report| report.replica >= desired)
+        && !value
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::ScalingDown)
+        && value
+            .observed
+            .iter()
+            .filter(|report| {
+                report.generation == value.generation && report.state == ReplicaState::Ready
+            })
+            .count()
+            >= usize::from(desired)
+}
+
 fn conditions(value: &PermanentResource) -> Vec<PermanentCondition> {
     use PermanentConditionType::*;
     let mut result = BTreeSet::new();
@@ -489,11 +556,13 @@ fn conditions(value: &PermanentResource) -> Vec<PermanentCondition> {
     if current.clone().count() < usize::from(value.spec.replica_count()) {
         result.insert(ReadinessPending);
     }
+    let covered = covered(value);
     for report in &value.observed {
         match report.state {
             ReplicaState::Uncertain => {
                 result.insert(HostUncertain);
             }
+            _ if covered => {}
             ReplicaState::NotReady | ReplicaState::Stopped
                 if expected && report.generation == value.generation =>
             {
@@ -514,18 +583,21 @@ fn conditions(value: &PermanentResource) -> Vec<PermanentCondition> {
 /// Commit what an edit or a finished replica leaves retiring: `span` when
 /// slots above the desired count are still held. A stopped service records
 /// since when it is stopping or stopped, and drops conditions about running.
+/// It is not stopped while one of the extra copies in `standins` is left.
 fn project_retiring(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
     value: &mut PermanentResource,
     span: Option<u16>,
+    standins: &[u16],
 ) -> StorageResult<()> {
     use PermanentConditionType::{ScalingDown, Stopped, Stopping};
     put_replica_span(plan, object, span);
+    let stopping = span.is_some() || !standins.is_empty();
     let wanted = match (value.spec.stopped(), span) {
-        (true, Some(_)) => Some(Stopping),
-        (true, None) => Some(Stopped),
+        (true, _) if stopping => Some(Stopping),
+        (true, _) => Some(Stopped),
         (false, Some(_)) => Some(ScalingDown),
         (false, None) => None,
     };
@@ -542,7 +614,7 @@ fn project_retiring(
             !is_volume_condition(condition)
                 && condition.reason != container::placement::IMAGE_RESOLUTION_UNCONFIRMED
                 // A replica that is gone has nothing left to resolve.
-                && (span.is_some() || condition.kind == Stopped)
+                && (stopping || condition.kind == Stopped)
         });
     }
     if let Some(kind) = wanted.filter(|_| !known) {
@@ -769,6 +841,13 @@ pub(super) fn drain(plan: &mut Plan, reader: &impl Reader, node: NodeActor) -> S
         Record::ExecutionRevision(through),
     );
     Ok(())
+}
+
+/// Whether `work` got its permit before the last drain of its node. That stays
+/// so after the drain is over.
+pub(super) fn drained(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+    let through = execution_revision(reader, RecordKey::PermanentDrain(work.node()))?;
+    Ok(through >= work.permit.id)
 }
 
 pub(in crate::apply) fn runs(
@@ -1098,9 +1177,11 @@ fn validate_report(
 ) -> Decision<()> {
     let stopped = report.state == ReplicaState::Stopped;
     let slot = slot_resource(reader, object, value, report.replica)?;
+    let moved = container::moves::slot(reader, object, value, report.replica)?;
     if report.generation != permit.generation
-        || report.replica >= replica_span(reader, object, value)?
-        || (!stopped && report.replica >= slot.spec.replica_count())
+        || (!moved.standin && report.replica >= replica_span(reader, object, value)?)
+        || (!stopped
+            && (moved.withdrawn || (!moved.standin && report.replica >= slot.spec.replica_count())))
         || !(1..=MAX_API_INTEGER).contains(&report.sequence)
         || (!stopped
             && (value.state == PermanentState::Deleting || report.generation != slot.generation))
@@ -1112,7 +1193,9 @@ fn validate_report(
     }
     if !stopped
         && (execution_revision(reader, RecordKey::PermanentFence(actor))? >= permit.id
-            || execution_revision(reader, RecordKey::PermanentDrain(actor))? >= permit.id
+            // A service leaves a draining host copy by copy instead.
+            || (value.spec.kind() != PermanentKind::Service
+                && execution_revision(reader, RecordKey::PermanentDrain(actor))? >= permit.id)
             || runs(reader, object)?
                 .get(&permit.id)
                 .is_some_and(|run| run.retiring)
@@ -2086,6 +2169,7 @@ struct Authorised {
     protection: PermanentProtection,
     permit: Option<ReportPermit>,
     runnable: bool,
+    moved: container::moves::SlotMove,
 }
 
 fn authorise(
@@ -2117,11 +2201,14 @@ fn authorise(
     {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
-    let resource = slot_resource(reader, object, &row(reader, object)?, replica)?.into_owned();
+    let value = row(reader, object)?;
+    let resource = slot_resource(reader, object, &value, replica)?.into_owned();
     let protection = protection(reader, object)?;
+    let moved = container::moves::slot(reader, object, &value, replica)?;
     let runnable = match permit {
         Some(grant)
             if grant.node == actor
+                && !moved.withdrawn
                 && grant.protection == protection
                 && (protection == PermanentProtection::Local
                     || (resource.spec.cluster_vm() && cluster_vm_host(&caller)))
@@ -2139,10 +2226,10 @@ fn authorise(
             let request = resource.spec.placement_for(resource.project, &caller);
             match request {
                 Some(request)
-                    if standing.admits(grant)
+                    if standing.admits(grant, resource.spec.kind())
                         && grant.generation == resource.generation
                         && resource.state == PermanentState::Desired
-                        && replica < resource.spec.replica_count()
+                        && (moved.standin || replica < resource.spec.replica_count())
                         && standing.host_roles.contains(&request.role) =>
                 {
                     match reservation_for_permit(reader, object, &resource, replica, &caller) {
@@ -2164,6 +2251,7 @@ fn authorise(
         protection,
         permit,
         runnable,
+        moved,
     })
 }
 
@@ -2197,6 +2285,7 @@ pub(super) fn execution(
         protection,
         permit,
         runnable,
+        moved,
     } = authorise(reader, identity, object, replica)?;
     let slot = crate::cluster_records::slot_reservation(reader, object, replica)?;
     // Compute owns the in-place restart of a virtual machine that a local
@@ -2250,6 +2339,8 @@ pub(super) fn execution(
             &visible_runs,
         )?,
         retiring_replica: retiring_replica(reader, object, &resource)?,
+        standin: moved.standin,
+        withdrawn: moved.withdrawn,
         resource,
         permit,
         runnable,
@@ -2517,11 +2608,12 @@ pub(super) fn bind_slot(
     {
         return Err(ErrorCode::NoEligibleNode.into());
     }
+    let wanted = container::moves::wanted(reader, slot.object, &value, slot.replica)?;
     let value = slot_resource(reader, slot.object, &value, slot.replica)?;
     let expected = value.spec.placement_for(value.project, node);
     if value.state != PermanentState::Desired
         || value.generation != slot.generation
-        || slot.replica >= value.spec.replica_count()
+        || !wanted
         || !expected.is_some_and(|expected| {
             expected.architecture == request.architecture
                 && expected.role == request.role
@@ -2721,7 +2813,7 @@ pub(super) fn prepare_under(
             ingress_routes: Vec::new(),
         };
         if spec.stopped() {
-            project_retiring(&mut plan, reader, object, &mut value, None)?;
+            project_retiring(&mut plan, reader, object, &mut value, None, &[])?;
         }
         publish(&mut plan, object, value)?;
         redact_write(&mut plan, identity);
@@ -2816,6 +2908,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for `internetAccess` before schema 72.
+            if kind == PermanentKind::Service
+                && !rules.service_internet()
+                && merged.pointer("/workload/config/internetAccess").is_some()
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             let spec = PermanentSpec::decode_write(merged)?;
             // Likewise for a volume destination before schema 59.
             if !rules.service_volume_destinations()
@@ -2885,6 +2984,11 @@ pub(super) fn prepare_under(
                 if retiring && !stop && (!count_only || next_count > previous_count) {
                     return Err(ErrorCode::PermanentBusy.into());
                 }
+                // An extra copy keeps its slot number until it is gone.
+                let standins = container::moves::standin_slots(reader, object)?;
+                if standins.iter().any(|slot| *slot < next_count) {
+                    return Err(ErrorCode::PermanentBusy.into());
+                }
                 let mut held = span;
                 if count_only && !(retiring && next_count > previous_count) {
                     if next_count > previous_count {
@@ -2907,6 +3011,10 @@ pub(super) fn prepare_under(
                         (true, false) => next_count,
                         (false, _) => 0,
                     };
+                    // Every copy must be stopped, the extra ones too.
+                    if !same_shape && !standins.is_empty() {
+                        return Err(ErrorCode::PermanentBusy.into());
+                    }
                     ensure_unbound(&mut plan, reader, object, &value, first..span)?;
                     let mut runs = runs(reader, object)?;
                     if prune_runs(&mut plan, reader, object, &value, &mut runs, |run| {
@@ -2949,7 +3057,8 @@ pub(super) fn prepare_under(
                 value.spec = spec;
                 if kind == PermanentKind::Service || stop {
                     let span = (held > next_count).then_some(held);
-                    project_retiring(&mut plan, reader, object, &mut value, span)?;
+                    project_retiring(&mut plan, reader, object, &mut value, span, &standins)?;
+                    container::moves::end_unneeded(&mut plan, reader, object, &value)?;
                 }
                 if *manager != value.managed_by {
                     value.drift = Some(*manager);
@@ -2984,7 +3093,7 @@ pub(super) fn prepare_under(
             let slot = slot_resource(reader, object, &value, *replica)?.into_owned();
             if value.state != PermanentState::Desired
                 || *generation != slot.generation
-                || *replica >= slot.spec.replica_count()
+                || !container::moves::wanted(reader, object, &value, *replica)?
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
@@ -3173,7 +3282,8 @@ pub(super) fn prepare_under(
             put_restart_streak(&mut plan, object, *replica);
             let remaining = *replica;
             let span = (remaining > value.spec.replica_count()).then_some(remaining);
-            project_retiring(&mut plan, reader, object, &mut value, span)?;
+            let standins = container::moves::standin_slots(reader, object)?;
+            project_retiring(&mut plan, reader, object, &mut value, span, &standins)?;
             update_quota(
                 &mut plan,
                 reader,
@@ -3189,7 +3299,9 @@ pub(super) fn prepare_under(
             if span > value.spec.replica_count() {
                 return Err(ErrorCode::PermanentBusy.into());
             }
-            if value.state != PermanentState::Deleting {
+            if value.state != PermanentState::Deleting
+                || !container::moves::standin_slots(reader, object)?.is_empty()
+            {
                 return Err(ErrorCode::PermanentBusy.into());
             }
             let mut runs = runs(reader, object)?;
@@ -3276,6 +3388,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     // A service scale-down keeps the retiring ordinals charged and assignable
     // until each one finishes, from the highest down.
     let mut spans = BTreeMap::new();
+    let mut standins = BTreeMap::new();
     let mut cleanup_runs = BTreeSet::new();
     // Execution evidence: health records and the permits of tracked or
     // cleanup runs that may own them.
@@ -3286,7 +3399,10 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             (RecordKey::ServiceReplicaSpan(object), Record::ServiceReplicaSpan(span)) => {
                 spans.insert(*object, *span);
             }
-            (RecordKey::ServiceReplicaSpan(_), row) => {
+            (RecordKey::ServiceMoves(object), Record::ServiceMoves(moves)) => {
+                standins.insert(*object, moves.standins.clone());
+            }
+            (RecordKey::ServiceReplicaSpan(_) | RecordKey::ServiceMoves(_), row) => {
                 return fail(format!("{key:?} holds {row:?}"));
             }
             (RecordKey::ServiceHealth(id), Record::ServiceHealth(_)) => health.push(*id),
@@ -3415,6 +3531,23 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .copied()
             .unwrap_or_else(|| value.spec.replica_count())
     };
+    for (object, copies) in &standins {
+        let homes: BTreeSet<_> = copies.values().map(|copy| copy.home).collect();
+        if homes.len() != copies.len()
+            || !resources.get(object).is_some_and(|value| {
+                copies
+                    .keys()
+                    .all(|slot| (span(object, value)..MAX_SERVICE_REPLICAS).contains(slot))
+            })
+        {
+            return fail(format!("{object:?} holds invalid extra copies {copies:?}"));
+        }
+    }
+    let extra = |object: &Object, slot: u16| {
+        standins
+            .get(object)
+            .is_some_and(|copies| copies.contains_key(&slot))
+    };
     let mut expected = BTreeMap::new();
     for (object, value) in &resources {
         let charge = value.spec.with_replica_count(span(object, value)).charge();
@@ -3444,7 +3577,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             return fail(format!("{object:?} observations are not ordered by slot"));
         }
         for report in &value.observed {
-            if report.replica >= count
+            if (report.replica >= count && !extra(object, report.replica))
                 || report.permit_id == 0
                 || report.permit_id > sequence
                 || report.generation > value.generation
@@ -3461,7 +3594,9 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             }
         }
         for replica in (count..=MAX_SERVICE_REPLICAS).filter(|_| !assignments.is_empty()) {
-            if assignments.contains_key(&permanent_assignment(*object, replica)) {
+            if !extra(object, replica)
+                && assignments.contains_key(&permanent_assignment(*object, replica))
+            {
                 return fail(format!(
                     "{object:?} retired slot {replica} is still assigned"
                 ));
@@ -3482,7 +3617,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
         let Some(value) = resources.get(object) else {
             return fail(format!("permit for missing {object:?}"));
         };
-        if *replica >= span(object, value)
+        if (*replica >= span(object, value) && !extra(object, *replica))
             || permit.id == 0
             || permit.id > sequence
             || permit.generation > value.generation

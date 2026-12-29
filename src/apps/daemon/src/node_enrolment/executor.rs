@@ -58,22 +58,27 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// The spec features an executor carries out. Only one that can run virtual
-/// machines names them, and control sends them nowhere else.
+/// Every feature this executor carries out: virtual machines where it can run
+/// them, and whether the machine has a checked way to the internet now.
 #[cfg(any(target_os = "linux", test))]
-fn features(machines: bool) -> BTreeSet<&'static str> {
+fn features(internet: bool, machines: bool) -> Vec<&'static str> {
     SERVICE_FEATURES
         .into_iter()
+        .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
         .collect()
 }
 
-/// Tells the daemon beside this executor which features it carries out.
+/// Tells the daemon beside this executor which features it has.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path, machines: bool) -> Result<(), Failure> {
+pub(super) fn publish_features(
+    queue: &std::path::Path,
+    internet: bool,
+    machines: bool,
+) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features(machines),
+        &features(internet, machines),
         true,
     )
 }
@@ -247,9 +252,9 @@ impl Queue {
         save(&self.path(work, suffix), row, true)
     }
 
-    /// A directory for one execution's supervisor record. The execution's
-    /// durable cut lets a restarted executor only clean it up, so the record
-    /// serves the process that made it and nothing else reads it.
+    /// A directory for one execution's supervisor record. It only counts in
+    /// this boot: a restarted executor reads it to go on with a container
+    /// that still runs, and can only clean up one that does not.
     fn live_execution(&self, generation: Uuid) -> std::io::Result<PathBuf> {
         let directory = self.live.join(generation.to_string());
         private_file::private_state_dir(&directory)?;
@@ -406,7 +411,7 @@ impl Queue {
                         && intent
                             .requires
                             .iter()
-                            .all(|feature| features(true).contains(feature.as_str()))
+                            .all(|feature| features(true, true).contains(&feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -1965,6 +1970,7 @@ pub(super) mod tests {
                         containers: vec![],
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 images: [(
@@ -2105,7 +2111,7 @@ pub(super) mod tests {
         save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
         assert_eq!(queue.queued_intents().unwrap().len(), 1);
 
-        publish_features(&queue.root, false).unwrap();
+        publish_features(&queue.root, false, false).unwrap();
         let published: BTreeSet<String> = serde_json::from_slice(
             &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
         )

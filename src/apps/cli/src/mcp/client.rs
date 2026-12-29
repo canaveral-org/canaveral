@@ -1,22 +1,40 @@
-use super::{app::App, Failure, Options};
+use super::{
+    app::App,
+    files::{Arrival, Source},
+    video::Video,
+    Failure, Options,
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{
     ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
-    CapabilitySession, ClientOptions, Credentials, Error,
+    CapabilitySession, ClientOptions, Credentials, Error, LocalPort, LocalPortError,
+    LocalPortEvent, TargetPortAddress,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, FutureExt, StreamExt};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
+const MAX_PORTS: usize = 8;
+/// The API accepts twelve connections at a time for a lease. Two stay free for
+/// the check of a port that opens. A browser opens six to one website.
+const PORT_CONNECTIONS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A simulator can need all of the half minute that a host has for a call.
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
+/// How long to wait before asking again for output of a terminal.
+const OUTPUT_POLL: Duration = Duration::from_millis(100);
+/// How many places `oldest` tries.
+const MAX_SEEKS: usize = 64;
 /// The contract's limit of one part of a file.
 const PART_BYTES: u64 = 32 * 1024;
+/// The contract's limit of a whole file. The target itself says how large its
+/// file is, so without this it could fill the disk of this computer.
+const FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The host decides whether to repeat a tool call, so the client never does.
 pub(in crate::cli) fn limits(options: &mut ClientOptions) {
@@ -125,6 +143,40 @@ struct Claim {
     operation_id: Uuid,
     generation: u64,
     session: Option<CapabilitySession>,
+    ports: Ports,
+}
+
+/// The ports of a target that are open on this computer. They close with the
+/// claim of its lease.
+struct Ports {
+    open: HashMap<u16, OpenPort>,
+    connections: Arc<Semaphore>,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Self {
+            open: HashMap::new(),
+            connections: Arc::new(Semaphore::new(PORT_CONNECTIONS)),
+        }
+    }
+}
+
+struct OpenPort {
+    channel: Uuid,
+    local: LocalPort,
+    /// No program answered the last connection.
+    waiting: bool,
+}
+
+impl OpenPort {
+    fn describe(&mut self, port: u16) -> Value {
+        while let Some(Some(event)) = self.local.event().now_or_never() {
+            self.waiting = !matches!(event, LocalPortEvent::Connected);
+        }
+        let address = self.local.address().to_string();
+        json!({"port": port, "address": address, "waiting": self.waiting})
+    }
 }
 
 pub(super) struct Client {
@@ -194,6 +246,22 @@ impl Client {
         }
     }
 
+    /// Says whether it was open.
+    pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
+        let open = {
+            let mut leases = self.leases.lock().await;
+            let claim = leases.get_mut(&(request, lease));
+            claim.and_then(|claim| claim.ports.open.remove(&port))
+        };
+        match open {
+            Some(open) => {
+                open.local.close().await;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
         if request_ended(&state) {
@@ -253,6 +321,7 @@ impl Client {
                     operation_id: Uuid::new_v4(),
                     generation,
                     session: None,
+                    ports: Ports::default(),
                 })
             }
         };
@@ -419,6 +488,65 @@ impl Target<'_> {
         result
     }
 
+    /// Work with the open ports, unless the lease ended in the meantime.
+    async fn ports<T>(&self, work: impl FnOnce(&mut Ports) -> T) -> Result<T> {
+        let mut leases = self.client.leases.lock().await;
+        let claim = leases.get_mut(&self.scope);
+        let claim = claim.filter(|claim| claim.operation_id == self.claim_id);
+        let claim = claim.ok_or_else(|| Problem::local("not_found"))?;
+        Ok(work(&mut claim.ports))
+    }
+
+    /// Open a port of the target on this computer. One that is open already
+    /// stays as it is.
+    pub async fn open_port(&self, channel: Uuid, port: u16, wanted: Option<u16>) -> Result<Value> {
+        let known = self.ports(|ports| {
+            ports.open.retain(|_, open| !open.local.ended());
+            let same = ports.open.get_mut(&port).filter(|open| {
+                let local = open.local.address().port();
+                open.channel == channel && wanted.is_none_or(|wanted| wanted == local)
+            });
+            if let Some(open) = same {
+                return Ok(Err(open.describe(port)));
+            }
+            let old = ports.open.remove(&port);
+            if ports.open.len() >= MAX_PORTS {
+                return Err(Problem::local("port_limit"));
+            }
+            Ok(Ok((Arc::clone(&ports.connections), old)))
+        });
+        let (connections, old) = match known.await?? {
+            Ok(new) => new,
+            Err(open) => return Ok(open),
+        };
+        // The new one can ask for the same port here.
+        if let Some(old) = old {
+            old.local.close().await;
+        }
+        let target = TargetPortAddress {
+            session: self.session.clone(),
+            channel,
+            port,
+            connections,
+        };
+        let local = match LocalPort::open_target(target, wanted.unwrap_or(0)).await {
+            Ok(local) => local,
+            Err(LocalPortError::Listen(_)) => return Err(Problem::local("local_port_taken")),
+            Err(LocalPortError::Refused(error)) => {
+                let refused = Err(Problem::from_error(error, None));
+                return self.evict_if_ended(refused, false).await;
+            }
+        };
+        let mut open = OpenPort {
+            channel,
+            local,
+            waiting: false,
+        };
+        let shown = open.describe(port);
+        self.ports(|ports| ports.open.insert(port, open)).await?;
+        Ok(shown)
+    }
+
     pub async fn advertisement(&self) -> Result<Value> {
         let result = self.session.get_capabilities().await;
         let result = result
@@ -467,7 +595,7 @@ impl Target<'_> {
         })
     }
 
-    /// Like [`Self::invoke`], for an app or the elements on the screen.
+    /// Like [`Self::invoke`], for what takes a device longer.
     pub async fn invoke_slowly(
         &self,
         channel: Uuid,
@@ -483,21 +611,46 @@ impl Target<'_> {
         self.evict_if_ended(result.await, false).await
     }
 
-    /// Bring an app to a simulator and install it. The parts of its file and
-    /// the steps around them are changes with the numbers from `first` up to
-    /// [`after_install`].
+    /// Bring an app to a simulator and install it.
     pub async fn install(&self, channel: Uuid, first: u64, app: App, id: Uuid) -> Result<Value> {
-        let last = after_install(first, app.bytes) - 1;
+        let to = json!({"path": app.name, "replace": true, "mode": 0o600});
+        self.send(channel, first, app.source, to, true, id).await
+    }
+
+    /// Bring a file to the target.
+    pub async fn upload(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        id: Uuid,
+    ) -> Result<Value> {
+        self.send(channel, first, source, to, false, id).await
+    }
+
+    /// The parts of the file and the steps around them are changes with the
+    /// numbers from `first` up to [`after_upload`].
+    async fn send(
+        &self,
+        channel: Uuid,
+        first: u64,
+        source: Source,
+        to: Value,
+        install: bool,
+        id: Uuid,
+    ) -> Result<Value> {
+        let last = after_upload(first, source.bytes, install) - 1;
         let result = async {
             let mut calls = self.calls(channel, Some(id)).await?;
-            let manifest = json!({"bytes": app.bytes, "sha256": app.sha256});
-            let begin = json!({"step": "begin", "path": app.name, "manifest": manifest,
-                "replace": true, "mode": 0o600});
+            let mut begin = to.clone();
+            begin["step"] = json!("begin");
+            begin["manifest"] = json!({"bytes": source.bytes, "sha256": source.sha256});
             let begun = calls.make("files.upload", Some(first), begin).await?;
             let transfer = &begun["transfer"];
             let sent = async {
-                let (name, mut mutation) = (app.name, first);
-                let mut parts = Parts::new(app);
+                let mut mutation = first;
+                let mut parts = Parts::new(source);
                 while let Some((offset, data)) = parts.next().await? {
                     mutation += 1;
                     let part = json!({"step": "chunk", "transfer": transfer, "offset": offset,
@@ -505,10 +658,13 @@ impl Target<'_> {
                     calls.make("files.upload", Some(mutation), part).await?;
                 }
                 let finish = json!({"step": "finish", "transfer": transfer});
-                calls
+                let finished = calls
                     .make("files.upload", Some(mutation + 1), finish)
                     .await?;
-                let install = json!({"path": name});
+                if !install {
+                    return Ok(finished);
+                }
+                let install = json!({"path": to["path"]});
                 calls
                     .make("apps.install", Some(mutation + 2), install)
                     .await
@@ -523,6 +679,63 @@ impl Target<'_> {
         self.evict_if_ended(result.await, false).await
     }
 
+    /// Bring a file from the target to this computer. This takes the numbers
+    /// `first` and the one after it.
+    pub async fn download(
+        &self,
+        channel: Uuid,
+        first: u64,
+        path: &str,
+        arrival: Arrival,
+        id: Uuid,
+    ) -> Result<Manifest> {
+        let result = async {
+            let mut calls = self.calls(channel, Some(id)).await?;
+            let open = json!({"step": "open", "path": path});
+            let opened = calls.make("files.download", Some(first), open).await?;
+            let transfer = &opened["transfer"];
+            let saved = save(&mut calls, &opened, arrival).await;
+            if calls.connection.is_usable() {
+                let close = json!({"step": "close", "transfer": transfer});
+                let _ = calls.make("files.download", Some(first + 1), close).await;
+            }
+            saved
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
+    /// Stop a recording and bring it here.
+    pub async fn recording(
+        &self,
+        channel: Uuid,
+        mutation: u64,
+        id: Option<Uuid>,
+        recording: u64,
+        mut video: Video,
+    ) -> Result<u64> {
+        let result = async {
+            let mut calls = self.calls(channel, id).await?;
+            let stop = json!({"step": "stop", "recording": recording});
+            let ready = calls.make("display.record", Some(mutation), stop).await?;
+            let invalid = || Problem::local("invalid_api_response");
+            let bytes = ready["manifest"]["bytes"].as_u64().ok_or_else(invalid)?;
+            while video.bytes < bytes {
+                let read = json!({"step": "read", "recording": recording,
+                    "offset": video.bytes, "limit": PART_BYTES});
+                let part = calls.make("display.record", None, read).await?;
+                let data = part["data"].as_str().ok_or_else(invalid)?;
+                let data = STANDARD.decode(data).map_err(|_| invalid())?;
+                if data.is_empty() || part["offset"] != video.bytes {
+                    return Err(invalid());
+                }
+                video.append(&data)?;
+            }
+            video.finish(ready["manifest"]["sha256"].as_str().ok_or_else(invalid)?)?;
+            Ok(bytes)
+        };
+        self.evict_if_ended(result.await, false).await
+    }
+
     pub async fn inspect(&self, channel: Uuid, arguments: Value) -> Result<Value> {
         let call = CapabilityCall {
             channel,
@@ -532,6 +745,39 @@ impl Target<'_> {
         };
         let result = self.session.request(call).await;
         self.evict_if_ended(result.map_err(Problem::from_stream), false)
+            .await
+    }
+
+    /// Output of a terminal from `cursor`, or an empty part when none comes in
+    /// time. When the target no longer has that output, this is the oldest that
+    /// it does have.
+    pub async fn terminal(
+        &self,
+        channel: Uuid,
+        session: u64,
+        cursor: u64,
+        wait: Duration,
+    ) -> Result<Value> {
+        let reading = async {
+            let mut calls = self.calls(channel, None).await?;
+            loop {
+                let read = attach(&mut calls, session, cursor).await;
+                let output = match read {
+                    Err(problem) if problem.code == "cursor_expired" => {
+                        oldest(&mut calls, session, cursor).await?.ok_or(problem)?
+                    }
+                    read => read?,
+                }["output"]
+                    .take();
+                if output["data"] != "" || output["eof"] != false {
+                    return Ok(output);
+                }
+                tokio::time::sleep(OUTPUT_POLL).await;
+            }
+        };
+        let nothing = json!({"offset": cursor, "eof": false, "data": ""});
+        let result = tokio::time::timeout(wait, reading).await;
+        self.evict_if_ended(result.unwrap_or(Ok(nothing)), false)
             .await
     }
 
@@ -567,11 +813,85 @@ impl Calls {
     }
 }
 
-/// The first number that is free once an app of this size is installed or
-/// refused: one for each part, and one each to begin, finish, install and
-/// give up.
-pub(super) fn after_install(first: u64, bytes: u64) -> u64 {
-    first + bytes.div_ceil(PART_BYTES) + 4
+async fn attach(calls: &mut Calls, session: u64, cursor: u64) -> Result<Value> {
+    let read = json!({"session": session, "cursor": cursor});
+    calls.make("terminal.attach", None, read).await
+}
+
+/// The target tells where its output starts only to a reader who is at a place
+/// that it has. This looks for one after `expired`.
+async fn oldest(calls: &mut Calls, session: u64, expired: u64) -> Result<Option<Value>> {
+    let (mut before, mut step) = (expired, 64 * 1024);
+    for _ in 0..MAX_SEEKS {
+        match attach(calls, session, before.saturating_add(step)).await {
+            Ok(found) => {
+                let earliest = found["earliest"].as_u64();
+                let earliest = earliest.ok_or_else(|| Problem::local("invalid_api_response"))?;
+                // More output can push it out again in the meantime.
+                let first = attach(calls, session, earliest).await;
+                return Ok(Some(first.unwrap_or(found)));
+            }
+            Err(problem) if problem.code == "cursor_expired" => {
+                before = before.saturating_add(step);
+                step = step.saturating_mul(2);
+            }
+            Err(problem) if problem.code == "invalid_request" && step > 1 => step /= 2,
+            Err(problem) => return Err(problem),
+        }
+    }
+    Ok(None)
+}
+
+/// What the target says about a file before it sends it.
+#[derive(Deserialize)]
+pub(super) struct Manifest {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Deserialize)]
+struct Part {
+    offset: u64,
+    data: String,
+}
+
+/// Read an opened file part by part into its place on this computer.
+async fn save(calls: &mut Calls, opened: &Value, mut arrival: Arrival) -> Result<Manifest> {
+    let invalid = || Problem::local("invalid_api_response");
+    let manifest = Manifest::deserialize(&opened["manifest"]).map_err(|_| invalid())?;
+    if manifest.bytes > FILE_BYTES {
+        return Err(Problem::local("limit_exceeded"));
+    }
+    let mut offset = 0;
+    while offset < manifest.bytes {
+        let read = json!({"step": "read", "transfer": opened["transfer"], "offset": offset,
+            "limit": PART_BYTES});
+        let part = calls.make("files.download", None, read).await?;
+        let part = Part::deserialize(&part).map_err(|_| invalid())?;
+        let data = STANDARD.decode(&part.data).map_err(|_| invalid())?;
+        let count = data.len() as u64;
+        if part.offset != offset || count == 0 || count > manifest.bytes - offset {
+            return Err(invalid());
+        }
+        offset += count;
+        arrival = blocking(move || arrival.write(&data).map(|()| arrival)).await?;
+    }
+    blocking(move || arrival.keep(&manifest.sha256).map(|()| manifest)).await
+}
+
+/// Work with a file without holding up other calls.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let done = tokio::task::spawn_blocking(work).await;
+    done.unwrap_or_else(|_| Err(Problem::transport()))
+}
+
+/// The first number that is free once a file of this size is sent or refused:
+/// one for each part, and one each to begin, finish and give up. An app also
+/// takes one to install it.
+pub(super) fn after_upload(first: u64, bytes: u64, install: bool) -> u64 {
+    first + bytes.div_ceil(PART_BYTES) + 3 + u64::from(install)
 }
 
 /// The parts of a file in their order, read without blocking other calls.
@@ -582,11 +902,11 @@ struct Parts {
 }
 
 impl Parts {
-    fn new(app: App) -> Self {
+    fn new(source: Source) -> Self {
         Self {
-            file: Arc::new(Mutex::new(app.file)),
+            file: Arc::new(Mutex::new(source.file)),
             offset: 0,
-            bytes: app.bytes,
+            bytes: source.bytes,
         }
     }
 
@@ -601,7 +921,7 @@ impl Parts {
             file.blocking_lock().read_exact(&mut part).map(|()| part)
         });
         // It has become shorter since it was measured.
-        let changed = |_| Problem::local("app_not_readable");
+        let changed = |_| Problem::local("file_not_readable");
         let part = read.await.map_err(|_| Problem::transport())?;
         let offset = self.offset;
         self.offset += count;
@@ -634,6 +954,7 @@ mod tests {
                     operation_id: claim_id,
                     generation: 1,
                     session: Some(session.clone()),
+                    ports: Ports::default(),
                 },
             )])),
         };

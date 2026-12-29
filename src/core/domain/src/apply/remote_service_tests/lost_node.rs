@@ -54,6 +54,11 @@ pub(super) fn settle(tx: &mut MemoryTransaction, object: Object, replica: u16) {
                 workload_id: permanent_assignment(object, replica),
             },
         ],
+        LostAction::Forget => {
+            let applied = remote(tx, CONTROL, RemotePlacement::Release { object, replica });
+            assert_eq!(applied, Applied::Empty);
+            vec![]
+        }
         LostAction::FinishScaleDown => vec![Mutation::FinishServiceScaleDown { object, replica }],
         LostAction::ConfirmRemoval => vec![Mutation::ConfirmPermanentRemoval { object }],
     };
@@ -70,7 +75,7 @@ fn delete(tx: &mut MemoryTransaction, owner: Actor, object: Object) {
     resource_reply(commit(tx, owner, Mutation::DeletePermanent { object }));
 }
 
-fn remove(tx: &mut MemoryTransaction, node: NodeActor) {
+pub(super) fn remove(tx: &mut MemoryTransaction, node: NodeActor) {
     let remove = Mutation::RemoveNode { node, force: true };
     assert_eq!(commit(tx, OPERATOR(), remove), Applied::Empty);
 }

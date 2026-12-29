@@ -4,7 +4,7 @@ use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 use crate::persistence::supersede_predecessor;
 
-const MARGIN: u64 = 1 << 40;
+pub(super) const MARGIN: u64 = 1 << 40;
 
 pub(super) fn restore(tx: &mut MemoryTransaction) -> crate::persistence::Superseded {
     let keys = tx.rows().keys().cloned().collect();
@@ -35,7 +35,7 @@ fn counters(tx: &MemoryTransaction) -> Vec<(String, u64)> {
 
 /// Drive the slot as the controller does until it hands out a new permit or
 /// has nothing left to do.
-fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
+pub(super) fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
     for _ in 0..8 {
         let query = QueryKind::PermanentExecution { object, replica: 0 };
         let view = match read_as(tx, Actor::Node(CONTROL), query) {
@@ -279,6 +279,75 @@ fn a_second_restore_moves_on_from_the_first() {
         supersede_predecessor(&mut f.tx, keys, MAX_API_INTEGER),
         Err(StoreError::Corrupt)
     );
+}
+
+/// The engine keeps the lost writer on record until the next one attaches, and
+/// grows no volume before that.
+#[test]
+fn a_volume_that_was_growing_is_attached_after_a_restore() {
+    const ATTACH: VolumeOperation = VolumeOperation::Attach {
+        exposure: VolumeExposure::Path,
+    };
+    // Whether the host asks the engine to grow it before the service starts.
+    for asked in [false, true] {
+        let mut f = service_with_volume();
+        f.attach();
+        give_volume_room(&mut f.tx, 8192);
+        let (owner, version) = (f.owner, f.volume_row().version);
+        let edited = run(
+            &mut f.tx,
+            command(
+                owner,
+                30,
+                Some(version),
+                Mutation::EditVolume {
+                    object: f.volume,
+                    name: None,
+                    size_bytes: Some(8192),
+                    manager: PermanentManager::Direct,
+                },
+            ),
+        );
+        assert!(
+            matches!(edited, Applied::Resource(Resource::Volume(_))),
+            "{edited:?}"
+        );
+        assert_eq!(f.copy().observed_bytes, Some(4096));
+        assert!(!f.copy().no_room);
+
+        restore(&mut f.tx);
+        attest(&mut f.tx, HOST);
+        attest(&mut f.tx, SECOND);
+        if asked {
+            let grow = f.begin(31, VolumeOperation::Grow);
+            assert!(matches!(grow, Applied::VolumeDispatch(_)), "{grow:?}");
+            let refused = VolumeEvent::Refused {
+                reason: VolumeRefusal::Rejected,
+            };
+            f.report_volume(32, refused);
+        }
+        let permit = offer_again(&mut f.tx, f.service).expect("the service is not offered again");
+        let work = PermanentWork {
+            object: f.service,
+            replica: 0,
+            permit,
+        };
+        let grant = Mutation::GrantVolumeAttachments { work };
+        assert_eq!(f.on_host(33, grant), Applied::Empty, "{asked}");
+        let attach = f.begin(34, ATTACH);
+        assert!(matches!(attach, Applied::VolumeDispatch(_)), "{attach:?}");
+        f.report_volume(35, VolumeEvent::Attached);
+        assert_eq!(f.copy().refusal, None);
+
+        // Now it grows under the service.
+        let grow = f.begin(36, VolumeOperation::Grow);
+        assert!(matches!(grow, Applied::VolumeDispatch(_)), "{grow:?}");
+        f.report_volume(37, VolumeEvent::Grown { size_bytes: 8192 });
+        let copy = f.copy();
+        assert_eq!(copy.observed_bytes, Some(8192));
+        assert!(!copy.no_room && copy.attachment.unwrap().attached);
+        assert!(f.volume_row().conditions.is_empty());
+    }
 }
 
 /// Offer both services and return their permits.

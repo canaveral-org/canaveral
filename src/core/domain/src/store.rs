@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -180,6 +185,13 @@ pub enum QueryKind {
     },
     VolumeEngineFloor {
         volume_id: Uuid,
+    },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
     },
     VolumeEngineFloors {
         after: Option<Uuid>,
@@ -338,6 +350,13 @@ pub enum QueryKind {
     /// Runs the same authentication, authorisation and receipt lookup as
     /// apply and changes nothing.
     Replay(Box<crate::CommandV2>),
+    /// As [`Self::Replay`], for the first command of a piece of work that must
+    /// not stop halfway. Unless it committed, the caller needs room for this
+    /// many receipts. The room is not kept for them.
+    ReplayWithRoom {
+        command: Box<crate::CommandV2>,
+        receipts: u16,
+    },
     HostContact {
         node: crate::NodeActor,
     },
@@ -442,6 +461,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,
@@ -461,6 +481,11 @@ pub enum View {
     },
     VolumeRecovery(crate::VolumeRecovery),
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,

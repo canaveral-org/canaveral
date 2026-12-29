@@ -337,6 +337,9 @@ pub enum Refusal {
     OperationRetired,
     Capacity,
     InvalidCompaction,
+    /// The disk has no room now. Unlike every other refusal, the same
+    /// operation can succeed later.
+    NoRoom,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -707,8 +710,7 @@ impl LocalVolumes {
             .outcome)
     }
 
-    /// Logical grow is supported on detached volumes. Running consumers need
-    /// a later driver-specific resize handshake.
+    /// Grow a detached volume. See `grow_attached` for one in use.
     pub fn grow(
         &self,
         request: Request,
@@ -716,6 +718,21 @@ impl LocalVolumes {
         floors: &Floors,
     ) -> Result<Outcome, Error> {
         self.mutate(request, Action::Grow(logical_bytes), floors)
+    }
+
+    /// Grow the data file under the writer that holds it. The writer then
+    /// extends its own device and filesystem, so those are never larger than
+    /// the file. An interrupted grow is finished by the next journal read,
+    /// also when the writer is gone.
+    pub fn grow_attached(
+        &self,
+        request: Request,
+        logical_bytes: u64,
+        attachment: &mut Attachment,
+        floors: &Floors,
+    ) -> Result<Outcome, Error> {
+        let action = Action::Grow(logical_bytes);
+        Ok(self.run(request, action, Some(attachment), floors)?.outcome)
     }
 
     pub fn delete(&self, request: Request, floors: &Floors) -> Result<Outcome, Error> {
@@ -757,6 +774,7 @@ impl LocalVolumes {
                             prior.outcome,
                             Outcome::Refused(
                                 Refusal::Capacity
+                                    | Refusal::NoRoom
                                     | Refusal::InvalidSize
                                     | Refusal::Missing
                                     | Refusal::Ownership
@@ -1111,14 +1129,22 @@ impl LocalVolumes {
             outcome,
             attachment: None,
         };
+        let mut waited = false;
         if let Some(receipt) = journal.receipts.get(&request.operation) {
-            return Ok(response(
-                if receipt.identity == request.identity && receipt.action == action {
-                    receipt.outcome.clone()
-                } else {
-                    Outcome::Refused(Refusal::OperationConflict)
-                },
-            ));
+            if receipt.identity != request.identity || receipt.action != action {
+                return Ok(response(Outcome::Refused(Refusal::OperationConflict)));
+            }
+            // Try again what only waited for room, until a later operation on
+            // the same copy, such as its delete, has built on that answer.
+            waited = receipt.outcome == Outcome::Refused(Refusal::NoRoom)
+                && !journal
+                    .receipts
+                    .range(request.operation..)
+                    .skip(1)
+                    .any(|(_, later)| later.identity.key() == request.identity.key());
+            if !waited {
+                return Ok(response(receipt.outcome.clone()));
+            }
         }
         if journal
             .floor
@@ -1150,7 +1176,7 @@ impl LocalVolumes {
             self.record_outcome(&mut journal, intent, Outcome::Compacted, use_reserve)?;
             return Ok(response(Outcome::Compacted));
         }
-        if journal.receipts.len() == self.limits.max_receipts {
+        if !waited && journal.receipts.len() == self.limits.max_receipts {
             return Err(Error::ReceiptLimit);
         }
 
@@ -1165,6 +1191,13 @@ impl LocalVolumes {
             floors,
             lapsed,
         )? {
+            // A provision without room leaves a receipt: the proof that a later
+            // delete needs. Growing needs none, and no repeat needs another.
+            let without_room = outcome == Outcome::Refused(Refusal::NoRoom);
+            if without_room && (waited || matches!(action, Action::Grow(_))) {
+                return Ok(response(outcome));
+            }
+            let use_reserve = use_reserve || without_room;
             self.record_outcome(&mut journal, intent, outcome.clone(), use_reserve)?;
             return Ok(response(outcome));
         }
@@ -1174,6 +1207,7 @@ impl LocalVolumes {
         if matches!(action, Action::Provision(_)) {
             intent.provision_nonce = Some(Uuid::new_v4());
         }
+        journal.receipts.remove(&request.operation);
         journal.pending = Some(intent);
         self.save(&journal, use_reserve)?;
         let reply = match action {
@@ -1261,6 +1295,9 @@ impl LocalVolumes {
             if names.len() >= self.limits.directory_entries() {
                 return refused(Refusal::Capacity);
             }
+            if !self.root.has_room(size)? {
+                return refused(Refusal::NoRoom);
+            }
             return Ok(None);
         }
         let Some(entry) = old else {
@@ -1272,11 +1309,22 @@ impl LocalVolumes {
         if entry.deleted {
             return refused(Refusal::Missing);
         }
+        let holds = |handle: &Attachment| {
+            handle.identity == id && handle.root == self.root.id && handle.file.is_some()
+        };
         match intent.action {
-            Action::Attach(_) | Action::Grow(_) | Action::Delete
-                if entry.attached.is_some() && !lapsed =>
-            {
+            Action::Attach(_) | Action::Delete if entry.attached.is_some() && !lapsed => {
                 return refused(Refusal::NotDetached)
+            }
+            Action::Grow(_) if entry.attached.is_some() && attachment.is_none() => {
+                return refused(Refusal::NotDetached)
+            }
+            Action::Grow(_)
+                if attachment.is_some_and(|handle| {
+                    entry.attached.is_none() || entry.last_holder != Some(id) || !holds(handle)
+                }) =>
+            {
+                return refused(Refusal::AttachmentRequired)
             }
             // Every attachment raises the epoch, so a committed attach always
             // raises the floor above the state before it.
@@ -1286,11 +1334,7 @@ impl LocalVolumes {
             Action::Detach(_)
                 if entry.attached.is_none()
                     || entry.last_holder != Some(id)
-                    || attachment.is_none_or(|handle| {
-                        handle.identity != id
-                            || handle.root != self.root.id
-                            || handle.file.is_none()
-                    }) =>
+                    || !attachment.is_some_and(holds) =>
             {
                 return refused(Refusal::AttachmentRequired)
             }
@@ -1318,7 +1362,8 @@ impl LocalVolumes {
         if marker != entry.marker() {
             return refused(Refusal::JournalBehind);
         }
-        if usage(&file)?.logical != entry.logical {
+        let used = usage(&file)?;
+        if used.logical != entry.logical {
             return refused(Refusal::Ownership);
         }
         if lapsed && exclusive(&file)?.is_none() {
@@ -1326,6 +1371,13 @@ impl LocalVolumes {
         }
         if matches!(intent.action, Action::Attach(_)) && snapshot::unfinished(&file)? {
             return refused(Refusal::Busy);
+        }
+        if let Action::Grow(size) = intent.action {
+            // A repeat of a growth that took effect needs nothing more.
+            let missing = size.saturating_sub(used.allocated);
+            if missing > 0 && !self.root.has_room(missing)? {
+                return refused(Refusal::NoRoom);
+            }
         }
         Ok(None)
     }
@@ -1411,6 +1463,8 @@ impl LocalVolumes {
         if !try_exclusive(&file)? {
             return denied(Refusal::Busy);
         }
+        // A volume from before space was reserved still has holes.
+        self.root.reserve(&file, entry.logical);
         entry.attached = Some(exposure);
         entry.last_holder = Some(identity);
         // Fence on the data file before the descriptor leaves the engine.
@@ -1492,13 +1546,17 @@ impl LocalVolumes {
             Ok(data) => data,
             Err(error) => return Ok(Outcome::Refused(error)),
         };
-        let Some(_held) = exclusive(&file)? else {
-            return Ok(Outcome::Refused(Refusal::Busy));
-        };
         let Some(entry) = entry else {
             return Err(Error::Journal);
         };
-        if entry.marker() != marker || entry.attached.is_some() {
+        // The writer keeps its lock while its file grows. Extending the file
+        // under the journal lock cannot disturb what it reads or writes.
+        let in_use = entry.attached.is_some() && matches!(intent.action, Action::Grow(_));
+        let held = exclusive(&file)?;
+        if held.is_none() && !in_use {
+            return Ok(Outcome::Refused(Refusal::Busy));
+        }
+        if entry.marker() != marker || (entry.attached.is_some() && !in_use) {
             return Ok(Outcome::Refused(Refusal::JournalBehind));
         }
         let current = usage(&file)?.logical;

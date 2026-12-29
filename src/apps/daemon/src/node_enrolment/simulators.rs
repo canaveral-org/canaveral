@@ -35,6 +35,8 @@ const BUSY: Duration = Duration::from_millis(500);
 /// How often the worker lists the installed devices. A start checks its own
 /// device again.
 const LISTING: Duration = Duration::from_secs(60);
+/// How long the end of this process waits for recordings to stop.
+const RECORDINGS: Duration = Duration::from_secs(5);
 /// How long the last listing counts while newer ones fail.
 const LISTED: Duration = Duration::from_secs(5 * 60);
 
@@ -130,6 +132,12 @@ pub(super) async fn drive(state_dir: &Path, subject: SubjectId) {
             tokio::time::sleep(IDLE).await;
         }
     }
+}
+
+/// Once `drive` is gone, waits a moment for the recordings of its borrowers to stop.
+pub(super) async fn recordings_ended() {
+    let ended = canaveral_mobile_control::recordings_ended();
+    let _ = tokio::time::timeout(RECORDINGS, ended).await;
 }
 
 /// Refuses the control role to a Mac that lends simulators: their apps could read

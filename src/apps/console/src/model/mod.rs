@@ -21,6 +21,8 @@ pub mod look;
 pub mod map;
 pub mod palette;
 pub mod route;
+#[path = "../compute/model/screen_keys.rs"]
+pub mod screen_keys;
 #[path = "../compute/model/service_create.rs"]
 pub mod service_create;
 #[path = "../compute/model/service_forms.rs"]
@@ -28,8 +30,12 @@ pub mod service_forms;
 #[path = "../compute/model/services.rs"]
 pub mod services;
 pub mod session;
+#[path = "../compute/model/simulator_keys.rs"]
+pub mod simulator_keys;
 pub mod specs;
 pub mod text;
 pub mod usage;
+#[path = "../storage/model/volume_use.rs"]
+pub mod volume_use;
 #[path = "../storage/model/volumes.rs"]
 pub mod volumes;

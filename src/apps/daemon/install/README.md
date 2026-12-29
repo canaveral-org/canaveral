@@ -215,7 +215,10 @@ Three more services start with the machine, all as root:
   Drain it before you restart the machine too: the containers get no time to end
   by themselves then.
 - `canaveral-containerd.service` runs the containers.
-- `canaveral-executor.service` starts and stops them for the daemon.
+- `canaveral-executor.service` starts and stops them for the daemon. After an
+  upgrade it takes over the containers that still run. It ends one that uses a
+  volume or a secret, or that it can't fully account for, and the service gets a
+  new copy.
 
 The machine takes work once an administrator dedicates it to an organisation. It
 then stays with that organisation. To give it to another one, remove it with its
