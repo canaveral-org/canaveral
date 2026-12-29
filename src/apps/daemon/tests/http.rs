@@ -5444,6 +5444,32 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .iter()
         .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    // What stops a machine from going down is for operators only.
+    let maintenance = |auth: Auth| {
+        let server = &server;
+        async move {
+            server
+                .send(Method::GET, "/node-maintenance", &auth, None, None)
+                .await
+        }
+    };
+    let report = maintenance(f.auth("operator").clone()).await;
+    report.assert_status(200);
+    check_schema(
+        "getNodeMaintenance/200".to_owned(),
+        &contract()["components"]["schemas"]["NodeMaintenanceReport"],
+        &report.json(),
+    );
+    let node = &report.json()["items"][0];
+    assert_eq!(node["nodeId"], f.node.to_string());
+    let leaving = node["leaving"].as_array().unwrap();
+    assert_eq!(leaving.len(), 5);
+    assert!(leaving
+        .iter()
+        .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
+    maintenance(f.auth("project_key").clone())
+        .await
+        .assert_status(404);
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
     assert_eq!(seen.len(), 5);
     for item in seen {

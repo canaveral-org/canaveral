@@ -4974,6 +4974,36 @@ coverage:
         tests:
           - http::openapi_conformance
   - capabilities:
+      - api:getNodeMaintenance
+      - query:NodeMaintenance
+      - cli:node maintenance
+      - cli:node upgrade
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::ephemeral_http_hides_foreign_requests_and_reservations
+          - durable::joined_daemon_reports_over_mtls_and_survives_restart
+          - durable::upgrade::three_machines_are_updated_one_at_a_time_and_a_missing_one_pauses_it
+          - canaverald::software::tests::a_process_says_which_file_it_runs_and_keeps_one_start_time
+          - canaveral-bin::cli::upgrade::tests::machines_are_updated_one_after_the_other_from_control_to_worker
+          - canaveral-bin::cli::upgrade::tests::it_waits_with_the_reason_and_goes_on_when_that_is_solved
+          - canaveral-bin::cli::upgrade::tests::a_failed_installation_stops_the_update_and_leaves_the_others_alone
+          - canaveral-bin::cli::upgrade::tests::control_machines_that_store_the_state_differently_are_never_mixed
+          - canaveral-bin::cli::upgrade::tests::the_plan_names_apps_that_feel_it
+          - canaveral-bin::cli::upgrade::tests::a_machine_that_someone_else_drained_stays_empty
+          - canaveral-bin::cli::upgrade::tests::a_control_machine_without_work_is_not_drained
+          - canaveral-bin::cli::upgrade::tests::a_machine_is_done_only_when_both_its_programs_are_new
+          - canaveral-bin::cli::upgrade::tests::a_program_file_is_compared_by_its_contents
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::maintenance_check::the_report_follows_a_machine_from_the_drain_until_it_is_back
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::maintenance_check::the_report_names_an_app_without_room_and_one_that_is_not_ready
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::maintenance_check::the_report_keeps_a_majority_of_three_control_nodes
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::moves::maintenance_check::only_an_operator_reads_the_report
+          - canaveral_domain_cluster::maintenance::tests::a_program_survives_the_trip_through_feature_names
+          - canaveral_domain_cluster::maintenance::tests::a_machine_is_back_once_it_reports_and_old_reports_are_gone
+  - capabilities:
       - api:getWorkQueue
       - api:getProjectWorkQueue
       - query:WorkQueue
@@ -8791,7 +8821,7 @@ coverage:
           - canaveral_console::model::map::tests::a_card_with_too_little_room_still_says_that_the_lit_app_is_there
           - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
           - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
-          - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
+          - canaveral_console::model::map::tests::a_machine_that_only_runs_the_cluster_is_there_while_it_sends_what_it_uses
           - canaveral_console::model::map::tests::a_machine_for_apps_that_never_said_how_it_is_is_not_called_healthy
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
@@ -9009,6 +9039,10 @@ coverage:
           - service_panel::the_panel_closes_and_leads_to_the_screen_of_the_service
           - service_panel::escape_closes_a_dialog_before_the_panel
           - service_panel::removing_the_service_closes_the_panel
+          - service_panel::a_volume_that_fills_up_is_said_first
+          - service_panel::a_volume_grows_while_its_machine_goes_on_reporting
+          - service_panel::a_volume_that_may_not_grow_says_why
+          - service_panel::a_volume_of_a_stack_is_made_larger_in_the_stack
           - service_panel::a_service_with_several_copies_cannot_have_a_volume
           - service_panel::volumes::a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready
           - service_panel::volumes::a_volume_of_the_project_is_given_and_taken_away
@@ -9160,7 +9194,9 @@ coverage:
           - databases::a_database_is_connected_to_a_chosen_service
           - databases::a_binding_conflict_requires_reopening_on_the_refreshed_version
           - databases::a_database_is_disconnected_with_an_explicit_null
-          - canaveral_console::model::volumes::tests::a_volume_goes_by_its_folder_and_names_who_uses_it
+          - canaveral_console::model::volumes::tests::a_volume_goes_by_its_name_and_says_who_uses_it
+          - canaveral_console::model::volumes::tests::the_space_of_a_volume_is_what_can_still_be_used
+          - canaveral_console::model::volumes::tests::a_volume_only_grows_and_in_whole_gb
           - canaveral_console::model::volumes::tests::a_volume_that_goes_or_has_trouble_says_so
           - canaveral_console::model::volumes::tests::a_volume_that_something_else_holds_is_not_called_unused
           - canaveral_console::model::volumes::tests::a_volume_does_not_claim_to_be_unused_before_the_services_are_read
@@ -19462,6 +19498,7 @@ coverage:
           - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
           - canaveral_console::project_canvas::tests::an_address_of_a_stopped_service_is_not_shown_as_broken
           - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
+          - canaveral_console::project_canvas::tests::a_volume_shows_how_full_it_is
           - canaveral_console::project_canvas::tests::a_virtual_machine_is_a_block_with_a_line_to_its_volume
           - canaveral_console::project_canvas::tests::a_virtual_machine_says_how_it_does
           - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
@@ -19511,6 +19548,7 @@ coverage:
           - project_canvas::only_an_admin_gets_the_canvas
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
+          - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
           - project_canvas::the_menu_of_a_block_has_only_what_works
           - project_canvas::a_block_chosen_without_a_click_stays_clear_of_its_details
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
