@@ -4,8 +4,8 @@ use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
     before_client_ports, before_database_servers as before_gate, before_hostname_backends,
-    before_service_inputs, before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT,
-    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_service_inputs, before_service_stop, before_volume_destinations, before_volume_names,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -140,6 +140,21 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the paths, temporary folders and commands that schema 83
+/// allows.
+#[tokio::test]
+async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry() {
+    type Change = fn(&mut canaveral_domain::ServiceSpec);
+    let changes: [Change; 3] = [
+        |service| service.containers[0].volumes[0].destination = Some("/var/lib/data".into()),
+        |service| service.containers[0].temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |service| service.containers[0].command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        service_edits_replay("settings", before_gate::SCHEMA_VERSION, change).await;
+    }
+}
+
 /// The same for the ports that schema 67 opens to clients, and closes.
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {
@@ -159,6 +174,15 @@ async fn client_port_edits_replay_the_rule_of_the_original_entry() {
         )
         .await;
     }
+}
+
+/// The same for the internet access that schema 72 added.
+#[tokio::test]
+async fn service_internet_edits_replay_the_rule_of_the_original_entry() {
+    service_edits_replay("host_drain", before_gate::SCHEMA_VERSION, |service| {
+        service.internet_access = true;
+    })
+    .await;
 }
 
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
@@ -332,6 +356,167 @@ async fn raw_edit_replays(
     assert_eq!(committed_rows(&store).await, accepted);
     store.shutdown().await.unwrap();
     updated.spec.workload.clone()
+}
+
+/// Volumes had no name before schema 70. An entry from then must give the
+/// rows it gave, and the volume must read with the same name everywhere.
+#[tokio::test]
+async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
+    use super::project_roles::{copy_closed, keep_only_the_log, logged, seed_project, set_schema};
+    use canaveral_domain::{
+        default_volume_name, volume_object, PermanentManager, VolumePlacement, VolumeSpec,
+    };
+
+    const VOLUME: u128 = 851;
+    let dir = tempdir().unwrap();
+    let (source, lost) = (dir.path().join("source.db"), dir.path().join("lost.db"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let project = seed_project(&store).await;
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &lost);
+
+    let object = volume_object(project, Uuid::from_u128(VOLUME));
+    let create = |object, name: &str| Mutation::CreateVolume {
+        snapshot_id: None,
+        object,
+        spec: VolumeSpec {
+            name: name.into(),
+            size_bytes: 4096,
+            placement: VolumePlacement::Scheduled,
+        },
+        manager: PermanentManager::Direct,
+    };
+    let volume = |outcome| match outcome {
+        Outcome::V1(Applied::Resource(Resource::Volume(volume))) => volume,
+        other => panic!("volume was refused: {other:?}"),
+    };
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let earlier = command(operator(), 8200, None, create(object, ""));
+    let created = volume(store.propose(earlier).await.unwrap());
+    let name = default_volume_name(object.id);
+    assert_eq!(created.spec.name, name);
+    let grow = Mutation::GrowVolume {
+        object,
+        size_bytes: 8192,
+    };
+    let earlier = command(operator(), 8201, Some(created.version), grow);
+    let grown = volume(store.propose(earlier).await.unwrap());
+    assert_eq!((grown.spec.size_bytes, &grown.spec.name), (8192, &name));
+    let rows = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+    // The entry is what an earlier schema wrote: it knows no name and no manager.
+    let entry = logged(&source, VOLUME).unwrap();
+    assert!(
+        !entry.contains(r#""name""#) && !entry.contains("manager"),
+        "{entry}"
+    );
+
+    keep_only_the_log(&lost, &source);
+    set_schema(&lost, before_volume_names::SCHEMA_VERSION);
+    let store = SqliteStore::open(&lost, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rows);
+    // The derived name is taken, although no name row holds it.
+    let other = volume_object(project, Uuid::from_u128(VOLUME + 1));
+    let outcome = store
+        .propose(command(operator(), 8202, None, create(other, &name)))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        Applied::Rejected(ErrorCode::VolumeNameTaken).into()
+    );
+    store.shutdown().await.unwrap();
+}
+
+/// A version before the gate refused to drain a host that runs services.
+/// Losing the applied rows must not turn that entry into a drain on restart.
+#[tokio::test]
+async fn host_drains_replay_the_rule_of_the_original_entry() {
+    use super::project_roles::{copy_closed, keep_only_the_log, set_schema};
+    use canaveral_domain::{HostRole, NodeActor, NodeRoles};
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, lost, replay) = (path("source"), path("lost"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let node = NodeActor {
+        node_id: store.identity().node_id,
+        incarnation: 1,
+    };
+    let configured = store
+        .propose(command(
+            operator(),
+            8200,
+            Some(1),
+            Mutation::ConfigureNode {
+                node,
+                name: None,
+                roles: Some(NodeRoles {
+                    control: true,
+                    host: [HostRole::Container].into_iter().collect(),
+                }),
+                tenancy: None,
+                budgets: None,
+            },
+        ))
+        .await
+        .unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Node(host))) = configured else {
+        panic!("the container host was refused: {configured:?}")
+    };
+    let drain = |seq| {
+        command(
+            operator(),
+            seq,
+            Some(host.version),
+            Mutation::SetNodeDraining {
+                node,
+                draining: true,
+            },
+        )
+    };
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &lost);
+    copy_closed(&source, &replay);
+
+    // Schema 70 stored a drain inside the vm_settings envelope.
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let old = serde_json::json!({"vm_settings":{"command":drain(8201)}});
+    let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&entry).unwrap(), old);
+    let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
+    assert_eq!(outcome, Applied::Rejected(ErrorCode::NoRole).into());
+    let rejected = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&lost, &source);
+    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    let store = SqliteStore::open(&lost, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rejected);
+    let drained = store.propose(drain(8202)).await.unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Node(drained))) = drained else {
+        panic!("the new drain was refused: {drained:?}")
+    };
+    assert!(drained.cluster.placement.draining);
+    let accepted = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    // With only the initial rows and both entries, the result is identical.
+    keep_only_the_log(&replay, &lost);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, accepted);
+    store.shutdown().await.unwrap();
 }
 
 /// An entry from before databases had servers creates only the record, also

@@ -254,9 +254,17 @@ pub(in crate::apply) fn project_has_databases(
     reader: &impl Reader,
     project: ProjectScope,
 ) -> StorageResult<bool> {
-    Ok(reader
-        .next_object_id(Collection::Databases { project }, None)?
-        .is_some())
+    let collection = Collection::Databases { project };
+    let mut after = None;
+    // A deleted database leaves its ID reserved in the same list.
+    while let Some(id) = reader.next_object_id(collection, after)? {
+        let key = RecordKey::Subject(Subject::Object(obj(collection, id)));
+        if !matches!(reader.get(&key)?, None | Some(Record::Tombstone)) {
+            return Ok(true);
+        }
+        after = Some(id);
+    }
+    Ok(false)
 }
 
 fn bindings(reader: &impl Reader, service: Object) -> StorageResult<u64> {

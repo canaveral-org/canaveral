@@ -1,9 +1,10 @@
 //! The system calls of a guest boot. Only PID 1 runs them.
 
 use super::{discover, launch_mount, mkfs, require_blank, watch, Candidate, MKFS};
+use crate::listener::vsock;
 use canaveral_agent_protocol::boot::{
     boot_attempt, launch_serial, sandbox_target, Launch, Result, AGENT_PATH, AGENT_VSOCK_PORT,
-    LAUNCH_DIRECTORY, LAUNCH_FILE, MAX_LAUNCH_BYTES,
+    LAUNCH_DIRECTORY, LAUNCH_FILE, MAX_LAUNCH_BYTES, REST_VSOCK_PORT,
 };
 use rustix::fs::{fstatfs, fstatvfs, major, minor, openat, statvfs, Mode, OFlags};
 use rustix::fs::{StatVfs, StatVfsMountFlags};
@@ -12,11 +13,12 @@ use rustix::process::{Pid, WaitOptions};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::fd::AsRawFd;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::fs::{fchown, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -25,6 +27,11 @@ const WORKSPACE: &str = "/workspace";
 const WORKLOAD: u32 = 1000;
 const EXT4_MAGIC: u64 = 0xef53;
 const POLL: Duration = Duration::from_millis(5);
+/// How long programs may take to end by themselves before a pause.
+const REST_GRACE: Duration = Duration::from_secs(5);
+
+/// Set once the node asked for a pause. PID 1 then outlives the agent.
+static RESTING: AtomicBool = AtomicBool::new(false);
 
 /// Boot the guest and supervise its agent. Returns when the boot was refused
 /// or a sandbox's agent ended; the kernel panics once PID 1 exits.
@@ -33,7 +40,12 @@ pub fn run() -> ExitCode {
         Ok((agent, Guest::Launched)) => supervise(&agent),
         // The panic ends the machine, so the node sees it stop.
         Ok((agent, Guest::Sandbox)) => {
-            eprintln!("{}", watch(Pid::from_child(&agent), rustix::process::wait));
+            let ended = watch(Pid::from_child(&agent), rustix::process::wait);
+            while RESTING.load(Ordering::SeqCst) {
+                while let Ok(Some(_)) = rustix::process::wait(WaitOptions::NOHANG) {}
+                std::thread::sleep(POLL);
+            }
+            eprintln!("{ended}");
             ExitCode::FAILURE
         }
         Err(error) => {
@@ -46,7 +58,7 @@ pub fn run() -> ExitCode {
 enum Guest {
     /// A read-only root filesystem, a launch medium and a workspace disk.
     Launched,
-    /// One private root disk that the node discards after this boot.
+    /// One private root disk that only this sandbox ever uses.
     Sandbox,
 }
 
@@ -97,6 +109,8 @@ fn boot() -> Result<(Child, Guest)> {
         }
         (None, Some(target)) => {
             bind_workspace()?;
+            // A program in the guest could take the port once the agent runs.
+            serve_rest(vsock::listen(REST_VSOCK_PORT)?)?;
             Ok((start_agent(target)?, Guest::Sandbox))
         }
         (None, None) => Err("missing launch".into()),
@@ -420,6 +434,54 @@ fn start_agent(target: Uuid) -> Result<Child> {
         agent.pre_exec(|| Ok(rustix::thread::set_no_new_privs(true)?));
     }
     Ok(agent.spawn()?)
+}
+
+/// Wait for the node to pause this sandbox. The node asks again when it lost
+/// the answer.
+fn serve_rest(socket: OwnedFd) -> Result<()> {
+    std::thread::Builder::new().spawn(move || {
+        let mut rested = false;
+        loop {
+            let Ok(node) = rustix::net::accept_with(&socket, rustix::net::SocketFlags::CLOEXEC)
+            else {
+                std::thread::sleep(POLL);
+                continue;
+            };
+            if !vsock::peer_is_host(node.as_fd()) {
+                continue;
+            }
+            if !rested {
+                rest();
+                rested = true;
+            }
+            let _ = rustix::io::write(&node, &[1]);
+        }
+    })?;
+    Ok(())
+}
+
+/// End every program and write all files to the disk. The main thread reaps.
+fn rest() {
+    RESTING.store(true, Ordering::SeqCst);
+    for (signal, limit) in [(libc::SIGTERM, REST_GRACE), (libc::SIGKILL, REST_GRACE)] {
+        // SAFETY: PID 1 of the guest signals every other process in it.
+        unsafe { libc::kill(-1, signal) };
+        let until = Instant::now() + limit;
+        while children() && Instant::now() < until {
+            std::thread::sleep(POLL);
+        }
+    }
+    rustix::fs::sync();
+    // The next boot then has no journal to replay. Without it the files are
+    // safe too.
+    let _ = rustix::mount::mount_remount("/", MountFlags::RDONLY, "");
+}
+
+/// Whether a process is left. Every orphan becomes a child of PID 1.
+fn children() -> bool {
+    use rustix::process::{waitid, WaitId, WaitIdOptions};
+    let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    !matches!(waitid(WaitId::All, look), Err(rustix::io::Errno::CHILD))
 }
 
 /// Reap every process the guest orphans until the agent ends or is stopped,

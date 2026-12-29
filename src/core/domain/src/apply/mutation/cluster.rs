@@ -88,14 +88,6 @@ fn current_node(reader: &impl Reader, node: NodeActor) -> Decision<Node> {
     view::node_at(reader, node)
 }
 
-pub(in crate::apply) fn node_defaults(reader: &impl Reader) -> StorageResult<NodeDefaults> {
-    match reader.get(&RecordKey::NodeDefaults)? {
-        None => Ok(NodeDefaults::default()),
-        Some(Record::Resource(Resource::NodeDefaults(value))) => Ok(value),
-        _ => Err(StoreError::Corrupt),
-    }
-}
-
 /// Cluster's handlers read ledgers here; peers read [`view::ledger`].
 fn node_ledger(reader: &impl Reader, id: Uuid) -> StorageResult<CapacityLedger> {
     view::ledger(&crate::apply::scope::OwnerView::reader(reader), id)
@@ -267,6 +259,7 @@ pub(in crate::apply) fn cluster_guard(
             guard_node(reader, identity, work.node(), true)?;
         }
         Mutation::AssignPermanent { node, .. }
+        | Mutation::NoteWaiting { node, .. }
         | Mutation::Assign { node, .. }
         | Mutation::Unassign { node, .. }
         | Mutation::SetPlacementHold { node, .. } => {
@@ -607,12 +600,23 @@ pub(in crate::apply) fn prepare(
             );
             Ok(plan)
         }
+        Mutation::SetPriorityLevels { edit } => levels::edit(reader, version, edit),
+        Mutation::SetProjectPriorityMaximum { project, maximum } => {
+            levels::set_maximum(reader, *project, *maximum)
+        }
+        Mutation::SetWorkPriority {
+            project,
+            work_kind,
+            id,
+            level,
+        } => levels::choose(reader, *project, *work_kind, *id, *level),
+        Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
+            // Only for log entries from before settings were stored. A new
+            // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
-            crate::cluster::settings::JOIN_BUDGETS
-                .allowed
-                .validate(*budgets)?;
+            budgets.validate(crate::settings::LARGEST_BUDGET)?;
             let resource = bumped(Resource::NodeDefaults(NodeDefaults {
                 roles: roles.clone(),
                 budgets: *budgets,
@@ -1204,13 +1208,15 @@ pub(in crate::apply) fn expect_ledger_revision(
 }
 
 /// The node an operator drains or undrains, with its current ledger
-/// revision. `version` must be the node's version. Phase 1 accepts only an
-/// active, unfenced node whose only role is the VM host role: an operator
-/// command never acts on a removed or fenced node and never clears a fence.
+/// revision. `version` must be the node's version. An operator command never
+/// acts on a removed or fenced node and never clears a fence. A node without
+/// a host role runs nothing that could move. A log entry from before
+/// [`CommandRules::HostDrain`] accepts only a node that hosts nothing but VMs.
 pub(in crate::apply) fn drain_target(
     reader: &impl Reader,
     node: NodeActor,
     version: Option<Version>,
+    rules: CommandRules,
 ) -> Decision<(Node, Version)> {
     let value = view::node_at(reader, node)?;
     expect_version(value.version, version)?;
@@ -1221,7 +1227,8 @@ pub(in crate::apply) fn drain_target(
         return Err(ErrorCode::NodeFenced.into());
     }
     let roles = &value.cluster.roles;
-    if roles.control || roles.host.len() != 1 || !roles.host.contains(&HostRole::Vm) {
+    let only_vms = !roles.control && roles.host.len() == 1 && roles.host.contains(&HostRole::Vm);
+    if roles.host.is_empty() || (!rules.drains_services() && !only_vms) {
         return Err(ErrorCode::NoRole.into());
     }
     let revision = node_ledger(reader, node.node_id)?.revision;
@@ -1377,6 +1384,50 @@ pub(in crate::apply) fn reserve(
         Record::AssignmentNode(node_id),
     );
     Ok(plan)
+}
+
+/// Keeps only `resources` of a reservation. This never needs room, so it
+/// holds on a draining node too.
+pub(in crate::apply) fn shrink_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let value = view::node_at(reader, node)?;
+    let mut ledger = node_ledger(reader, node.node_id)?;
+    let reservation = ledger
+        .reservations
+        .get_mut(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    reservation.resources = reservation.resources.component_min(resources);
+    reservation.borrowed = reservation.borrowed.component_min(resources);
+    ledger.revision = ledger.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
+    write_ledger(value, ledger, at)
+}
+
+/// Replaces a shrunk reservation with the whole `request`, which the node
+/// admits like a new one.
+pub(in crate::apply) fn grow_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let revision = node_ledger(reader, node.node_id)?.revision;
+    let (value, mut ledger) = assignment_target(reader, node, revision)?;
+    ledger
+        .reservations
+        .remove(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    let facts = AssignmentFacts {
+        slot: Ok(()),
+        hold: Ok(()),
+        reserved: false,
+    };
+    reserve(value, ledger, revision, workload_id, request, &facts, at)
 }
 
 /// The ledger revision at which `node` holds the lease `workload_id`.

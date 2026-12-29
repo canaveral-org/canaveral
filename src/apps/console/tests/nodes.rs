@@ -127,16 +127,16 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     for expected in [
         NODE_ONE,
         "Debian 12",
-        "16.0 GiB",
-        "100.0 GiB free of 200.0 GiB",
+        "16 GB",
+        "100 GB free of 200 GB",
         "Shared by every organisation",
         "mesh-key-one",
         "192.0.2.10:7000",
-        "4 CPUs, 8.0 GiB memory, 100.0 GiB disk, 0 bytes GPU memory",
+        "4 CPUs, 8 GB memory, 100 GB disk, 0 bytes GPU memory",
         // The capacity, each budget beside its use.
         "1.5 CPUs reserved of 4 CPUs, 2.5 CPUs free",
-        "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free",
-        "0 bytes reserved of 4.0 GiB, 4.0 GiB free",
+        "2 GB reserved of 8 GB, 6 GB free",
+        "0 bytes reserved of 4 GB, 4 GB free",
         words::CAPACITY_INTRO,
         words::ROTATE,
         words::FORCE_REMOVE,
@@ -180,9 +180,9 @@ async fn an_edit_sends_only_what_changed(cx: &mut TestAppContext) {
         [
             "Node One",
             "control, vm, container",
-            "4000, 8 GiB, 100 GiB, 0 bytes",
-            "2000, 4 GiB, 50 GiB, 0 bytes",
-            "500, 1 GiB, 10 GiB, 0 bytes",
+            "4000, 8 GB, 100 GB, 0 bytes",
+            "2000, 4 GB, 50 GB, 0 bytes",
+            "500, 1 GB, 10 GB, 0 bytes",
         ]
     );
 
@@ -241,6 +241,7 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     retype(cx, window, &name, "Rack One");
     fixture.answer_operator();
     fixture.answer_nodes();
+    fixture.answer_unmeasured();
     let mut changed = common::node(NODE_ONE, "Rack Nine", true);
     changed["version"] = json!(6);
     changed["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(5000);
@@ -302,6 +303,81 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
         Stage::Editing(Some(errors::ROLES_INVALID))
     );
     assert_eq!(operations(&fixture).len(), sent);
+}
+
+/// Lets a dialog close, or the SDK send a change once more.
+fn wait_for_answer(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_node_one(cx, &fixture).await;
+    click(cx, window, "empty");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::EMPTY_INTRO), "{tree}");
+    assert!(tree.contains("Machine: Node One"), "{tree}");
+
+    // A refusal says why.
+    let refused = FakeResponse::problem(409, "node_fenced");
+    fixture.api.reply("setNodePlacement", refused);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(errors::code(&ErrorCode::NodeFenced)))
+    );
+    // As a version before this one does for a machine with apps.
+    let refused = FakeResponse::problem(409, "no_role");
+    fixture.api.reply("setNodePlacement", refused);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(words::EMPTY_NEEDS_UPDATE))
+    );
+    // The SDK sends the same change once more before it gives up.
+    for _ in 0..2 {
+        let away = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("setNodePlacement", away);
+    }
+    click(cx, window, "submit");
+    wait_for_answer(cx);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Uncertain(words::EMPTY_UNAVAILABLE)
+    );
+    click(cx, window, "cancel");
+    wait_for_answer(cx);
+    click(cx, window, "empty");
+
+    // Each change is on the version that was read last.
+    let steps = [(true, 5, "use-again"), (false, 6, "empty")];
+    for (draining, version, next) in steps {
+        let mut node = common::node(NODE_ONE, "Node One", true);
+        node["version"] = json!(version + 1);
+        node["cluster"]["placement"]["draining"] = json!(draining);
+        for operation in ["setNodePlacement", "getNode"] {
+            let reply = FakeResponse::new(200, node.clone());
+            fixture.api.reply(operation, reply);
+        }
+        let mut list = common::nodes();
+        list["items"][0] = node;
+        let reply = FakeResponse::new(200, list);
+        fixture.api.reply("listNodes", reply);
+        click(cx, window, "submit");
+        let sent = request(&fixture, "setNodePlacement");
+        assert_eq!(sent.path, format!("/nodes/{NODE_ONE}/placement"));
+        assert_eq!(sent.expected_version, Some(version));
+        assert_eq!(sent.body, json!({ "draining": draining }));
+        wait_for_answer(cx);
+        assert!(!dialog_open(cx, window));
+        let tree = spoken(cx, window);
+        assert_eq!(tree.contains("Takes no new work"), draining, "{tree}");
+        click(cx, window, next);
+        assert!(dialog_open(cx, window));
+    }
 }
 
 #[gpui_kit::test]

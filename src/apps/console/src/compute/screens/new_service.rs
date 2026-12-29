@@ -2,6 +2,8 @@
 //! the screen says which one that is and for which machines, and fills in the
 //! rest. Once the service is made, its own screen shows it start.
 
+use std::rc::Rc;
+
 use canaveral_sdk::{
     types::{Id, ImageLookup, ImagePlatform, Node},
     Error,
@@ -13,15 +15,13 @@ use crate::{
     kit::Field,
     model::{
         errors::{self, Wording},
-        service_create::{
-            self as form, Machines, Part, Port, ServiceEntry, ServiceForm, Size, Start,
-        },
+        service_create::{self as form, Machines, Part, Port, ServiceEntry, ServiceForm, Start},
         session::Session as State,
         text::new_service as words,
     },
 };
 
-use super::{change_dialog::Stage, permanent, Navigate};
+use super::{change_dialog::Stage, permanent, sizing::Sizing, Navigate};
 
 #[path = "new_service_view.rs"]
 mod view;
@@ -48,6 +48,20 @@ struct Variable {
     value: Field,
 }
 
+type OnCanvas = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a canvas does with the form beside it, which plans a service there and
+/// makes nothing by itself.
+#[derive(Clone)]
+pub struct Plan {
+    /// The service is as it should be, so it waits with the other changes.
+    pub add: OnCanvas,
+    /// Nobody wants it any more.
+    pub drop: OnCanvas,
+    /// It waits with the other changes already.
+    pub added: bool,
+}
+
 /// The machines there are, for whoever may know.
 struct Known {
     nodes: Entity<Live<Vec<Node>>>,
@@ -66,16 +80,14 @@ pub struct NewServiceScreen {
     name: Field,
     /// What the image filled in.
     start: Start,
-    copies: u64,
-    size: Size,
-    cpu: Field,
-    memory: Field,
+    sizing: Sizing,
     ports: Vec<Port>,
     /// The port that is being added, and why it cannot be.
     port_name: Field,
     port_number: Field,
     port_problem: Option<Wording>,
     check: bool,
+    internet: bool,
     command: Field,
     variables: Vec<Variable>,
     next_row: usize,
@@ -86,10 +98,13 @@ pub struct NewServiceScreen {
     sent: Option<(MutationId, Id)>,
     /// The service that was made. Its screen is next, once this one shows.
     made: Option<Id>,
+
     /// Nobody left since it was drawn last.
     showing: bool,
     /// How wide the form is, once it was drawn.
     width: Option<Pixels>,
+    /// The canvas that this is beside, which shows the block by itself.
+    plan: Option<Plan>,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -118,10 +133,6 @@ impl NewServiceScreen {
         let field = Field::new("image", words::IMAGE_FIELD, false, window, cx);
         let mut text = |id, label| Field::new(id, label, false, window, cx);
         let name = text("service-name", words::NAME_FIELD);
-        let [cpu, memory] = [
-            text("service-cpu", words::CPU_FIELD),
-            text("service-memory", words::MEMORY_FIELD),
-        ];
         let port_number = text("port-number", words::PORT_NUMBER);
         let port_name = text("port-name", words::PORT_NAME);
         let command = text("service-command", words::COMMAND_FIELD);
@@ -147,15 +158,13 @@ impl NewServiceScreen {
             machines: None,
             name,
             start: Start::default(),
-            copies: 1,
-            size: Size::default(),
-            cpu,
-            memory,
+            sizing: Sizing::new(window, cx),
             ports: Vec::new(),
             port_name,
             port_number,
             port_problem: None,
             check: true,
+            internet: false,
             command,
             variables: Vec::new(),
             next_row: 0,
@@ -163,14 +172,42 @@ impl NewServiceScreen {
             stage: Stage::Editing(None),
             sent: None,
             made: None,
+
             showing: false,
             width: None,
+            plan: None,
             lost: None,
         }
     }
 
-    /// Someone goes to another screen, or closes the panel that this is in. A
-    /// service that was made meanwhile does not take them to its screen.
+    /// The form beside a canvas that shows the block of [`Self::block`].
+    pub fn beside_canvas(mut self, plan: Plan) -> Self {
+        self.plan = Some(plan);
+        self
+    }
+
+    /// The service of the form waits with the other changes of its canvas.
+    pub fn set_added(&mut self, cx: &mut Context<Self>) {
+        if let Some(plan) = &mut self.plan {
+            plan.added = true;
+            cx.notify();
+        }
+    }
+
+    /// Nothing can be changed while the canvas makes the service.
+    pub fn set_sending(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Sending;
+        cx.notify();
+    }
+
+    /// The canvas did not make the service, or not as far as it knows.
+    pub fn set_editing(&mut self, problem: Option<Wording>, cx: &mut Context<Self>) {
+        self.stage = Stage::Editing(problem);
+        cx.notify();
+    }
+
+    /// Someone goes to another screen. A service that was made meanwhile does
+    /// not take them to its screen.
     pub fn leave(&mut self) {
         self.showing = false;
         self.made = None;
@@ -180,7 +217,9 @@ impl NewServiceScreen {
     /// even to undo to.
     fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget(cx);
+        let plan = self.plan.take();
         *self = Self::blank(self.project, self.navigate.clone(), window, cx);
+        self.plan = plan;
         cx.notify();
     }
 
@@ -217,19 +256,14 @@ impl NewServiceScreen {
 
     /// The other fields: the name, the CPUs and memory of a size of one's own,
     /// the number and name of a port to add, and the command.
-    pub fn fields(&self) -> [&Field; 6] {
-        [
-            &self.name,
-            &self.cpu,
-            &self.memory,
-            &self.port_number,
-            &self.port_name,
-            &self.command,
-        ]
+    pub fn fields(&self) -> Vec<&Field> {
+        let own = self.sizing.fields().flatten();
+        let rest = [&self.port_number, &self.port_name, &self.command];
+        [&self.name].into_iter().chain(own).chain(rest).collect()
     }
 
     pub fn copies(&self) -> u64 {
-        self.copies
+        self.sizing.copies()
     }
 
     pub fn ports(&self) -> &[Port] {
@@ -351,32 +385,15 @@ impl NewServiceScreen {
         cx.notify();
     }
 
-    fn step(&mut self, more: bool, cx: &mut Context<Self>) {
-        if let (true, Some(copies)) = (self.editing(), form::step(self.copies, more)) {
-            self.copies = copies;
-            cx.notify();
-        }
-    }
-
-    /// Takes a step of the size. One's own starts at the step before it.
-    fn resize(&mut self, size: Size, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editing() {
-            return;
-        }
-        if let (Size::Own, Some([cpu, memory])) = (size, self.size.amounts()) {
-            self.cpu.set(cpu, window, cx);
-            self.memory.set(memory, window, cx);
-        }
-        self.size = size;
-        cx.notify();
-    }
-
     /// The CPUs and memory of each copy, as they would be typed.
     fn amounts(&self, cx: &App) -> [String; 2] {
-        match self.size.amounts() {
-            Some(amounts) => amounts.map(Into::into),
-            None => [&self.cpu, &self.memory].map(|field| field.value(cx)),
-        }
+        let mut amounts = self.sizing.amounts(cx).into_iter();
+        amounts.next().unwrap_or_default()
+    }
+
+    /// The size, while it can be changed.
+    fn resizing(&mut self) -> Option<&mut Sizing> {
+        self.editing().then_some(&mut self.sizing)
     }
 
     /// The port in the fields for a new one, unless there is none.
@@ -442,6 +459,20 @@ impl NewServiceScreen {
     /// The service as the form describes it, or all that is in the way and in
     /// which part, from the top of the form.
     fn entry(&self, cx: &App) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
+        self.entry_on(&self.chosen_machines(cx), cx)
+    }
+
+    /// The service as it was typed, if it can be one. Whether a machine has
+    /// room for it changes by itself, so that does not count here.
+    pub fn typed(&self, cx: &App) -> Option<ServiceEntry> {
+        self.entry_on(&Machines::default(), cx).ok()
+    }
+
+    fn entry_on(
+        &self,
+        machines: &Machines,
+        cx: &App,
+    ) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
         if self.renamed(cx) {
             return Err(vec![(None, errors::IMAGE_RENAMED)]);
         }
@@ -464,16 +495,17 @@ impl NewServiceScreen {
         let [cpu, memory] = self.amounts(cx);
         let form = ServiceForm {
             name: &self.name.value(cx),
-            copies: self.copies,
+            copies: self.sizing.copies(),
             cpu: &cpu,
             memory: &memory,
             ports: &self.all_ports(cx),
             check: self.check,
+            internet: self.internet,
             command: &self.command.value(cx),
             variables: &variables,
         };
         let mut wrong = Vec::new();
-        if form::size(&cpu, &memory).is_ok_and(|size| !self.chosen_machines(cx).fit(size)) {
+        if form::size(&cpu, &memory).is_ok_and(|size| !machines.fit(size)) {
             wrong.push((Part::Size, errors::NO_MACHINE_FITS));
         }
         if let Some(Err(wording)) = self.typed_port(cx) {
@@ -489,21 +521,38 @@ impl NewServiceScreen {
         Err(wrong.map(|(part, wording)| (Some(part), wording)).collect())
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
-        let entry = self.entry(cx).map_err(|wrong| {
+    /// The service as the form describes it, or the first thing in the way.
+    pub fn described(&self, cx: &App) -> Result<ServiceEntry, Wording> {
+        self.entry(cx).map_err(|wrong| {
             let first = wrong.into_iter().next();
             first.map_or(errors::IMAGE_MISSING, |(_, wording)| wording)
-        })?;
-        let (organisation, project) = self.project;
-        let reload = permanent::reload_list(Kind::Service, organisation, project);
-        api::create_service(self.project, &entry, move |cx| reload(cx), cx)
+        })
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
+        let entry = self.described(cx)?;
+        let (organisation, project) = self.project;
+        let reload = permanent::reload_list(Kind::Service, organisation, project);
+        let id = api::new_id();
+        let sent = api::create_service(self.project, id, &entry, move |cx| reload(cx), cx)?;
+        Ok((sent, id))
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing() {
             return;
         }
         self.forget(cx);
+        if let Some(plan) = &self.plan {
+            let add = plan.add.clone();
+            match self.described(cx) {
+                // The canvas changes this form, so it waits until this is done.
+                Ok(_) => window.defer(cx, move |window, cx| add(window, cx)),
+                Err(wording) => self.stage = Stage::Editing(Some(wording)),
+            }
+            cx.notify();
+            return;
+        }
         self.stage = match self.send(cx) {
             Ok(sent) => {
                 self.sent = Some(sent);

@@ -32,27 +32,34 @@ const RESERVED_DOMAINS: [&str; 12] = [
     "in-addr.arpa",
     "ip6.arpa",
 ];
-/// Directories that belong to the system inside a container.
-const SYSTEM: [&str; 19] = [
-    "bin",
-    "boot",
-    "dev",
-    "etc",
-    "home",
-    "lib",
-    "lib32",
-    "lib64",
-    "libx32",
-    "lost-found",
-    "opt",
-    "proc",
-    "root",
-    "run",
-    "sbin",
-    "sys",
-    "tmp",
-    "usr",
-    "var",
+/// Directories that belong to the system inside a container. A volume can be
+/// below one, such as at /var/lib/app.
+const SYSTEM: [&str; 14] = [
+    "/bin",
+    "/boot",
+    "/etc",
+    "/home",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/lost-found",
+    "/opt",
+    "/root",
+    "/sbin",
+    "/usr",
+    "/var",
+];
+/// Neither these nor anything in them can be a volume.
+const PROVIDED: [&str; 8] = [
+    "/dev",
+    "/proc",
+    "/run",
+    "/sys",
+    "/tmp",
+    "/etc/hostname",
+    "/etc/hosts",
+    "/etc/resolv.conf",
 ];
 
 /// A file that passed every check.
@@ -381,7 +388,7 @@ impl Check {
             }
             Ok(size)
         })?;
-        Some(Volume { size })
+        Some(Volume { size, fixed: false })
     }
 
     fn service(&mut self, named: &Named<'_>) -> Option<Service> {
@@ -425,6 +432,7 @@ impl Check {
         let service = Service {
             architecture: architecture?,
             replicas: replicas.unwrap_or(1),
+            stopped: false,
             internet: internet.unwrap_or(false),
             containers,
         };
@@ -478,6 +486,7 @@ impl Check {
                 "args",
                 "environment",
                 "ports",
+                "clients",
                 "health",
                 "restart",
                 "volumes",
@@ -501,6 +510,7 @@ impl Check {
         let (command, args) = self.process(&fields);
         let environment = self.environment(&fields);
         let ports = self.ports(&fields);
+        let clients = self.clients(&fields, &ports);
         let health = self.health(&fields, &ports);
         let restart = self.optional(&fields, "restart", |text| {
             word("restart", text, Restart::WORDS, Restart::from_word)
@@ -517,6 +527,7 @@ impl Check {
             args,
             environment,
             ports,
+            clients,
             health,
             restart: restart.unwrap_or(Restart::Always),
             volumes,
@@ -537,7 +548,7 @@ impl Check {
                 let line = fields.nodes["command"].line;
                 self.problem(
                     line,
-                    "\"command\" must start with the full path of a program, such as /usr/bin/node",
+                    "\"command\" must start with a program, such as node or /usr/bin/node",
                 );
             }
         }
@@ -621,6 +632,31 @@ impl Check {
             .collect()
     }
 
+    fn clients(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> BTreeSet<String> {
+        let items = self.list(fields, "clients").unwrap_or_default();
+        let defined = keys(fields, "ports");
+        let mut clients = BTreeSet::new();
+        for (name, line) in items {
+            // A value pasted here by mistake must not end up in a log.
+            if !label(name) {
+                self.problem(
+                    line,
+                    "\"clients\" lists names of ports. A name has lowercase letters, digits and \
+                     hyphens",
+                );
+            } else if !ports.contains_key(name) && !defined.contains(name) {
+                let message = format!("{} has no port {name:?}", fields.what);
+                self.problem(line, message);
+            } else if clients.insert(name.to_owned()) {
+                let path = format!("{}.clients.{name}", fields.path);
+                self.lines.insert(path, line);
+            } else {
+                self.problem(line, format!("port {name:?} is listed twice"));
+            }
+        }
+        clients
+    }
+
     fn health(&mut self, fields: &Fields<'_>, ports: &BTreeMap<String, u16>) -> Option<Health> {
         let node = fields.nodes.get("health")?;
         let path = join(&fields.path, "health");
@@ -668,15 +704,27 @@ impl Check {
     fn mounts(&mut self, fields: &Fields<'_>) -> BTreeMap<String, String> {
         let entries = self.named(fields, "volumes");
         self.at_most_8(fields, "volumes", entries.len());
-        let mut used = BTreeSet::new();
+        let mut used: Vec<String> = Vec::new();
         entries
             .iter()
             .filter_map(|entry| {
                 let directory = self.scalar(entry.node, entry.name, directory)?;
-                if !used.insert(directory.clone()) {
-                    let message = format!("{} has two volumes at {directory}", fields.what);
+                let other = used
+                    .iter()
+                    .find(|other| within(&directory, other) || within(other, &directory));
+                if let Some(other) = other {
+                    let message = if *other == directory {
+                        format!("{} has two volumes at {directory}", fields.what)
+                    } else {
+                        format!(
+                            "{} has volumes at {other} and {directory}. One can't be inside \
+                             another",
+                            fields.what
+                        )
+                    };
                     self.problem(entry.line, message);
                 }
+                used.push(directory.clone());
                 Some((entry.name.to_owned(), directory))
             })
             .collect()
@@ -930,28 +978,47 @@ fn cpu(text: &str) -> Result<Cpu, String> {
         })
 }
 
+/// A full path, a name to look up in the container, or a path from its
+/// working directory.
 fn program(path: &str) -> bool {
+    if path.starts_with('/') {
+        return full_path(path);
+    }
+    path.len() <= 256
+        && path.split('/').all(|part| !matches!(part, "" | ".."))
+        && path != "."
+        && !path.ends_with("/.")
+}
+
+fn full_path(path: &str) -> bool {
     path.len() <= 256
         && path
             .strip_prefix('/')
             .is_some_and(|rest| rest.split('/').all(|part| !matches!(part, "" | "." | "..")))
 }
 
+/// Whether `path` is `directory` or something in it.
+fn within(path: &str, directory: &str) -> bool {
+    path.strip_prefix(directory)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 fn directory(text: &str) -> Result<String, String> {
-    let name = text.strip_prefix('/').unwrap_or_default();
-    if !name.starts_with(|first: char| first.is_ascii_lowercase())
-        || name.len() > 63
-        || !name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
+    let name = |part: &str| {
+        part.len() <= 63
+            && part
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+    };
+    if !full_path(text) || !text.split('/').all(name) {
         return Err(format!(
-            "a volume needs a directory of its own at the top, such as /data, not {text:?}"
+            "a volume needs the full path of a directory, such as /data or /var/lib/app, not \
+             {text:?}"
         ));
     }
-    if SYSTEM.contains(&name) {
+    if SYSTEM.contains(&text) || PROVIDED.iter().any(|provided| within(text, provided)) {
         return Err(format!(
-            "{text} belongs to the system. Use one such as /data"
+            "{text} belongs to the system. Use one such as /data or /var/lib/app"
         ));
     }
     Ok(text.to_owned())
@@ -1022,19 +1089,22 @@ fn image(text: &str) -> Result<Image, String> {
         Some((repository, tag)) if !tag.contains('/') => (repository, Some(tag)),
         _ => (name, None),
     };
+    let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     let piece = |part: &str| {
-        part.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && part.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
+        part.starts_with(word)
+            && part.ends_with(word)
+            && part.split(word).all(|between| {
+                matches!(between, "" | "." | "_" | "__") || between.bytes().all(|byte| byte == b'-')
             })
     };
     let registry = |part: &str| {
         let (host, port) = part.split_once(':').unwrap_or((part, "1"));
         // An address ends in a number, a name does not.
+        let last = host.rsplit('.').next().unwrap_or_default();
         host.contains('.')
             && host.split('.').all(label)
-            && !host.ends_with(|last: char| last.is_ascii_digit())
+            && last.starts_with(|c: char| c.is_ascii_lowercase())
+            && !port.starts_with('0')
             && digits(port).is_some_and(|port| (1..=65535).contains(&port))
     };
     let tag_valid = tag.is_none_or(|tag| {
@@ -1052,7 +1122,7 @@ fn image(text: &str) -> Result<Image, String> {
         Some(_) => (format!("docker.io/{repository}"), "", repository),
         None => (format!("docker.io/library/{repository}"), "", repository),
     };
-    if !tag_valid || full.is_empty() || full.len() > 311 || !path.split('/').all(piece) {
+    if !tag_valid || full.is_empty() || full.len() > 255 || !path.split('/').all(piece) {
         return Err(format!(
             "{text:?} is not an image. Write it as ghcr.io/example/web:1.4@sha256:<digest>"
         ));

@@ -81,7 +81,7 @@ fn choose_node(
             }
             let request = server_spec(spec, id, server, launch, architecture);
             // Earlier software would not know that this is a database.
-            if !supported(&node, &request) {
+            if !supported(&node, &request, true) {
                 continue;
             }
             let request = request
@@ -296,6 +296,7 @@ pub(in crate::apply) fn delete(
         plan.absorb(Owner::Storage, record);
         return Ok(plan);
     };
+    storage::snapshots::ensure_idle(reader, volume_object(project, object.id))?;
     let service = service_object(project, runtime.service_id);
     let Some(retired) = permanent::retire_engine(reader, service)? else {
         // Asked again while only the data is left, which is leaving already.

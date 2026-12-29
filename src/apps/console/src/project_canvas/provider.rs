@@ -4,24 +4,32 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroUsize,
     rc::Rc,
 };
 
+use canaveral_sdk::types::Id;
+
 use super::{
-    layout::arrange,
+    changes::{Change, Ends},
+    layout::{arrange, covers},
     map::{Line, Map, Thing},
     text,
 };
 use crate::canvas::{
-    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, ConnectionId,
-    Direction, Endpoint, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
+    ConnectionId, ConnectionRequest, ConnectionState, Direction, Endpoint, Port, PortType,
+    Provider, Refusal, Registry, RemovalState, RemovalSubmissionId, Rgb, Side, SubmissionId, Zoom,
 };
 
 /// A connection to a port of a service.
 const TRAFFIC: PortType = PortType("traffic");
-/// A folder that a service keeps its data in.
+/// Where a service or a virtual machine keeps its data.
 const STORAGE: PortType = PortType("storage");
+
+/// A password or a key that a service reads.
+const SECRETS: PortType = PortType("secret");
 
 const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
     Port {
@@ -33,21 +41,36 @@ const fn port(name: &'static str, side: Side, kind: PortType, direction: Directi
     }
 }
 
+/// The entry in the menu of an address that copies it.
+pub const COPY: &str = "copy";
+
 const SENDS: &str = "sends to";
 const RECEIVES: &str = "receives";
 const KEEPS: &str = "keeps data in";
 const HOLDS: &str = "holds data of";
+const READS: &str = "reads";
+const READ_BY: &str = "read by";
 
 static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
 static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
+    port(READS, Side::Right, SECRETS, Direction::Output),
 ];
-static VOLUME_PORTS: &[Port] = &[port(HOLDS, Side::Left, STORAGE, Direction::Input)];
+static VM_PORTS: &[Port] = &[port(KEEPS, Side::Right, STORAGE, Direction::Output)];
+static VOLUME_PORTS: &[Port] = &[Port {
+    // Only one can write to a volume.
+    capacity: NonZeroUsize::new(1),
+    ..port(HOLDS, Side::Left, STORAGE, Direction::Input)
+}];
+
+static SECRET_PORTS: &[Port] = &[port(READ_BY, Side::Left, SECRETS, Direction::Input)];
 
 const ROUTE: &str = "public address";
 const SERVICE: &str = "service";
+const VM: &str = "virtual machine";
 const VOLUME: &str = "volume";
+const SECRET: &str = "secret";
 
 const fn color(light: u32, dark: u32) -> BlockColor {
     BlockColor {
@@ -60,7 +83,9 @@ fn kind(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => ROUTE,
         Thing::Service(_) => SERVICE,
+        Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
+        Thing::Secret(_) => SECRET,
     }
 }
 
@@ -71,13 +96,17 @@ struct Known {
     things: RefCell<BTreeMap<BlockId, Thing>>,
     /// The connection to Canaveral is lost, so what shows may be old.
     stale: Cell<bool>,
+    /// The lines that were handed over to be made or removed, until it is known
+    /// what came of it.
+    sent: RefCell<BTreeMap<ConnectionId, SubmissionId>>,
+    removing: RefCell<BTreeMap<ConnectionId, RemovalSubmissionId>>,
 }
 
 /// How a service looks on the canvas.
 pub fn service_kind() -> BlockKind {
     BlockKind {
         name: SERVICE,
-        icon: "icons/frame.svg",
+        icon: "icons/box.svg",
         color: color(0x2b5fb0, 0x7fb0f5),
         ports: SERVICE_PORTS,
     }
@@ -99,24 +128,105 @@ impl Provider for Things {
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
+        if self.0.map.borrow().planned.contains(&thing) {
+            // It is changed in its form, and can stand elsewhere.
+            let can = matches!(action, Action::Look | Action::Open | Action::Move);
+            return can.then_some(Ok(()));
+        }
+        let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
+        let map = self.0.map.borrow();
         Some(match action {
             Action::Look => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
-                Thing::Route(_) | Thing::Service(_) => Ok(()),
+                Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
+                Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
             },
+            // Not possible on the canvas yet, so the menu leaves it out.
+            Action::Change | Action::Remove => return None,
+            Action::ConnectFrom | Action::ConnectTo if !map.joins.contains_key(&thing) => {
+                return None
+            }
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
-            Action::Change
-            | Action::ConnectFrom
-            | Action::ConnectTo
-            | Action::Disconnect
-            | Action::Remove => Err(Refusal::new(match thing {
-                Thing::Volume(_) => text::NOT_YET,
-                Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
-            })),
+            Action::ConnectFrom | Action::ConnectTo => refused(map.joins[&thing].as_ref().err()),
+            // The API takes a line away only with a change of what it starts at.
+            Action::Disconnect => match thing {
+                Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),
+                Thing::Vm(_) => Err(Refusal::new(text::LINE_OF_VM)),
+                Thing::Secret(_) => Err(Refusal::new(text::LINE_OF_SECRET)),
+                Thing::Service(_) | Thing::Volume(_) => refused(map.fixed.get(&thing)),
+            },
         })
     }
+
+    fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Option<Result<(), Refusal>> {
+        Some(if port.kind == STORAGE {
+            Ok(())
+        } else {
+            Err(Refusal::new(text::SENT_FROM_ADDRESS))
+        })
+    }
+
+    /// The edit of the service makes it, and says what came of it.
+    fn submit_connection(&self, request: ConnectionRequest<'_>) -> Result<(), Refusal> {
+        let line = request.id.connection();
+        self.0.sent.borrow_mut().insert(line, request.id);
+        Ok(())
+    }
+
+    fn submit_removal(
+        &self,
+        id: RemovalSubmissionId,
+        line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        let line = line.id.connection();
+        self.0.removing.borrow_mut().insert(line, id);
+        Ok(())
+    }
+
+    fn commands(&self, block: BlockId) -> Vec<Command> {
+        let things = self.0.things.borrow();
+        let map = self.0.map.borrow();
+        let address = things
+            .get(&block)
+            .and_then(|thing| map.addresses.get(thing));
+        let copy = address.map(|address| Command {
+            name: COPY,
+            label: text::copy_address(&address.shown),
+            answer: Ok(()),
+        });
+        copy.into_iter().collect()
+    }
+}
+
+/// The kinds of blocks of a project.
+fn kinds() -> [BlockKind; 5] {
+    let route = BlockKind {
+        name: ROUTE,
+        icon: "icons/globe.svg",
+        color: color(0x57534d, 0xd6d2cb),
+        ports: ROUTE_PORTS,
+    };
+    let vm = BlockKind {
+        name: VM,
+        icon: "icons/monitor.svg",
+        color: color(0x0b6b6b, 0x67cbc9),
+        ports: VM_PORTS,
+    };
+    let volume = BlockKind {
+        name: VOLUME,
+        icon: "icons/hard-drive.svg",
+        color: color(0x7447b8, 0xc29bf2),
+        ports: VOLUME_PORTS,
+    };
+    let secret = BlockKind {
+        name: SECRET,
+        icon: "icons/key-round.svg",
+        color: color(0x8a5a00, 0xe0b04a),
+        ports: SECRET_PORTS,
+    };
+    [route, service_kind(), vm, volume, secret]
 }
 
 /// Keeps a canvas the same as the project.
@@ -132,19 +242,7 @@ impl ProjectBlocks {
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
         let mut registry = Registry::default();
-        let route = BlockKind {
-            name: ROUTE,
-            icon: "icons/globe.svg",
-            color: color(0x57534d, 0xd6d2cb),
-            ports: ROUTE_PORTS,
-        };
-        let volume = BlockKind {
-            name: VOLUME,
-            icon: "icons/hard-drive.svg",
-            color: color(0x7447b8, 0xc29bf2),
-            ports: VOLUME_PORTS,
-        };
-        for kind in [route, service_kind(), volume] {
+        for kind in kinds() {
             registry
                 .register(kind, Things(known.clone()))
                 .expect("each kind has its own name");
@@ -178,7 +276,8 @@ impl ProjectBlocks {
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,
     /// and every block goes to its saved place. One without stays where it is
-    /// on this canvas, and a new one gets the place that [`arrange`] gives it.
+    /// on this canvas, unless a saved place needs the spot. That one and a new
+    /// one get the place that [`arrange`] gives them.
     pub fn show(
         &mut self,
         map: Map,
@@ -193,6 +292,7 @@ impl ProjectBlocks {
             .collect();
         for line in gone {
             let id = self.lines.remove(&line).expect("a line of this canvas");
+            self.known.removing.borrow_mut().remove(&id);
             canvas.forget_connection(id)?;
         }
         let gone: Vec<_> = self
@@ -210,6 +310,14 @@ impl ProjectBlocks {
             .all()
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect();
+        // A saved place that comes in may lie under a block that has none, which
+        // then looks for a free one again. The one that is being made stays where
+        // the person who makes it sees it.
+        kept.retain(|thing, at| {
+            map.planned.contains(thing)
+                || saved.contains_key(thing)
+                || !covers(&map, saved, *thing, *at)
+        });
         kept.extend(saved);
         let places = arrange(&map, &kept);
         let lines = map.lines.clone();
@@ -229,17 +337,192 @@ impl ProjectBlocks {
             if self.lines.contains_key(&line) {
                 continue;
             }
-            let (from, to) = match line.to {
-                Thing::Volume(_) => (KEEPS, HOLDS),
-                _ => (SENDS, RECEIVES),
+            // One that was handed over exists now.
+            let sent = self.waiting(line, canvas).and_then(|id| {
+                let sent = self.known.sent.borrow_mut().remove(&id)?;
+                canvas.finish_connection(sent, Ok(())).ok()?;
+                Some(id)
+            });
+            let id = match sent {
+                Some(id) => id,
+                None => {
+                    let (from, to) = self.endpoints(line);
+                    canvas.observe_connection(from, to)?
+                }
             };
-            let end = |thing: &Thing, port: &str| Endpoint {
-                block: self.ids[thing],
-                port: port.into(),
-            };
-            let id = canvas.observe_connection(end(&line.from, from), end(&line.to, to))?;
             self.lines.insert(line, id);
         }
         Ok(())
+    }
+
+    /// The ports that a line joins. Both of its ends are on the canvas.
+    fn endpoints(&self, line: Line) -> (Endpoint, Endpoint) {
+        let (from, to) = match line.to {
+            Thing::Volume(_) => (KEEPS, HOLDS),
+            Thing::Secret(_) => (READS, READ_BY),
+            _ => (SENDS, RECEIVES),
+        };
+        let end = |thing: &Thing, port: &str| Endpoint {
+            block: self.ids[thing],
+            port: port.into(),
+        };
+        (end(&line.from, from), end(&line.to, to))
+    }
+
+    /// The line that is drawn here and is not real yet.
+    fn waiting(&self, line: Line, canvas: &Canvas) -> Option<ConnectionId> {
+        let ends = ends(line)?;
+        let mut waiting = self.drafts(canvas);
+        waiting.find_map(|(id, of)| (of == ends).then_some(id))
+    }
+
+    /// Every line that is drawn and not real yet.
+    fn drafts<'a>(&'a self, canvas: &'a Canvas) -> impl Iterator<Item = (ConnectionId, Ends)> + 'a {
+        let lines = canvas.visible_connections();
+        lines
+            .filter(|(_, line)| line.state != ConnectionState::Real)
+            .filter_map(|(id, line)| {
+                let one = self.thing(line.start.block)?;
+                let other = self.thing(line.end.block)?;
+                let either = ends(Line {
+                    from: one,
+                    to: other,
+                });
+                Some((
+                    id,
+                    either.or(ends(Line {
+                        from: other,
+                        to: one,
+                    }))?,
+                ))
+            })
+    }
+
+    /// Every line whose removal is proposed or on its way.
+    fn removals<'a>(
+        &'a self,
+        canvas: &'a Canvas,
+    ) -> impl Iterator<Item = (ConnectionId, Ends)> + 'a {
+        canvas.removals().filter_map(|(_, of, _)| {
+            let line = self.lines.iter().find(|(_, id)| **id == of);
+            Some((of, ends(*line?.0)?))
+        })
+    }
+
+    /// The service and the volume of a line that was just drawn.
+    pub fn drafted(&self, line: ConnectionId, canvas: &Canvas) -> Option<Ends> {
+        let mut drafts = self.drafts(canvas);
+        drafts.find_map(|(id, ends)| (id == line).then_some(ends))
+    }
+
+    /// The lines that are drawn or taken away, and not applied.
+    pub fn changed(&self, canvas: &Canvas) -> BTreeSet<Ends> {
+        let drafts = self.drafts(canvas).chain(self.removals(canvas));
+        drafts.map(|(_, ends)| ends).collect()
+    }
+
+    /// The lines whose removal is proposed or on its way.
+    pub fn removed(&self, canvas: &Canvas) -> BTreeSet<Ends> {
+        self.removals(canvas).map(|(_, ends)| ends).collect()
+    }
+
+    /// Draws a change that is not on the canvas. One that is not possible any
+    /// more gets the reason.
+    pub fn draft(&self, ends: Ends, change: &Change, canvas: &mut Canvas) -> Result<(), Refusal> {
+        let line = line(ends);
+        let gone = || Refusal::new(text::NOTHING_TO_CHANGE);
+        match change {
+            Change::Attach(_) => {
+                let known = |thing| self.ids.contains_key(&thing);
+                if !known(line.from) || !known(line.to) {
+                    return Err(gone());
+                }
+                let (from, to) = self.endpoints(line);
+                canvas.draft_connection(from, to).map(|_| ())
+            }
+            Change::Detach => {
+                let id = self.lines.get(&line).ok_or_else(gone)?;
+                canvas.draft_removal(*id).map(|_| ())
+            }
+        }
+    }
+
+    /// Takes a change off the canvas, wherever it stands.
+    pub fn withdraw(&self, of: Ends, canvas: &mut Canvas) {
+        let failed = || Err(Refusal::new(text::NOTHING_TO_CHANGE));
+        let drafts = self.drafts(canvas).filter(|(_, ends)| *ends == of);
+        for (id, _) in drafts.collect::<Vec<_>>() {
+            if let Some(sent) = self.known.sent.borrow_mut().remove(&id) {
+                let _ = canvas.finish_connection(sent, failed());
+            }
+            let _ = canvas.discard_connection(id);
+        }
+        let Some(line) = self.lines.get(&line(of)) else {
+            return;
+        };
+        if let Some(sent) = self.known.removing.borrow_mut().remove(line) {
+            let _ = canvas.finish_removal(sent, failed());
+        }
+        let removals = canvas.removals().filter(|(_, of, _)| of == line);
+        for id in removals.map(|(id, ..)| id).collect::<Vec<_>>() {
+            let _ = canvas.discard_removal(id);
+        }
+    }
+
+    /// Hands the changes of a service over. The canvas asks once more whether
+    /// each is possible, and keeps them busy until the project shows them.
+    pub fn submit(&self, service: Id, canvas: &mut Canvas) -> Result<(), Refusal> {
+        let ours = |(id, (of, _)): (ConnectionId, Ends)| (of == service).then_some(id);
+        let drafts: Vec<_> = self.drafts(canvas).filter_map(ours).collect();
+        for id in drafts {
+            canvas.submit_connection(id)?;
+        }
+        let removals = canvas.removals().filter(|(_, line, state)| {
+            let mut lines = self.lines.iter();
+            let line = lines.find(|(_, id)| *id == line);
+            **state == RemovalState::Draft
+                && line
+                    .and_then(|(line, _)| ends(*line))
+                    .is_some_and(|(of, _)| of == service)
+        });
+        for id in removals.map(|(id, ..)| id).collect::<Vec<_>>() {
+            canvas.submit_removal(id)?;
+        }
+        Ok(())
+    }
+}
+
+/// The service and the volume that a line joins, if those are its ends.
+fn ends(line: Line) -> Option<Ends> {
+    match line {
+        Line {
+            from: Thing::Service(service),
+            to: Thing::Volume(volume),
+        } => Some((service, volume)),
+        _ => None,
+    }
+}
+
+/// The line between a service and a volume.
+pub fn line((service, volume): Ends) -> Line {
+    Line {
+        from: Thing::Service(service),
+        to: Thing::Volume(volume),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::AssetSource as _;
+
+    use super::*;
+    use crate::kit;
+
+    #[test]
+    fn every_kind_of_block_has_an_icon_that_the_application_carries() {
+        for kind in kinds() {
+            let icon = kit::Assets.load(kind.icon).unwrap();
+            assert!(icon.is_some(), "{}: {}", kind.name, kind.icon);
+        }
     }
 }

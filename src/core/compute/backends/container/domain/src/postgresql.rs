@@ -130,6 +130,7 @@ impl DatabaseLaunch {
             replicas: 1,
             engine: Some(self.engine),
             stopped: false,
+            internet_access: false,
             containers: vec![ServiceContainer {
                 name: "server".into(),
                 image: self.image.clone(),
@@ -152,6 +153,7 @@ impl DatabaseLaunch {
                     destination: Some(self.data.clone()),
                 }],
                 secrets: Vec::new(),
+                temporary_folders: None,
                 command: Some(command),
                 args: None,
                 environment: None,

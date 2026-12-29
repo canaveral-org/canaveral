@@ -97,16 +97,20 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, _) = on_lab(cx, &fixture).await;
+    assert_eq!(common::screen_title(cx, window), "Example Lab");
     let tree = spoken(cx, window);
     for expected in [
         "Ada Example, Owner",
         "Grace Example, Member",
-        "Member not set up yet, Member, Setup pending",
+        "Member not set up yet, Member",
+        "Invited 15 December 2025",
         "Change the role of Grace Example",
         "Remove Grace Example",
         "New setup credential for Member not set up yet",
-        "Setup credential for Grace Example, Issued 15 December 2025 by Ada Example, Redeemed by Grace Example on 15 December 2025",
-        "Setup credential for Member not set up yet, Issued 15 December 2025 by Ada Example, Not redeemed",
+        "Setup credential for Grace Example, Issued 15 December 2025",
+        "Used 15 December 2025",
+        "Setup credential for Member not set up yet, Issued 15 December 2025",
+        words::EXPIRED,
         words::ADD,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -358,6 +362,52 @@ async fn only_an_operator_issues_the_first_owner_setup(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+async fn nobody_is_called_a_former_member_before_the_members_are_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_lab(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("Setup credential for Grace Example"),
+        "{tree}"
+    );
+    fixture.api.reply(
+        "listOrganisationMembers",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    let screen = screen(cx, &shell, LAB);
+    cx.update(|cx| {
+        let members = screen.read(cx).members().unwrap().clone();
+        members.update(cx, |members, cx| members.reload(cx));
+    });
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Setup credential for Member "), "{tree}");
+    for wrong in ["former member", "not a member"] {
+        assert!(!tree.contains(wrong), "{wrong}: {tree}");
+    }
+}
+
+/// The card cuts off so long a name, so its details have all of it.
+#[gpui_kit::test]
+async fn an_invitation_of_a_former_member_says_whose_it_was(cx: &mut TestAppContext) {
+    let gone = "6a1b2c3d-0000-4000-8000-0000000000ff";
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let mut audit = common::setup_audit();
+    audit["items"][0]["memberId"] = json!(gone);
+    let record = audit["items"][0].clone();
+    for (operation, body) in [("listSetupAudit", audit), ("getSetupAudit", record)] {
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+    }
+    let (window, _) = on_lab(cx, &fixture).await;
+    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    let tree = spoken(cx, window);
+    let expected = format!("For: A former member ({gone})");
+    assert!(tree.contains(&expected), "lacks {expected}: {tree}");
+}
+
+#[gpui_kit::test]
 async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
@@ -373,15 +423,21 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         .ends_with(GRACE_SETUP));
     let tree = spoken(cx, window);
     for expected in [
-        words::AUDIT_RECORD_SECTION,
-        "Grace Example",
-        "15 December 2025, 00:00 UTC",
-        "16 December 2025, 00:00 UTC",
-        "Redeemed by Grace Example on 15 December 2025",
+        "For: Grace Example",
+        "Issued by: Ada Example",
+        "Issued: 15 December 2025, 00:00 UTC",
+        "Expires: 16 December 2025, 00:00 UTC",
+        "Outcome: Used by Grace Example on 15 December 2025",
         GRACE_SETUP,
+        "Hide the details of the setup credential for Grace Example",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    // The same button closes them again.
+    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Issued by: Ada Example"), "{tree}");
+    assert_eq!(count(&fixture, "getSetupAudit"), 1);
 }
 
 #[gpui_kit::test]

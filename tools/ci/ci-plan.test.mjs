@@ -126,8 +126,8 @@ test('platform-specific harnesses select their consuming jobs and enter their in
     ['tools/lab/mesh/test-macos.sh', ['macos-mesh-wire']],
     ['tools/ci/build-firecracker-fixture.sh', ['vm-firecracker']],
     ['tools/ci/run-firecracker-fixture.sh', ['vm-firecracker']],
-    ['tools/ci/container-fixture.sh', ['container-native', 'host-executor-native']],
-    ['src/core/compute/backends/container/runtime-pins.json', ['container-native', 'host-executor-native']],
+    ['tools/ci/container-fixture.sh', ['container-native', 'host-executor-native', 'host-executor-vm']],
+    ['src/core/compute/backends/container/runtime-pins.json', ['container-native', 'host-executor-native', 'host-executor-vm']],
     ['tools/build/macos-image/build-guest-app.sh', ['apple-helper', 'swift-package', 'tools']],
     ['tools/build/linux-guest-builder/install.mjs', ['tools']],
   ]) {
@@ -303,6 +303,9 @@ test('a job running a workspace-wide or globbed command must have an area that c
   assert.equal(check({ mesh: ["cargo test -p 'canaveral-mobile*' --locked"] }).length, 1);
   assert.deepEqual(check({ mesh: ['cargo test -p canaveral-mesh && cargo test -p canaveral-store'] }),
     ['Job mesh runs `cargo test` on canaveral-store outside its areas']);
+  for (const step of ['tools/ci/retry.sh cargo test -p canaveral-store', 'cd tools/lab\n../ci/retry.sh sudo cargo test -p canaveral-store']) {
+    assert.deepEqual(check({ mesh: [step] }), ['Job mesh runs `cargo test` on canaveral-store outside its areas'], step);
+  }
   assert.deepEqual(check({ mesh: ['cargo deny --locked check'] }),
     ['Job mesh runs cargo deny over the workspace graph but has no area in workspaceGraph']);
   assert.deepEqual(check({ foundation: ['cargo deny --locked check advisories licenses'] }), []);

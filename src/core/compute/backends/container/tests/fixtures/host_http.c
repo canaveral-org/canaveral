@@ -3,18 +3,23 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
 static const char response[] =
     "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nhello-canaveral";
-static const uint16_t port = 8080;
+// The process has no capability, so this also proves that it may listen on a
+// low port in the network namespace that it shares with its project's network.
+static const uint16_t port = 80;
 
 static int write_all(int fd, const char *bytes, size_t count) {
     while (count != 0) {
@@ -268,17 +273,54 @@ static int fail_with_output(void) {
     return write_stdio(STDERR_FILENO, line, sizeof line - 1) ? 42 : 5;
 }
 
+/* Hold the volume until SIGTERM, then take three seconds to leave a file. */
+static int leave_cleanly(int directory) {
+    sigset_t term;
+    int signal = 0;
+    if (sigemptyset(&term) || sigaddset(&term, SIGTERM)
+        || sigprocmask(SIG_BLOCK, &term, NULL) || sigwait(&term, &signal)) return 86;
+    const struct timespec busy = { .tv_sec = 3 };
+    (void)nanosleep(&busy, NULL);
+    int fd = openat(directory, "clean", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    return fd < 0 || fsync(fd) || fsync(directory) ? 86 : 0;
+}
+
+/* The one secret of the service: readable by this user alone, and fixed. */
+/* The text is shifted by one, so that a search for the value on the host */
+/* does not find this program. */
+static int has_secret(void) {
+    const char shifted[] = "tzouifujd!gjyuvsf!tfdsfu";
+    const char path[] = "/run/secrets/fixture-token";
+    char actual[sizeof shifted];
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0 || fstat(fd, &info) || info.st_uid != getuid() || (info.st_mode & 07777) != 0400 ||
+        read(fd, actual, sizeof actual) != (ssize_t)(sizeof shifted - 1) || close(fd)) return 0;
+    for (size_t index = 0; index < sizeof shifted - 1; ++index)
+        if (actual[index] + 1 != shifted[index]) return 0;
+    /* The launcher sets the same value, and is not there to be changed. */
+    const char *variable = getenv("FIXTURE_SECRET");
+    if (!variable || strlen(variable) != sizeof shifted - 1 ||
+        memcmp(variable, actual, sizeof shifted - 1)) return 0;
+    if (open("/run/canaveral/launch", O_WRONLY) >= 0) return 0;
+    return open(path, O_WRONLY) < 0
+        && open("/run/secrets/another", O_CREAT | O_WRONLY, 0600) < 0;
+}
+
 /* Start once, then require a fresh execution to reopen the same copy. */
 /* With `hold`, the first run keeps writing to the volume until it is killed. */
-static int persist(int hold) {
+/* With `term`, it ends on SIGTERM and the next run needs what it left. */
+static int persist(int hold, int term) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
+    if (!has_secret()) return 88;
     const char value[] = "fixture-volume-marker\n";
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
         if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
+        if (term) return leave_cleanly(directory);
         const struct timespec between = { .tv_nsec = 20000000 };
         int busy = hold ? openat(directory, "busy", O_CREAT | O_WRONLY | O_NOFOLLOW, 0600) : -1;
         while (hold) {
@@ -289,6 +331,7 @@ static int persist(int hold) {
         return 42;
     }
     if (errno != EEXIST) return 82;
+    if (term && faccessat(directory, "clean", F_OK, 0)) return 87;
     fd = openat(directory, "marker", O_RDONLY | O_NOFOLLOW);
     char actual[sizeof value];
     if (fd < 0 || read(fd, actual, sizeof actual) != (ssize_t)(sizeof value - 1) ||
@@ -296,9 +339,107 @@ static int persist(int hold) {
     return write_stdio(STDOUT_FILENO, actual, sizeof value - 1) ? 0 : 84;
 }
 
+static int larger_than(int directory, unsigned mebibytes) {
+    struct statvfs volume;
+    return !fstatvfs(directory, &volume)
+        && (uint64_t)volume.f_blocks * volume.f_frsize > (uint64_t)mebibytes << 20;
+}
+
+/* Fill `bulk` with one byte per MiB block, from `first` up to `last`. */
+static int fill(int directory, unsigned first, unsigned last) {
+    static char block[1 << 20];
+    int fd = openat(directory, "bulk", O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    for (unsigned at = first; at < last; ++at) {
+        memset(block, 'a' + (int)(at % 26), sizeof block);
+        // On a slow disk, more waiting data could pass the memory of the container.
+        if (!write_stdio(fd, block, sizeof block) || fsync(fd)) return 0;
+    }
+    return !close(fd);
+}
+
+static int filled(int directory, unsigned last) {
+    static char block[1 << 16];
+    int fd = openat(directory, "bulk", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    for (unsigned at = 0; at < last * 16; ++at) {
+        if (read(fd, block, sizeof block) != (ssize_t)sizeof block) return 0;
+        for (size_t i = 0; i < sizeof block; ++i)
+            if (block[i] != 'a' + (int)(at / 16 % 26)) return 0;
+    }
+    return !close(fd);
+}
+
+/* The volume starts at 16 MiB. The first run uses it, waits until it is 32 MiB
+ * and writes past the old end. The next run must find 48 MiB at once. */
+static int grow(void) {
+    const char value[] = "fixture-volume-marker\n";
+    const struct timespec retry = { .tv_nsec = 100000000 };
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return 80;
+    int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        if (errno != EEXIST || !larger_than(directory, 36)) return 85;
+        if (!filled(directory, 20) || !fill(directory, 20, 34) || !filled(directory, 34)) return 86;
+        return write_stdio(STDOUT_FILENO, value, sizeof value - 1) ? 0 : 84;
+    }
+    if (larger_than(directory, 16) || fsync(directory)) return 81;
+    for (unsigned attempt = 0; !larger_than(directory, 20); ++attempt) {
+        if (attempt == 600) return 87;
+        (void)nanosleep(&retry, NULL);
+    }
+    if (!fill(directory, 0, 20)) return 88;
+    if (openat(directory, "grown", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600) < 0) return 89;
+    for (;;) (void)pause();
+}
+
+/* Number a line every 100 ms and let the health check connect, for ever. */
+static int count(void) {
+    int server = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in local = { .sin_family = AF_INET, .sin_port = htons(port) };
+    if (server < 0 || bind(server, (struct sockaddr *)&local, sizeof local)
+        || listen(server, 8) || fcntl(server, F_SETFL, O_NONBLOCK)) return 3;
+    const struct timespec step = { .tv_nsec = 100000000 };
+    for (unsigned long number = 0;; ++number) {
+        char line[32];
+        int size = snprintf(line, sizeof line, "count %lu\n", number);
+        if (!write_stdio(STDOUT_FILENO, line, (size_t)size)) return 5;
+        for (int client; (client = accept(server, NULL, NULL)) >= 0;) close(client);
+        (void)nanosleep(&step, NULL);
+    }
+}
+
+/* Fill the volume, and go on once somebody made room in it. */
+static int full(void) {
+    static char block[1 << 20];
+    const char value[] = "fixture-volume-marker\n";
+    const struct timespec retry = { .tv_nsec = 100000000 };
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return 80;
+    int marker = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    int fd = openat(directory, "bulk", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    if (marker < 0 || fd < 0) return 81;
+    unsigned written = 0;
+    for (; write(fd, block, sizeof block) == (ssize_t)sizeof block; ++written)
+        if (written == 64) return 82;
+    if (write(fd, block, sizeof block) >= 0 || errno != ENOSPC || written < 8) return 83;
+    if (fsync(fd) || close(fd)) return 84;
+    if (openat(directory, "full", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600) < 0) return 85;
+    for (unsigned attempt = 0; !faccessat(directory, "bulk", F_OK, 0); ++attempt) {
+        if (attempt == 900) return 86;
+        (void)nanosleep(&retry, NULL);
+    }
+    if (!write_stdio(marker, value, sizeof value - 1) || fsync(marker)) return 87;
+    return write_stdio(STDOUT_FILENO, value, sizeof value - 1) ? 0 : 88;
+}
+
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
-    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);
+    if (argc == 2 && !strcmp(argv[1], "count")) return count();
+    if (argc == 2 && !strcmp(argv[1], "persist-full")) return full();
+    if (argc == 2 && !strcmp(argv[1], "persist-grow")) return grow();
+    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0, 0);
+    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1, 0);
+    if (argc == 2 && !strcmp(argv[1], "persist-term")) return persist(0, 1);
     unsigned long seconds;
     if (argc == 2 && !strcmp(argv[1], "fail-with-output")) return fail_with_output();
     if (argc == 2 && !strcmp(argv[1], "serve")) return serve();

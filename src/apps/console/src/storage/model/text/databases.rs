@@ -61,11 +61,6 @@ pub fn start_intro(database: &DatabaseResource) -> &'static str {
     }
 }
 
-/// Which database a dialog is about.
-pub fn of_database(database: &DatabaseResource) -> String {
-    format!("Database: {}", database.spec.name)
-}
-
 /// The words of an engine, as the form and the list show it.
 pub fn engine(engine: &DatabaseEngine) -> String {
     match engine {
@@ -279,7 +274,7 @@ mod tests {
         use DatabaseStatusPhase as Phase;
         assert_eq!(
             shown(Phase::Starting, "insufficient_budget"),
-            "PostgreSQL 18.7, Starting (no node has enough of its budget free), Not connected"
+            "PostgreSQL 18.7, Starting (no machine has enough room left), Not connected"
         );
         assert_eq!(
             shown(Phase::NotReady, "node_unreachable"),
@@ -309,6 +304,8 @@ mod tests {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: Vec::new(),
         }];
         assert_eq!(

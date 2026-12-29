@@ -21,6 +21,8 @@ pub use linux::{Config, FirecrackerDriver};
 /// Phase 4 can resolve an image reference into this digest-checked local input.
 pub type LocalImage = crate::BootDisk;
 pub const AGENT_PORT: u32 = 1024;
+/// Where the first process of a sandbox waits to be paused.
+pub const REST_PORT: u32 = 1025;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxEngine {
@@ -107,6 +109,17 @@ pub const fn engine_pin(architecture: Architecture) -> EnginePin {
         firecracker_sha256,
         jailer_sha256,
     }
+}
+
+/// What a host still has of a sandbox.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SandboxRemains {
+    /// Its instance directory, with the record of who owns it.
+    pub record: bool,
+    /// Its private disk.
+    pub disk: bool,
+    /// Processes of one of its runs. They can outlive the files.
+    pub processes: bool,
 }
 
 pub(crate) const TAP: &str = "sandbox0";

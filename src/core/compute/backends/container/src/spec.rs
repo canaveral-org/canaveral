@@ -220,7 +220,7 @@ impl ImageDigest {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn digest(&self) -> &str {
         self.0.split_once('@').expect("validated digest").1
     }
@@ -271,6 +271,30 @@ pub struct VolumeMount {
     pub read_only: bool,
 }
 
+/// Where a container finds its secrets, one file for each. No volume can be
+/// mounted there or above it.
+pub const SECRETS_DIRECTORY: &str = "/run/secrets";
+
+pub(crate) fn is_secrets(mount: &VolumeMount) -> bool {
+    mount.read_only && mount.destination == SECRETS_DIRECTORY
+}
+
+/// Where a container finds the launcher, if it takes secrets as variables. It
+/// is the only mount from which a program can run.
+pub const LAUNCHER_DIRECTORY: &str = "/run/canaveral";
+/// The launcher's name in its directory.
+pub const LAUNCHER_NAME: &str = "launch";
+
+pub(crate) fn is_launcher(mount: &VolumeMount) -> bool {
+    mount.read_only && mount.destination == LAUNCHER_DIRECTORY
+}
+
+/// A mount that the host adds by itself. No volume can take its place.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn is_own(mount: &VolumeMount) -> bool {
+    is_secrets(mount) || is_launcher(mount)
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SecretReference {
     pub secret: SecretId,
@@ -305,12 +329,60 @@ pub struct ContainerSpec {
     pub working_directory: Option<String>,
     /// Nonsecret literals. Secrets appear only as references.
     pub environment: BTreeMap<String, String>,
+    /// Variables that the launcher sets, each from one file in
+    /// [`SECRETS_DIRECTORY`]. Only names are kept here, never a value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_variables: BTreeMap<String, String>,
     pub limits: Limits,
     pub ports: Vec<Port>,
     pub volumes: Vec<VolumeMount>,
+    /// Folders in memory, counted against the memory limit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temporary_folders: Vec<String>,
     pub secrets: Vec<SecretReference>,
     #[serde(default, skip_serializing_if = "Profile::is_standard")]
     pub profile: Profile,
+}
+
+impl ContainerSpec {
+    /// The launcher is there exactly if it has something to do.
+    #[cfg(any(target_os = "linux", test))]
+    fn secret_variables_valid(&self) -> bool {
+        self.secret_variables.is_empty() != self.volumes.iter().any(is_launcher)
+            && (self.secret_variables.is_empty() || self.volumes.iter().any(is_secrets))
+            && self.secret_variables.len() <= 8
+            && self.secret_variables.iter().all(|(name, file)| {
+                canaveral_domain::environment_name_valid(name) && file_name_valid(file)
+            })
+    }
+
+    /// What the container starts: the launcher followed by its program, or
+    /// the program itself.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn process(&self) -> Vec<String> {
+        if self.secret_variables.is_empty() {
+            return self.command.clone();
+        }
+        let launcher = format!("{LAUNCHER_DIRECTORY}/{LAUNCHER_NAME}");
+        let variables = self
+            .secret_variables
+            .iter()
+            .map(|(name, file)| format!("{name}={SECRETS_DIRECTORY}/{file}"));
+        std::iter::once(launcher)
+            .chain(variables)
+            .chain(["--".into()])
+            .chain(self.command.iter().cloned())
+            .collect()
+    }
+}
+
+/// The file of a secret has the secret's name, which is a label.
+#[cfg(any(target_os = "linux", test))]
+fn file_name_valid(name: &str) -> bool {
+    (1..=63).contains(&name.len())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -362,6 +434,7 @@ impl ReplicaSpec {
                         .as_deref()
                         .is_none_or(working_directory_valid)
                     && environment_valid(&spec.environment)
+                    && spec.secret_variables_valid()
                     && limits.valid()
                     && spec.ports.len() <= 64
                     && spec.ports.iter().all(|port| port.number != 0)
@@ -370,6 +443,10 @@ impl ReplicaSpec {
                         .volumes
                         .iter()
                         .all(|item| absolute_guest_path(&item.destination))
+                    && spec.temporary_folders.len() <= canaveral_domain::MAX_TEMPORARY_FOLDERS
+                    && canaveral_domain::folders_valid(
+                        spec.temporary_folders.iter().map(String::as_str),
+                    )
                     && spec.secrets.len() <= 32
                     && spec
                         .secrets

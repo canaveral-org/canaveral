@@ -2,6 +2,7 @@
 
 use super::*;
 use serde::{de::DeserializeOwned, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 const ORGANISATION: Uuid = Uuid::from_u128(1);
@@ -53,6 +54,10 @@ fn collections_keep_their_tagged_shape() {
         (
             Collection::LiveVolumes { project: SCOPE },
             format!(r#"{{"kind":"live_volumes",{project}}}"#),
+        ),
+        (
+            Collection::LiveVolumeSnapshots { project: SCOPE },
+            format!(r#"{{"kind":"live_volume_snapshots",{project}}}"#),
         ),
         (
             Collection::VolumeReferences {
@@ -219,4 +224,16 @@ fn errors_keep_their_codes_and_problem_bodies() {
         serde_json::to_string(&Problem::from(ErrorCode::BudgetCpuExceeded)).unwrap(),
         r#"{"type":"urn:canaveral:problem:budget_cpu_exceeded","title":"Budget and headroom exceed node CPU","status":422,"code":"budget_cpu_exceeded","field":"/budgets"}"#
     );
+}
+
+#[test]
+fn a_wait_on_the_committed_clock_ends_before_a_fast_leader_counts_it() {
+    for seconds in [1, 14, 25, 3_600] {
+        // What the slowest permitted clock shows once the fastest one has
+        // counted every second.
+        let shown = Duration::from_secs(seconds) * 999 / 1_001;
+        let wait = committed_seconds(seconds);
+        assert!(wait <= shown, "{seconds}");
+        assert!(shown - wait < Duration::from_millis(1 + seconds / 100));
+    }
 }

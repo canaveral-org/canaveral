@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 152 operations.
+There are 203 operations.
 
 ## Operations
 
@@ -42,11 +42,59 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `addSystemImage`
+
+Add a system image of your own
+
+`PUT /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+
+SDK: `CanaveralClient::add_system_image`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `OwnSystemImageSpec`. SDK type: `canaveral_sdk::types::OwnSystemImageSpec`.
+
+Success: `201`: `OwnSystemImageResource`.
+
+SDK response type: `canaveral_sdk::types::OwnSystemImageResource`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -90,11 +138,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -140,14 +188,63 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `changeNodeSetting`
+
+Change one setting of one machine, or go back to the default
+
+`PATCH /nodes/{nodeId}/settings`
+
+SDK: `CanaveralClient::change_node_setting`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `SettingPatch`. SDK type: `canaveral_sdk::types::SettingPatch`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
+| `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -180,13 +277,106 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `changeProjectSetting`
+
+Change one setting of a project, or go back to the default
+
+`PATCH /organisations/{organisationId}/projects/{projectId}/settings`
+
+SDK: `CanaveralClient::change_project_setting`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `SettingPatch`. SDK type: `canaveral_sdk::types::SettingPatch`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `changeSetting`
+
+Change one setting of the cluster, or go back to the default
+
+`PATCH /installation/settings`
+
+SDK: `CanaveralClient::change_setting`.
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `SettingPatch`. SDK type: `canaveral_sdk::types::SettingPatch`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
+| `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -227,13 +417,56 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `clearAppReport`
+
+Clear the report about an app
+
+`DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+
+SDK: `CanaveralClient::clear_app_report`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -274,11 +507,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -293,7 +526,7 @@ Open one TCP connection to a service port over WebSocket
 
 `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
 
-SDK: built by hand.
+SDK: `CanaveralClient::connect_service`.
 
 Path parameters:
 
@@ -317,8 +550,8 @@ Errors:
 | `101` | none named |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `426` | `upgrade_required` |
@@ -377,11 +610,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -422,11 +655,11 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -467,11 +700,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -513,11 +746,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -559,11 +792,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -606,11 +839,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -653,11 +886,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -700,11 +933,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -748,11 +981,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -796,11 +1029,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -844,11 +1077,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -880,7 +1113,7 @@ Headers:
 | --- | --- | --- | --- |
 | `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
 
-Request body (required): `VolumeSpec`. SDK type: `canaveral_sdk::types::VolumeSpec`.
+Request body (required): `VolumeCreate`. SDK type: `canaveral_sdk::types::VolumeCreate`.
 
 Success: `201`: `VolumeResource` or `PermanentWriteReceipt`.
 
@@ -892,11 +1125,59 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `createVolumeSnapshot`
+
+Take a snapshot of a volume
+
+`PUT /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+
+SDK: `CanaveralClient::create_volume_snapshot`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `VolumeSnapshotCreate`. SDK type: `canaveral_sdk::types::VolumeSnapshotCreate`.
+
+Success: `201`: `VolumeSnapshotResource` or `PermanentWriteReceipt`.
+
+SDK response type: `canaveral_sdk::types::CreateVolumeSnapshotResponse`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -939,11 +1220,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -987,11 +1268,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -1032,11 +1313,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -1078,11 +1359,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -1124,11 +1405,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -1170,11 +1451,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1219,11 +1500,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1268,11 +1549,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1317,11 +1598,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1366,11 +1647,60 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `deleteVolumeSnapshot`
+
+Delete a volume snapshot
+
+`DELETE /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+
+SDK: `CanaveralClient::delete_volume_snapshot`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Success: `200`: `VolumeSnapshotResource`; `204`: no body.
+
+SDK response type: `serde_json::Value`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1416,11 +1746,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -1456,11 +1786,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1498,11 +1828,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1546,15 +1876,15 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
-| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
@@ -1595,11 +1925,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1644,11 +1974,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1693,11 +2023,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1743,11 +2073,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1793,11 +2123,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1844,11 +2174,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -1895,15 +2225,67 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `editVolume`
+
+Rename or grow a volume
+
+`PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
+
+SDK: `CanaveralClient::edit_volume`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `VolumeEdit`. SDK type: `canaveral_sdk::types::VolumeEdit`.
+
+Success: `200`: `VolumeResource` or `PermanentWriteReceipt`.
+
+SDK response type: `canaveral_sdk::types::EditVolumeResponse`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
@@ -1937,11 +2319,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -1987,8 +2369,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -2022,8 +2404,8 @@ Errors:
 
 | Status | Error codes |
 | --- | --- |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
@@ -2050,7 +2432,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -2084,11 +2466,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2124,11 +2506,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2156,11 +2538,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2196,8 +2578,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -2224,8 +2606,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -2258,10 +2640,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2292,10 +2675,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2319,10 +2703,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2354,10 +2739,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2389,10 +2775,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2416,10 +2803,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2442,7 +2830,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -2467,7 +2855,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -2493,10 +2881,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2526,8 +2915,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -2560,10 +2949,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2586,9 +2976,68 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeHardware`
+
+Read the hardware, disks and network ports of one machine
+
+`GET /nodes/{nodeId}/system/hardware`
+
+SDK: `CanaveralClient::get_node_hardware`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `NodeHardware`.
+
+SDK response type: `canaveral_sdk::types::NodeHardware`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeMaintenance`
+
+Read whether each node can go down now, and whether it is back
+
+`GET /node-maintenance`
+
+SDK: `CanaveralClient::get_node_maintenance`.
+
+Success: `200`: `NodeMaintenanceReport`.
+
+SDK response type: `canaveral_sdk::types::NodeMaintenanceReport`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2624,7 +3073,69 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeNetwork`
+
+Read the network settings of one machine
+
+`GET /nodes/{nodeId}/system/network`
+
+SDK: `CanaveralClient::get_node_network`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `NodeNetwork`.
+
+SDK response type: `canaveral_sdk::types::NodeNetwork`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeSystem`
+
+Read the operating system of one machine
+
+`GET /nodes/{nodeId}/system`
+
+SDK: `CanaveralClient::get_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `NodeSystem`.
+
+SDK response type: `canaveral_sdk::types::NodeSystem`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -2655,7 +3166,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -2681,10 +3192,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2714,10 +3226,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2747,10 +3260,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2780,11 +3294,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2818,11 +3332,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2857,10 +3371,39 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getPriorityLevels`
+
+Read the priority levels
+
+`GET /priority-levels`
+
+SDK: `CanaveralClient::get_priority_levels`.
+
+Success: `200`: `PriorityLevels`.
+
+SDK response type: `canaveral_sdk::types::PriorityLevels`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2891,10 +3434,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2925,10 +3469,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -2959,11 +3504,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -2999,10 +3544,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3034,10 +3580,46 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getProjectPriority`
+
+Read the priority levels a project may choose
+
+`GET /organisations/{organisationId}/projects/{projectId}/priority`
+
+SDK: `CanaveralClient::get_project_priority`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `ProjectPriority`.
+
+SDK response type: `canaveral_sdk::types::ProjectPriority`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3068,8 +3650,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3096,10 +3678,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3131,11 +3714,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3171,11 +3754,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3217,11 +3800,58 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getServiceLogs`
+
+Read recent output lines of a service
+
+`GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs`
+
+SDK: `CanaveralClient::get_service_logs`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `replica` | integer 0 to 31 | no | Read only this replica. |
+| `cursor` | string | no | The cursor of the previous response, omitted for the first read. |
+
+Success: `200`: `ServiceLogs`.
+
+SDK response type: `canaveral_sdk::types::ServiceLogs`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3264,10 +3894,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3298,10 +3929,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3331,8 +3963,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3367,11 +3999,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3407,11 +4039,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3447,11 +4079,51 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getVolumeSnapshot`
+
+Read a volume snapshot
+
+`GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+
+SDK: `CanaveralClient::get_volume_snapshot`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Success: `200`: `VolumeSnapshotResource`.
+
+SDK response type: `canaveral_sdk::types::VolumeSnapshotResource`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3478,8 +4150,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3488,13 +4160,55 @@ Errors:
 
 Messages: to the API none, from the API none.
 
-### `growVolume`
+### `goBackNodeSystem`
 
-Grow a volume
+Start the previous version of one machine again
 
-`PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
+`POST /nodes/{nodeId}/system/go-back`
 
-SDK: `CanaveralClient::grow_volume`.
+SDK: `CanaveralClient::go_back_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeGoBackRequest`. SDK type: `canaveral_sdk::types::NodeGoBackRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `hideApp`
+
+Stop showing a service to the project's members
+
+`DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+
+SDK: `CanaveralClient::hide_app`.
 
 Path parameters:
 
@@ -3509,13 +4223,10 @@ Headers:
 | Name | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
-| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
 
-Request body (required): `VolumeGrow`. SDK type: `canaveral_sdk::types::VolumeGrow`.
+Success: `204`: no body.
 
-Success: `200`: `VolumeResource` or `PermanentWriteReceipt`.
-
-SDK response type: `canaveral_sdk::types::GrowVolumeResponse`.
+SDK response type: `()`.
 
 Errors:
 
@@ -3523,17 +4234,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
-| `410` | `capability_lease_ended`, `cursor_expired` |
-| `412` | `version_conflict` |
-| `413` | `payload_too_large` |
-| `415` | `unsupported_media_type` |
-| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded` |
-| `428` | `precondition_required` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -3572,11 +4277,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3601,7 +4306,7 @@ Path parameters:
 | `projectId` | `Id` | yes |  |
 | `requestId` | `Id` | yes |  |
 | `leaseId` | `Id` | yes |  |
-| `capabilityOperation` | one of `files.list`, `files.stat`, `files.read`, `files.write`, `files.upload`, `files.download`, `files.delete`, `terminal.open`, `terminal.attach`, `terminal.resize`, `terminal.write`, `terminal.reconnect`, `terminal.close`, `commands.run`, `commands.inspect`, `commands.cancel`, `display.open`, `display.frames`, `display.close`, `input.pointer`, `input.keys`, `input.text`, `input.gestures`, `accessibility.tree`, `accessibility.query`, `accessibility.act`, `apps.install`, `apps.launch`, `apps.terminate`, `apps.list`, `network.tunnel`, `network.forward`, `lifecycle.start`, `lifecycle.stop`, `lifecycle.restart`, `lifecycle.snapshot`, `lifecycle.restore` | yes |  |
+| `capabilityOperation` | one of `files.list`, `files.stat`, `files.read`, `files.write`, `files.upload`, `files.download`, `files.delete`, `terminal.open`, `terminal.attach`, `terminal.resize`, `terminal.write`, `terminal.reconnect`, `terminal.close`, `commands.run`, `commands.inspect`, `commands.cancel`, `display.open`, `display.frames`, `display.close`, `display.record`, `input.pointer`, `input.keys`, `input.text`, `input.gestures`, `accessibility.tree`, `accessibility.query`, `accessibility.act`, `apps.install`, `apps.launch`, `apps.terminate`, `apps.list`, `apps.remove`, `apps.open`, `apps.notify`, `apps.log`, `apps.crashes`, `apps.crash`, `network.tunnel`, `network.forward`, `lifecycle.start`, `lifecycle.stop`, `lifecycle.restart`, `lifecycle.snapshot`, `lifecycle.restore`, `device.controls`, `device.press`, `device.set` | yes |  |
 
 Headers:
 
@@ -3618,15 +4323,15 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
-| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
 | `426` | `upgrade_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
@@ -3668,11 +4373,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3716,11 +4421,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -3762,14 +4467,56 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `keepNodeNetwork`
+
+Keep the new network settings of one machine
+
+`POST /nodes/{nodeId}/system/network/keep`
+
+SDK: `CanaveralClient::keep_node_network`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeNetworkKeepRequest`. SDK type: `canaveral_sdk::types::NodeNetworkKeepRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -3807,11 +4554,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3853,11 +4600,50 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listEphemeralChoices`
+
+List what an ephemeral request can name
+
+`GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
+
+SDK: `CanaveralClient::list_ephemeral_choices`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `EphemeralChoices`.
+
+SDK response type: `canaveral_sdk::types::EphemeralChoices`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -3898,7 +4684,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
@@ -3931,7 +4717,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
@@ -3965,8 +4751,8 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
@@ -4000,7 +4786,71 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listNodeServices`
+
+Read the system services of one machine
+
+`GET /nodes/{nodeId}/system/services`
+
+SDK: `CanaveralClient::list_node_services`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `NodeServices`.
+
+SDK response type: `canaveral_sdk::types::NodeServices`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listNodeSettings`
+
+List the settings of one machine with the values in use
+
+`GET /nodes/{nodeId}/settings`
+
+SDK: `CanaveralClient::list_node_settings`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `SettingList`.
+
+SDK response type: `canaveral_sdk::types::SettingList`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -4033,11 +4883,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4068,11 +4919,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4109,11 +4961,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4144,11 +4997,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4186,11 +5040,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4228,11 +5083,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4270,11 +5126,88 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listProjectSettingChanges`
+
+List the changes to settings of a project, newest first
+
+`GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
+
+SDK: `CanaveralClient::list_project_setting_changes`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `cursor` | `Cursor` | no | nextCursor of the previous page, omitted for the first page. |
+| `limit` | integer 1 to 200 | no | default `50` |
+
+Success: `200`: `SettingChangePage`.
+
+SDK response type: `canaveral_sdk::types::SettingChangePage`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listProjectSettings`
+
+List the settings of a project with the values in use
+
+`GET /organisations/{organisationId}/projects/{projectId}/settings`
+
+SDK: `CanaveralClient::list_project_settings`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `SettingList`.
+
+SDK response type: `canaveral_sdk::types::SettingList`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4311,11 +5244,12 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4353,11 +5287,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -4399,11 +5333,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -4445,15 +5379,77 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listSettingChanges`
+
+List the changes to settings of the cluster and its machines, newest first
+
+`GET /installation/setting-changes`
+
+SDK: `CanaveralClient::list_setting_changes`.
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `cursor` | `Cursor` | no | nextCursor of the previous page, omitted for the first page. |
+| `limit` | integer 1 to 200 | no | default `50` |
+
+Success: `200`: `SettingChangePage`.
+
+SDK response type: `canaveral_sdk::types::SettingChangePage`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listSettings`
+
+List the settings of the cluster with the values in use
+
+`GET /installation/settings`
+
+SDK: `CanaveralClient::list_settings`.
+
+Success: `200`: `SettingList`.
+
+SDK response type: `canaveral_sdk::types::SettingList`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4490,11 +5486,84 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listShownApps`
+
+List the apps a project shows to its members
+
+`GET /organisations/{organisationId}/projects/{projectId}/apps`
+
+SDK: `CanaveralClient::list_shown_apps`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `ShownApps`.
+
+SDK response type: `canaveral_sdk::types::ShownApps`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listSystemImages`
+
+List the systems a VM can start from
+
+`GET /organisations/{organisationId}/projects/{projectId}/system-images`
+
+SDK: `CanaveralClient::list_system_images`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `SystemImageList`.
+
+SDK response type: `canaveral_sdk::types::SystemImageList`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4532,11 +5601,57 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `listVolumeSnapshots`
+
+List volume snapshots
+
+`GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
+
+SDK: `CanaveralClient::list_volume_snapshots`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `cursor` | `Cursor` | no | nextCursor of the previous page, omitted for the first page. |
+| `limit` | integer 1 to 200 | no | default `50` |
+
+Success: `200`: `VolumeSnapshotPage`.
+
+SDK response type: `canaveral_sdk::types::VolumeSnapshotPage`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -4578,11 +5693,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -4616,7 +5731,7 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `500` | `internal` |
@@ -4655,11 +5770,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -4693,11 +5808,11 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -4739,11 +5854,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -4790,11 +5905,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -4841,16 +5956,225 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `manageVolume`
+
+Set who manages a volume
+
+`PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management`
+
+SDK: `CanaveralClient::manage_volume`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `PermanentManagement`. SDK type: `canaveral_sdk::types::PermanentManagement`.
+
+Success: `200`: `VolumeResource`.
+
+SDK response type: `canaveral_sdk::types::VolumeResource`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `openVmScreen`
+
+Open the screen of a virtual machine over WebSocket
+
+`GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen`
+
+SDK: built by hand.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Sec-WebSocket-Protocol` | string | yes | Must offer canaveral.connect.v1. |
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `101` | none named |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `426` | `upgrade_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `502` | `client_connection_refused`, `io`, `ssh_host_key_changed` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Subprotocols:
+
+| Subprotocol | First message | Messages to the API | Messages from the API | Problem | Binary |
+| --- | --- | --- | --- | --- | --- |
+| `canaveral.connect.v1` | none | `NetworkControl` | `NetworkEvent` | `CapabilityFrame` | yes |
+
+Close codes and the error codes that come with them:
+
+| Close code | Error codes |
+| --- | --- |
+| `1013` | `client_copy_lost`, `service_clock_unavailable`, `unavailable` |
+| `4400` | `invalid_request`, `limit_exceeded` |
+| `4401` | `unauthenticated`, `invalid_credentials` |
+| `4403` | `forbidden` |
+| `4404` | `not_found` |
+
+### `openVmSsh`
+
+Reach the SSH server of a virtual machine over WebSocket
+
+`GET /organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh`
+
+SDK: built by hand.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Sec-WebSocket-Protocol` | string | yes | Must offer canaveral.connect.v1. |
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `101` | none named |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `426` | `upgrade_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `502` | `client_connection_refused`, `io`, `ssh_host_key_changed` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Subprotocols:
+
+| Subprotocol | First message | Messages to the API | Messages from the API | Problem | Binary |
+| --- | --- | --- | --- | --- | --- |
+| `canaveral.connect.v1` | none | `NetworkControl` | `NetworkEvent` | `CapabilityFrame` | yes |
+
+Close codes and the error codes that come with them:
+
+| Close code | Error codes |
+| --- | --- |
+| `1013` | `client_copy_lost`, `service_clock_unavailable`, `unavailable` |
+| `4400` | `invalid_request`, `limit_exceeded` |
+| `4401` | `unauthenticated`, `invalid_credentials` |
+| `4403` | `forbidden` |
+| `4404` | `not_found` |
+
+### `pauseEphemeral`
+
+Pause an ephemeral environment
+
+`PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+
+SDK: `CanaveralClient::pause_ephemeral`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `requestId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `EphemeralGeneration`. SDK type: `canaveral_sdk::types::EphemeralGeneration`.
+
+Success: `200`: `EphemeralRequest`.
+
+SDK response type: `canaveral_sdk::types::EphemeralRequest`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -4890,11 +6214,51 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `previewVolumeSnapshot`
+
+Say what a snapshot of a volume would take
+
+`GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview`
+
+SDK: `CanaveralClient::preview_volume_snapshot`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Success: `200`: `VolumeSnapshotPreview`.
+
+SDK response type: `canaveral_sdk::types::VolumeSnapshotPreview`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -4937,14 +6301,52 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `readNodeLog`
+
+Read the newest lines of the system log of one machine
+
+`GET /nodes/{nodeId}/system/log`
+
+SDK: `CanaveralClient::read_node_log`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Query parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `service` | string | no | Only the lines of this service, for example canaveral-core.service. |
+| `lines` | integer 1 to 500 | no | How many lines at most, 100 when absent. |
+
+Success: `200`: `NodeLog`.
+
+SDK response type: `canaveral_sdk::types::NodeLog`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -4976,11 +6378,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5015,11 +6417,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5062,11 +6464,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5107,11 +6509,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5156,11 +6558,11 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5202,12 +6604,110 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `removeSystemImage`
+
+Remove a system image of your own
+
+`DELETE /organisations/{organisationId}/projects/{projectId}/system-images/{resourceId}`
+
+SDK: `CanaveralClient::remove_system_image`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `removeVolumeSnapshotSchedule`
+
+Stop the snapshots that a volume gets by itself
+
+`DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+
+SDK: `CanaveralClient::remove_volume_snapshot_schedule`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Success: `200`: `VolumeResource`.
+
+SDK response type: `canaveral_sdk::types::VolumeResource`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
@@ -5249,11 +6749,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5298,16 +6798,238 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `reportApp`
+
+Tell the project's admins that an app does not work
+
+`PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
+
+SDK: `CanaveralClient::report_app`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `restartNode`
+
+Restart one machine
+
+`POST /nodes/{nodeId}/system/restart`
+
+SDK: `CanaveralClient::restart_node`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeSystemRequest`. SDK type: `canaveral_sdk::types::NodeSystemRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `restartNodeService`
+
+Restart one system service of one machine
+
+`POST /nodes/{nodeId}/system/restart-service`
+
+SDK: `CanaveralClient::restart_node_service`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeServiceRequest`. SDK type: `canaveral_sdk::types::NodeServiceRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `restartService`
+
+Replace every copy of a service
+
+`POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart`
+
+SDK: `CanaveralClient::restart_service`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Success: `200`: `PermanentWriteReceipt`.
+
+SDK response type: `canaveral_sdk::types::PermanentWriteReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `resumeEphemeral`
+
+Resume a paused ephemeral environment
+
+`PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+
+SDK: `CanaveralClient::resume_ephemeral`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `requestId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `EphemeralGeneration`. SDK type: `canaveral_sdk::types::EphemeralGeneration`.
+
+Success: `200`: `EphemeralRequest`.
+
+SDK response type: `canaveral_sdk::types::EphemeralRequest`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -5344,11 +7066,11 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5391,11 +7113,11 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5433,15 +7155,62 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setAppFavourite`
+
+Choose whether an app is one of your favourites
+
+`PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite`
+
+SDK: `CanaveralClient::set_app_favourite`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `AppFavourite`. SDK type: `canaveral_sdk::types::AppFavourite`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -5483,11 +7252,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
@@ -5525,11 +7294,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5570,11 +7339,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5616,11 +7385,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5655,11 +7424,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5702,11 +7471,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -5748,11 +7517,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5789,17 +7558,59 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
-| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded` |
+| `422` | `budget_cpu_exceeded`, `budget_disk_exceeded`, `budget_gpu_memory_exceeded`, `budget_memory_exceeded`, `capability_unsupported`, `display_size_exceeded`, `integrity_mismatch`, `invalid_failover_reserve`, `limit_exceeded`, `setting_out_of_range`, `setting_outside_limits`, `setting_type` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setNodeNetwork`
+
+Try new network settings on one machine
+
+`PUT /nodes/{nodeId}/system/network`
+
+SDK: `CanaveralClient::set_node_network`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeNetworkRequest`. SDK type: `canaveral_sdk::types::NodeNetworkRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -5837,16 +7648,58 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setNodeUpdateSettings`
+
+Choose which versions one machine installs and when
+
+`PUT /nodes/{nodeId}/system/update-settings`
+
+SDK: `CanaveralClient::set_node_update_settings`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeUpdateSettings`. SDK type: `canaveral_sdk::types::NodeUpdateSettings`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -5884,11 +7737,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -5930,14 +7783,56 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setPriorityLevels`
+
+Replace the priority levels
+
+`PUT /priority-levels`
+
+SDK: `CanaveralClient::set_priority_levels`.
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `PriorityLevelsPut`. SDK type: `canaveral_sdk::types::PriorityLevelsPut`.
+
+Success: `200`: `PriorityLevels`.
+
+SDK response type: `canaveral_sdk::types::PriorityLevels`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -5977,12 +7872,58 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setProjectPriorityMaximum`
+
+Set the highest priority level a project may choose
+
+`PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+
+SDK: `CanaveralClient::set_project_priority_maximum`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `PriorityMaximumPut`. SDK type: `canaveral_sdk::types::PriorityMaximumPut`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -6023,14 +7964,200 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setVolumeSnapshotSchedule`
+
+Set how often a volume gets a snapshot
+
+`PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule`
+
+SDK: `CanaveralClient::set_volume_snapshot_schedule`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+| `If-Match` | string | yes | Strong ETag of the resource, including quotation marks. |
+
+Request body (required): `VolumeSnapshotScheduleInput`. SDK type: `canaveral_sdk::types::VolumeSnapshotScheduleInput`.
+
+Success: `200`: `VolumeResource`.
+
+SDK response type: `canaveral_sdk::types::VolumeResource`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `410` | `capability_lease_ended`, `cursor_expired` |
+| `412` | `version_conflict` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `428` | `precondition_required` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `setWorkPriority`
+
+Set the priority level of an app, virtual machine or database
+
+`PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+
+SDK: `CanaveralClient::set_work_priority`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `WorkPriorityPut`. SDK type: `canaveral_sdk::types::WorkPriorityPut`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `showApp`
+
+Show a service to the project's members
+
+`PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
+
+SDK: `CanaveralClient::show_app`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+| `resourceId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `AppTile`. SDK type: `canaveral_sdk::types::AppTile`.
+
+Success: `204`: no body.
+
+SDK response type: `()`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `413` | `payload_too_large` |
+| `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `shutDownNode`
+
+Shut down one machine
+
+`POST /nodes/{nodeId}/system/shut-down`
+
+SDK: `CanaveralClient::shut_down_node`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeSystemRequest`. SDK type: `canaveral_sdk::types::NodeSystemRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -6068,11 +8195,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
@@ -6105,11 +8232,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -6138,8 +8265,8 @@ Errors:
 | Status | Error codes |
 | --- | --- |
 | `101` | none named |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `426` | `upgrade_required` |
@@ -6200,15 +8327,57 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
 | `429` | `capability_busy`, `client_connection_limit`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `updateNodeSystem`
+
+Install the newest version on one machine now
+
+`POST /nodes/{nodeId}/system/update`
+
+SDK: `CanaveralClient::update_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeSystemRequest`. SDK type: `canaveral_sdk::types::NodeSystemRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
 
@@ -6247,11 +8416,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -6291,7 +8460,7 @@ Errors:
 | --- | --- |
 | `101` | none named |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
 | `426` | `upgrade_required` |
@@ -6343,11 +8512,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -6391,11 +8560,11 @@ Errors:
 | --- | --- |
 | `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
 | `401` | `invalid_credentials`, `unauthenticated` |
-| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
-| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `priority_level_not_allowed`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found`, `setting_unknown` |
 | `405` | `method_not_allowed` |
 | `408` | `request_timeout` |
-| `409` | `already_exists`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `volume_contribution`, `volume_detach_held`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_topology_unsupported`, `volume_writer_busy` |
+| `409` | `already_exists`, `app_limit`, `app_target_invalid`, `cancelled`, `conflict`, `control_checkpoint_required`, `control_leaf_key_inactive`, `control_membership_required`, `ephemeral_admission_changed`, `ephemeral_intent_conflict`, `ephemeral_pause_unsupported`, `ephemeral_paused_disk_full`, `ephemeral_policy_denied`, `ephemeral_quota`, `ephemeral_transition`, `ephemeral_unsatisfiable`, `failover_reserve_occupied`, `first_owner_setup_complete`, `host_project_network_limit`, `hostname_already_claimed`, `hostname_connection_limit`, `hostname_installation_order_limit`, `hostname_limit`, `hostname_order_not_due`, `hostname_order_pending`, `hostname_order_transition`, `hostname_project_order_limit`, `hostname_proof_stale`, `hostname_unavailable`, `image_access_denied`, `image_unsupported`, `ingress_already_published`, `ingress_attachment_unavailable`, `ingress_claim_stale`, `ingress_listener_limit`, `ingress_node_unavailable`, `ingress_platform_unavailable`, `ingress_port_taken`, `ingress_route_limit`, `ingress_withdrawal_pending`, `last_admin`, `last_control_node`, `last_operator`, `last_owner`, `lease_key_already_issued`, `membership_fanout_exceeded`, `model_in_use`, `model_removing`, `no_eligible_node`, `no_role`, `node_fenced`, `node_has_direct_reservations`, `node_has_reservations`, `node_identity_in_use`, `node_not_active`, `operation_conflict`, `parent_not_empty`, `permanent_busy`, `permanent_management_conflict`, `permanent_placement_stale`, `permanent_quota`, `permanent_report_authority`, `permanent_report_stale`, `project_host_addresses_exhausted`, `project_host_slices_exhausted`, `project_network_cleanup_pending`, `project_network_pool_exhausted`, `recovery_key_nonce_used`, `role_has_reservations`, `secret_in_use`, `secret_quota`, `secret_unresolved`, `secrets_key_unavailable`, `secrets_single_control`, `setting_level`, `shared_web_listener_in_use`, `shared_web_listener_required`, `stale_incarnation`, `system_image_in_use`, `system_image_quota`, `volume_contribution`, `volume_detach_held`, `volume_move_finished`, `volume_move_refused`, `volume_moving`, `volume_name_taken`, `volume_not_ready`, `volume_quota`, `volume_referenced`, `volume_report_stale`, `volume_shrink`, `volume_snapshot_in_progress`, `volume_snapshot_in_use`, `volume_snapshot_not_ready`, `volume_snapshot_unsupported`, `volume_topology_unsupported`, `volume_writer_busy` |
 | `412` | `version_conflict` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
@@ -6417,10 +8586,23 @@ Messages: to the API none, from the API none.
 | `AccessibilityTree` | `canaveral_sdk::types::AccessibilityTree` |
 | `Account` | `canaveral_sdk::types::Account` |
 | `AccountPatch` | `canaveral_sdk::types::AccountPatch` |
+| `AppCrash` | `canaveral_sdk::types::AppCrash` |
+| `AppCrashPage` | `canaveral_sdk::types::AppCrashPage` |
+| `AppCrashRead` | `canaveral_sdk::types::AppCrashRead` |
+| `AppFavourite` | `canaveral_sdk::types::AppFavourite` |
+| `AppIcon` | `canaveral_sdk::types::AppIcon` |
 | `AppId` | `canaveral_sdk::types::AppId` |
 | `AppInstall` | `canaveral_sdk::types::AppInstall` |
+| `AppLink` | `canaveral_sdk::types::AppLink` |
 | `AppList` | `canaveral_sdk::types::AppList` |
+| `AppLog` | `canaveral_sdk::types::AppLog` |
+| `AppLogLine` | `canaveral_sdk::types::AppLogLine` |
+| `AppLogPage` | `canaveral_sdk::types::AppLogPage` |
+| `AppMessage` | `canaveral_sdk::types::AppMessage` |
 | `AppPage` | `canaveral_sdk::types::AppPage` |
+| `AppState` | `canaveral_sdk::types::AppState` |
+| `AppTarget` | `canaveral_sdk::types::AppTarget` |
+| `AppTile` | `canaveral_sdk::types::AppTile` |
 | `BearerSession` | `canaveral_sdk::types::BearerSession` |
 | `BrowserSession` | `canaveral_sdk::types::BrowserSession` |
 | `BucketUsage` | `canaveral_sdk::types::BucketUsage` |
@@ -6469,16 +8651,32 @@ Messages: to the API none, from the API none.
 | `DatabaseServer` | `canaveral_sdk::types::DatabaseServer` |
 | `DatabaseSpec` | `canaveral_sdk::types::DatabaseSpec` |
 | `DatabaseStatus` | `canaveral_sdk::types::DatabaseStatus` |
+| `DeviceAppearance` | `canaveral_sdk::types::DeviceAppearance` |
+| `DeviceButton` | `canaveral_sdk::types::DeviceButton` |
+| `DeviceControls` | `canaveral_sdk::types::DeviceControls` |
+| `DeviceLanguage` | `canaveral_sdk::types::DeviceLanguage` |
+| `DeviceLocation` | `canaveral_sdk::types::DeviceLocation` |
+| `DevicePermission` | `canaveral_sdk::types::DevicePermission` |
+| `DevicePermit` | `canaveral_sdk::types::DevicePermit` |
+| `DevicePress` | `canaveral_sdk::types::DevicePress` |
+| `DeviceRotation` | `canaveral_sdk::types::DeviceRotation` |
+| `DeviceSetting` | `canaveral_sdk::types::DeviceSetting` |
 | `DisplayControl` | `canaveral_sdk::types::DisplayControl` |
 | `DisplayEvent` | `canaveral_sdk::types::DisplayEvent` |
 | `DisplayFrame` | `canaveral_sdk::types::DisplayFrame` |
 | `DisplayFrames` | `canaveral_sdk::types::DisplayFrames` |
 | `DisplayOpen` | `canaveral_sdk::types::DisplayOpen` |
+| `DisplayRecordingChange` | `canaveral_sdk::types::DisplayRecordingChange` |
+| `DisplayRecordingId` | `canaveral_sdk::types::DisplayRecordingId` |
+| `DisplayRecordingRead` | `canaveral_sdk::types::DisplayRecordingRead` |
+| `DisplayRecordingReady` | `canaveral_sdk::types::DisplayRecordingReady` |
 | `DisplaySubscribe` | `canaveral_sdk::types::DisplaySubscribe` |
 | `DisplayViewId` | `canaveral_sdk::types::DisplayViewId` |
 | `EnrolmentProblem` | `canaveral_sdk::types::EnrolmentProblem` |
 | `EnvironmentVariable` | `canaveral_sdk::types::EnvironmentVariable` |
 | `EphemeralCapacity` | `canaveral_sdk::types::EphemeralCapacity` |
+| `EphemeralChoice` | `canaveral_sdk::types::EphemeralChoice` |
+| `EphemeralChoices` | `canaveral_sdk::types::EphemeralChoices` |
 | `EphemeralGeneration` | `canaveral_sdk::types::EphemeralGeneration` |
 | `EphemeralGenerationNumber` | `canaveral_sdk::types::EphemeralGenerationNumber` |
 | `EphemeralImageSource` | `canaveral_sdk::types::EphemeralImageSource` |
@@ -6509,6 +8707,7 @@ Messages: to the API none, from the API none.
 | `FileUploadStatus` | `canaveral_sdk::types::FileUploadStatus` |
 | `FileWrite` | `canaveral_sdk::types::FileWrite` |
 | `FirstOwnerSetupPut` | `canaveral_sdk::types::FirstOwnerSetupPut` |
+| `GivesWay` | `canaveral_sdk::types::GivesWay` |
 | `GrantCandidate` | `canaveral_sdk::types::GrantCandidate` |
 | `GrantCandidatePage` | `canaveral_sdk::types::GrantCandidatePage` |
 | `HostRoleV1` | `canaveral_sdk::types::HostRoleV1` |
@@ -6543,8 +8742,12 @@ Messages: to the API none, from the API none.
 | `JoinTokenPut` | `canaveral_sdk::types::JoinTokenPut` |
 | `JoinTokenState` | `canaveral_sdk::types::JoinTokenState` |
 | `KeyAction` | `canaveral_sdk::types::KeyAction` |
+| `LeavingHow` | `canaveral_sdk::types::LeavingHow` |
+| `LeavingWork` | `canaveral_sdk::types::LeavingWork` |
 | `LifecycleSnapshot` | `canaveral_sdk::types::LifecycleSnapshot` |
 | `LifecycleSnapshotId` | `canaveral_sdk::types::LifecycleSnapshotId` |
+| `MaintenanceBlockReason` | `canaveral_sdk::types::MaintenanceBlockReason` |
+| `MaintenanceBlocker` | `canaveral_sdk::types::MaintenanceBlocker` |
 | `Me` | `canaveral_sdk::types::Me` |
 | `MetricsPoints` | `canaveral_sdk::types::MetricsPoints` |
 | `MetricsReason` | `canaveral_sdk::types::MetricsReason` |
@@ -6576,17 +8779,45 @@ Messages: to the API none, from the API none.
 | `NodeCluster` | `canaveral_sdk::types::NodeCluster` |
 | `NodeDefaults` | `canaveral_sdk::types::NodeDefaults` |
 | `NodeDefaultsPatch` | `canaveral_sdk::types::NodeDefaultsPatch` |
+| `NodeDisk` | `canaveral_sdk::types::NodeDisk` |
+| `NodeGoBackRequest` | `canaveral_sdk::types::NodeGoBackRequest` |
+| `NodeHardware` | `canaveral_sdk::types::NodeHardware` |
+| `NodeHardwareReport` | `canaveral_sdk::types::NodeHardwareReport` |
 | `NodeIdentityPatch` | `canaveral_sdk::types::NodeIdentityPatch` |
 | `NodeInventory` | `canaveral_sdk::types::NodeInventory` |
+| `NodeLog` | `canaveral_sdk::types::NodeLog` |
+| `NodeLogLine` | `canaveral_sdk::types::NodeLogLine` |
+| `NodeLookOutcome` | `canaveral_sdk::types::NodeLookOutcome` |
+| `NodeMaintenance` | `canaveral_sdk::types::NodeMaintenance` |
+| `NodeMaintenanceReport` | `canaveral_sdk::types::NodeMaintenanceReport` |
 | `NodeMetrics` | `canaveral_sdk::types::NodeMetrics` |
 | `NodeMetricsList` | `canaveral_sdk::types::NodeMetricsList` |
+| `NodeNetwork` | `canaveral_sdk::types::NodeNetwork` |
+| `NodeNetworkChange` | `canaveral_sdk::types::NodeNetworkChange` |
+| `NodeNetworkKeepRequest` | `canaveral_sdk::types::NodeNetworkKeepRequest` |
+| `NodeNetworkPort` | `canaveral_sdk::types::NodeNetworkPort` |
+| `NodeNetworkReport` | `canaveral_sdk::types::NodeNetworkReport` |
+| `NodeNetworkRequest` | `canaveral_sdk::types::NodeNetworkRequest` |
+| `NodeNetworkSettings` | `canaveral_sdk::types::NodeNetworkSettings` |
+| `NodeNightHours` | `canaveral_sdk::types::NodeNightHours` |
 | `NodePage` | `canaveral_sdk::types::NodePage` |
 | `NodePatch` | `canaveral_sdk::types::NodePatch` |
 | `NodePlacementPut` | `canaveral_sdk::types::NodePlacementPut` |
 | `NodeRoles` | `canaveral_sdk::types::NodeRoles` |
+| `NodeService` | `canaveral_sdk::types::NodeService` |
+| `NodeServiceRequest` | `canaveral_sdk::types::NodeServiceRequest` |
+| `NodeServices` | `canaveral_sdk::types::NodeServices` |
+| `NodeSoftware` | `canaveral_sdk::types::NodeSoftware` |
 | `NodeState` | `canaveral_sdk::types::NodeState` |
+| `NodeSystem` | `canaveral_sdk::types::NodeSystem` |
+| `NodeSystemReceipt` | `canaveral_sdk::types::NodeSystemReceipt` |
+| `NodeSystemReport` | `canaveral_sdk::types::NodeSystemReport` |
+| `NodeSystemRequest` | `canaveral_sdk::types::NodeSystemRequest` |
+| `NodeSystemUpdates` | `canaveral_sdk::types::NodeSystemUpdates` |
 | `NodeTenancy` | `canaveral_sdk::types::NodeTenancy` |
+| `NodeUpdateSettings` | `canaveral_sdk::types::NodeUpdateSettings` |
 | `NodeUsage` | `canaveral_sdk::types::NodeUsage` |
+| `NotBackReason` | `canaveral_sdk::types::NotBackReason` |
 | `Operator` | `canaveral_sdk::types::Operator` |
 | `OperatorPage` | `canaveral_sdk::types::OperatorPage` |
 | `OperatorPut` | `canaveral_sdk::types::OperatorPut` |
@@ -6602,6 +8833,8 @@ Messages: to the API none, from the API none.
 | `OrganisationPut` | `canaveral_sdk::types::OrganisationPut` |
 | `OrganisationRole` | `canaveral_sdk::types::OrganisationRole` |
 | `OrganisationState` | `canaveral_sdk::types::OrganisationState` |
+| `OwnSystemImageResource` | `canaveral_sdk::types::OwnSystemImageResource` |
+| `OwnSystemImageSpec` | `canaveral_sdk::types::OwnSystemImageSpec` |
 | `OwnerSetup` | `canaveral_sdk::types::OwnerSetup` |
 | `Password` | `canaveral_sdk::types::Password` |
 | `PasswordChange` | `canaveral_sdk::types::PasswordChange` |
@@ -6631,6 +8864,16 @@ Messages: to the API none, from the API none.
 | `PlacementExplanation` | `canaveral_sdk::types::PlacementExplanation` |
 | `PlacementNode` | `canaveral_sdk::types::PlacementNode` |
 | `PlacementProblem` | `canaveral_sdk::types::PlacementProblem` |
+| `PriorityDefaults` | `canaveral_sdk::types::PriorityDefaults` |
+| `PriorityLevel` | `canaveral_sdk::types::PriorityLevel` |
+| `PriorityLevelId` | `canaveral_sdk::types::PriorityLevelId` |
+| `PriorityLevelName` | `canaveral_sdk::types::PriorityLevelName` |
+| `PriorityLevelOption` | `canaveral_sdk::types::PriorityLevelOption` |
+| `PriorityLevelPut` | `canaveral_sdk::types::PriorityLevelPut` |
+| `PriorityLevelReplacement` | `canaveral_sdk::types::PriorityLevelReplacement` |
+| `PriorityLevels` | `canaveral_sdk::types::PriorityLevels` |
+| `PriorityLevelsPut` | `canaveral_sdk::types::PriorityLevelsPut` |
+| `PriorityMaximumPut` | `canaveral_sdk::types::PriorityMaximumPut` |
 | `Problem` | `canaveral_sdk::types::Problem` |
 | `Project` | `canaveral_sdk::types::Project` |
 | `ProjectCanvas` | `canaveral_sdk::types::ProjectCanvas` |
@@ -6643,6 +8886,7 @@ Messages: to the API none, from the API none.
 | `ProjectMemberPatch` | `canaveral_sdk::types::ProjectMemberPatch` |
 | `ProjectMemberPut` | `canaveral_sdk::types::ProjectMemberPut` |
 | `ProjectPage` | `canaveral_sdk::types::ProjectPage` |
+| `ProjectPriority` | `canaveral_sdk::types::ProjectPriority` |
 | `ProjectPut` | `canaveral_sdk::types::ProjectPut` |
 | `ProjectRole` | `canaveral_sdk::types::ProjectRole` |
 | `ProjectRoleChange` | `canaveral_sdk::types::ProjectRoleChange` |
@@ -6662,6 +8906,7 @@ Messages: to the API none, from the API none.
 | `RouteResource` | `canaveral_sdk::types::RouteResource` |
 | `RouteSpec` | `canaveral_sdk::types::RouteSpec` |
 | `RouteWrite` | `canaveral_sdk::types::RouteWrite` |
+| `RunningProgram` | `canaveral_sdk::types::RunningProgram` |
 | `RunningWork` | `canaveral_sdk::types::RunningWork` |
 | `SecretName` | `canaveral_sdk::types::SecretName` |
 | `SecretPage` | `canaveral_sdk::types::SecretPage` |
@@ -6672,12 +8917,17 @@ Messages: to the API none, from the API none.
 | `SecretValue` | `canaveral_sdk::types::SecretValue` |
 | `ServiceCopyMetrics` | `canaveral_sdk::types::ServiceCopyMetrics` |
 | `ServiceImage` | `canaveral_sdk::types::ServiceImage` |
+| `ServiceLogLine` | `canaveral_sdk::types::ServiceLogLine` |
+| `ServiceLogRun` | `canaveral_sdk::types::ServiceLogRun` |
+| `ServiceLogs` | `canaveral_sdk::types::ServiceLogs` |
 | `ServiceMemberOutput` | `canaveral_sdk::types::ServiceMemberOutput` |
 | `ServiceMetrics` | `canaveral_sdk::types::ServiceMetrics` |
 | `ServicePage` | `canaveral_sdk::types::ServicePage` |
+| `ServiceReplicaLogs` | `canaveral_sdk::types::ServiceReplicaLogs` |
 | `ServiceReplicaOutput` | `canaveral_sdk::types::ServiceReplicaOutput` |
 | `ServiceReplicaSteps` | `canaveral_sdk::types::ServiceReplicaSteps` |
 | `ServiceResource` | `canaveral_sdk::types::ServiceResource` |
+| `ServiceSecretRef` | `canaveral_sdk::types::ServiceSecretRef` |
 | `ServiceSpec` | `canaveral_sdk::types::ServiceSpec` |
 | `ServiceStreamTail` | `canaveral_sdk::types::ServiceStreamTail` |
 | `ServiceVolumeRef` | `canaveral_sdk::types::ServiceVolumeRef` |
@@ -6686,6 +8936,16 @@ Messages: to the API none, from the API none.
 | `SessionCreated` | `canaveral_sdk::types::SessionCreated` |
 | `SessionPut` | `canaveral_sdk::types::SessionPut` |
 | `SessionToken` | `canaveral_sdk::types::SessionToken` |
+| `Setting` | `canaveral_sdk::types::Setting` |
+| `SettingChange` | `canaveral_sdk::types::SettingChange` |
+| `SettingChangePage` | `canaveral_sdk::types::SettingChangePage` |
+| `SettingChoice` | `canaveral_sdk::types::SettingChoice` |
+| `SettingKey` | `canaveral_sdk::types::SettingKey` |
+| `SettingLevel` | `canaveral_sdk::types::SettingLevel` |
+| `SettingLimits` | `canaveral_sdk::types::SettingLimits` |
+| `SettingList` | `canaveral_sdk::types::SettingList` |
+| `SettingPatch` | `canaveral_sdk::types::SettingPatch` |
+| `SettingValue` | `canaveral_sdk::types::SettingValue` |
 | `SetupAudit` | `canaveral_sdk::types::SetupAudit` |
 | `SetupAuditPage` | `canaveral_sdk::types::SetupAuditPage` |
 | `SetupGrant` | `canaveral_sdk::types::SetupGrant` |
@@ -6695,6 +8955,10 @@ Messages: to the API none, from the API none.
 | `SetupRedeemNewAccount` | `canaveral_sdk::types::SetupRedeemNewAccount` |
 | `SetupToken` | `canaveral_sdk::types::SetupToken` |
 | `SharedWebListeners` | `canaveral_sdk::types::SharedWebListeners` |
+| `ShownApp` | `canaveral_sdk::types::ShownApp` |
+| `ShownApps` | `canaveral_sdk::types::ShownApps` |
+| `SystemImage` | `canaveral_sdk::types::SystemImage` |
+| `SystemImageList` | `canaveral_sdk::types::SystemImageList` |
 | `TargetCapabilities` | `canaveral_sdk::types::TargetCapabilities` |
 | `TerminalId` | `canaveral_sdk::types::TerminalId` |
 | `TerminalOpen` | `canaveral_sdk::types::TerminalOpen` |
@@ -6707,6 +8971,7 @@ Messages: to the API none, from the API none.
 | `TransferManifest` | `canaveral_sdk::types::TransferManifest` |
 | `TransferPosition` | `canaveral_sdk::types::TransferPosition` |
 | `TransferReady` | `canaveral_sdk::types::TransferReady` |
+| `UnwritableFolder` | `canaveral_sdk::types::UnwritableFolder` |
 | `Version` | `canaveral_sdk::types::Version` |
 | `VmPage` | `canaveral_sdk::types::VmPage` |
 | `VmResource` | `canaveral_sdk::types::VmResource` |
@@ -6714,7 +8979,14 @@ Messages: to the API none, from the API none.
 | `VmWrite` | `canaveral_sdk::types::VmWrite` |
 | `VolumeBytes` | `canaveral_sdk::types::VolumeBytes` |
 | `VolumeCondition` | `canaveral_sdk::types::VolumeCondition` |
-| `VolumeGrow` | `canaveral_sdk::types::VolumeGrow` |
+| `VolumeCreate` | `canaveral_sdk::types::VolumeCreate` |
+| `VolumeEdit` | `canaveral_sdk::types::VolumeEdit` |
+| `VolumeMove` | `canaveral_sdk::types::VolumeMove` |
+| `VolumeMoveBlock` | `canaveral_sdk::types::VolumeMoveBlock` |
+| `VolumeMoveFailure` | `canaveral_sdk::types::VolumeMoveFailure` |
+| `VolumeMoveFirstCopy` | `canaveral_sdk::types::VolumeMoveFirstCopy` |
+| `VolumeMovePhase` | `canaveral_sdk::types::VolumeMovePhase` |
+| `VolumeName` | `canaveral_sdk::types::VolumeName` |
 | `VolumeObservation` | `canaveral_sdk::types::VolumeObservation` |
 | `VolumePage` | `canaveral_sdk::types::VolumePage` |
 | `VolumePlacement` | `canaveral_sdk::types::VolumePlacement` |
@@ -6722,8 +8994,21 @@ Messages: to the API none, from the API none.
 | `VolumeRecoveryInput` | `canaveral_sdk::types::VolumeRecoveryInput` |
 | `VolumeRef` | `canaveral_sdk::types::VolumeRef` |
 | `VolumeResource` | `canaveral_sdk::types::VolumeResource` |
+| `VolumeSnapshotBlock` | `canaveral_sdk::types::VolumeSnapshotBlock` |
+| `VolumeSnapshotCreate` | `canaveral_sdk::types::VolumeSnapshotCreate` |
+| `VolumeSnapshotFailure` | `canaveral_sdk::types::VolumeSnapshotFailure` |
+| `VolumeSnapshotPage` | `canaveral_sdk::types::VolumeSnapshotPage` |
+| `VolumeSnapshotPreview` | `canaveral_sdk::types::VolumeSnapshotPreview` |
+| `VolumeSnapshotProblem` | `canaveral_sdk::types::VolumeSnapshotProblem` |
+| `VolumeSnapshotResource` | `canaveral_sdk::types::VolumeSnapshotResource` |
+| `VolumeSnapshotResult` | `canaveral_sdk::types::VolumeSnapshotResult` |
+| `VolumeSnapshotSchedule` | `canaveral_sdk::types::VolumeSnapshotSchedule` |
+| `VolumeSnapshotScheduleInput` | `canaveral_sdk::types::VolumeSnapshotScheduleInput` |
+| `VolumeSnapshotSource` | `canaveral_sdk::types::VolumeSnapshotSource` |
+| `VolumeSnapshotState` | `canaveral_sdk::types::VolumeSnapshotState` |
 | `VolumeSpec` | `canaveral_sdk::types::VolumeSpec` |
 | `VolumeState` | `canaveral_sdk::types::VolumeState` |
+| `VolumeUsage` | `canaveral_sdk::types::VolumeUsage` |
 | `WaitingWork` | `canaveral_sdk::types::WaitingWork` |
 | `WatchCheckpoint` | `canaveral_sdk::types::WatchCheckpoint` |
 | `WatchDelete` | `canaveral_sdk::types::WatchDelete` |
@@ -6731,5 +9016,8 @@ Messages: to the API none, from the API none.
 | `WatchProblem` | `canaveral_sdk::types::WatchProblem` |
 | `WatchSubject` | `canaveral_sdk::types::WatchSubject` |
 | `WatchUpsert` | `canaveral_sdk::types::WatchUpsert` |
+| `WorkLevel` | `canaveral_sdk::types::WorkLevel` |
+| `WorkPriority` | `canaveral_sdk::types::WorkPriority` |
+| `WorkPriorityPut` | `canaveral_sdk::types::WorkPriorityPut` |
 | `WorkQueue` | `canaveral_sdk::types::WorkQueue` |
 | `WorkRef` | `canaveral_sdk::types::WorkRef` |

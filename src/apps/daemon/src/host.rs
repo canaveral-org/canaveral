@@ -216,19 +216,34 @@ async fn propose_at(
 }
 
 impl NodeIdentity {
-    /// Supervised local host role. The identity can report only its own inventory.
+    /// Reports this control node to the cluster, whether it runs work or not.
+    /// The identity can report only its own inventory, and does so in every
+    /// interval in which `due` says that no other part of the daemon reports
+    /// this machine. Every interval first reads at the leader's position, which
+    /// proves that this node keeps up with the others. Whichever report goes
+    /// out then says when that was.
     pub async fn report(
         self,
         store: &impl Store,
         state_directory: &Path,
         changes: Option<ChangeSignal>,
+        executor_volumes: bool,
+        due: impl AsyncFn() -> bool,
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        crate::software::read_state(0);
+        let mut last = None;
         loop {
             timer.tick().await;
+            if matches!(local_node(store, self.0.node_id).await, Ok(Some(_))) {
+                crate::software::read_state(now());
+            }
+            if !due().await {
+                continue;
+            }
             let result = async {
-                let inventory = inventory(state_directory, true).await?;
+                let inventory = host_inventory(state_directory, executor_volumes).await?;
                 propose_at(
                     store,
                     Actor::Node(self.0),
@@ -242,15 +257,16 @@ impl NodeIdentity {
                 .await
             }
             .await;
-            match result {
-                Ok(Applied::Resource(_)) => {
-                    if let Some(signal) = &changes {
-                        signal.notify();
-                    }
-                }
-                Err(error) => tracing::warn!(code = error.0.code(), "node inventory report failed"),
-                _ => {}
+            let refused = result.as_ref().err().map(|error| error.0.code());
+            if let (Ok(Applied::Resource(_)), Some(signal)) = (&result, &changes) {
+                signal.notify();
             }
+            // A node that left the control nodes is refused every time, while
+            // its host role reports. One line for each reason is enough.
+            if let Some(code) = refused.filter(|_| refused != last) {
+                tracing::warn!(code, "node inventory report failed");
+            }
+            last = refused;
         }
     }
 }
@@ -258,13 +274,30 @@ impl NodeIdentity {
 pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, ErrorCode> {
     let path = directory.to_owned();
     tokio::task::spawn_blocking(move || NodeInventory {
-        features: probes
-            .then(configured_executor_features)
-            .unwrap_or_default(),
+        features: if probes {
+            let mut features = configured_executor_features();
+            features.extend(crate::software::feature_names(NodeSoftware::DAEMON));
+            features
+        } else {
+            Default::default()
+        },
         ..probe(&path, probes)
     })
     .await
     .map_err(|_| ErrorCode::Internal)
+}
+
+/// What a host reports, through control or from its own store. A control node
+/// says with `executor_volumes` that its executor serves its volumes.
+pub async fn host_inventory(
+    directory: &Path,
+    executor_volumes: bool,
+) -> Result<NodeInventory, ErrorCode> {
+    let mut inventory = inventory(directory, true).await?;
+    if executor_volumes {
+        inventory.features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    }
+    Ok(inventory)
 }
 
 /// The file where a host executor names the spec features it carries out,
@@ -273,18 +306,33 @@ pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, 
 /// for it. An older one writes no such file.
 pub const EXECUTOR_FEATURES_FILE: &str = "executor-features.json";
 
-/// The features of the executor this daemon hands containers to.
+/// A host with this feature keeps its containers through a change of the
+/// control nodes and starts them under several. That takes its daemon as well
+/// as its executor, and an earlier daemon passes on only what the executor
+/// names.
+pub const CONTROL_CHANGE_FEATURE: &str = "control_change";
+
+/// What this daemon and the executor it hands containers to do together.
 fn configured_executor_features() -> BTreeSet<String> {
     let set = |name| std::env::var_os(name);
-    match (
-        set("CANAVERAL_HOST_EXECUTOR_QUEUE"),
-        set("CANAVERAL_HOST_EXECUTOR_SOCKET"),
-    ) {
-        (Some(queue), None) => executor_features(Path::new(&queue)),
-        (None, Some(socket)) => executor_features_beside(Path::new(&socket), 0),
-        // With both set, this daemon has no executor.
-        _ => BTreeSet::new(),
+    with_daemon(
+        match (
+            set("CANAVERAL_HOST_EXECUTOR_QUEUE"),
+            set("CANAVERAL_HOST_EXECUTOR_SOCKET"),
+        ) {
+            (Some(queue), None) => executor_features(Path::new(&queue)),
+            (None, Some(socket)) => executor_features_beside(Path::new(&socket), 0),
+            // With both set, this daemon has no executor.
+            _ => BTreeSet::new(),
+        },
+    )
+}
+
+fn with_daemon(mut executor: BTreeSet<String>) -> BTreeSet<String> {
+    if executor.contains(EXECUTOR_CONTROL_CHANGE_FEATURE) {
+        executor.insert(CONTROL_CHANGE_FEATURE.into());
     }
+    executor
 }
 
 /// The features the executor of this queue has, and none if that is unknown.
@@ -482,6 +530,15 @@ mod tests {
             std::fs::write(&file, unreadable).unwrap();
             assert!(executor_features(queue.path()).is_empty());
         }
+    }
+
+    #[test]
+    fn a_host_follows_control_nodes_only_when_its_executor_does() {
+        let earlier = BTreeSet::from([SERVICE_IMAGE_FEATURE.to_owned()]);
+        assert_eq!(with_daemon(earlier.clone()), earlier);
+        let features = with_daemon(SERVICE_FEATURES.map(Into::into).into());
+        assert!(features.contains(CONTROL_CHANGE_FEATURE));
+        assert_eq!(features.len(), SERVICE_FEATURES.len() + 1);
     }
 
     #[tokio::test]

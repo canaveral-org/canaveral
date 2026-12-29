@@ -49,6 +49,11 @@ result_records! {
     AccessibilityPage => Page<AccessibilityNode>,
     AppId => AppId,
     AppPage => Page<AppId>,
+    AppLogPage => Page<AppLogLine>,
+    AppCrashPage => Page<AppCrash>,
+    DeviceControls => DeviceControls,
+    RecordingId => RecordingId,
+    RecordingReady => RecordingReady,
     SnapshotId => SnapshotId,
 }
 
@@ -82,6 +87,12 @@ impl Request {
                 Ok(Download::Close(_)) => ResultKind::Empty,
                 _ => return |_| false,
             },
+            DisplayRecord => match self.args::<Recording>() {
+                Ok(Recording::Start(_)) => ResultKind::RecordingId,
+                Ok(Recording::Stop(_)) => ResultKind::RecordingReady,
+                Ok(Recording::Read(_)) => ResultKind::ByteRange,
+                _ => return |_| false,
+            },
             CommandsRun => ResultKind::CommandId,
             CommandsInspect => ResultKind::CommandStatus,
             TerminalOpen => ResultKind::TerminalId,
@@ -90,12 +101,18 @@ impl Request {
             AccessibilityTree | AccessibilityQuery => ResultKind::AccessibilityPage,
             AppsInstall => ResultKind::AppId,
             AppsList => ResultKind::AppPage,
+            AppsLog => ResultKind::AppLogPage,
+            AppsCrashes => ResultKind::AppCrashPage,
+            AppsCrash => ResultKind::ByteRange,
+            DeviceControls => ResultKind::DeviceControls,
             LifecycleSnapshot => ResultKind::SnapshotId,
             FilesDelete | FilesMkdir | CommandsCancel | TerminalResize | TerminalClose
             | DisplayClose | DisplayFrames | NetworkTunnel | NetworkForward | InputPointer
             | InputKeys | InputText | InputGestures | AccessibilityAct | AppsLaunch
-            | AppsTerminate | LifecycleStart | LifecycleStop | LifecycleRestart
-            | LifecycleRestore => ResultKind::Empty,
+            | AppsTerminate | AppsRemove | AppsOpen | AppsNotify | DevicePress | DeviceSet
+            | LifecycleStart | LifecycleStop | LifecycleRestart | LifecycleRestore => {
+                ResultKind::Empty
+            }
             Unknown => return |_| false,
         };
         kind.validator()

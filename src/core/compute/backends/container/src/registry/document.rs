@@ -1,7 +1,6 @@
 use super::{digest, valid_digest, ImageProcess, ImageProcessRefusal, PullError, PullLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(super) const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_INDEX: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -293,24 +292,24 @@ impl ImageConfiguration {
         Ok(config)
     }
 
-    pub(super) fn chain(&self) -> Result<String, PullError> {
-        let mut ids = self.rootfs.diff_ids.iter();
-        let mut chain = ids.next().ok_or(PullError::InvalidDocument)?.clone();
-        for layer in ids {
-            let mut hash = Sha256::new();
-            hash.update(chain.as_bytes());
-            hash.update(b" ");
-            hash.update(layer.as_bytes());
-            chain = format!("sha256:{:x}", hash.finalize());
+    /// The engine's name for each unpacked layer, lowest first. A name covers
+    /// every layer below it.
+    pub(super) fn chains(&self) -> Vec<String> {
+        let mut chains: Vec<String> = Vec::new();
+        for layer in &self.rootfs.diff_ids {
+            chains.push(match chains.last() {
+                None => layer.clone(),
+                Some(below) => digest(format!("{below} {layer}").as_bytes()),
+            });
         }
-        Ok(chain)
+        chains
     }
 }
 
 /// This projection controls only the process defaults and environment. The caller still
 /// supplies the sandbox policy, including user, mounts and readiness probes.
 pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRefusal> {
-    image_process_with_mounts(bytes, &[])
+    image_process_with_mounts(bytes, &[], &[])
 }
 
 /// An image declaration can require an existing writable guest destination.
@@ -318,8 +317,9 @@ pub(super) fn image_process(bytes: &[u8]) -> Result<ImageProcess, ImageProcessRe
 pub(super) fn image_process_with_mounts(
     bytes: &[u8],
     mounts: &[crate::VolumeMount],
+    temporary: &[String],
 ) -> Result<ImageProcess, ImageProcessRefusal> {
-    decode_process(bytes, Some(mounts))
+    decode_process(bytes, Some((mounts, temporary)))
 }
 
 pub(super) fn image_process_without_defaults(
@@ -328,11 +328,11 @@ pub(super) fn image_process_without_defaults(
     decode_process(bytes, None)
 }
 
-/// `honored` carries the mounts that must answer the volumes the image
-/// declares. Without it those declarations are ignored.
+/// `honored` carries the mounts and temporary folders that must answer the
+/// volumes the image declares. Without it those declarations are ignored.
 fn decode_process(
     bytes: &[u8],
-    honored: Option<&[crate::VolumeMount]>,
+    honored: Option<(&[crate::VolumeMount], &[String])>,
 ) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
@@ -384,18 +384,23 @@ fn decode_process(
     {
         return Err(Refusal::WorkingDirectory);
     }
-    if let Some(mounts) = honored {
-        if let Some(volumes) = config.volumes {
-            for (destination, options) in volumes {
-                let mut matching = mounts
-                    .iter()
-                    .filter(|mount| mount.destination == destination);
-                if !options.as_object().is_some_and(|map| map.is_empty())
-                    || !matching.next().is_some_and(|mount| !mount.read_only)
-                    || matching.next().is_some()
-                {
-                    return Err(Refusal::Volumes);
-                }
+    if let (Some((mounts, temporary)), Some(volumes)) = (honored, config.volumes) {
+        for (destination, options) in volumes {
+            let mut writable = mounts
+                .iter()
+                .filter(|mount| mount.destination == destination)
+                .map(|mount| !mount.read_only)
+                .chain(
+                    temporary
+                        .iter()
+                        .filter(|path| **path == destination)
+                        .map(|_| true),
+                );
+            if !options.as_object().is_some_and(|map| map.is_empty())
+                || writable.next() != Some(true)
+                || writable.next().is_some()
+            {
+                return Err(Refusal::Volumes);
             }
         }
     }

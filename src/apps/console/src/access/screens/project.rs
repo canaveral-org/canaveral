@@ -8,17 +8,18 @@ use canaveral_sdk::types::{
     ProjectRoleChange,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
+    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, ListRow, Symbol},
     model::{
         errors::{self, Wording},
         format,
         route::Route,
+        settings::SettingsPlace,
         text,
         text::projects as words,
     },
@@ -28,6 +29,7 @@ use super::{
     change_dialog::{
         self, Change, ChangeDialog, CheckSpec, ChoiceSpec, Done, FieldSpec, Form, Values,
     },
+    settings::SettingsScreen,
     Navigate,
 };
 
@@ -40,6 +42,7 @@ pub struct ProjectScreen {
     candidates: Entity<Live<Vec<GrantCandidate>>>,
     history: Option<RoleHistory>,
     keys: Entity<Live<Vec<ProjectKey>>>,
+    settings: Entity<SettingsScreen>,
     /// The key whose details are open.
     key: Option<(Id, Entity<Live<ProjectKey>>, Subscription)>,
     navigate: Navigate,
@@ -63,6 +66,8 @@ impl ProjectScreen {
         let members = live::project_members(organisation, id, cx);
         let candidates = live::grant_candidates(organisation, id, cx);
         let keys = live::project_keys(organisation, id, cx);
+        let place = SettingsPlace::Project(organisation, id);
+        let settings = cx.new(|cx| SettingsScreen::new(place, cx));
         Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
@@ -78,6 +83,7 @@ impl ProjectScreen {
             members,
             candidates,
             history: None,
+            settings,
             keys,
             key: None,
             navigate,
@@ -91,6 +97,11 @@ impl ProjectScreen {
 
     pub fn members(&self) -> &Entity<Live<Vec<ProjectMember>>> {
         &self.members
+    }
+
+    /// What can differ in this project.
+    pub fn settings(&self) -> &Entity<SettingsScreen> {
+        &self.settings
     }
 
     pub fn keys(&self) -> &Entity<Live<Vec<ProjectKey>>> {
@@ -199,7 +210,7 @@ impl ProjectScreen {
     /// Opens the dialog that deletes the project. Once it is done, the
     /// Console goes back to the projects.
     pub fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, version)) = self.version(cx) else {
+        let Some((name, version)) = self.version(cx) else {
             return;
         };
         let (organisation, id, reload) = (self.organisation, self.id, self.reload_project());
@@ -219,11 +230,26 @@ impl ProjectScreen {
         };
         let back: Done = Box::new(move |window, cx| navigate(Route::Projects, window, cx));
         self.open(change, Form::default(), Some(back), window, cx);
+        change_dialog::takes_away(&self.dialog, name, cx);
+    }
+
+    /// The members of the organisation who have no access yet, once they are
+    /// read. The installation also offers people who have.
+    fn without_access(&self, cx: &App) -> Option<Vec<GrantCandidate>> {
+        let mut candidates = self.candidates.read(cx).state().loaded()?.clone();
+        if let Some(members) = self.members.read(cx).state().loaded() {
+            candidates.retain(|candidate| {
+                !members
+                    .iter()
+                    .any(|member| member.organisation_member_id == candidate.membership_id)
+            });
+        }
+        Some(candidates)
     }
 
     /// Opens the dialog that gives a member of the organisation access.
     pub fn grant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(candidates) = self.candidates.read(cx).state().loaded().cloned() else {
+        let Some(candidates) = self.without_access(cx) else {
             return;
         };
         let (organisation, id, reload) = (self.organisation, self.id, self.reload_access());
@@ -341,6 +367,7 @@ impl ProjectScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Opens the dialog that creates a key, which shows it once after the
@@ -356,6 +383,7 @@ impl ProjectScreen {
                         "key-may-read",
                         "key-may-use-ephemeral",
                         "key-may-write-permanent",
+                        "key-may-connect",
                     ])
                     .map(|(action, id)| CheckSpec {
                         id,
@@ -373,6 +401,9 @@ impl ProjectScreen {
                 .filter(|(_, checked)| **checked)
                 .map(|(action, _)| action.clone())
                 .collect();
+            if actions.is_empty() {
+                return Err(errors::KEY_ACTION_MISSING);
+            }
             let reload = reload.clone();
             api::create_key(
                 organisation,
@@ -431,11 +462,14 @@ impl ProjectScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::takes_away(&self.dialog, key.name.clone(), cx);
     }
 
-    /// Opens the details of a key: `getProjectKey`.
+    /// Opens the details of a key, or closes them again: `getProjectKey`.
     pub fn show_key(&mut self, key: Id, cx: &mut Context<Self>) {
         if self.key.as_ref().is_some_and(|(kept, ..)| *kept == key) {
+            self.key = None;
+            cx.notify();
             return;
         }
         let live = live::project_key(self.organisation, self.id, key, cx);
@@ -444,10 +478,13 @@ impl ProjectScreen {
         cx.notify();
     }
 
-    fn details(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn overview(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let project = self.project.clone();
-        let loaded = self.project.read(cx).state().loaded().is_some();
-        let details = kit::live(
+        // Of how many it tells once they have been read.
+        let members = self.members.read(cx).state().items().map(<[_]>::len);
+        let keys = self.keys.read(cx).state().items().map(<[_]>::len);
+        let counts = [(words::PEOPLE, members), (words::KEYS_SECTION, keys)];
+        kit::live(
             "project-data",
             self.project.read(cx).state(),
             kit::LiveText {
@@ -456,52 +493,57 @@ impl ProjectScreen {
             },
             move |_, _, cx| project.update(cx, |live, cx| live.reload(cx)),
             |project| {
-                kit::fields(
-                    "project-fields",
-                    vec![
-                        (text::NAME, project.name.clone()),
-                        (text::CREATED, format::date(project.created_at)),
-                        (words::PROJECT_ID, project.id.to_string()),
-                        (
-                            words::ORGANISATION_ID,
-                            project.project.organisation_id.to_string(),
-                        ),
-                    ],
+                let made = text::made(project.created_at);
+                let about = vec![
+                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element()
+                ];
+                let counts = counts.into_iter();
+                let counts = counts.filter_map(|(name, count)| Some((name, count?.to_string())));
+                let actions = vec![
+                    kit::action(
+                        "rename-project",
+                        words::RENAME,
+                        None,
+                        true,
+                        cx.listener(|this, _, window, cx| this.rename(window, cx)),
+                    )
+                    .into_any_element(),
+                    kit::action(
+                        "delete-project",
+                        words::DELETE,
+                        None,
+                        true,
+                        cx.listener(|this, _, window, cx| this.delete(window, cx)),
+                    )
+                    .into_any_element(),
+                ];
+                kit::overview(
+                    "project",
+                    Symbol::Projects,
+                    project.name.clone(),
+                    about,
+                    counts.collect(),
+                    actions,
                     cx,
                 )
                 .into_any_element()
             },
             cx,
-        );
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(details)
-            .when(loaded, |this| {
-                this.child(kit::row(
-                    "project-actions",
-                    vec![
-                        kit::action(
-                            "rename-project",
-                            words::RENAME,
-                            None,
-                            true,
-                            cx.listener(|this, _, window, cx| this.rename(window, cx)),
-                        )
-                        .into_any_element(),
-                        kit::action(
-                            "delete-project",
-                            words::DELETE,
-                            None,
-                            true,
-                            cx.listener(|this, _, window, cx| this.delete(window, cx)),
-                        )
-                        .into_any_element(),
-                    ],
-                ))
-            });
-        kit::section("project", words::DETAILS_SECTION, content, cx).into_any_element()
+        )
+        .into_any_element()
+    }
+
+    fn technical(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let project = self.project.read(cx).state().loaded()?;
+        let fields = vec![
+            (words::PROJECT_ID, project.id.to_string()),
+            (
+                words::ORGANISATION_ID,
+                project.project.organisation_id.to_string(),
+            ),
+        ];
+        let fields = kit::fields("project-fields", fields, cx);
+        Some(kit::technical("project-technical", fields, window, cx).into_any_element())
     }
 
     fn access(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -516,14 +558,10 @@ impl ProjectScreen {
             },
             move |_, _, cx| members.update(cx, |live, cx| live.reload(cx)),
             |members| {
-                let rows = members
+                let cards = members
                     .iter()
-                    .map(|member| ListRow {
-                        main: member.display_name.clone(),
-                        beside: words::role(&member.role).into(),
-                        name: words::grant_row(member),
-                        current: false,
-                        actions: vec![
+                    .map(|member| {
+                        let actions = vec![
                             member_action(
                                 &this,
                                 "grant-role",
@@ -540,14 +578,31 @@ impl ProjectScreen {
                                 member,
                                 Self::remove,
                             ),
-                        ],
+                        ];
+                        let head = kit::person_head(
+                            Some(&member.display_name),
+                            member.display_name.clone(),
+                            words::role(&member.role),
+                            cx,
+                        );
+                        kit::card(
+                            ElementId::Name(format!("grant-{}", member.id).into()),
+                            words::grant_row(member),
+                            None,
+                            vec![
+                                head.into_any_element(),
+                                kit::row("actions", actions).into_any_element(),
+                            ],
+                        )
+                        .into_any_element()
                     })
                     .collect();
-                kit::rows("grants", words::GRANTS_LIST, rows, cx).into_any_element()
+                kit::cards("grants", words::GRANTS_LIST, cards).into_any_element()
             },
             cx,
         );
         let candidates = self.candidates.clone();
+        let nobody = self.without_access(cx).is_some_and(|left| left.is_empty());
         let grant = kit::live(
             "candidates-data",
             self.candidates.read(cx).state(),
@@ -557,6 +612,10 @@ impl ProjectScreen {
             },
             move |_, _, cx| candidates.update(cx, |live, cx| live.reload(cx)),
             |_| {
+                if nobody {
+                    let texts = vec![words::CANDIDATES_EMPTY.into()];
+                    return kit::paragraphs("nobody-left", texts, cx).into_any_element();
+                }
                 kit::action(
                     "grant-access",
                     words::GRANT,
@@ -568,14 +627,7 @@ impl ProjectScreen {
             },
             cx,
         );
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(grant)
-            .child(list)
-            .children(self.role_history(cx));
-        kit::section("access", words::GRANTS_SECTION, content, cx).into_any_element()
+        kit::section_with("access", words::GRANTS_SECTION, grant, list, cx).into_any_element()
     }
 
     fn role_history(&self, cx: &App) -> Option<gpui_kit::AnyElement> {
@@ -616,7 +668,6 @@ impl ProjectScreen {
 
     fn keys_section(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let keys = self.keys.clone();
-        let this = cx.entity().downgrade();
         let list = kit::live(
             "keys-data",
             self.keys.read(cx).state(),
@@ -626,94 +677,96 @@ impl ProjectScreen {
             },
             move |_, _, cx| keys.update(cx, |live, cx| live.reload(cx)),
             |keys| {
-                let rows = keys
-                    .iter()
-                    .map(|key| {
-                        let (details, revoke) = (this.clone(), this.clone());
-                        let (key_id, revoked) = (key.id, key.clone());
-                        ListRow {
-                            main: key.name.clone(),
-                            beside: words::key_detail(key),
-                            name: words::key_row(key),
-                            current: false,
-                            actions: vec![
-                                kit::action(
-                                    ElementId::Name(format!("key-details-{key_id}").into()),
-                                    words::KEY_DETAILS,
-                                    Some(words::key_details_name(key)),
-                                    true,
-                                    move |_, _, cx| {
-                                        let _ = details
-                                            .update(cx, |this, cx| this.show_key(key_id, cx));
-                                    },
-                                )
-                                .into_any_element(),
-                                kit::action(
-                                    ElementId::Name(format!("revoke-{key_id}").into()),
-                                    words::REVOKE,
-                                    Some(words::revoke_name(key)),
-                                    true,
-                                    move |_, window, cx| {
-                                        let _ = revoke.update(cx, |this, cx| {
-                                            this.revoke(&revoked, window, cx)
-                                        });
-                                    },
-                                )
-                                .into_any_element(),
-                            ],
-                        }
-                    })
-                    .collect();
-                kit::rows("keys", words::KEYS_LIST, rows, cx).into_any_element()
+                let cards = keys.iter().map(|key| self.key_card(key, cx)).collect();
+                kit::uneven_cards("keys", words::KEYS_LIST, cards).into_any_element()
             },
             cx,
         );
-        let shown = self.key.as_ref().map(|(_, key, _)| {
-            let reload = key.clone();
-            kit::section(
-                "key",
-                words::KEY_SECTION,
-                kit::live(
-                    "key-data",
-                    key.read(cx).state(),
-                    kit::LiveText {
-                        loading: words::KEY_LOADING,
-                        empty: Vec::new(),
-                    },
-                    move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                    |key| {
-                        kit::fields(
-                            "key-fields",
-                            vec![
-                                (text::NAME, key.name.clone()),
-                                (words::KEY_ACTIONS, words::actions(&key.actions)),
-                                (text::CREATED, format::date(key.created_at)),
-                                (words::KEY_ID, key.id.to_string()),
-                            ],
-                            cx,
-                        )
-                        .into_any_element()
-                    },
-                    cx,
-                ),
+        let new = kit::action(
+            "new-key",
+            words::NEW_KEY,
+            None,
+            true,
+            cx.listener(|this, _, window, cx| this.new_key(window, cx)),
+        );
+        kit::section_with("keys-section", words::KEYS_SECTION, new, list, cx).into_any_element()
+    }
+
+    /// The card of one key: what it may do, and its details once they are asked
+    /// for.
+    fn key_card(&self, key: &ProjectKey, cx: &Context<Self>) -> AnyElement {
+        let (id, revoked) = (key.id, key.clone());
+        let open = self.key.as_ref().filter(|(open, ..)| *open == id);
+        let allowed = if key.actions.is_empty() {
+            kit::card_text("allowed", words::KEY_ALLOWS_NOTHING, cx).into_any_element()
+        } else {
+            let allowed = key.actions.iter().map(words::action);
+            kit::ticks(allowed.collect(), cx).into_any_element()
+        };
+        let mut parts = vec![
+            kit::card_head(
+                Symbol::Key,
+                key.name.clone(),
+                text::made(key.created_at),
                 cx,
             )
-            .into_any_element()
-        });
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(kit::action(
-                "new-key",
-                words::NEW_KEY,
-                None,
+            .into_any_element(),
+            allowed,
+        ];
+        if let Some((_, live, _)) = open {
+            let reload = live.clone();
+            let details = kit::live(
+                "key-data",
+                live.read(cx).state(),
+                kit::LiveText {
+                    loading: words::KEY_LOADING,
+                    empty: Vec::new(),
+                },
+                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                |key| {
+                    let details = vec![
+                        // The top of the card has no room for a long one.
+                        (text::NAME, key.name.clone()),
+                        (text::CREATED, format::moment(key.created_at)),
+                        (words::KEY_ID, key.id.to_string()),
+                    ];
+                    kit::details("key-details", details, cx).into_any_element()
+                },
+                cx,
+            );
+            parts.push(details.into_any_element());
+        }
+        let label = if open.is_some() {
+            text::HIDE_DETAILS
+        } else {
+            text::DETAILS
+        };
+        let actions = vec![
+            kit::action(
+                ElementId::Name(format!("key-details-{id}").into()),
+                label,
+                Some(words::key_details_name(key, open.is_some())),
                 true,
-                cx.listener(|this, _, window, cx| this.new_key(window, cx)),
-            ))
-            .child(list)
-            .children(shown);
-        kit::section("keys-section", words::KEYS_SECTION, content, cx).into_any_element()
+                cx.listener(move |this, _, _, cx| this.show_key(id, cx)),
+            )
+            .into_any_element(),
+            kit::action(
+                ElementId::Name(format!("revoke-{id}").into()),
+                words::REVOKE,
+                Some(words::revoke_name(key)),
+                true,
+                cx.listener(move |this, _, window, cx| this.revoke(&revoked, window, cx)),
+            )
+            .into_any_element(),
+        ];
+        parts.push(kit::row("actions", actions).into_any_element());
+        kit::card(
+            ElementId::Name(format!("key-{id}").into()),
+            words::key_row(key),
+            None,
+            parts,
+        )
+        .into_any_element()
     }
 }
 
@@ -772,17 +825,20 @@ fn member_action(
 }
 
 impl Render for ProjectScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
         div()
             .flex()
             .flex_col()
-            .gap_6()
-            .child(self.details(cx))
+            .gap_8()
+            .child(self.overview(cx))
             .child(self.access(cx))
             .child(self.keys_section(cx))
+            .child(self.settings.clone())
+            .children(self.role_history(cx))
+            .children(self.technical(window, cx))
             .into_any_element()
     }
 }

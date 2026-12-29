@@ -179,8 +179,10 @@ fn service_spec() -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     }
 }

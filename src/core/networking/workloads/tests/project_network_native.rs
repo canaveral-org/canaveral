@@ -8,6 +8,9 @@ mod linux {
     mod internet {
         include!("project_network_native/internet.rs");
     }
+    mod guest {
+        include!("project_network_native/guest.rs");
+    }
     use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +24,7 @@ mod linux {
     const CASE: &str = "single_node_project_packets";
     const ROUTED_CASE: &str = "two_host_project_packets";
     const INTERNET_CASE: &str = "internet_access_packets";
+    const GUEST_CASE: &str = "virtual_machine_packets";
     const FIXTURE: &str = "CNV_NETWORK_FIXTURE";
     const DNS: u16 = 53;
     const UPSTREAM: u16 = 5354;
@@ -637,22 +641,11 @@ mod linux {
             .unwrap();
     }
 
-    fn arp_probe(sender: &Guest, receiver: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
-        let (source_link, _) = sender.interface();
-        let (target_link, _) = receiver.interface();
-        let filter = format!("arp and src host {forged}");
-        let mut capture = receiver
-            .command(Path::new("/usr/bin/timeout"))
-            .args([
-                "2",
-                "/usr/bin/tcpdump",
-                "-n",
-                "-i",
-                &target_link,
-                "-c",
-                "1",
-                &filter,
-            ])
+    /// Fails when a frame that matches `filter` shows up on `link` while
+    /// `send` sends it. `capture` runs a program where that link is.
+    fn assert_unseen(mut capture: Process, link: &str, filter: &str, send: impl FnOnce()) {
+        let mut capture = capture
+            .args(["2", "/usr/bin/tcpdump", "-n", "-i", link, "-c", "1", filter])
             .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -667,19 +660,20 @@ mod linux {
                 "tcpdump readiness"
             );
         }
+        send();
+        assert_eq!(
+            capture.wait().unwrap().code(),
+            Some(124),
+            "a forged frame passed: {filter}"
+        );
+    }
+
+    fn arp_query(sender: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
+        let (link, _) = sender.interface();
         let query = sender
             .command(Path::new("/usr/bin/arping"))
-            .args([
-                "-I",
-                &source_link,
-                "-s",
-                &forged.to_string(),
-                "-c",
-                "1",
-                "-w",
-                "1",
-                &target.to_string(),
-            ])
+            .args(["-I", &link, "-s", &forged.to_string()])
+            .args(["-c", "1", "-w", "1", &target.to_string()])
             .output()
             .unwrap();
         assert!(
@@ -687,10 +681,15 @@ mod linux {
             "ARP probe failed to send: {}",
             String::from_utf8_lossy(&query.stderr)
         );
-        assert_eq!(
-            capture.wait().unwrap().code(),
-            Some(124),
-            "forged ARP reached peer"
+    }
+
+    fn arp_probe(sender: &Guest, receiver: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
+        let (link, _) = receiver.interface();
+        assert_unseen(
+            receiver.command(Path::new("/usr/bin/timeout")),
+            &link,
+            &format!("arp and src host {forged}"),
+            || arp_query(sender, forged, target),
         );
     }
 
@@ -727,10 +726,60 @@ mod linux {
         subnet
     }
 
+    /// `nft` behind a script. While `arm` exists, the next rules are installed
+    /// and then as many reads fail as `arm` has lines.
+    struct FlakyNft(tempfile::TempDir);
+
+    impl FlakyNft {
+        fn new() -> Self {
+            let dir = tempfile::tempdir_in("/var/lib").unwrap();
+            let flaky = Self(dir);
+            let at = flaky.0.path().display();
+            let script = format!(
+                r#"#!/bin/sh
+if [ "$1" = -f ]; then
+  /usr/sbin/nft "$@" || exit
+  [ ! -e {at}/arm ] || /usr/bin/mv {at}/arm {at}/fail
+elif [ -s {at}/fail ]; then
+  /usr/bin/sed -i 1d {at}/fail
+  exit 1
+else
+  exec /usr/sbin/nft "$@"
+fi
+"#
+            );
+            std::fs::write(flaky.path(), script).unwrap();
+            for path in [flaky.path(), flaky.0.path().to_owned()] {
+                let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+                std::fs::set_permissions(path, mode).unwrap();
+            }
+            flaky
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.path().join("nft")
+        }
+
+        fn fail_reads_after_the_next_rules(&self, reads: usize) {
+            std::fs::write(self.0.path().join("arm"), "fail\n".repeat(reads)).unwrap();
+        }
+
+        fn failed_all(&self) -> bool {
+            !self.0.path().join("arm").exists()
+                && std::fs::read(self.0.path().join("fail"))
+                    .unwrap()
+                    .is_empty()
+        }
+    }
+
     fn open_lab(uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
+        open_lab_with(uplink, "/usr/sbin/nft")
+    }
+
+    fn open_lab_with(uplink: Option<&str>, nft: &str) -> (tempfile::TempDir, Lab) {
         let linux = Linux::new(LinuxConfig {
             ip: tool("/usr/sbin/ip"),
-            nft: tool("/usr/sbin/nft"),
+            nft: tool(nft),
             nsenter: tool("/usr/bin/nsenter"),
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
@@ -926,7 +975,8 @@ mod linux {
         ip(&["route", "add", &format!("{PRIVATE}/32"), "dev", "wanlab"]);
 
         preflight();
-        let (_journal, mut lab) = open_lab(Some("wanlab"));
+        let flaky = FlakyNft::new();
+        let (_journal, mut lab) = open_lab_with(Some("wanlab"), flaky.path().to_str().unwrap());
         let a = network(1);
         let b = network(2);
         let a_net = probe(&mut lab, a);
@@ -1339,6 +1389,86 @@ mod linux {
         assert_eq!(lab.dns(&client, a_net.gateway(), "web.cvl"), "rcode 3");
         println!("native packet proof: port-53 EDNS and detach after guest namespace disappears");
 
+        let ending = Guest::new("fixture-ending");
+        let mut spec = attachment(a, 34, "ending", Egress::None);
+        let clock = lab.driver.clock().unwrap();
+        let initial = Deadline {
+            millis: n(clock.millis.get() + 60_000),
+            ..clock
+        };
+        spec.deadline = Some(initial);
+        let assignment = spec.assignment;
+        let (ending_handle, _) = lab.attach(spec, &ending);
+        let before_exit = host_veth_count();
+        drop(ending);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while host_veth_count() != before_exit - 1 {
+            assert!(
+                Instant::now() < deadline,
+                "guest exit did not remove the veth"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let extended = Deadline {
+            millis: n(initial.millis.get() + 60_000),
+            ..initial
+        };
+        assert_eq!(
+            lab.driver
+                .renew_deadline(ending_handle, initial, extended, &lab.floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        assert_eq!(lab.run(Command::Fence(a, assignment)), Outcome::Fenced);
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        lab.detach(ending_handle);
+        assert!(client.ping(PUBLIC), "the neighbour lost its network");
+        println!("native packet proof: a guest that ends during its renewal can be detached");
+
+        // The longer deadline is installed, and then two reads in a row fail:
+        // the one that confirms it and the first one of the recovery.
+        let renewing = Guest::new("fixture-renewing");
+        let mut spec = attachment(a, 35, "renewing", Egress::None);
+        let clock = lab.driver.clock().unwrap();
+        let initial = Deadline {
+            millis: n(clock.millis.get() + 20_000),
+            ..clock
+        };
+        spec.deadline = Some(initial);
+        let (renewing_handle, renewing_addr) = lab.attach(spec, &renewing);
+        let extended = Deadline {
+            millis: n(initial.millis.get() + 60_000),
+            ..initial
+        };
+        flaky.fail_reads_after_the_next_rules(2);
+        assert_eq!(
+            lab.driver
+                .renew_deadline(renewing_handle, initial, extended, &lab.floors)
+                .unwrap(),
+            Outcome::Refused(Refusal::Held)
+        );
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        assert!(flaky.failed_all(), "a read did not fail");
+        lab.driver.settle(a.project, &lab.floors).unwrap();
+        let further = Deadline {
+            millis: n(extended.millis.get() + 1_000),
+            ..extended
+        };
+        assert_eq!(
+            lab.driver
+                .renew_deadline(renewing_handle, extended, further, &lab.floors)
+                .unwrap(),
+            Outcome::Updated,
+            "a failed read took back a deadline that was installed"
+        );
+        assert!(client.ping(renewing_addr));
+        lab.detach(renewing_handle);
+        println!("native packet proof: a failed read never takes back an installed deadline");
+
+        let caller = Guest::new("fixture-caller");
+        let (caller_handle, _) = lab.attach(attachment(a, 33, "caller", Egress::None), &caller);
+        assert!(caller.ping(client_addr));
+        let (_, client_mac) = client.interface();
         assert!(client.ping(PUBLIC));
         assert!(tracked_source(client_addr), "positive conntrack control");
         lab.detach(client_handle);
@@ -1356,7 +1486,13 @@ mod linux {
             !tracked_source(reused),
             "address reuse inherited conntrack state"
         );
-        for handle in [timed_handle, replacement_handle, b_handle] {
+        assert_eq!(replacement.interface().1, client_mac);
+        assert!(
+            caller.ping(reused),
+            "a caller's ARP entry must stay good for the next container"
+        );
+        println!("native packet proof: the next container at an address answers at once");
+        for handle in [timed_handle, replacement_handle, caller_handle, b_handle] {
             lab.detach(handle);
         }
         println!("native packet proof: conntrack drained before address reuse");
@@ -1427,6 +1563,7 @@ mod linux {
             println!("{CASE}: test");
             println!("{ROUTED_CASE}: test");
             println!("{INTERNET_CASE}: test");
+            println!("{GUEST_CASE}: test");
             return;
         }
         if std::env::var_os(FIXTURE).is_none() {
@@ -1455,7 +1592,13 @@ mod linux {
             [mode, address, count] if mode == "--flows" => {
                 internet::flows(address.parse().unwrap(), count.parse().unwrap())
             }
-            [mode, address] if mode == "--flood" => internet::flood(address.parse().unwrap()),
+            [mode, address, port] if mode == "--flood" => {
+                let port = port.parse().unwrap();
+                internet::flood(address.parse().unwrap(), port..port + 1)
+            }
+            [mode, address] if mode == "--flood" => {
+                internet::flood(address.parse().unwrap(), 20_000..20_016)
+            }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
@@ -1469,6 +1612,7 @@ mod linux {
                     (CASE, run as fn()),
                     (ROUTED_CASE, routed::run),
                     (INTERNET_CASE, internet::run),
+                    (GUEST_CASE, guest::run),
                 ] {
                     if name == case {
                         run();
@@ -1479,7 +1623,7 @@ mod linux {
             // own: the kernel removes the links of a deleted namespace some
             // time later, and the next case would still find them.
             cases if cases.iter().all(|case| !case.starts_with('-')) => {
-                let all = [CASE, ROUTED_CASE, INTERNET_CASE];
+                let all = [CASE, ROUTED_CASE, INTERNET_CASE, GUEST_CASE];
                 for name in cases {
                     assert!(all.contains(&name.as_str()), "no case {name}");
                 }

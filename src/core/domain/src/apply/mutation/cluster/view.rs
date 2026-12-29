@@ -202,6 +202,22 @@ impl NodeFact {
     }
 }
 
+/// The incarnation of `node_id` that this installation still counts on. None
+/// once it was removed or fenced, or when it left no record.
+pub(in crate::apply) fn in_reach(
+    reader: &impl Reader,
+    node_id: Uuid,
+) -> StorageResult<Option<u64>> {
+    match object_resource(reader, node_object(node_id))? {
+        Some(Resource::Node(node)) => {
+            let gone = node.cluster.state == NodeState::Removed || node.cluster.placement.fenced;
+            Ok((!gone).then_some(node.cluster.incarnation))
+        }
+        None => Ok(None),
+        Some(_) => Err(StoreError::Corrupt),
+    }
+}
+
 impl NodeFacts for ClusterFacts<'_> {
     fn current(&self, node: NodeActor) -> Decision<NodeFact> {
         Ok(NodeFact::of(&node_at(&self.reader, node)?))

@@ -4,7 +4,10 @@ mod render;
 
 use std::{env, error::Error, process::ExitCode};
 
-use canaveral_console::model::{palette::Appearance, route::Route};
+use canaveral_console::model::{
+    palette::{Appearance, Contrast},
+    route::Route,
+};
 use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
@@ -13,27 +16,39 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --route <name>         The screen, such as cluster or virtual-machines, or
                          pieces for every shared piece on one sheet, or
                          placement, organisation, canvas, project, service,
-                         new-service, vm, request or route for one of the fake
+                         new-service, vm, request, simulator or route for one
+                         of the fake
                          API's, or node:ID, project:ID/ID, canvas:ID/ID and so
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
-  --session <name>       signed-out, signed-in, connecting, expired or
-                         unreachable, from a fake API, or saved for the
+  --contrast <name>      usual or more [usual]
+  --session <name>       signed-out, signed-in, member, project-admin,
+                         connecting, expired or unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
-  --service <name>       How the service does: mixed, healthy, starting,
-                         broken, waiting, stopping or stopped. An image that
-                         is looked up is ready to run with healthy, and is not
-                         found with broken [mixed]
+  --service <name>       How the service does: mixed, healthy, single (one
+                         copy with a volume), filling, starting, broken,
+                         waiting, stopping or stopped. An image that is looked
+                         up is ready to run with healthy, and is not found with
+                         broken [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
-  --blocks <number>      The blocks on the canvas of a project [12]
+  --blocks <number>      The blocks on the canvas of a project, besides
+                         two secrets [12]
+  --reported             A member said that a service on the canvas does not
+                         work
+  --vms <number>         The virtual machines beside those blocks [0]
+  --lone <true|false>    A service and a volume that nothing uses as well [false]
   --machines <number>    So many made-up machines on the Cluster screen
+  --projects <number>    So many made-up projects on the Projects screen
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
   --click <name>         Click the control with this name
+  --right-click <x>,<y>  Open the menu of what is there, in points
+  --create               Apply the changes in the review, which make one service
+                         that the fake API then has
   --type <text>          Type into the field with the focus, or @file for
                          what that file holds";
 
@@ -53,18 +68,31 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
+        contrast: Contrast::Usual,
         session: FakeSession::SignedOut,
         service: FakeService::Mixed,
         panel: false,
         size: (1280, 800),
         scale: 1.,
         machines: None,
+        projects: None,
         steps: Vec::new(),
         blocks: 12,
+        reported: false,
+        vms: 0,
+        lone: false,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
             file = Some(argument);
+            continue;
+        }
+        if argument == "--create" {
+            snapshot.steps.push(Step::Create);
+            continue;
+        }
+        if argument == "--reported" {
+            snapshot.reported = true;
             continue;
         }
         let value = arguments
@@ -86,10 +114,19 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     _ => return Err(unknown().into()),
                 }
             }
+            "--contrast" => {
+                snapshot.contrast = match value.as_str() {
+                    "usual" => Contrast::Usual,
+                    "more" => Contrast::More,
+                    _ => return Err(unknown().into()),
+                }
+            }
             "--session" => {
                 snapshot.session = match value.as_str() {
                     "signed-out" => FakeSession::SignedOut,
                     "signed-in" => FakeSession::SignedIn,
+                    "member" => FakeSession::Member,
+                    "project-admin" => FakeSession::ProjectAdmin,
                     "connecting" => FakeSession::Connecting,
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,
@@ -101,6 +138,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.service = match value.as_str() {
                     "mixed" => FakeService::Mixed,
                     "healthy" => FakeService::Healthy,
+                    "filling" => FakeService::Filling,
+                    "single" => FakeService::Single,
                     "starting" => FakeService::Starting,
                     "broken" => FakeService::Broken,
                     "waiting" => FakeService::Waiting,
@@ -121,11 +160,21 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
+            "--projects" => snapshot.projects = Some(value.parse().map_err(|_| unknown())?),
             "--blocks" => snapshot.blocks = value.parse().map_err(|_| unknown())?,
+            "--vms" => snapshot.vms = value.parse().map_err(|_| unknown())?,
+            "--lone" => snapshot.lone = value.parse().map_err(|_| unknown())?,
             "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--right-click" => {
+                let (x, y) = value.split_once(',').ok_or_else(unknown)?;
+                snapshot.steps.push(Step::RightClick(
+                    x.parse().map_err(|_| unknown())?,
+                    y.parse().map_err(|_| unknown())?,
+                ));
+            }
             "--click" => snapshot.steps.push(Step::Click(value)),
             "--type" => snapshot.steps.push(Step::Type(value)),
             _ => return Err(format!("{argument} is not an option.").into()),
