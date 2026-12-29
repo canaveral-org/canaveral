@@ -630,7 +630,7 @@ impl Failure {
     /// The same failure of a change in the place that names led to.
     fn within(mut self, place: Led) -> Self {
         if let Self::Uncertain { led, .. } = &mut self {
-            *led = Box::new(place);
+            **led = place;
         }
         self
     }

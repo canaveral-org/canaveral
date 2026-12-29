@@ -1913,7 +1913,11 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"spec": spec}))
         }
         "rollBackService" => {
-            ids.insert("resourceId", volume_actor_id(actor));
+            // The key goes back too, so it needs a service of its own. All
+            // others ask for one that exists.
+            if actor == "permanent_key" {
+                ids.insert("resourceId", volume_actor_id(actor));
+            }
             Some(json!({"generation": 1}))
         }
         "manageVm" | "manageService" | "manageRoute" => {
