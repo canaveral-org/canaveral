@@ -29990,7 +29990,7 @@
         }
       ],
       "put": {
-        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum. An image can't be changed: add a changed file under a new ID. Everybody who can list the project's VMs sees the address, so don't put a password in it.",
+        "description": "Stores where the image is and its checksum. Nothing is downloaded until a node needs it, and a node refuses a file with another checksum and an address that is not on the public internet. An image can't be changed: add a changed file under a new ID. Everybody who can list the project's VMs sees the address, so don't put a password in it.",
         "operationId": "addSystemImage",
         "parameters": [
           {
