@@ -9,13 +9,14 @@ use std::{
 };
 
 use canaveral_console::{
-    canvas::{BlockId, BlockPosition, CanvasView, ConnectionState},
+    canvas::{BlockId, CanvasView, ConnectionState},
     kit,
 };
 use gpui_kit::{
-    point, px, size, App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput, Point, Result, ScrollDelta,
-    ScrollEvent, TitlebarOptions, TouchPhase, Window, WindowBounds, WindowOptions,
+    canvas, div, point, px, size, App, AppContext as _, Bounds, Context, Entity, IntoElement,
+    Modifiers, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, PinchEvent, Pixels, PlatformInput, Point, Render, Result, ScrollDelta,
+    ScrollEvent, Styled as _, TitlebarOptions, TouchPhase, Window, WindowBounds, WindowOptions,
 };
 
 const BLOCKS: u64 = 500;
@@ -37,6 +38,66 @@ const PHASES: [(&str, f32); 4] = [
 type PointInWindow = Point<Pixels>;
 const WARM_UP: Duration = Duration::from_millis(750);
 const TARGET_DEADLINE: Duration = Duration::from_millis(25);
+/// The zoom that the script ends at.
+const LAST_ZOOM: f32 = 0.7;
+
+/// Tells the events of the script from those of a person. One of those would
+/// end the drag halfway, and the frames after it would be nearly idle.
+#[derive(Default)]
+struct Input {
+    scripted: Cell<bool>,
+    disturbed: Cell<bool>,
+}
+
+impl Input {
+    fn send(&self, event: PlatformInput, window: &mut Window, cx: &mut App) {
+        self.scripted.set(true);
+        window.dispatch_event(event, cx);
+        self.scripted.set(false);
+    }
+
+    fn watch<E: MouseEvent>(self: &Rc<Self>, window: &mut Window) {
+        let input = self.clone();
+        window.on_mouse_event(move |_: &E, _, _, _| {
+            if !input.scripted.get() {
+                input.disturbed.set(true);
+            }
+        });
+    }
+}
+
+/// The canvas, and what listens for events before it does.
+struct Stage {
+    view: Entity<CanvasView>,
+    input: Rc<Input>,
+}
+
+impl Stage {
+    fn new(window: &mut Window, cx: &mut App) -> Self {
+        let sample = crate::samples::many(BLOCKS, LINES);
+        Self {
+            view: cx.new(|cx| CanvasView::new(sample.canvas, window, cx)),
+            input: Rc::default(),
+        }
+    }
+}
+
+impl Render for Stage {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let input = self.input.clone();
+        let listen = move |_, (), window: &mut Window, _: &mut App| {
+            input.watch::<MouseMoveEvent>(window);
+            input.watch::<MouseDownEvent>(window);
+            input.watch::<MouseUpEvent>(window);
+            input.watch::<ScrollEvent>(window);
+            input.watch::<PinchEvent>(window);
+        };
+        div()
+            .size_full()
+            .child(canvas(|_, _, _| (), listen).absolute())
+            .child(self.view.clone())
+    }
+}
 
 fn exit_status(result: Result<()>, stderr: &mut impl io::Write) -> i32 {
     match result {
@@ -85,8 +146,8 @@ pub fn run() -> ! {
             ..Default::default()
         };
         let open = gpui_kit::open_window(options, cx, |window, cx| {
-            let sample = crate::samples::many(BLOCKS, LINES);
-            cx.new(|cx| CanvasView::new(sample.canvas, window, cx))
+            let stage = Stage::new(window, cx);
+            cx.new(|_| stage)
         });
         let started = Rc::new(Cell::new(false));
         let watchdog_started = started.clone();
@@ -103,8 +164,9 @@ pub fn run() -> ! {
         .detach();
         cx.spawn(async move |cx| {
             let opened = match open.await {
-                Ok((window, view)) => window.update(cx, |_, window, _| {
-                    wait_until_drawn(view, window, started);
+                Ok((window, stage)) => window.update(cx, |_, window, cx| {
+                    let stage = stage.read(cx);
+                    wait_until_drawn(stage.view.clone(), stage.input.clone(), window, started);
                 }),
                 Err(error) => Err(error),
             };
@@ -118,11 +180,16 @@ pub fn run() -> ! {
     failed("The application quit before the measurement finished.");
 }
 
-fn wait_until_drawn(view: Entity<CanvasView>, window: &Window, started: Rc<Cell<bool>>) {
+fn wait_until_drawn(
+    view: Entity<CanvasView>,
+    input: Rc<Input>,
+    window: &Window,
+    started: Rc<Cell<bool>>,
+) {
     window.on_next_frame(move |window, cx| {
         // The first paint fits the scene. The starting camera is at 100%.
         if !window.is_visible() || block(view.read(cx), COUNTER).size.width >= px(BLOCK_WIDTH) {
-            wait_until_drawn(view, window, started);
+            wait_until_drawn(view, input, window, started);
             return;
         }
         let viewport = window.viewport_size();
@@ -140,12 +207,13 @@ fn wait_until_drawn(view: Entity<CanvasView>, window: &Window, started: Rc<Cell<
             })
             .detach();
         let motion = Motion::for_phase(0, view.read(cx), window);
-        warm_up(view, window, Instant::now(), motion, 0.);
+        warm_up(view, input, window, Instant::now(), motion, 0.);
     });
 }
 
 fn warm_up(
     view: Entity<CanvasView>,
+    input: Rc<Input>,
     window: &Window,
     began: Instant,
     motion: Motion,
@@ -154,12 +222,12 @@ fn warm_up(
     window.on_next_frame(move |window, cx| {
         let now = Instant::now();
         if progress == 1. {
-            let script = Script::new(&view, now, window, cx);
+            let script = Script::new(&view, input, now, window, cx);
             next_frame(view, window, script);
         } else {
             let next = ((now - began).as_secs_f32() / WARM_UP.as_secs_f32()).min(1.);
-            motion.advance(progress, next, window, cx);
-            warm_up(view, window, began, motion, next);
+            motion.advance(progress, next, &input, window, cx);
+            warm_up(view, input, window, began, motion, next);
         }
     });
 }
@@ -169,15 +237,16 @@ fn next_frame(view: Entity<CanvasView>, window: &Window, mut script: Script) {
         if !window.is_visible() {
             failed("The canvas window became hidden during the measurement.");
         }
-        if script.tick(&view, Instant::now(), window, cx) {
-            next_frame(view, window, script);
-        } else {
-            finish(script.report(view.read(cx)));
+        match script.tick(&view, Instant::now(), window, cx) {
+            Ok(true) => next_frame(view, window, script),
+            Ok(false) => finish(script.report()),
+            Err(error) => finish(Err(error)),
         }
     });
 }
 
 struct Script {
+    input: Rc<Input>,
     phase: usize,
     motion: Motion,
     began: Instant,
@@ -185,14 +254,21 @@ struct Script {
     progress: f32,
     times: [Vec<Duration>; PHASES.len()],
     refresh: Option<Duration>,
-    original_position: Option<BlockPosition>,
 }
 
 impl Script {
-    fn new(view: &Entity<CanvasView>, now: Instant, window: &mut Window, cx: &mut App) -> Self {
+    fn new(
+        view: &Entity<CanvasView>,
+        input: Rc<Input>,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let motion = Motion::for_phase(0, view.read(cx), window);
-        motion.begin(window, cx);
+        input.disturbed.set(false);
+        motion.begin(&input, window, cx);
         Self {
+            input,
             phase: 0,
             motion,
             began: now,
@@ -200,18 +276,24 @@ impl Script {
             progress: 0.,
             times: std::array::from_fn(|_| Vec::new()),
             refresh: window.refresh_interval(cx),
-            original_position: view.read(cx).canvas().block_position(COUNTER),
         }
     }
 
-    /// The timestamp belongs to the callback after the preceding input.
+    /// The timestamp belongs to the callback after the preceding input. Says
+    /// whether the script goes on.
     fn tick(
         &mut self,
         view: &Entity<CanvasView>,
         now: Instant,
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
+    ) -> Result<bool> {
+        if self.input.disturbed.get() {
+            return Err(io::Error::other(
+                "The mouse or trackpad was used. Leave them alone for 15 seconds and run this again.",
+            )
+            .into());
+        }
         if self.refresh != window.refresh_interval(cx) {
             self.refresh = None;
         }
@@ -220,41 +302,31 @@ impl Script {
         }
         self.last = now;
         if self.progress == 1. {
+            if !self.motion.arrived(view.read(cx)) {
+                let (phase, _) = PHASES[self.phase];
+                return Err(io::Error::other(format!(
+                    "The script did not end where it should: {phase}."
+                ))
+                .into());
+            }
             self.phase += 1;
             if self.phase == PHASES.len() {
-                return false;
+                return Ok(false);
             }
             self.motion = Motion::for_phase(self.phase, view.read(cx), window);
-            self.motion.begin(window, cx);
+            self.motion.begin(&self.input, window, cx);
             self.began = now;
             self.progress = 0.;
         } else {
             let progress = ((now - self.began).as_secs_f32() / PHASES[self.phase].1).min(1.);
-            self.motion.advance(self.progress, progress, window, cx);
+            self.motion
+                .advance(self.progress, progress, &self.input, window, cx);
             self.progress = progress;
         }
-        true
+        Ok(true)
     }
 
-    fn verify(&self, view: &CanvasView) -> Result<()> {
-        let canvas = view.canvas();
-        let moved = canvas.block_position(COUNTER) != self.original_position;
-        let draft = canvas.visible_connections().any(|(_, line)| {
-            line.state == ConnectionState::Draft
-                && line.start.block == COUNTER
-                && line.end.block == READOUT
-        });
-        if !moved || !draft {
-            return Err(std::io::Error::other(
-                "The scripted block drag or line draw did not complete.",
-            )
-            .into());
-        }
-        Ok(())
-    }
-
-    fn report(mut self, view: &CanvasView) -> Result<()> {
-        self.verify(view)?;
+    fn report(mut self) -> Result<()> {
         if self.times.iter().any(Vec::is_empty) {
             return Err(std::io::Error::other(
                 "The canvas window did not deliver frame intervals for every phase.",
@@ -273,17 +345,29 @@ impl Script {
         for ((phase, _), times) in PHASES.iter().zip(&mut self.times) {
             println!("{phase}: {}", summary(times, self.refresh));
         }
+        println!(
+            "60 frames per second in every part: {}. That is an average of at least 59, with at most 1% of the frames after more than 25 ms.",
+            if self.times.iter().all(|times| holds_60(times)) { "yes" } else { "no" }
+        );
         Ok(())
     }
 }
 
 enum Motion {
-    Pan(PointInWindow),
+    Pan {
+        at: PointInWindow,
+        /// Where a block is. The view goes around and comes back here.
+        block: PointInWindow,
+    },
     Zoom {
         anchor: PointInWindow,
         initial: f32,
     },
-    Pointer {
+    Drag {
+        from: PointInWindow,
+        to: PointInWindow,
+    },
+    Line {
         from: PointInWindow,
         to: PointInWindow,
     },
@@ -297,19 +381,22 @@ impl Motion {
         match phase {
             0 => {
                 let viewport = window.viewport_size();
-                Self::Pan(point(viewport.width / 2., viewport.height / 2.))
+                Self::Pan {
+                    at: point(viewport.width / 2., viewport.height / 2.),
+                    block: counter.origin,
+                }
             }
             1 => Self::Zoom {
                 anchor: (counter.center() + readout.center()) / 2.,
                 initial: zoom,
             },
-            2 => Self::Pointer {
+            2 => Self::Drag {
                 from: counter.center(),
                 to: counter.center() + point(px(-30.), px(62.)),
             },
             3 => {
                 let y = px(FIRST_PORT_Y * zoom);
-                Self::Pointer {
+                Self::Line {
                     from: point(counter.right(), counter.top() + y),
                     to: point(readout.left(), readout.top() + y),
                 }
@@ -318,9 +405,30 @@ impl Motion {
         }
     }
 
-    fn begin(&self, window: &mut Window, cx: &mut App) {
-        if let Self::Pointer { from, .. } = *self {
-            window.dispatch_event(
+    /// Whether the canvas shows the end of this motion. A block snaps to the
+    /// grid, so it can be a few points away from the pointer.
+    fn arrived(&self, view: &CanvasView) -> bool {
+        let near = |a: PointInWindow, b: PointInWindow, most: f32| {
+            (a.x - b.x).as_f32().hypot((a.y - b.y).as_f32()) <= most
+        };
+        let counter = block(view, COUNTER);
+        match *self {
+            Self::Pan { block, .. } => near(counter.origin, block, 1.),
+            Self::Zoom { .. } => {
+                (counter.size.width.as_f32() - BLOCK_WIDTH * LAST_ZOOM).abs() <= 1.
+            }
+            Self::Drag { to, .. } => near(counter.center(), to, 10.),
+            Self::Line { .. } => view.canvas().visible_connections().any(|(_, line)| {
+                line.state == ConnectionState::Draft
+                    && line.start.block == COUNTER
+                    && line.end.block == READOUT
+            }),
+        }
+    }
+
+    fn begin(&self, input: &Input, window: &mut Window, cx: &mut App) {
+        if let Self::Drag { from, .. } | Self::Line { from, .. } = *self {
+            input.send(
                 PlatformInput::MouseDown(MouseDownEvent {
                     position: from,
                     button: MouseButton::Left,
@@ -328,20 +436,21 @@ impl Motion {
                     click_count: 1,
                     first_mouse: false,
                 }),
+                window,
                 cx,
             );
         } else {
-            self.advance(0., 0., window, cx);
+            self.advance(0., 0., input, window, cx);
         }
     }
 
-    fn advance(&self, previous: f32, step: f32, window: &mut Window, cx: &mut App) {
+    fn advance(&self, previous: f32, step: f32, input: &Input, window: &mut Window, cx: &mut App) {
         let event = match *self {
-            Self::Pan(position) => {
+            Self::Pan { at, .. } => {
                 let travel = |step: f32| (step * std::f32::consts::TAU).sin();
                 let by = travel(step) - travel(previous);
                 PlatformInput::Scroll(ScrollEvent {
-                    position,
+                    position: at,
                     delta: ScrollDelta::Pixels(point(px(130. * by), px(70. * by))),
                     ..Default::default()
                 })
@@ -351,7 +460,7 @@ impl Motion {
                     if step <= 0.6 {
                         initial * (1.2 / initial).powf(step / 0.6)
                     } else {
-                        1.2 * (0.7_f32 / 1.2).powf((step - 0.6) / 0.4)
+                        1.2 * (LAST_ZOOM / 1.2).powf((step - 0.6) / 0.4)
                     }
                 };
                 PlatformInput::Pinch(PinchEvent {
@@ -361,21 +470,24 @@ impl Motion {
                     phase: TouchPhase::Moved,
                 })
             }
-            Self::Pointer { from, to } => PlatformInput::MouseMove(MouseMoveEvent {
-                position: from + (to - from) * step,
-                pressed_button: Some(MouseButton::Left),
-                modifiers: Modifiers::none(),
-            }),
+            Self::Drag { from, to } | Self::Line { from, to } => {
+                PlatformInput::MouseMove(MouseMoveEvent {
+                    position: from + (to - from) * step,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                })
+            }
         };
-        window.dispatch_event(event, cx);
-        if let (Self::Pointer { to, .. }, true) = (self, step == 1.) {
-            window.dispatch_event(
+        input.send(event, window, cx);
+        if let (Self::Drag { to, .. } | Self::Line { to, .. }, true) = (self, step == 1.) {
+            input.send(
                 PlatformInput::MouseUp(MouseUpEvent {
                     position: *to,
                     button: MouseButton::Left,
                     modifiers: Modifiers::none(),
                     click_count: 1,
                 }),
+                window,
                 cx,
             );
         }
@@ -385,6 +497,18 @@ impl Motion {
 fn block(view: &CanvasView, id: BlockId) -> Bounds<Pixels> {
     view.block_bounds(id)
         .expect("a block in the measurement sample")
+}
+
+/// Frames per second on average.
+fn rate(times: &[Duration]) -> f64 {
+    times.len() as f64 / times.iter().sum::<Duration>().as_secs_f64()
+}
+
+/// The deadline alone is not enough: at a steady 50 frames per second no frame
+/// is late. A display of 59.94 Hz counts as 60.
+fn holds_60(times: &[Duration]) -> bool {
+    let late = times.iter().filter(|&&time| time > TARGET_DEADLINE).count();
+    !times.is_empty() && rate(times) >= 59. && late * 100 <= times.len()
 }
 
 fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
@@ -406,8 +530,8 @@ fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {
     let missed_refresh =
         refresh.map_or_else(|| "n/a".into(), |interval| late(interval.mul_f64(1.5)));
     format!(
-        "{frames} frames, median {median:.2} ms, p95 {:.2} ms, p99 {:.2} ms, worst {:.2} ms, over 1.5 intervals at maximum refresh {missed_refresh}, over 25 ms (60 fps) {}",
-        at(95), at(99), at(100), late(TARGET_DEADLINE),
+        "{:.1} frames per second, {frames} frames, median {median:.2} ms, p95 {:.2} ms, p99 {:.2} ms, worst {:.2} ms, over 1.5 intervals at maximum refresh {missed_refresh}, over 25 ms {}",
+        rate(times), at(95), at(99), at(100), late(TARGET_DEADLINE),
     )
 }
 
