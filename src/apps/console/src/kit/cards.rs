@@ -10,10 +10,10 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, relative, AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
-    Window,
+    px, relative, AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Entity,
+    Hsla, InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
 };
 
 use super::{
@@ -524,6 +524,18 @@ pub fn named_technical(
     cx: &mut App,
 ) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
+    technical_in(id, name, open, content, cx)
+}
+
+/// The same for a screen that keeps `open` itself, and observes it. That also
+/// lasts while there is nothing to show, such as after a read that failed.
+pub fn technical_in(
+    id: &'static str,
+    name: String,
+    open: Entity<bool>,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
     let is_open = *open.read(cx);
     let chevron = if is_open {
         IconName::ChevronDown

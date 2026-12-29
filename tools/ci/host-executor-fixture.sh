@@ -69,7 +69,9 @@ do
     *::enrolled_container_sees_its_managed_volume_grow)
       namespace=org-00000000000000000000000000000008 ;;
   esac
-  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
+  # A case runs on one thread, whose usual 2 MiB is too little without
+  # optimisation.
+  sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" "RUST_MIN_STACK=$((16 << 20))" unshare --net -- sh -ec '
     ip link set lo up
     sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0
     if test -f /proc/sys/net/bridge/bridge-nf-call-iptables; then
