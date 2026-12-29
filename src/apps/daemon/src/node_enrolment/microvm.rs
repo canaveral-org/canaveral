@@ -273,7 +273,6 @@ pub(super) async fn poll_with_startup(
 }
 
 /// Runs microVMs on this enrolled Linux worker.
-
 #[derive(clap::Args)]
 pub(crate) struct Host {
     #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]

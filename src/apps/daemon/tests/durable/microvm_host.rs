@@ -675,11 +675,16 @@ async fn removing_a_lost_worker_tells_its_agent_and_returns_quota() {
             .contains("environment and its files are gone"),
         "{shown}"
     );
-    let another = cluster.request(300).await;
-    for waiting in [waiting, another] {
-        let placed = cluster.environment(&["explain", &waiting]).await;
-        assert_eq!(placed["reason"], "unavailable", "{placed}");
-    }
+    // No machine is left that could ever run the other one.
+    let refused = cluster.until(&waiting, "refused").await;
+    assert_eq!(refused["refusal"], "ephemeral_unsatisfiable", "{refused}");
+    // Nothing is held any more: even a limit of zero is not exceeded.
+    policy["held"]["count"] = json!(0);
+    private_file(&path, policy.to_string().as_bytes());
+    let over = cluster
+        .environment(&["set-policy", "--spec", path.to_str().unwrap()])
+        .await;
+    assert_eq!(over["heldOverLimit"], 0, "{over}");
 }
 
 #[tokio::test]
