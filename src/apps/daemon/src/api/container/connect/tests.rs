@@ -127,6 +127,7 @@ impl Drop for Fixture {
 
 fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
     Diagnostics {
+        container_renewal_enabled: None,
         incarnation: 1,
         hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
         acme_directory: crate::acme::Directory::default(),

@@ -889,6 +889,7 @@ async fn verify_update(
 fn tells(failure: &Failure) -> u8 {
     match failure {
         Failure::Api(_) => 0,
+        Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED) => 4,
         Failure::Local(CONTROL_ENDPOINT_UNREACHABLE) => 1,
         Failure::Local(CONTROL_TLS_INCOMPLETE) | Failure::Network => 2,
         _ => 3,
@@ -3303,6 +3304,12 @@ async fn exchange_placement(
             Reply::PlacementV1 {
                 reply: reply @ placement::Reply::Reported { .. },
             } if report => Ok(reply),
+            Reply::RenewalRefused {
+                reason: renewal::Refused::Disabled,
+                ..
+            } if claim.is_some() || vm.is_some() => {
+                Err(local(canaverald::CONTAINER_RENEWAL_DISABLED))
+            }
             Reply::Rejected { code } => Err(Failure::Api(code)),
             _ => Err(crypto_error()),
         }

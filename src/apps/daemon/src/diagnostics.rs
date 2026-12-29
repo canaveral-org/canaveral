@@ -40,8 +40,11 @@ type Membership<S> = Arc<
         > + Send
         + Sync,
 >;
+pub const CONTAINER_RENEWAL_DISABLED: &str = "Ordinary renewal is disabled on a control voter. Enable ordinary_renewal on every control voter after the voter set settles.";
+
 /// Local context supplied by the control process, separate from replicated state.
 pub struct Diagnostics<S> {
+    pub container_renewal_enabled: Option<bool>,
     pub node_id: Uuid,
     pub incarnation: u64,
     pub acme_directory: crate::acme::Directory,
@@ -75,6 +78,7 @@ impl Diagnostics<SqliteStore> {
         incarnation: u64,
     ) -> Self {
         Self {
+            container_renewal_enabled: None,
             node_id: store.identity().node_id,
             incarnation,
             acme_directory: crate::acme::Directory::default(),

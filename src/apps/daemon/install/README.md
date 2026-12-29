@@ -211,6 +211,32 @@ projects. It turns `--managed-mesh` on by itself and needs `--mode host-join`.
 sudo ./canaverald install --mode host-join --runtime containers --stage
 ```
 
+Before starting containers, form the final replicated control voter set. Then
+enable ordinary renewal on **every control voter**, one at a time. Leave it off
+on container-only hosts. A voter pins its current roster when renewal starts,
+so enabling it on the bootstrap voter before adding the other voters can pin
+the wrong roster.
+
+The installer accepts `ordinary_renewal` in the initial `--network-config`
+for controls, but it does not change the network configuration of an installed
+service. For an already settled Linux installation, use a shared systemd
+service default on each **control** machine, then restart its control service:
+
+```sh
+sudo install -d /etc/systemd/system/service.d
+printf '[Service]\nEnvironment=CANAVERAL_CORE_ORDINARY_RENEWAL=true\n' |
+  sudo tee /etc/systemd/system/service.d/80-canaveral-renewal.conf >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl restart canaveral-core.service
+sudo canaverald --output json status --local --system
+```
+
+Wait for the voter to report a known Raft leader and a `renewalRosterPin`
+matching the settled roster with `membershipChanged: false` before restarting
+another voter. If it reports `ordinary_renewal_disabled`, check the setting
+on the control voters. On a container host, local status shows the same
+reason when the executor recently received that refusal.
+
 Canaveral downloads the versions of containerd and runc that belong to its
 release, checks them and keeps them in `/var/lib/canaveral-containers`. A new
 release brings newer versions along. Docker or another runtime on the same

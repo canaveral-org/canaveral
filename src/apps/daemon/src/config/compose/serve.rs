@@ -944,6 +944,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 tracing::info!(%address, "control role listening");
                 let mut diagnostics =
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
+                diagnostics.container_renewal_enabled = replication.as_ref().map(|_| ordinary_renewal.enabled());
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.clients = Some(client_relay);

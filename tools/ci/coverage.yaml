@@ -319,6 +319,16 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
+      - feature:container-renewal-disabled-diagnostics
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::output::tests::service_show_explains_disabled_container_renewal
+          - canaverald-bin::node_enrolment::control::tests::container_renewal_refusal_names_the_disabled_setting
+          - canaverald-bin::local_status::tests::container_renewal_refusal_on_a_host_expires
+          - canaveral-bin::cli::permanent::tests::text_status_shows_the_container_renewal_setting_to_change
+          - canaverald-bin::local_status::tests::local_status_reports_loss_timing_only_from_a_live_report
+  - capabilities:
       - feature:containerd-task-stdio
     checks:
       - job: core/host-executor-native

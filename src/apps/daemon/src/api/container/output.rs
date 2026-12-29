@@ -24,11 +24,18 @@ pub(super) async fn get<S: Store>(
     let Options { output } = serde_urlencoded::from_str(query.unwrap_or_default())
         .map_err(|_| ErrorCode::InvalidRequest)?;
     let Some(output) = output else {
-        let service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
+        let mut service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
+        mark_renewal_disabled(
+            &mut service,
+            state
+                .diagnostics
+                .as_ref()
+                .and_then(|d| d.container_renewal_enabled),
+        );
         return resource_response(StatusCode::OK, Resource::Permanent(service), None);
     };
     let service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
-    let (service, mut tails, _permit) = gather(state, actor, object, service, |slot| {
+    let (mut service, mut tails, _permit) = gather(state, actor, object, service, |slot| {
         Some(Read {
             slot,
             prefer_exit: matches!(output, Mode::LastExit),
@@ -36,6 +43,13 @@ pub(super) async fn get<S: Store>(
         })
     })
     .await?;
+    mark_renewal_disabled(
+        &mut service,
+        state
+            .diagnostics
+            .as_ref()
+            .and_then(|d| d.container_renewal_enabled),
+    );
     // Before the escaping, which leaves one line without any breaks.
     let unwritable = super::unwritable::folders(&tails);
     for entry in &mut tails {
@@ -52,6 +66,31 @@ pub(super) async fn get<S: Store>(
     let mut response = Json(body).into_response();
     set_etag(&mut response, version);
     Ok(response)
+}
+
+fn mark_renewal_disabled(service: &mut PermanentResource, enabled: Option<bool>) {
+    if enabled != Some(false) || service.state != PermanentState::Desired {
+        return;
+    }
+    let PermanentConfig::Service(config) = &service.spec.workload else {
+        return;
+    };
+    if config.stopped
+        || service
+            .observed
+            .iter()
+            .filter(|copy| {
+                copy.generation == service.generation && copy.state == ReplicaState::Ready
+            })
+            .count()
+            >= usize::from(config.replicas)
+    {
+        return;
+    }
+    let mut condition = PermanentConditionType::PlacementBlocked.condition();
+    condition.reason = "ordinary_renewal_disabled".into();
+    condition.message = Some(crate::CONTAINER_RENEWAL_DISABLED.into());
+    service.conditions.insert(0, condition);
 }
 
 /// What the nodes of `service` answer to the reads that `request` makes for
@@ -422,6 +461,22 @@ mod tests {
         state: Arc<State<PlacedService>>,
     }
 
+    #[tokio::test]
+    async fn service_show_explains_disabled_container_renewal() {
+        let fixture = placed().await;
+        let mut service = fixture.state.store.service.clone();
+        let original = service.conditions.clone();
+        mark_renewal_disabled(&mut service, None);
+        mark_renewal_disabled(&mut service, Some(true));
+        assert_eq!(service.conditions, original);
+        mark_renewal_disabled(&mut service, Some(false));
+        assert_eq!(service.conditions[0].reason, "ordinary_renewal_disabled");
+        assert_eq!(
+            service.conditions[0].message.as_deref(),
+            Some(crate::CONTAINER_RENEWAL_DISABLED)
+        );
+    }
+
     async fn placed() -> Placed {
         let project = ProjectScope {
             organisation_id: Uuid::from_u128(1),
@@ -494,6 +549,7 @@ mod tests {
             },
             None,
             Some(Diagnostics {
+                container_renewal_enabled: None,
                 incarnation: controller.incarnation,
                 hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
                 acme_directory: crate::acme::Directory::default(),

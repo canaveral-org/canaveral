@@ -1897,6 +1897,9 @@ async fn connection(
         let (reply, named) = match peer {
             Some(chain) => match placement_reply(&mut stream, services, &chain, request).await {
                 Ok(reply) => (Reply::PlacementV1 { reply }, None),
+                Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED)) => {
+                    (renewal::Refused::Disabled.reply(), None)
+                }
                 Err(Failure::Api(code)) => (Reply::Rejected { code }, None),
                 Err(failure) => (
                     Reply::Rejected {
@@ -2125,6 +2128,16 @@ async fn lending_node(
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
     Ok(subject.actor())
+}
+
+fn require_placement_renewal(replicated: bool, enabled: bool) -> Result<(), Failure> {
+    if !enabled {
+        return Err(local(canaverald::CONTAINER_RENEWAL_DISABLED));
+    }
+    if !replicated {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
+    Ok(())
 }
 
 async fn placement_reply(
@@ -2493,9 +2506,7 @@ async fn placement_reply(
             }
         }
         placement::Request::AuthorizeVm { claim } => {
-            if !services.replicated || !services.renewal.enabled() {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
+            require_placement_renewal(services.replicated, services.renewal.enabled())?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -2514,9 +2525,7 @@ async fn placement_reply(
             }
         }
         placement::Request::Authorize { claim } => {
-            if !services.replicated || !services.renewal.enabled() {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
+            require_placement_renewal(services.replicated, services.renewal.enabled())?;
             let checkpoint = current
                 .checkpoint
                 .as_ref()
@@ -3654,6 +3663,24 @@ pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
+
+    #[test]
+    fn container_renewal_refusal_names_the_disabled_setting() {
+        assert!(matches!(
+            require_placement_renewal(true, false),
+            Err(Failure::Local(canaverald::CONTAINER_RENEWAL_DISABLED))
+        ));
+        assert!(matches!(
+            require_placement_renewal(false, true),
+            Err(Failure::Api(ErrorCode::Unavailable))
+        ));
+        assert!(require_placement_renewal(true, true).is_ok());
+        let reply = renewal::Refused::Disabled.reply();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            serde_json::json!({"type":"renewal_refused","reason":"disabled"})
+        );
+    }
 
     /// The real client against control endpoints that cannot answer: a
     /// dropped path (bound, never accepting, so TCP completes and TLS never

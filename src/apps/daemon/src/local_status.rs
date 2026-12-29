@@ -21,6 +21,31 @@ use uuid::Uuid;
 
 const STORE_FILE: &str = "state.sqlite3";
 const REPORT_FILE: &str = "status.json";
+#[cfg(any(target_os = "linux", test))]
+const EXECUTOR_RENEWAL_REFUSAL: &str = "renewal-disabled";
+
+#[cfg(target_os = "linux")]
+pub(crate) fn report_executor_renewal_refusal(directory: &Path) {
+    let path = directory.join(EXECUTOR_RENEWAL_REFUSAL);
+    let _ = private_file::write(&path, now().to_string().as_bytes(), true);
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn executor_renewal_refused(directory: &Path, now: u64) -> bool {
+    private_file::read_owned_credential(&directory.join(EXECUTOR_RENEWAL_REFUSAL))
+        .ok()
+        .and_then(|seen| seen.parse::<u64>().ok())
+        .and_then(|seen| now.checked_sub(seen))
+        .is_some_and(|age| age < 15)
+}
+
+fn container_renewal_disabled_status() -> serde_json::Value {
+    json!({
+        "reason": "ordinary_renewal_disabled",
+        "message": canaverald::CONTAINER_RENEWAL_DISABLED,
+    })
+}
+
 const LOCK_FILE: &str = "status.lock";
 const LEARNER_CONTACT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -593,6 +618,9 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
         .and_then(|report| report.bootstrap_options)
     {
         status["bootstrapOptions"] = json!(options);
+        if !options.ordinary_renewal {
+            status["containerPlacement"] = container_renewal_disabled_status();
+        }
     }
     if let Some(loss_timing) = report
         .as_ref()
@@ -610,6 +638,12 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
     }
     if live && report.as_ref().is_some_and(|report| report.member) {
         status["memberRunning"] = json!(true);
+        #[cfg(target_os = "linux")]
+        if runtime == Path::new("/run/canaveral-core")
+            && executor_renewal_refused(Path::new("/run/canaveral-executor"), now())
+        {
+            status["containerPlacement"] = container_renewal_disabled_status();
+        }
     }
     if let Some(role) = report
         .as_ref()
@@ -674,6 +708,17 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_renewal_refusal_on_a_host_expires() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join(EXECUTOR_RENEWAL_REFUSAL);
+        assert!(!executor_renewal_refused(directory.path(), 100));
+        private_file::write(&marker, b"100", true).unwrap();
+        assert!(executor_renewal_refused(directory.path(), 114));
+        assert!(!executor_renewal_refused(directory.path(), 115));
+        assert!(!executor_renewal_refused(directory.path(), 99));
+    }
     use canaveral_domain::{Cursor, ExecutionLossBounds, MeshDrainBounds};
     use canaveral_store::replication::{Peer, Revision};
 
@@ -791,7 +836,11 @@ mod tests {
                 raft_running: Some(true),
                 raft_leader: None,
                 renewal_roster_pin: None,
-                bootstrap_options: None,
+                bootstrap_options: Some(BootstrapOptions {
+                    ordinary_renewal: false,
+                    protected_host_failover: false,
+                    lab_loss_timing: true,
+                }),
                 member: false,
                 control_join_role: None,
                 installation_name: None,
@@ -816,6 +865,10 @@ mod tests {
 
         write(Some(applied.clone()), 0);
         assert_eq!(loss_timing(), Some(json!(applied)));
+        assert_eq!(
+            inspect(&state, &runtime).unwrap()["containerPlacement"]["reason"],
+            "ordinary_renewal_disabled"
+        );
         write(Some(LossTiming::Absent), 0);
         assert_eq!(loss_timing(), Some(json!({"status": "absent"})));
         // A failed read and a stale report both leave the field out.
@@ -823,6 +876,10 @@ mod tests {
         assert_eq!(loss_timing(), None);
         write(Some(applied.clone()), 60);
         assert_eq!(loss_timing(), None);
+        assert!(inspect(&state, &runtime)
+            .unwrap()
+            .get("containerPlacement")
+            .is_none());
         write(Some(applied), 0);
         drop(lock);
         assert_eq!(loss_timing(), None);

@@ -408,7 +408,15 @@ pub(super) fn status(resource: &Value) -> Cell {
         .flatten()
         .find(|condition| condition["type"] == "placement_blocked");
     if let Some(blocked) = blocked {
-        let why = why_blocked(blocked["reason"].as_str().unwrap_or("unknown"));
+        let reason = blocked["reason"].as_str().unwrap_or("unknown");
+        let why = if reason == "ordinary_renewal_disabled" {
+            blocked["message"]
+                .as_str()
+                .map(render::safe)
+                .unwrap_or_else(|| "ordinary renewal is disabled".into())
+        } else {
+            why_blocked(reason)
+        };
         return Cell::toned(format!("waits: {why}"), Tone::Bad);
     }
     if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
@@ -1242,6 +1250,21 @@ mod tests {
             Value::Array(values) => values.iter_mut().for_each(add_field_at_each_level),
             _ => {}
         }
+    }
+
+    #[test]
+    fn text_status_shows_the_container_renewal_setting_to_change() {
+        let resource = json!({"conditions":[{
+            "type":"placement_blocked","reason":"ordinary_renewal_disabled",
+            "message":"Enable ordinary_renewal on the control voters."
+        }]});
+        assert_eq!(
+            status(&resource),
+            Cell::toned(
+                "waits: Enable ordinary_renewal on the control voters.",
+                Tone::Bad
+            )
+        );
     }
 
     #[test]
