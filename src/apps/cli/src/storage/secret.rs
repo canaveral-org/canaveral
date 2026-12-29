@@ -3,7 +3,11 @@
 //! A value comes from a hidden prompt, standard input or a file, never from an
 //! argument: other users of the machine can read those, and shells keep them.
 
-use super::{resources::Page, Api, Failure};
+use super::{
+    render::{Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure,
+};
 use crate::local;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use canaveral_sdk::Body;
@@ -24,6 +28,10 @@ const HOW_TO_READ: &str =
 const OLD_VALUE: &str = "Running copies keep the old value until they start again. \
      Stop the service and start it to give all of them the new one.";
 
+const LEFT_ON: &str =
+    "A machine that was removed received the value of each secret marked \"replace\". \
+     Withdraw that value where it is used, then store a new one with `secret replace`.";
+
 #[derive(Subcommand)]
 pub(super) enum Command {
     /// Store a value under a name. A container of a service that names the
@@ -39,7 +47,11 @@ pub(super) enum Command {
         #[command(flatten)]
         value: ValueSource,
     },
-    /// List names and versions. No command shows a value.
+    /// List names and versions, and mark each secret whose current value a
+    /// machine received that was removed since. No command shows a value.
+    ///
+    /// A stolen or lost machine counts only once an operator has removed it. If
+    /// it was ever a control node, replace every secret, marked or not.
     List(Page),
     Show {
         id: Uuid,
@@ -104,6 +116,10 @@ fn encode(source: impl Read) -> Result<String, Failure> {
 }
 
 impl Command {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&SECRETS)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         match self {
@@ -120,8 +136,13 @@ impl Command {
                 Ok(secret)
             }
             Self::List(page) => {
-                api.send(client.list_secrets(org, project, page.into()))
-                    .await
+                let page = api
+                    .send(client.list_secrets(org, project, page.into()))
+                    .await?;
+                if page["items"].as_array().into_iter().flatten().any(is_left) {
+                    eprintln!("{LEFT_ON}");
+                }
+                Ok(page)
             }
             Self::Show { id } => api.send(client.get_secret(org, project, id)).await,
             Self::Replace { id, version, value } => {
@@ -139,10 +160,36 @@ impl Command {
     }
 }
 
+static SECRETS: Listing = Listing {
+    columns: &[
+        ("NAME", |secret| Cell::of(&secret["name"])),
+        ("VERSION", |secret| Cell::of(&secret["version"])),
+        ("STATE", |secret| {
+            if is_left(secret) {
+                Cell::toned("replace", Tone::Bad)
+            } else {
+                Cell::new("-")
+            }
+        }),
+        ("ID", |secret| Cell::of(&secret["id"])),
+    ],
+    empty: "No secrets in this project.",
+};
+
+fn is_left(secret: &Value) -> bool {
+    secret["leftOn"]
+        .as_array()
+        .is_some_and(|machines| !machines.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::{fake_api, Args};
+    use crate::cli::{
+        fake_api,
+        render::{Format, Style, View},
+        Args,
+    };
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use clap::Parser;
 
@@ -195,6 +242,21 @@ mod tests {
         let sent = fake.requests()[2].clone();
         assert_eq!(sent.expected_version, Some(7));
         assert_eq!(sent.body, json!({"valueBase64": STANDARD.encode(VALUE)}));
+    }
+
+    #[test]
+    fn a_list_marks_what_a_removed_machine_received() {
+        let page = json!({"items": [
+            {"id": Uuid::nil(), "name": "one", "version": 3},
+            {"id": Uuid::nil(), "name": "two", "version": 1, "leftOn": [Uuid::nil()]},
+        ], "nextCursor": null});
+        let text = View::Listing(&SECRETS).render(&page, Format::Person(Style::default()));
+        let marked: Vec<_> = text
+            .lines()
+            .skip(1)
+            .map(|line| line.split_whitespace().nth(2).unwrap())
+            .collect();
+        assert_eq!(marked, ["-", "replace"], "{text}");
     }
 
     #[test]

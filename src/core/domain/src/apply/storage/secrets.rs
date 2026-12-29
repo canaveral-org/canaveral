@@ -113,6 +113,7 @@ fn create(
             project,
             name: name.to_owned(),
             version: 1,
+            left_on: Vec::new(),
         })),
     );
     plan.put(name_key, Record::SecretName(object.id));
@@ -261,6 +262,42 @@ fn deliveries(reader: &impl Reader, object: Object) -> StorageResult<SecretDeliv
         .get(&DeliveriesKey(object))?
         .flatten()
         .unwrap_or_default())
+}
+
+/// The incarnation of each machine that is still in reach, read once for all
+/// the secrets of a page.
+#[derive(Default)]
+pub(in crate::apply) struct Reach(BTreeMap<Uuid, Option<u64>>);
+
+/// Fill in which machines took the current value with them. A new value leaves
+/// none, so what remains is what somebody still has to replace.
+pub(in crate::apply) fn project_left_on(
+    reader: &impl Reader,
+    reach: &mut Reach,
+    secret: &mut Secret,
+) -> StorageResult<()> {
+    let object = secret_object(secret.project, secret.id);
+    for (node, received) in deliveries(reader, object)? {
+        let mut current = received
+            .iter()
+            .filter(|(_, version)| **version == secret.version)
+            .map(|(incarnation, _)| *incarnation)
+            .peekable();
+        if current.peek().is_none() {
+            continue;
+        }
+        let in_reach = match reach.0.get(&node) {
+            Some(known) => *known,
+            None => {
+                let read = mutation::cluster_view::in_reach(reader, node)?;
+                *reach.0.entry(node).or_insert(read)
+            }
+        };
+        if current.any(|incarnation| Some(incarnation) != in_reach) {
+            secret.left_on.push(node);
+        }
+    }
+    Ok(())
 }
 
 fn current(reader: &impl Reader, project: ProjectScope, id: Uuid) -> Decision<Box<Secret>> {

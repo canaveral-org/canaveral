@@ -336,6 +336,7 @@ pub fn check_snapshot_row(
             && *id == secret.id
             && !id.is_nil()
             && secret.version > 0
+            && secret.left_on.is_empty()
             && canaveral_domain_foundation::label(&secret.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {

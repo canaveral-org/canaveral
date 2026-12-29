@@ -13015,6 +13015,8 @@ impl Validate for SecretRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SecretResource {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_on: Option<Vec<Id>>,
     pub name: SecretName,
     pub project: ProjectScope,
     pub version: Version,
@@ -13023,6 +13025,8 @@ pub struct SecretResource {
 impl Validate for SecretResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.left_on, "leftOn", &[Check::MinItems(1), Check::UniqueItems])?;
+        self.left_on.validate().map_err(|e| e.within("leftOn"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
