@@ -5,8 +5,8 @@
 use super::{
     member::MemberState,
     microvm::{
-        exchange, poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES,
-        MAX_IMAGE_NAME, MAX_REPORTS,
+        exchange, poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Report, StartupRetry,
+        MAX_IMAGES, MAX_IMAGE_NAME, MAX_REPORTS,
     },
     microvm_agents::AgentRequest,
     *,
@@ -309,7 +309,7 @@ impl Worker {
         let mut busy = BTreeSet::new();
         let mut reports = BTreeMap::<Uuid, Report>::new();
         let mut measurements = BTreeMap::<Uuid, Report>::new();
-        let mut retry_startup_at = None;
+        let mut startup_retry = StartupRetry::default();
         let mut held = 0;
         loop {
             let full = held >= self.settings.max_microvms as usize;
@@ -344,7 +344,7 @@ impl Worker {
             let mut answered = Vec::new();
             let answer = match member {
                 Ok(member) => {
-                    poll_with_startup(poll, &pending, &mut retry_startup_at, async |poll| {
+                    poll_with_startup(poll, &pending, &mut startup_retry, async |poll| {
                         tokio::time::timeout(
                             DEADLINE,
                             exchange(Ok(member.clone()), Request::MicroVmV1 { poll }),

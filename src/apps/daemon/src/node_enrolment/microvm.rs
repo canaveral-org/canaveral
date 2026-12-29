@@ -231,15 +231,35 @@ pub(super) async fn exchange(
     }
 }
 
+/// When a worker offers its measured start times again after a failed poll. An
+/// older control and a short network failure look the same, so the wait starts
+/// at a second and doubles up to a minute.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+pub(super) struct StartupRetry(Option<(tokio::time::Instant, Duration)>);
+
+#[cfg(any(target_os = "linux", test))]
+impl StartupRetry {
+    fn due(&self) -> bool {
+        self.0
+            .is_none_or(|(at, _)| tokio::time::Instant::now() >= at)
+    }
+
+    fn later(&mut self) {
+        let wait = self.0.map_or(Duration::from_secs(1), |(_, last)| {
+            (last * 2).min(Duration::from_secs(60))
+        });
+        self.0 = Some((tokio::time::Instant::now() + wait, wait));
+    }
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub(super) async fn poll_with_startup(
     poll: Poll,
     measurements: &[Report],
-    retry_at: &mut Option<tokio::time::Instant>,
+    retry: &mut StartupRetry,
     mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
 ) -> Result<(Leases, bool), Failure> {
-    use tokio::time::Instant;
-
     let has_measurements = !measurements.is_empty()
         || poll
             .reports
@@ -249,12 +269,12 @@ pub(super) async fn poll_with_startup(
         return send(poll).await.map(|answer| (answer, true));
     }
 
-    let try_measurements = retry_at.is_none_or(|at| Instant::now() >= at);
+    let try_measurements = retry.due();
     if try_measurements {
         let mut measured = poll.clone();
         measured.reports.extend_from_slice(measurements);
         if let Ok(answer) = send(measured).await {
-            *retry_at = None;
+            *retry = StartupRetry::default();
             return Ok((answer, true));
         }
     }
@@ -267,7 +287,7 @@ pub(super) async fn poll_with_startup(
     }
     let answer = send(plain).await?;
     if try_measurements {
-        *retry_at = Some(Instant::now() + Duration::from_secs(60));
+        retry.later();
     }
     Ok((answer, false))
 }
@@ -296,7 +316,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {
-        use tokio::time::{advance, Instant};
+        use tokio::time::advance;
 
         let report = Report {
             project: ProjectScope {
@@ -329,39 +349,38 @@ mod tests {
             leases: vec![],
             agents: vec![],
         };
-        let mut retry_at = None;
+        let mut retry = StartupRetry::default();
         let mut sent = Vec::new();
 
-        let failed = poll_with_startup(poll.clone(), &[pending], &mut retry_at, async |poll| {
+        let failed = poll_with_startup(poll.clone(), &[pending], &mut retry, async |poll| {
             sent.push(poll.reports);
             Err(Failure::Network)
         })
         .await;
         assert!(matches!(failed, Err(Failure::Network)));
         assert_eq!(sent, [vec![report, pending], vec![plain]]);
-        assert_eq!(retry_at, None);
+        assert!(retry.due());
         sent.clear();
 
-        let (_, accepted) =
-            poll_with_startup(poll.clone(), &[pending], &mut retry_at, async |poll| {
-                sent.push(poll.reports);
-                if sent.len() == 1 {
-                    Err(Failure::Api(ErrorCode::InvalidRequest))
-                } else {
-                    Ok(reply())
-                }
-            })
-            .await
-            .unwrap();
+        let (_, accepted) = poll_with_startup(poll.clone(), &[pending], &mut retry, async |poll| {
+            sent.push(poll.reports);
+            if sent.len() == 1 {
+                Err(Failure::Api(ErrorCode::InvalidRequest))
+            } else {
+                Ok(reply())
+            }
+        })
+        .await
+        .unwrap();
         assert!(!accepted);
         assert_eq!(sent, [vec![report, pending], vec![plain]]);
-        assert_eq!(retry_at, Some(Instant::now() + Duration::from_secs(60)));
+        assert!(!retry.due());
         let old_wire = serde_json::to_value(plain).unwrap();
         assert!(old_wire.get("startupMillis").is_none());
         assert!(old_wire.get("admittedAt").is_none());
         sent.clear();
 
-        advance(Duration::from_secs(59)).await;
+        advance(Duration::from_millis(999)).await;
         let ordinary = Poll {
             capacity: None,
             reports: vec![],
@@ -369,7 +388,7 @@ mod tests {
         let (_, accepted) = poll_with_startup(
             ordinary.clone(),
             &[report, pending],
-            &mut retry_at,
+            &mut retry,
             async |poll| {
                 sent.push(poll.reports);
                 Ok(reply())
@@ -381,9 +400,9 @@ mod tests {
         assert_eq!(sent, [vec![]]);
         sent.clear();
 
-        advance(Duration::from_secs(1)).await;
+        advance(Duration::from_millis(1)).await;
         let (_, accepted) =
-            poll_with_startup(ordinary, &[report, pending], &mut retry_at, async |poll| {
+            poll_with_startup(ordinary, &[report, pending], &mut retry, async |poll| {
                 sent.push(poll.reports);
                 Ok(reply())
             })
@@ -391,6 +410,18 @@ mod tests {
             .unwrap();
         assert!(accepted);
         assert_eq!(sent, [vec![report, pending]]);
-        assert_eq!(retry_at, None);
+        assert!(retry.due());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_start_time_is_offered_less_and_less_often() {
+        let mut retry = StartupRetry::default();
+        for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
+            retry.later();
+            tokio::time::advance(Duration::from_secs(seconds) - Duration::from_millis(1)).await;
+            assert!(!retry.due(), "before {seconds} s");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            assert!(retry.due(), "after {seconds} s");
+        }
     }
 }
