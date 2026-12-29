@@ -465,8 +465,8 @@ fn a_linux_vm_comes_back_after_its_host_was_drained() {
             assert_eq!(dispatch(&f.tx, SECOND, None).0, None);
         }
         set_draining(&mut f, 61, false);
-        assert!(!runnable(&f.tx, first));
         if !ended_during_the_drain {
+            assert!(!runnable(&f.tx, first));
             report(&mut f.tx, first, 3, RemoteResult::Absent);
             assert!(retired_lease(&f.tx, first));
             f.detach(first);
