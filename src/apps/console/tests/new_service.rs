@@ -410,21 +410,18 @@ async fn an_image_that_cannot_start_is_not_created(cx: &mut TestAppContext) {
     click(cx, window, "help-command");
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.input("/bin/app --port 8080", cx);
+        window.input("app --port 8080", cx);
     })
     .unwrap();
     let tree = spoken(cx, window);
-    expect(
-        &tree,
-        &["Waits for a machine", "Command: /bin/app --port 8080"],
-    );
+    expect(&tree, &["Waits for a machine", "Command: app --port 8080"]);
     fixture.api.reply("createService", made());
     answer_new_service(&fixture);
     click_far(cx, window, "create");
     let created = &sent(&fixture, "createService")[0].body;
     assert_eq!(
         created["spec"]["workload"]["config"]["containers"][0]["command"],
-        json!(["/bin/app", "--port", "8080"])
+        json!(["app", "--port", "8080"])
     );
 }
 

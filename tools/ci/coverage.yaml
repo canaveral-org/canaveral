@@ -9424,7 +9424,7 @@ coverage:
           - canaveral_console::model::service_create::tests::memory_is_read_in_the_units_that_the_form_says
           - canaveral_console::model::text::new_service::tests::sizes_are_said_as_the_map_of_the_cluster_says_them
           - canaveral_console::model::service_create::tests::a_new_service_is_checked_before_it_is_sent
-          - canaveral_console::model::service_create::tests::a_command_is_split_as_it_was_typed
+          - canaveral_console::model::service_create::tests::a_command_is_split_and_checked_like_the_api
           - canaveral_console::model::service_create::tests::a_size_is_a_step_that_can_be_sent_and_copies_stay_in_bounds
           - canaveral_console::model::service_create::tests::a_port_is_added_beside_the_ones_that_are_there
           - canaveral_console::model::service_create::tests::an_image_is_judged_by_the_problems_that_the_form_leaves

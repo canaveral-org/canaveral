@@ -289,13 +289,13 @@ pub const MEMORY_INVALID: Wording = w(
 /// A command that the contract does not take.
 pub const COMMAND_INVALID: Wording = w(
     "The command cannot be used.",
-    "Start with the full path of a program, such as /usr/bin/app --port 8080, and close every quote.",
+    "Use a program name or path, such as app --port 8080, and close every quote.",
 );
 
 /// An image that names no program, without a command.
 pub const COMMAND_MISSING: Wording = w(
     "This image needs a command.",
-    "Enter the full path of the program to start, such as /usr/bin/app.",
+    "Enter the name or path of the program to start, such as app or /usr/bin/app.",
 );
 
 /// More variables than one container takes.
