@@ -20287,6 +20287,8 @@ coverage:
       - feature:console-canvas-view
     checks:
       - job: core/console
+        localCommands:
+          - cd src/apps/console && cargo test --locked --example canvas
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
           - canaveral_console::canvas::tests::arrange::all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step
