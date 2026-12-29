@@ -2443,6 +2443,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         b"canaveral-store/30",
         crate::format::before_gate::ALPN,
         crate::format::before_gate::VM_DISPATCH_ALPN,
+        crate::format::before_shown_apps::ALPN,
+        crate::format::before_shown_apps::VM_DISPATCH_ALPN,
         crate::format::before_models::ALPN,
         crate::format::before_models::VM_DISPATCH_ALPN,
         crate::format::before_service_stop::ALPN,

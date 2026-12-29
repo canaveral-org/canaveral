@@ -131,7 +131,7 @@ impl Served {
         Ok(listener)
     }
 
-    /// Tell the daemon which spec features this executor carries out. The
+    /// Tell the daemon which features this executor carries out. The
     /// file gets the socket's time, which ties it to this run: an older
     /// executor leaves the file, but opens a socket with another time.
     pub(super) fn publish_features(&self, internet: bool) -> std::io::Result<()> {

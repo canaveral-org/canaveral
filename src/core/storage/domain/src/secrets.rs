@@ -27,6 +27,10 @@ pub struct Secret {
     pub name: String,
     /// Rises with every new value. The current one was sealed for it.
     pub version: Version,
+    /// The machines that received the current value and have since been
+    /// removed. Filled in when a secret is read, never stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_on: Vec<Uuid>,
 }
 
 /// What the host of a start may receive for one container.

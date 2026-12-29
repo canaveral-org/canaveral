@@ -173,6 +173,23 @@ pub fn check_snapshot_row(
         }
         (
             RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::ShownApps { .. },
+                id,
+            })),
+            Record::ShownApp(app),
+        ) if !id.is_nil() && app.tile.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::ShownApps { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::ShownApp(_)) => {
+            return Err("invalid shown app row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
                 collection: Collection::Operators,
                 id,
             })),
@@ -319,6 +336,7 @@ pub fn check_snapshot_row(
             && *id == secret.id
             && !id.is_nil()
             && secret.version > 0
+            && secret.left_on.is_empty()
             && canaveral_domain_foundation::label(&secret.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {

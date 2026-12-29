@@ -6,6 +6,7 @@ use canaveral_api::OperationId;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod apps;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
@@ -478,6 +479,7 @@ pub enum Record {
     EphemeralGeneration(u64),
     JoinBinding(Node),
     Resource(Resource),
+    ShownApp(Box<ShownApp>),
     Tombstone,
     Pruned,
     ReceiptQueue(maintenance::ReceiptQueue),
@@ -711,7 +713,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
-            Self::ProjectRoleChanges { .. } => return Action::Internal,
+            Self::ProjectRoleChanges { .. } | Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::GetProjectMember),
             Self::ProjectKeys { .. } => route(OperationId::GetProjectKey),
             Self::SetupCredentials { .. } => route(OperationId::GetSetupAudit),
@@ -751,6 +753,7 @@ impl CollectionAccess for Collection {
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
             Self::ProjectRoleChanges { .. } => route(OperationId::ListProjectRoleChanges),
+            Self::ShownApps { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::ListProjectMembers),
             Self::ProjectKeys { .. } => route(OperationId::ListProjectKeys),
             Self::SetupCredentials { .. } => route(OperationId::ListSetupAudit),
@@ -1417,6 +1420,7 @@ fn apply_command(
         },
     };
     hand_lease_generations(&mut plan, identity);
+    compose::apps::follow(&mut plan, tx, command.at)?;
     #[cfg(any(test, feature = "testing"))]
     scope::check_plan(&command.mutation, &plan.writes, &plan.ported);
     let changed = !plan.writes.is_empty() || !plan.events.is_empty();
@@ -1602,6 +1606,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 _ => required(reader, object)?,
             };
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut Default::default(), secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::project_cluster_vm_wait(reader, object, permanent, query.at)
                     .map_err(projection_failure)?;
@@ -2017,6 +2024,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, at, scope, verifier, lifecycle,
             )?)
         }
+        QueryKind::ShownApps { project } => compose::apps::read(reader, identity, project, at)?,
         QueryKind::EphemeralPolicy(scope) => environment::read_policy(reader, identity, scope)?,
         QueryKind::EphemeralQueue => {
             check(
@@ -2260,6 +2268,7 @@ fn list(
         Collection::JoinTokens
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::ShownApps { .. }
         | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
@@ -2311,6 +2320,7 @@ fn list(
         }
         (_, watch) => watch,
     };
+    let mut reach = secrets::Reach::default();
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
@@ -2358,6 +2368,9 @@ fn list(
             }
             last = Some(object.id);
             project_member_name(reader, &mut value).map_err(projection_failure)?;
+            if let Resource::Secret(secret) = &mut value {
+                storage::secrets::project_left_on(reader, &mut reach, secret)?;
+            }
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
                 // The rows can come from the index of live services.
