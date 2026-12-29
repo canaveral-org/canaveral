@@ -82,6 +82,8 @@ wait_for() {
   esac
   return 1
 }
+# shellcheck source=/dev/null
+source "$here/control.sh"
 diagnose_replicas() {
   local service=$1 wanted=$2 document id address
   local report="$scratch/readiness.log"
@@ -211,10 +213,10 @@ assert_interrupted() {
   kill -KILL "$pid" 2>/dev/null || return 1
   wait "$pid" 2>/dev/null || true
   ((attempt < 600)) || return 1
-  count=$(cli service list | jq -er '[.items[] | select(.spec.name | startswith("cut-"))] | length') || return
+  count=$(retry_read cli service list | jq -er '[.items[] | select(.spec.name | startswith("cut-"))] | length') || return
   ((count > 0 && count < 8)) || return 1
   apply "$add" >/dev/null || return 1
-  after=$(cli service list | jq -er '[.items[] | select(.spec.name | startswith("cut-"))] | length') || return
+  after=$(retry_read cli service list | jq -er '[.items[] | select(.spec.name | startswith("cut-"))] | length') || return
   [[ $after == 8 ]] || return 1
   apply "$app" >/dev/null || return 1
   printf 'created_before_kill=%s created_after_resume=%s' "$count" "$after"

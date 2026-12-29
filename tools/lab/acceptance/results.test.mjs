@@ -145,10 +145,10 @@ cat "$CVL_REPORT_FIXTURE/$address"
     writeFileSync(join(tmp, address), '105 102\n' + JSON.stringify(report));
   };
   const settle = (script, nodes = 'one two three host') => spawnSync('bash', ['-euc',
-    'set -o pipefail; source "$CVL_GROUP_F"; sleep() { :; }; ' + script], {
+    'set -o pipefail; source "$CVL_CONTROL_HELPERS"; sleep() { :; }; ' + script], {
     encoding: 'utf8',
     env: {...process.env, CVL_SSH: ssh, CVL_NODES: nodes, CVL_REPORT_FIXTURE: tmp,
-      CVL_GROUP_F: fileURLToPath(new URL('./group-F.sh', import.meta.url))},
+      CVL_CONTROL_HELPERS: fileURLToPath(new URL('./control.sh', import.meta.url))},
   });
   for (const address of ['one', 'two', 'three']) sample(address);
   const known = settle('settled_control_term');
@@ -169,4 +169,71 @@ cat "$CVL_REPORT_FIXTURE/$address"
   assert.equal((diagnostics.stderr.match(/^control /gm) ?? []).length, 3);
   assert.match(diagnostics.stderr, /control two leader: .*"status":"stale"/);
   assert.doesNotMatch(diagnostics.stderr, /stateDirectory/);
+});
+
+test('membership retries address the current leader and retain the operation', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-membership-route-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const ssh = join(tmp, 'ssh');
+  writeFileSync(ssh, `#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CVL_TEST_TMP/tunnels"
+exec sleep 10
+`, {mode: 0o700});
+  writeFileSync(join(tmp, 'nodes.tsv'), '172.30.57.11 leader-a\n172.30.57.12 leader-b\n');
+  const promotion = fileURLToPath(new URL('./group-promotion.sh', import.meta.url));
+  const result = spawnSync('bash', ['-euc', `
+    here=$(dirname "$CVL_PROMOTION")
+    scratch=$CVL_TEST_TMP
+    source "$CVL_PROMOTION"
+    settled_control_term() { printf '["%s",1]\\n' "$current"; }
+    wait_for() {
+      for attempt in {1..100}; do
+        if [[ $(wc -l <"$scratch/tunnels" 2>/dev/null || true) -ge $expected ]]; then return; fi
+        sleep .01
+      done
+      return 1
+    }
+    api() { printf '%s %s\\n' "$CVL_PORT" "$*"; }
+    : >"$scratch/tunnels"
+    current=leader-a expected=1 member_request same-id '{"action":"prepare"}'
+    current=leader-b expected=2 member_request same-id '{"action":"prepare"}'
+  `], {encoding: 'utf8', env: {...process.env, CVL_PROMOTION: promotion,
+    CVL_TEST_TMP: tmp, CVL_PORT: '19440', CVL_SSH: ssh}});
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal((result.stdout.match(/^19513 .*--operation-id same-id node membership /gm) ?? []).length, 2);
+  assert.equal(readFileSync(join(tmp, 'tunnels'), 'utf8'),
+    '172.30.57.11 --forward 19513 19440\n172.30.57.12 --forward 19513 19440\n');
+});
+
+test('management reads retry temporary errors and leave permanent errors visible', t => {
+  const tmp = mkdtempSync(join(tmpdir(), 'cvl-management-retry-'));
+  t.after(() => rmSync(tmp, {recursive: true, force: true}));
+  const control = fileURLToPath(new URL('./control.sh', import.meta.url));
+  const result = spawnSync('bash', ['-euc', `
+    source "$CVL_CONTROL_HELPERS"
+    error_code() { jq -er .code; }
+    sleep() { :; }
+    read_once() {
+      if [[ ! -e $scratch/attempt ]]; then
+        : >"$scratch/attempt"
+        printf 'partial'
+        printf '{"code":"unavailable","status":503}\\n' >&2
+        return 7
+      fi
+      printf '{"ok":true}\\n'
+    }
+    fatal_read() {
+      echo attempt >>"$scratch/fatal-attempts"
+      printf '{"code":"forbidden","status":403}\\n' >&2
+      return 4
+    }
+    retry_read read_once
+    result=0
+    retry_read fatal_read || result=$?
+    [[ $result == 4 ]]
+  `], {encoding: 'utf8', env: {...process.env, scratch: tmp, CVL_CONTROL_HELPERS: control}});
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {ok: true});
+  assert.match(result.stderr, /"code":"forbidden"/);
+  assert.equal(readFileSync(join(tmp, 'fatal-attempts'), 'utf8'), 'attempt\n');
 });

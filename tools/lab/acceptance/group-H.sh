@@ -32,6 +32,7 @@ paused_then_back() {
   if ((slot >= 3)); then
     "$CVL_SSH" "${addresses[slot]}" sudo -n systemctl start canaveral-executor.service </dev/null || outcome=1
   fi
+  wait_for_control 60 || outcome=1
   wait_for 90 install_ready 0 || outcome=1
   upgrade_stop
   ((outcome == 0)) && printf 'pause_observed=1 resumed=1'
@@ -54,12 +55,14 @@ SYSTEMD
   "$CVL_SSH" "$first" sudo -n systemctl daemon-reload || return 1
   upgrade_stop
   ((returned == 0)) && grep -iq 'the previous service was restored' "$scratch/rollback.log" || return 1
+  wait_for_control 60 || return
   local slot
   for slot in 0 1 2 3 4 5; do wait_for 35 version_is "${nodes[slot]}" "$old" || return 1; done
   printf 'rolled_back_nodes=1 nodes_on_old_version=6'
 }
 nodes_on_new() {
-  api --output json node maintenance | jq -er --arg version "$next_version" '[.items[] | select(.software.daemon.version == $version)] | length'
+  retry_read api --output json node maintenance |
+    jq -er --arg version "$next_version" '[.items[] | select(.software.daemon.version == $version)] | length'
 }
 set_budget() {
   local id=$1 file=$2 version
@@ -123,7 +126,7 @@ scenario() {
   connect web
   wait_for 40 visit / >/dev/null
   step='stage the new binary in upgrade order'
-  maintenance=$(api --output json node maintenance)
+  maintenance=$(retry_read api --output json node maintenance)
   jq -e '(.items | length) == 6 and ([.items[].control] == [true,true,true,false,false,false])' <<<"$maintenance" >/dev/null
   for slot in 0 1 2 3 4 5; do
     id=$(jq -er --argjson slot "$slot" '.items[$slot].nodeId' <<<"$maintenance")
@@ -143,7 +146,8 @@ scenario() {
     systemctl daemon-reload
     systemctl restart canaveral-core.service
   '
-  old=$(api --output json node maintenance | jq -er --arg id "${nodes[0]}" '.items[] | select(.nodeId==$id) | .software.daemon.version')
+  wait_for_control 60
+  old=$(retry_read api --output json node maintenance | jq -er --arg id "${nodes[0]}" '.items[] | select(.nodeId==$id) | .software.daemon.version')
   traffic() {
     while :; do
       if [[ $(visit /) == acceptance ]]; then printf '%s 1\n' "$(date +%s%3N)"; else printf '%s 0\n' "$(date +%s%3N)"; fi
@@ -164,6 +168,7 @@ scenario() {
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]
     installer "$slot" >"$scratch/install-$slot.log" 2>&1
+    wait_for_control 60
     wait_for 80 version_is "${nodes[slot]}" "$next_version"
   done
   check 'insufficient capacity pause and resume' capacity_pause || true
@@ -174,6 +179,7 @@ scenario() {
     installed_count=$(nodes_on_new)
     [[ $installed_count == "$slot" ]]
     installer "$slot" >"$scratch/install-$slot.log" 2>&1
+    wait_for_control 60
     wait_for 80 version_is "${nodes[slot]}" "$next_version"
   done
   step='wait for the upgrade to finish'

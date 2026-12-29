@@ -56,6 +56,7 @@ scenario() {
   read -r lost_slot lost_address lost_node < <(awk -v high="$high_nodes" -v low="$low_nodes" '
     NR >= 4 && index("\n" high "\n", "\n" $2 "\n") && index("\n" low "\n", "\n" $2 "\n") {print NR, $1, $2; exit}' "$CVL_TEST_TMP/nodes.tsv")
   step='start continuous requests and force-remove the powered-off host'
+  wait_for_control 60
   connect high
   wait_for 20 visit / >/dev/null
   watch_requests >"$scratch/requests" &
@@ -66,7 +67,7 @@ scenario() {
   bash "$CVL_POWER" off "$lost_slot"
   sleep 5
   force_remove() {
-    version=$(api --output json node show "$lost_node" | jq -er .version) || return
+    version=$(retry_read api --output json node show "$lost_node" | jq -er .version) || return
     remove_at=$(now_ms)
     api --output json node remove "$lost_node" --version "$version" --force >/dev/null || return
     for ((attempt=0;attempt<220;attempt++)); do
