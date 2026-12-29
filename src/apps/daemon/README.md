@@ -275,6 +275,25 @@ until then, a service with a volume can stay down there. **Everything changed
 after the backup is lost.** A machine that joined after it must join again, and one removed
 after it is back in the list. Volumes on the lost machine itself are gone.
 
+#### If a volume moved after the backup
+
+A backup knows where each volume was when it was made. A volume that moved to
+another machine after that is back on its old machine. Its old copy is kept
+there for seven days after the move, or as long as the move was told to keep it.
+Until then its service starts with that copy, **without what was written since
+the move**, and nothing reports it. The restore cannot tell which volumes these
+are: check every volume you moved after the time that it prints.
+
+- **Use a backup made after the move if there is one.** Then nothing of this
+  happens.
+- Otherwise stop the volume's service as soon as the restored node answers. The
+  newer data is still on the machine the volume had moved to, also after the
+  seven days. Canaveral no longer uses that copy and does not remove it.
+- It is a file `volume-…` in `/var/lib/canaveral-containers/data/volumes` on
+  that machine, a disk image with an ext4 file system. Leave the file where it
+  is, copy it to another folder and take your files out of that copy. Canaveral
+  cannot turn it into a volume again.
+
 ## Upgrade
 
 Upgrade an installed service with the newer release's

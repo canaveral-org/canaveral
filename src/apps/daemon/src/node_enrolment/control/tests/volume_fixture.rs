@@ -27,6 +27,7 @@ pub(super) async fn run(
     });
     for mutation in [
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object: pin,
             spec: VolumeSpec {
@@ -486,6 +487,7 @@ pub(super) async fn moved(
     let object = volume_object(project, Uuid::new_v4());
     let tenant = project.organisation_id;
     let create = Mutation::CreateVolume {
+        snapshot_id: None,
         manager: PermanentManager::Direct,
         object,
         spec: VolumeSpec {

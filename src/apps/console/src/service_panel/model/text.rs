@@ -24,6 +24,7 @@ pub const LIMIT: &str = "Limit";
 pub const NOW: &str = "Now";
 pub const CLOSE_TO_LIMIT: &str = "Close to its limit";
 pub const COPIES: &str = "Copies";
+pub const COPY_PLACES: &str = "Where the copies run";
 pub const ADDRESSES: &str = "Addresses";
 pub const VOLUMES: &str = "Volumes";
 pub const ACTIONS: &str = "What you can do";
