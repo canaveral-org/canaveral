@@ -2,6 +2,11 @@ use super::*;
 use crate::node_enrolment::{executor, member};
 use crate::remote_placement::submit_at;
 use canaveral_network::ProjectAnswer;
+use canaveral_store::replication::MembershipChange;
+use canaverald::{
+    control_membership::{self, ServicesAtRisk},
+    ControlMembershipRequest,
+};
 
 const RESOURCES: Resources = Resources {
     cpu_millicores: 100,
@@ -296,28 +301,31 @@ async fn dedicated_host(
     )
     .await
     .unwrap();
-    let submit = async |action| {
-        submit_at(store, true, controller, action, None, time)
-            .await
-            .unwrap()
-    };
+    attest_host(store, controller, node, time).await;
+    (key, host)
+}
+
+/// Commits that `controller` sees the published network key of `node`.
+pub(in crate::node_enrolment) async fn attest_host(
+    store: &SqliteStore,
+    controller: NodeActor,
+    node: NodeActor,
+    time: PlacementTime,
+) {
     let identity_revision = fixture_node(store, node.node_id)
         .await
         .cluster
         .identity
         .revision;
     let expires_at = placement::committed_clock(store).await.unwrap() + 5;
-    assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
-        Applied::Empty
-    ));
-    (key, host)
+    let action = RemotePlacement::AttestMesh {
+        node,
+        identity_revision,
+        expires_at,
+        observed: time,
+    };
+    let attested = submit_at(store, true, controller, action, None, time).await;
+    assert!(matches!(attested, Ok(Applied::Empty)));
 }
 
 /// Control as it was before readable names: it decodes only the version 1
@@ -744,6 +752,39 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .unwrap();
 }
 
+/// What holds back a vote for `node`, which announced no address.
+async fn vote_without_address(
+    store: &Arc<SqliteStore>,
+    node: Uuid,
+    sequence: u128,
+) -> Option<ServicesAtRisk> {
+    let view = store.view().await.unwrap();
+    let change = MembershipChange::Transition {
+        voters: [store.identity().node_id, node].into(),
+        departing: BTreeMap::new(),
+    };
+    let request = ControlMembershipRequest::Prepare {
+        expected_revision: view.committed.revision.unwrap(),
+        change,
+    };
+    let id = Uuid::from_u128(sequence);
+    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()))
+        .await
+        .unwrap_err()
+        .services
+}
+
+/// The host of such a VM reports no `CONTROL_CHANGE_FEATURE`, and needs none:
+/// it is not named as an earlier version.
+#[tokio::test]
+async fn a_vm_that_can_move_needs_the_address_of_a_new_voter() {
+    let (_directory, store, host, _work) = placed_cluster_vm_store().await;
+    assert!(matches!(
+        vote_without_address(&store, host.node_id, 933).await,
+        Some(ServicesAtRisk::NoAddress(_))
+    ));
+}
+
 /// A host asks for this over the member connection, and control logs it as a
 /// leader's command.
 #[tokio::test]
@@ -772,7 +813,9 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
         elapsed_nanos: 1,
     };
     let inventory = NodeInventory {
-        features: [LINUX_VM_FEATURE.to_owned()].into(),
+        features: [LINUX_VM_FEATURE, canaverald::CONTROL_CHANGE_FEATURE]
+            .map(str::to_owned)
+            .into(),
         ..container_inventory()
     };
     let (_key, host) = dedicated_host(
@@ -826,6 +869,9 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
             .await
             .unwrap()
     };
+    // The host of the VM could not find a control node without an address.
+    let vote = async |sequence| vote_without_address(&store, node.node_id, sequence).await;
+    assert_eq!(vote(930).await, None, "the VM has no place yet");
     let ledger_revision = fixture_node(&store, node.node_id)
         .await
         .cluster
@@ -838,6 +884,10 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
         ledger_revision,
     })
     .await;
+    assert!(matches!(
+        vote(931).await,
+        Some(ServicesAtRisk::NoAddress(_))
+    ));
     let slice = async || {
         let (networks, _) = store.host_project_networks(node, None).await.unwrap();
         let [network] = networks.as_slice() else {
@@ -857,6 +907,22 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
     .await;
     assert_eq!(joined, Applied::Empty);
     assert!(slice().await.routed);
+    // An earlier executor on that host cannot follow, and the VM still runs.
+    let earlier = Mutation::ReportInventory {
+        node_id: node.node_id,
+        incarnation: node.incarnation,
+        inventory: NodeInventory {
+            reported_at: inventory.reported_at + 1,
+            ..container_inventory()
+        },
+    };
+    propose(store.as_ref(), None, Actor::Node(node), earlier, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        vote(932).await,
+        Some(ServicesAtRisk::EarlierVersion(_))
+    ));
     stop.send(()).unwrap();
     server.await.unwrap();
 }

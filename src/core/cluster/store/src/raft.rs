@@ -1151,7 +1151,7 @@ impl RaftStateMachine<Types> for Backend {
                                         )
                                 }
                             };
-                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
+                            Some(if database.gate().is_some_and(|(_, gate)| gate.requires_leader_proof(&command) || gate.clock_bound(&command) || gate.requires_single_voter(&command) || gate.is_renewal(&command) || gate.loss_subject(&command).is_some()) {
                                 // A command that needs leader proof applies
                                 // only through its confirmation entry.
                                 crate::replication::rejected_leader_command()
@@ -1189,13 +1189,14 @@ impl RaftStateMachine<Types> for Backend {
                                 let (_, gate) = database.gate().ok_or(StoreError::Unavailable)?;
                                 let renewal = gate.is_renewal(&request.command);
                                 let loss = gate.loss_subject(&request.command);
-                                let single_voter = crate::replication::single_voter_command(gate.as_ref(), &request.command);
-                                if !gate.requires_leader_proof(&request.command) && !single_voter && !renewal && loss.is_none() {
+                                let clock_bound = crate::replication::clock_bound(gate.as_ref(), &request.command);
+                                let single_voter = gate.requires_single_voter(&request.command);
+                                if !gate.requires_leader_proof(&request.command) && !clock_bound && !single_voter && !renewal && loss.is_none() {
                                     return Err(StoreError::Unavailable);
                                 }
                                 if single_voter {
                                     let membership: Membership = raft_state(&tx, MEMBERSHIP)?.ok_or(StoreError::Corrupt)?;
-                                    if !matches!(membership.get_joint_config().as_slice(), [voters] if voters.len() == 1) {
+                                    if !crate::replication::votes_alone(&membership) {
                                         previous = Some(entry.log_id);
                                         responses.push((Some(crate::replication::rejected_leader_command()), responder));
                                         continue;
@@ -1230,6 +1231,7 @@ impl RaftStateMachine<Types> for Backend {
                                     outcome
                                 } else if let Some(subject) = loss {
                                     if !loss_operation || renewal
+                                        || clock_bound
                                         || single_voter
                                         || !crate::replication::loss_history::loss_apply_eligible(&tx, subject, request.authority)?
                                         || !gate.validate_loss_target(subject, &request.command, &rows)
@@ -1583,7 +1585,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 77 recognizes the environment variable of a secret in raw service
+    // Schema 78 recognizes the environment variable of a secret in raw service
     // patches.
     SecretVariables {
         secret_variables: RuleCommand,
