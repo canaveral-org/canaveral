@@ -5,12 +5,64 @@ use crate::{
 };
 
 const OWNER_TAG: &str = "canaveral-core-installer-v1";
+const PENDING: &[u8] = b"canaveral-core-installer-pending-v1\n";
+
+fn pending_path(manifest: &str) -> String {
+    format!("{manifest}.pending")
+}
+
+#[cfg(unix)]
+pub fn installation_pending() -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let Ok(platform) = Platform::native() else {
+        return false;
+    };
+    std::fs::symlink_metadata(pending_path(platform.layout().manifest)).is_ok_and(|entry| {
+        entry.is_file() && entry.uid() == 0 && entry.gid() == 0 && entry.mode() & 0o7777 == 0o644
+    })
+}
 
 impl<H: Host> Installer<'_, H> {
     pub(super) fn save(&self, manifest: &Manifest) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(manifest)
             .map_err(|_| Error::Invalid("could not encode installer manifest"))?;
-        self.host.atomic_write(self.layout.manifest, &bytes, 0o600)
+        if manifest.operation.is_some() {
+            // Publish before the journal. An interruption may leave an extra
+            // warning, but never hide a published, unfinished operation.
+            self.sync_pending(true)?;
+        }
+        self.host
+            .atomic_write(self.layout.manifest, &bytes, 0o600)?;
+        if manifest.operation.is_none() {
+            self.sync_pending(false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn sync_pending(&self, pending: bool) -> Result<()> {
+        let path = pending_path(self.layout.manifest);
+        match self.host.entry(&path)? {
+            Some(entry) => {
+                if entry
+                    != (Entry {
+                        kind: Kind::File,
+                        mode: 0o644,
+                        uid: 0,
+                        gid: 0,
+                    })
+                    || self.host.read(&path, PENDING.len())? != PENDING
+                {
+                    return Err(Error::Foreign(path));
+                }
+                if !pending {
+                    self.host.remove_file(&path)?;
+                }
+            }
+            None if pending => self.host.atomic_write(&path, PENDING, 0o644)?,
+            None => {}
+        }
+        Ok(())
     }
 
     pub(super) fn load(&self) -> Result<Option<Manifest>> {

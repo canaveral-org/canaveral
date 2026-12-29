@@ -5166,6 +5166,13 @@ coverage:
           - canaveral-bin::cli::upgrade::tests::control_machines_that_store_the_state_differently_are_never_mixed
           - canaveral-bin::cli::upgrade::tests::the_plan_names_apps_that_feel_it
           - canaveral-bin::cli::upgrade::tests::a_machine_that_someone_else_drained_stays_empty
+          - canaveral-bin::cli::upgrade::tests::a_matching_receipt_resumes_an_installed_node_and_is_removed
+          - canaveral-bin::cli::upgrade::tests::a_broken_or_mismatched_receipt_does_not_authorize_undraining
+          - canaveral-bin::cli::upgrade::tests::a_running_target_with_a_pending_installer_is_not_done
+          - canaveral-bin::cli::upgrade::tests::a_lost_drain_reply_does_not_leave_the_update_waiting_for_itself
+          - canaveral-bin::cli::upgrade::tests::an_old_version_drain_picked_up_from_another_run_leaves_a_receipt
+          - canaveral-bin::cli::upgrade::tests::a_blocked_receipt_path_warns_once_and_lets_the_upgrade_finish
+          - canaveral-bin::cli::upgrade::tests::an_operator_who_drains_or_undrains_a_node_takes_it_from_the_upgrade
           - canaveral-bin::cli::upgrade::tests::a_control_machine_without_work_is_not_drained
           - canaveral-bin::cli::upgrade::tests::a_machine_is_done_only_when_both_its_programs_are_new
           - canaveral-bin::cli::upgrade::tests::a_program_file_is_compared_by_its_contents
@@ -7737,6 +7744,16 @@ coverage:
         tests:
           - canaveral_install::tests::interrupted_install_retry
           - canaveral_install::tests::interrupted_upgrade_and_purge_retry
+  - capabilities:
+      - feature:installer-pending-report
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::interrupted_upgrade_and_purge_retry
+          - canaveral_install::tests::a_verified_install_clears_a_marker_left_after_journal_commit
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::upgrade::tests::a_running_target_with_a_pending_installer_is_not_done
   - capabilities:
       - installer-error:Mounted
     checks:

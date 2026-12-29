@@ -33,11 +33,19 @@ pub fn feature_names(role: &str) -> Vec<String> {
         started_at: crate::now(),
         state_read_at: None,
     });
-    RunningProgram {
+    let names = RunningProgram {
         state_read_at: (state_read_at != u64::MAX).then_some(state_read_at),
         ..program.clone()
     }
-    .feature_names(role)
+    .feature_names(role);
+    #[cfg(feature = "installer")]
+    if role == canaveral_domain::NodeSoftware::DAEMON && canaveral_install::installation_pending() {
+        return names
+            .into_iter()
+            .chain(["installer_pending".into()])
+            .collect();
+    }
+    names
 }
 
 /// The file this process was started from. An update replaces the file at
