@@ -26,7 +26,7 @@ use crate::{
 use uuid::Uuid;
 
 pub use crate::apply::compose::{
-    lost_vm_needs_release, promote_rejoined_node, rejoin_node, release_lost_vm,
+    lost_vm_needs_release, next_lost_vm, promote_rejoined_node, rejoin_node, release_lost_vm,
     replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
     RejoinCleanup, RejoinRequest, Superseded,
 };

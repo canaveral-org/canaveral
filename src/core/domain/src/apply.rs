@@ -1747,6 +1747,20 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::PlacementTurn {
+            object,
+            replica,
+            time,
+            observed_at,
+            ref tried,
+        } => View::PlacementTurn(compose::work_queue::first(
+            reader,
+            identity,
+            (object, replica),
+            time,
+            observed_at,
+            tried,
+        )?),
         QueryKind::WaitingToNote { observed_at } => {
             View::WaitingToNote(compose::work_queue::unnoted(reader, identity, observed_at)?)
         }
