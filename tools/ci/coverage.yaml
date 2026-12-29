@@ -9587,6 +9587,10 @@ coverage:
         tests:
           - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
           - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_private_app_connects_retries_reuses_and_closes_by_keyboard
+          - dashboard::private_app_listeners_close_when_the_tile_or_project_goes
+          - dashboard::a_private_app_connection_ends_when_the_console_quits
+          - dashboard::a_private_app_connection_ends_at_sign_out_and_account_switch
           - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
           - dashboard::someone_in_no_project_is_told_what_to_do
           - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other

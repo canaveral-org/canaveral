@@ -28,7 +28,7 @@ use canaveral_console::{
     window_options,
 };
 use canaveral_sdk::{
-    testing::{FakeResponse, FakeStream},
+    testing::{FakeNetworkStream, FakeResponse, FakeStream},
     types::Id,
 };
 use fixture::Fixture;
@@ -51,6 +51,7 @@ pub enum FakeSession {
     SignedIn,
     /// Ben Example, who only uses apps.
     Member,
+    PrivateApp(FakeApp),
     /// Ben Example, as an admin of one of the two projects.
     ProjectAdmin,
     /// The API is still answering.
@@ -62,6 +63,14 @@ pub enum FakeSession {
     /// No fake API: the sign-in and the installation that the application
     /// itself would use, from the environment.
     Saved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FakeApp {
+    Closed,
+    Connecting,
+    Open,
+    Failed,
 }
 
 /// One thing that a person does on the screen before it is drawn.
@@ -295,6 +304,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 .reply("getServiceLogs", FakeResponse::new(200, page));
         }
     }
+    let mut private_connection: Option<FakeNetworkStream> = None;
     match snapshot.session {
         // Two made-up profiles, one of them signed in.
         FakeSession::SignedOut => {
@@ -486,6 +496,22 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 );
             }
         }
+        FakeSession::PrivateApp(state) => {
+            fixture.answer_member([fixture::private_apps(), fixture::no_apps(&[])]);
+            match state {
+                FakeApp::Closed => {}
+                FakeApp::Connecting => fixture.api.hang("connectService"),
+                FakeApp::Open => {
+                    let stream = fixture.api.accept_service_connection();
+                    stream.open();
+                    private_connection = Some(stream);
+                }
+                FakeApp::Failed => fixture.api.reply(
+                    "connectService",
+                    FakeResponse::problem(503, "client_no_healthy_copy"),
+                ),
+            }
+        }
         FakeSession::ProjectAdmin => {
             let mut apps = fixture::shown_apps(true);
             apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
@@ -526,6 +552,17 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         window.render_frame(cx);
     })?;
     settle(&mut cx);
+    if let FakeSession::PrivateApp(state) = snapshot.session {
+        if state != FakeApp::Closed {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(format!("open-{}", fixture::BOARD), cx);
+            })?;
+            if state != FakeApp::Connecting {
+                settle(&mut cx);
+            }
+        }
+    }
     if snapshot.logs {
         if !snapshot.panel && matches!(snapshot.route, Route::ProjectCanvas(..)) {
             for action in [
@@ -637,6 +674,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let picture = cx.capture_screenshot(window);
     #[cfg(test)]
     drop(access);
+    drop(private_connection);
     picture
 }
 
