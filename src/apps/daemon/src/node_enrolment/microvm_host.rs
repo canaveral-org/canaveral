@@ -5,8 +5,8 @@
 use super::{
     member::MemberState,
     microvm::{
-        exchange, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES, MAX_IMAGE_NAME,
-        MAX_REPORTS,
+        exchange, poll_with_startup, Capacity, LeaseOutcome, Leases, Poll, Report, MAX_IMAGES,
+        MAX_IMAGE_NAME, MAX_REPORTS,
     },
     microvm_agents::AgentRequest,
     *,
@@ -285,31 +285,6 @@ async fn wait_for_news(
     Ok(())
 }
 
-async fn poll_with_startup(
-    poll: Poll,
-    mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
-) -> Result<(Leases, bool), Failure> {
-    if !poll
-        .reports
-        .iter()
-        .any(|report| report.startup_millis.is_some())
-    {
-        return send(poll).await.map(|answer| (answer, true));
-    }
-    match send(poll.clone()).await {
-        Ok(answer) => Ok((answer, true)),
-        Err(_) => {
-            // Earlier control rejects reports with fields it cannot read.
-            let mut plain = poll;
-            for report in &mut plain.reports {
-                report.startup_millis = None;
-                report.admitted_at = None;
-            }
-            send(plain).await.map(|answer| (answer, false))
-        }
-    }
-}
-
 fn still_needs_startup(report: &Report, leases: &[EphemeralRequest]) -> bool {
     report.startup_millis.is_some()
         && leases.iter().any(|request| {
@@ -334,6 +309,7 @@ impl Worker {
         let mut busy = BTreeSet::new();
         let mut reports = BTreeMap::<Uuid, Report>::new();
         let mut measurements = BTreeMap::<Uuid, Report>::new();
+        let mut retry_startup_at = None;
         let mut held = 0;
         loop {
             let full = held >= self.settings.max_microvms as usize;
@@ -346,20 +322,17 @@ impl Worker {
                     None
                 }
             };
+            let sent: Vec<_> = reports.values().take(MAX_REPORTS).copied().collect();
+            let pending: Vec<_> = measurements
+                .values()
+                .filter(|report| !reports.contains_key(&report.lease_id))
+                .take(MAX_REPORTS - sent.len())
+                .copied()
+                .collect();
             let poll = Poll {
                 capacity,
-                reports: reports
-                    .values()
-                    .chain(
-                        measurements
-                            .values()
-                            .filter(|report| !reports.contains_key(&report.lease_id)),
-                    )
-                    .take(MAX_REPORTS)
-                    .copied()
-                    .collect(),
+                reports: sent.clone(),
             };
-            let sent = poll.reports.clone();
             let member = enrolled(&self.state_dir);
             // Everything here belongs to the node this process started for.
             if matches!(&member, Ok((_, subject)) if *subject != self.subject) {
@@ -371,7 +344,7 @@ impl Worker {
             let mut answered = Vec::new();
             let answer = match member {
                 Ok(member) => {
-                    poll_with_startup(poll, async |poll| {
+                    poll_with_startup(poll, &pending, &mut retry_startup_at, async |poll| {
                         tokio::time::timeout(
                             DEADLINE,
                             exchange(Ok(member.clone()), Request::MicroVmV1 { poll }),
@@ -390,7 +363,7 @@ impl Worker {
                         self.condition.working();
                     }
                     measurements.retain(|_, report| still_needs_startup(report, &answer.leases));
-                    for report in &sent {
+                    for report in sent.iter().chain(&pending) {
                         reports.remove(&report.lease_id);
                         measurements.remove(&report.lease_id);
                         if !took_measurements && still_needs_startup(report, &answer.leases) {
@@ -584,58 +557,6 @@ fn enrolled(state_dir: &Path) -> Result<(MemberState, SubjectId), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {
-        let report = Report {
-            project: ProjectScope {
-                organisation_id: Uuid::from_u128(1),
-                project_id: Uuid::from_u128(2),
-            },
-            request_id: Uuid::from_u128(3),
-            generation: 1,
-            lease_id: Uuid::from_u128(4),
-            outcome: LeaseOutcome::Ready,
-            startup_millis: Some(412),
-            admitted_at: Some(10),
-        };
-        let poll = Poll {
-            capacity: None,
-            reports: vec![report],
-        };
-        let mut sent = Vec::new();
-        let reply = || Leases {
-            at: 11,
-            leases: vec![],
-            agents: vec![],
-        };
-        for error in [Failure::Api(ErrorCode::InvalidRequest), Failure::Network] {
-            let mut first_error = Some(error);
-            let (_, took_measurements) = poll_with_startup(poll.clone(), async |poll| {
-                sent.push(poll.reports[0]);
-                first_error.take().map_or_else(|| Ok(reply()), Err)
-            })
-            .await
-            .unwrap();
-            assert!(!took_measurements);
-        }
-        let (_, took_measurements) = poll_with_startup(poll, async |poll| {
-            sent.push(poll.reports[0]);
-            Ok(reply())
-        })
-        .await
-        .unwrap();
-        assert!(took_measurements);
-        let plain = Report {
-            startup_millis: None,
-            admitted_at: None,
-            ..report
-        };
-        assert_eq!(sent, [report, plain, report, plain, report]);
-        let old_wire = serde_json::to_value(plain).unwrap();
-        assert!(old_wire.get("startupMillis").is_none());
-        assert!(old_wire.get("admittedAt").is_none());
-    }
 
     #[tokio::test(start_paused = true)]
     async fn a_report_that_control_refused_waits_for_the_next_poll() {

@@ -254,11 +254,15 @@ impl Cluster {
     }
 
     async fn until(&self, id: &str, state: &str) -> Value {
+        self.until_where(id, state, |_| true).await
+    }
+
+    async fn until_where(&self, id: &str, state: &str, matches: impl Fn(&Value) -> bool) -> Value {
         let mut last = Value::Null;
         let reached = timeout(Duration::from_secs(90), async {
             loop {
                 last = self.environment(&["show", id]).await;
-                if last["state"] == state {
+                if last["state"] == state && matches(&last) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(250)).await;
@@ -398,6 +402,7 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
 async fn a_worker_reports_the_time_of_each_microvm_start() {
     let cluster = Cluster::new().await;
     let _host = cluster.host();
+    let has_measurement = |shown: &Value| shown["lease"]["startupMillis"].is_u64();
     let measured = |shown: &Value| {
         let millis = shown["lease"]["startupMillis"]
             .as_u64()
@@ -406,18 +411,18 @@ async fn a_worker_reports_the_time_of_each_microvm_start() {
         millis
     };
     let first = cluster.request(300).await;
-    let ready = cluster.until(&first, "ready").await;
+    let ready = cluster.until_where(&first, "ready", has_measurement).await;
     let first_ms = measured(&ready);
     cluster.release(&ready).await;
     cluster.until(&first, "destroyed").await;
 
     let second = cluster.request(300).await;
-    let ready = cluster.until(&second, "ready").await;
+    let ready = cluster.until_where(&second, "ready", has_measurement).await;
     let second_ms = measured(&ready);
     cluster.environment(&["pause", &second]).await;
     cluster.until(&second, "paused").await;
     cluster.environment(&["resume", &second]).await;
-    let ready = cluster.until(&second, "ready").await;
+    let ready = cluster.until_where(&second, "ready", has_measurement).await;
     let resumed_ms = measured(&ready);
     println!("microvm-start: first={first_ms} second={second_ms} resumed={resumed_ms}");
     cluster.release(&ready).await;

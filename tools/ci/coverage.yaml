@@ -20066,7 +20066,7 @@ coverage:
       - feature:microvm-start-time
     checks:
       - job: core/foundation
-        tests: [canaverald-bin::node_enrolment::microvm_host::tests::a_ready_poll_retries_without_its_measurement_then_offers_it_again]
+        tests: [canaverald-bin::node_enrolment::microvm::tests::a_ready_poll_retries_without_its_measurement_then_offers_it_again]
       - job: core/foundation-store
         tests:
           - command_roundtrip::a_measured_ready_report_has_a_stable_encoding

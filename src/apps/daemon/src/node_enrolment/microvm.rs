@@ -231,7 +231,49 @@ pub(super) async fn exchange(
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+pub(super) async fn poll_with_startup(
+    poll: Poll,
+    measurements: &[Report],
+    retry_at: &mut Option<tokio::time::Instant>,
+    mut send: impl AsyncFnMut(Poll) -> Result<Leases, Failure>,
+) -> Result<(Leases, bool), Failure> {
+    use tokio::time::Instant;
+
+    let has_measurements = !measurements.is_empty()
+        || poll
+            .reports
+            .iter()
+            .any(|report| report.startup_millis.is_some());
+    if !has_measurements {
+        return send(poll).await.map(|answer| (answer, true));
+    }
+
+    let try_measurements = retry_at.is_none_or(|at| Instant::now() >= at);
+    if try_measurements {
+        let mut measured = poll.clone();
+        measured.reports.extend_from_slice(measurements);
+        if let Ok(answer) = send(measured).await {
+            *retry_at = None;
+            return Ok((answer, true));
+        }
+    }
+
+    // Earlier control rejects reports with fields it cannot read.
+    let mut plain = poll;
+    for report in &mut plain.reports {
+        report.startup_millis = None;
+        report.admitted_at = None;
+    }
+    let answer = send(plain).await?;
+    if try_measurements {
+        *retry_at = Some(Instant::now() + Duration::from_secs(60));
+    }
+    Ok((answer, false))
+}
+
 /// Runs microVMs on this enrolled Linux worker.
+
 #[derive(clap::Args)]
 pub(crate) struct Host {
     #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -246,5 +288,110 @@ pub(crate) struct Host {
 impl Host {
     pub(crate) async fn run(self) -> Result<(), Failure> {
         Err(local("microvm_host_requires_linux"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_ready_poll_retries_without_its_measurement_then_offers_it_again() {
+        use tokio::time::{advance, Instant};
+
+        let report = Report {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(1),
+                project_id: Uuid::from_u128(2),
+            },
+            request_id: Uuid::from_u128(3),
+            generation: 1,
+            lease_id: Uuid::from_u128(4),
+            outcome: LeaseOutcome::Ready,
+            startup_millis: Some(412),
+            admitted_at: Some(10),
+        };
+        let pending = Report {
+            request_id: Uuid::from_u128(5),
+            lease_id: Uuid::from_u128(6),
+            ..report
+        };
+        let plain = Report {
+            startup_millis: None,
+            admitted_at: None,
+            ..report
+        };
+        let poll = Poll {
+            capacity: None,
+            reports: vec![report],
+        };
+        let reply = || Leases {
+            at: 11,
+            leases: vec![],
+            agents: vec![],
+        };
+        let mut retry_at = None;
+        let mut sent = Vec::new();
+
+        let failed = poll_with_startup(poll.clone(), &[pending], &mut retry_at, async |poll| {
+            sent.push(poll.reports);
+            Err(Failure::Network)
+        })
+        .await;
+        assert!(matches!(failed, Err(Failure::Network)));
+        assert_eq!(sent, [vec![report, pending], vec![plain]]);
+        assert_eq!(retry_at, None);
+        sent.clear();
+
+        let (_, accepted) =
+            poll_with_startup(poll.clone(), &[pending], &mut retry_at, async |poll| {
+                sent.push(poll.reports);
+                if sent.len() == 1 {
+                    Err(Failure::Api(ErrorCode::InvalidRequest))
+                } else {
+                    Ok(reply())
+                }
+            })
+            .await
+            .unwrap();
+        assert!(!accepted);
+        assert_eq!(sent, [vec![report, pending], vec![plain]]);
+        assert_eq!(retry_at, Some(Instant::now() + Duration::from_secs(60)));
+        let old_wire = serde_json::to_value(plain).unwrap();
+        assert!(old_wire.get("startupMillis").is_none());
+        assert!(old_wire.get("admittedAt").is_none());
+        sent.clear();
+
+        advance(Duration::from_secs(59)).await;
+        let ordinary = Poll {
+            capacity: None,
+            reports: vec![],
+        };
+        let (_, accepted) = poll_with_startup(
+            ordinary.clone(),
+            &[report, pending],
+            &mut retry_at,
+            async |poll| {
+                sent.push(poll.reports);
+                Ok(reply())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!accepted);
+        assert_eq!(sent, [vec![]]);
+        sent.clear();
+
+        advance(Duration::from_secs(1)).await;
+        let (_, accepted) =
+            poll_with_startup(ordinary, &[report, pending], &mut retry_at, async |poll| {
+                sent.push(poll.reports);
+                Ok(reply())
+            })
+            .await
+            .unwrap();
+        assert!(accepted);
+        assert_eq!(sent, [vec![report, pending]]);
+        assert_eq!(retry_at, None);
     }
 }
