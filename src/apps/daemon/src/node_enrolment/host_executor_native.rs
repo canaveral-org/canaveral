@@ -292,11 +292,10 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
     }
     if case == Case::Renewal {
         // This one cannot start, which must not keep containers from running.
-        let missing = private.join("no-hypervisor");
+        let no_folder = path.join("vm-engine");
         config["virtualMachines"] = serde_json::json!({
             "root": private.join("machines"), "imageRoot": private.join("machine-images"),
-            "imageCacheBytes": 1 << 30, "qemu": { "path": missing, "sha256": "0".repeat(64) },
-            "firmwareCode": missing, "firmwareVariables": missing,
+            "imageCacheBytes": 1 << 30, "engineRoot": no_folder,
         });
     }
     if case == Case::Machine {

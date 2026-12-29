@@ -4275,6 +4275,20 @@ coverage:
           - canaverald::compute::linux_vm::tests::a_first_start_that_was_interrupted_can_be_done_again
           - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_guest_gets_a_host_name_that_is_valid
   - capabilities:
+      - feature:linux-vm-engine-is-pinned
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::compute::engine::tests::a_set_is_downloaded_once_and_repaired_when_it_changed
+          - canaverald::compute::engine::tests::a_failed_download_is_made_good_by_the_next_one
+          - canaverald::compute::engine::tests::two_that_install_at_once_wait_for_each_other
+          - canaverald-bin::host_runtime::linux::tests::the_executor_is_told_where_qemu_goes_before_it_is_there
+          - canaverald::compute::engine::tests::only_the_pinned_files_are_installed
+          - canaverald::compute::engine::tests::the_pins_describe_a_whole_set_for_every_processor
+      - job: core/host-executor-vm
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
+  - capabilities:
       - feature:linux-vm-runs-on-an-enrolled-host
       - feature:linux-vm-keeps-its-disk
       - feature:linux-vm-reaches-its-project
@@ -4282,7 +4296,7 @@ coverage:
       - job: core/host-executor-vm
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_vm_keeps_its_disk_and_reaches_its_project
-          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_system_image_is_on_this_host
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
   - capabilities:
       - feature:linux-vm-placed-beside-its-disk
       - feature:linux-vm-restarts-after-it-ended
@@ -18589,6 +18603,11 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
           - canaverald-bin::node_enrolment::control::tests::a_virtual_machine_on_a_higher_level_gets_room_before_an_app
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::vms_of_two_lost_hosts_move_by_level
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::hosts_that_wait_for_the_mesh_together_are_compared
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::a_host_that_is_ready_a_moment_later_takes_the_next_turn
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::a_lost_host_that_is_not_ready_keeps_nothing_from_another
+          - canaverald-bin::node_enrolment::control::loss_detector::levels::moves_of_several_lost_hosts_stop_at_the_budget_and_go_on
       - job: core/foundation-store
         tests:
           - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
