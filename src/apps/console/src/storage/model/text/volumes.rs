@@ -21,6 +21,15 @@ pub const GROW_TITLE: &str = "Make a volume larger";
 pub const GROW_INTRO: &str =
     "What uses the volume keeps running, and gets the space without a restart.";
 pub const GROW_FIELD: &str = "New size in GB";
+pub const RENAME: &str = "Rename";
+pub const RENAME_TITLE: &str = "Rename a volume";
+pub const RENAME_INTRO: &str = "What uses the volume keeps running. Its data and folders stay.";
+pub const NAME_FIELD: &str = "Name, such as uploads";
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_TITLE: &str = "Remove a volume";
+pub const REMOVE_INTRO: &str = "This cannot be undone.";
+/// Why a volume that something uses has no button to remove it.
+pub const IN_USE: &str = "It can be removed once nothing uses it.";
 pub const FULL: &str = "Full";
 pub const NEARLY_FULL: &str = "Nearly full";
 pub const MACHINE_FULL: &str = "Its machine is full";
@@ -31,6 +40,11 @@ pub const MACHINE_FULL_THEN: &str =
 /// The name of the button that makes one volume larger.
 pub fn grow_name(name: &str) -> String {
     format!("Make {name} larger")
+}
+
+/// The name of the button that does this with one volume.
+pub fn named(does: &str, name: &str) -> String {
+    format!("{does} {name}")
 }
 
 /// How much is used and free. `now` says whether something uses the volume,
@@ -70,6 +84,25 @@ pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
         None => format!("{name} is {size} now."),
     };
     vec![now, "It cannot be made smaller later.".into()]
+}
+
+/// Data that someone wants to be rid of may still be in one.
+const SNAPSHOTS_STAY: &str = "Snapshots made of it stay.";
+
+/// What the dialog that removes a volume says goes with it, and what does not.
+pub fn removing(name: &str, volume: &VolumeResource) -> Vec<String> {
+    let lost = match Space::of(volume) {
+        Some(space) => format!(
+            "It had {} in it when it was last used. All of that is gone for good.",
+            format::bytes(space.used)
+        ),
+        None => "Everything in it is gone for good.".into(),
+    };
+    vec![
+        format!("{name}, {}.", size(volume)),
+        lost,
+        SNAPSHOTS_STAY.into(),
+    ]
 }
 
 /// The name that the API gives a volume that nobody named: its whole ID,

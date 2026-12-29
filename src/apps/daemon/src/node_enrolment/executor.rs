@@ -65,6 +65,7 @@ pub(super) struct Intent {
 fn features(internet: bool, machines: bool) -> BTreeSet<String> {
     SERVICE_FEATURES
         .into_iter()
+        .chain([VOLUME_SNAPSHOT_FEATURE])
         .chain(internet.then_some(INTERNET_READY_FEATURE))
         .chain(machines.then_some(LINUX_VM_FEATURE))
         .map(String::from)
