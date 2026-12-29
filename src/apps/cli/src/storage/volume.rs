@@ -65,6 +65,21 @@ pub(super) enum Command {
         #[arg(long)]
         version: u64,
     },
+    /// Keep what a volume holds now, and see what is kept
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
+    /// Make a new volume with the data of a snapshot. No volume is overwritten
+    Restore {
+        /// The new volume
+        id: Uuid,
+        #[arg(long)]
+        snapshot: Uuid,
+        /// Unique among the project's volumes
+        #[arg(long)]
+        name: Option<String>,
+    },
     Recovery {
         id: Uuid,
     },
@@ -88,10 +103,136 @@ pub(super) enum Command {
     },
 }
 
+#[derive(Subcommand)]
+pub(super) enum SnapshotCommand {
+    /// Say what a snapshot of a volume would take, without making it
+    Preview {
+        volume: Uuid,
+    },
+    /// Make a snapshot on the volume's node. It says what that takes first.
+    /// The snapshot does not survive the loss of that disk
+    Create {
+        id: Uuid,
+        #[arg(long)]
+        volume: Uuid,
+    },
+    List(Page),
+    Show {
+        id: Uuid,
+    },
+    Delete {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+    },
+    /// Make snapshots of a volume by itself. The first comes right away
+    Schedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+        #[arg(long, default_value_t = 24)]
+        every_hours: u16,
+        /// How many of these stay. Older ones are deleted once a new one is
+        /// ready, and snapshots that you made yourself always stay
+        #[arg(long, default_value_t = 7)]
+        keep: u16,
+    },
+    /// Stop the schedule of a volume. The snapshots that exist stay
+    Unschedule {
+        volume: Uuid,
+        /// The version of the volume
+        #[arg(long)]
+        version: u64,
+    },
+}
+
+impl SnapshotCommand {
+    async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+        let client = &api.client;
+        let preview = |volume| client.preview_volume_snapshot(org, project, volume);
+        let call = match self {
+            Self::Preview { volume } => preview(volume).untyped(),
+            Self::Create { id, volume } => {
+                // The result is the only thing on the standard output.
+                if let Some(cost) = cost(&api.send(preview(volume)).await?) {
+                    eprintln!("{cost}");
+                }
+                let body = json!({"volumeId": volume});
+                client
+                    .create_volume_snapshot(org, project, id, Body::raw(body))
+                    .untyped()
+            }
+            Self::List(page) => client
+                .list_volume_snapshots(org, project, page.into())
+                .untyped(),
+            Self::Show { id } => client.get_volume_snapshot(org, project, id).untyped(),
+            Self::Delete { id, version } => {
+                client.delete_volume_snapshot(org, project, id, version)
+            }
+            Self::Schedule {
+                volume,
+                version,
+                every_hours,
+                keep,
+            } => {
+                let body = json!({"everyHours": every_hours, "keep": keep});
+                client
+                    .set_volume_snapshot_schedule(org, project, volume, version, Body::raw(body))
+                    .untyped()
+            }
+            Self::Unschedule { volume, version } => client
+                .remove_volume_snapshot_schedule(org, project, volume, version)
+                .untyped(),
+        };
+        api.send(call).await
+    }
+}
+
+/// What a snapshot takes or why there can be none, in words.
+fn cost(preview: &Value) -> Option<String> {
+    let mebibytes = |field: &str| Some(preview[field].as_u64()?.div_ceil(1 << 20));
+    let reserved = mebibytes("reservedBytes")?;
+    if let Some(block) = preview["block"].as_str() {
+        return Some(match block {
+            "volume_not_ready" => "The volume is not ready.".into(),
+            "volume_unused" => {
+                "Nothing has used the volume yet, so there is no data to keep.".into()
+            }
+            "snapshot_in_progress" => "Another snapshot of the volume is being made.".into(),
+            "node_unavailable" => "The machine that has the volume is not available.".into(),
+            "node_outdated" => "The machine that has the volume needs newer software.".into(),
+            "node_full" => format!("The machine has no room for {reserved} MiB more."),
+            "over_quota" => format!("The project has no room for {reserved} MiB more."),
+            _ => return None,
+        });
+    }
+    let mebibytes = mebibytes("neededBytes")?;
+    let seconds = preview["copySeconds"].as_u64()?;
+    let waits = match preview["pauseSeconds"].as_u64() {
+        Some(pause) => match preview["maxPauseSeconds"].as_u64() {
+            Some(most) if pause > most => format!(
+                "Writes to the volume would wait for {pause} s, and after {most} s the snapshot \
+                 gives up. Stop the service first, then nothing has to wait."
+            ),
+            _ => format!("Writes to the volume can wait for {pause} s."),
+        },
+        None => "Nothing uses the volume.".into(),
+    };
+    Some(format!(
+        "The snapshot can take {mebibytes} MiB and {seconds} s. {waits} \
+         Until it is ready it counts for {reserved} MiB."
+    ))
+}
+
 static VOLUMES: Listing = Listing {
     columns: &[
+        ("NAME", |volume| Cell::of(&volume["spec"]["name"])),
         ("SIZE", |volume| {
             Cell::new(render::bytes(&volume["spec"]["sizeBytes"]))
+        }),
+        ("USED", |volume| {
+            Cell::new(render::bytes(&volume["usage"]["usedBytes"]))
         }),
         ("PLACEMENT", |volume| {
             Cell::of(&volume["spec"]["placement"]["kind"])
@@ -184,6 +325,21 @@ impl Command {
                 }),
             ),
             Self::Delete { id, version } => client.delete_volume(org, project, id, version),
+            Self::Snapshot { command } => return command.run(api, org, project).await,
+            Self::Restore { id, snapshot, name } => {
+                let source = client.get_volume_snapshot(org, project, snapshot);
+                let mut body = json!({
+                    "sizeBytes": api.send(source).await?["sizeBytes"],
+                    "placement": {"kind": "scheduled"},
+                    "snapshotId": snapshot,
+                });
+                if let Some(name) = name {
+                    body["name"] = json!(name);
+                }
+                client
+                    .create_volume(org, project, id, Body::raw(body))
+                    .untyped()
+            }
             Self::Recovery { id } => client.get_volume_recovery(org, project, id).untyped(),
             Self::ClearHold { id, copy_id, epoch } => {
                 let body = json!({"copyId": copy_id, "epoch": epoch});
@@ -214,5 +370,62 @@ fn placement_known(spec: &VolumeCreate) -> bool {
         VolumePlacement::Replicated(replicated) => {
             replicated.kind == "replicated" && u16::try_from(replicated.copies).is_ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use render::{Format, Style, View};
+
+    #[test]
+    fn a_list_of_volumes_shows_names_use_and_a_full_machine() {
+        let volume = |name: &str, usage: Value, conditions: Value| {
+            json!({
+                "id": "00000000-0000-0000-0000-000000000001",
+                "state": "desired", "usage": usage, "conditions": conditions,
+                "spec": {"name": name, "sizeBytes": 2_u64 << 30, "placement": {"kind": "scheduled"}},
+            })
+        };
+        let list = json!({"items": [
+            volume("orders", json!({"usedBytes": 1_u64 << 30}), json!([])),
+            volume("logs", Value::Null, json!(["node_full"])),
+        ]});
+        let text = View::Listing(&VOLUMES).render(&list, Format::Person(Style::default()));
+        let rows: Vec<Vec<_>> = text
+            .lines()
+            .map(|line| line.split_whitespace().collect())
+            .collect();
+        assert_eq!(rows[0][..3], ["NAME", "SIZE", "USED"]);
+        assert_eq!(rows[1][..5], ["orders", "2", "GiB", "1", "GiB"]);
+        assert_eq!(rows[2][..4], ["logs", "2", "GiB", "-"]);
+        assert!(text.contains("node full"));
+    }
+
+    #[test]
+    fn a_snapshot_says_its_cost_before_it_is_made() {
+        let mut preview = json!({
+            "block": null, "neededBytes": 3_000_000, "reservedBytes": 8 << 20, "copySeconds": 41,
+            "pauseSeconds": 3, "maxPauseSeconds": 30, "measured": false,
+        });
+        assert_eq!(
+            cost(&preview).unwrap(),
+            "The snapshot can take 3 MiB and 41 s. Writes to the volume can wait for 3 s. \
+             Until it is ready it counts for 8 MiB."
+        );
+        preview["pauseSeconds"] = json!(31);
+        let long = cost(&preview).unwrap();
+        assert!(long.contains("after 30 s the snapshot gives up. Stop the service first"));
+        preview["pauseSeconds"] = Value::Null;
+        assert!(cost(&preview).unwrap().contains("Nothing uses the volume."));
+        preview["block"] = json!("node_full");
+        assert_eq!(
+            cost(&preview).unwrap(),
+            "The machine has no room for 8 MiB more."
+        );
+        preview["block"] = json!("volume_unused");
+        assert!(cost(&preview).unwrap().starts_with("Nothing has used"));
+        preview["block"] = json!("something_new");
+        assert_eq!(cost(&preview), None);
     }
 }

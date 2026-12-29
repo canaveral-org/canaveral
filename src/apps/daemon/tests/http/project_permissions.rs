@@ -506,16 +506,19 @@ async fn earlier_role_words_grant_the_current_roles() {
 /// from the contract, so it would follow a contract that gives members more.
 #[test]
 fn project_actions_match_the_role_table() {
-    const MEMBER_AND_ADMIN: [&str; 7] = [
+    const MEMBER_AND_ADMIN: [&str; 6] = [
         "read_project",
-        "read_permanent",
-        "read_volume",
-        "read_database",
+        "read_apps",
+        "use_apps",
         "read_ephemeral",
         "use_ephemeral",
         "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 14] = [
+    const ADMIN_ONLY: [&str; 19] = [
+        "read_permanent",
+        "read_volume",
+        "read_database",
+        "manage_apps",
         "write_permanent",
         "manage_permanent",
         "write_volume",
@@ -530,10 +533,12 @@ fn project_actions_match_the_role_table() {
         "read_project_keys",
         "manage_project_keys",
         "manage_project_ephemeral",
+        "manage_project_settings",
     ];
     // An organisation owner, the operator or a lease key, without a role.
-    const NEITHER: [&str; 4] = [
+    const NEITHER: [&str; 5] = [
         "manage_projects",
+        "manage_cluster",
         "edit_node",
         "configure_ingress",
         "invoke_capability",
@@ -551,8 +556,12 @@ fn project_actions_match_the_role_table() {
                 actors.iter().any(|actor| actor == role)
             };
             let expected = if MEMBER_AND_ADMIN.contains(&action) {
-                // Borrowing is the only change that a member can make.
-                assert!(method == "get" || action == "use_ephemeral", "{name}");
+                // All that a member can change is what they borrow, their
+                // favourites and whether an app is reported.
+                assert!(
+                    method == "get" || ["use_ephemeral", "use_apps"].contains(&action),
+                    "{name}"
+                );
                 (true, true)
             } else if ADMIN_ONLY.contains(&action) {
                 (false, true)

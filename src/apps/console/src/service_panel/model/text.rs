@@ -24,6 +24,7 @@ pub const LIMIT: &str = "Limit";
 pub const NOW: &str = "Now";
 pub const CLOSE_TO_LIMIT: &str = "Close to its limit";
 pub const COPIES: &str = "Copies";
+pub const COPY_PLACES: &str = "Where the copies run";
 pub const ADDRESSES: &str = "Addresses";
 pub const VOLUMES: &str = "Volumes";
 pub const ACTIONS: &str = "What you can do";
@@ -32,6 +33,7 @@ pub const CHANGES: &str = "What do you want to change?";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
+pub const INTERNET: &str = "Internet access is on.";
 pub const READING_AGAIN: &str = "Reading how it does now…";
 pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
 pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
@@ -215,9 +217,17 @@ pub fn reach(reach: &Reach, open: Option<Open>) -> String {
     }
 }
 
+/// What a volume goes by: its name, or else the folder that the service finds
+/// it in.
 pub fn volume(volume: &Volume) -> String {
-    match &volume.folder {
-        Some(folder) => folder.clone(),
+    match volume.name.as_ref().or(volume.folder.as_ref()) {
+        Some(name) => name.clone(),
         None => format!("Volume {}", short(volume.id)),
     }
+}
+
+/// The folder of a volume that goes by its name.
+pub fn volume_folder(volume: &Volume) -> Option<String> {
+    let folder = volume.folder.as_ref();
+    volume.name.as_ref().and(folder).cloned()
 }

@@ -31,6 +31,7 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     mutation: &Mutation,
+    rules: CommandRules,
 ) -> Decision<Plan> {
     if !composes(mutation) {
         let host_networks = match mutation {
@@ -61,7 +62,7 @@ pub(in crate::apply) fn prepare(
             if (protection != PermanentProtection::Local && !resource.spec.cluster_vm())
                 || resource.state != PermanentState::Desired
                 || resource.generation != *generation
-                || *replica >= resource.spec.replica_count()
+                || !container::moves::wanted(reader, *object, &value, *replica)?
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
@@ -128,7 +129,7 @@ pub(in crate::apply) fn prepare(
             hold,
         } => set_placement_hold(reader, holds, *node, *expected_revision, *hold, at),
         Mutation::SetNodeDraining { node, draining } => {
-            set_node_draining(reader, holds, *node, *draining, command.if_match, at)
+            set_node_draining(reader, holds, *node, *draining, command.if_match, rules, at)
         }
         Mutation::WithdrawUnadmittedVm { work } => withdraw_unadmitted_vm(reader, *work, at),
         Mutation::Unassign {
@@ -150,6 +151,13 @@ pub(in crate::apply) fn prepare(
             };
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
+            mutation::settings::forget(
+                &mut plan,
+                reader,
+                crate::settings::SettingsPlace::Machine {
+                    node_id: node.node_id,
+                },
+            )?;
             storage::models::forget_node(&mut plan, reader, node.node_id)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
@@ -295,17 +303,18 @@ fn set_placement_hold(
 
 /// An operator's drain or undrain: the committed `SetPlacementHold`
 /// transition at the ledger revision current when the command applies, with
-/// the fence kept. Cluster checks the node's version, standing and phase 1
-/// role first. Setting the current value writes nothing and returns the node.
+/// the fence kept. Cluster checks the node's version, standing and roles
+/// first. Setting the current value writes nothing and returns the node.
 fn set_node_draining(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
     node: NodeActor,
     draining: bool,
     version: Option<Version>,
+    rules: CommandRules,
     at: Timestamp,
 ) -> Decision<Plan> {
-    let (current, revision) = mutation::drain_target(reader, node, version)?;
+    let (current, revision) = mutation::drain_target(reader, node, version, rules)?;
     if current.cluster.placement.draining == draining {
         return Ok(Plan::new(Applied::Resource(Resource::Node(current))));
     }

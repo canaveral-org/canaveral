@@ -1,11 +1,12 @@
 use crate::{
     Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
     EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
-    KeyAction, LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles,
-    NodeTenancy, Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
-    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
-    PlacementRequest, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
-    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
+    KeyAction, LeaseScope, LevelId, LevelKind, Node, NodeActor, NodeBudgets, NodeDefaults,
+    NodeInventory, NodeRoles, NodeTenancy, Operator, Organisation, OrganisationMember,
+    OrganisationRole, OrganisationState, PasswordHash, PermanentManager, PermanentResource,
+    PermanentSpec, PlacementHold, PlacementRequest, PriorityLevels, PriorityLevelsEdit, Project,
+    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
+    Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
     committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
@@ -20,11 +21,14 @@ pub enum Resource {
     Installation(Installation),
     Node(Node),
     NodeDefaults(NodeDefaults),
+    PriorityLevels(Box<PriorityLevels>),
+    SettingChange(Box<crate::settings::SettingChange>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
+    VolumeSnapshot(Box<crate::VolumeSnapshot>),
     Model(Box<crate::Model>),
     Secret(Box<crate::Secret>),
     Organisation(Organisation),
@@ -69,10 +73,13 @@ impl Resource {
             Self::Installation(value) => value.version,
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
+            Self::PriorityLevels(value) => value.version,
+            Self::SettingChange(_) => 1,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
+            Self::VolumeSnapshot(value) => value.version,
             Self::Model(value) => value.version,
             Self::Secret(value) => value.version,
             Self::Ephemeral(value) => value.version,
@@ -93,10 +100,13 @@ impl Resource {
             Self::Installation(value) => value.version = version,
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
+            Self::PriorityLevels(value) => value.version = version,
+            Self::SettingChange(_) => unreachable!("setting changes are append-only"),
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
+            Self::VolumeSnapshot(value) => value.version = version,
             Self::Model(value) => value.version = version,
             Self::Secret(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
@@ -253,6 +263,35 @@ pub enum Mutation {
         controller: NodeActor,
         time: crate::PlacementTime,
         action: Box<crate::RemotePlacement>,
+        /// Control places a service that names a secret only on a host that
+        /// delivers it. A command from before hosts did leaves this out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret_files: bool,
+    },
+    /// Create or replace the tile of a service on the members' dashboard.
+    ShowApp {
+        project: ProjectScope,
+        service_id: Uuid,
+        tile: crate::AppTile,
+    },
+    HideApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    /// The caller's own choice.
+    SetAppFavourite {
+        project: ProjectScope,
+        service_id: Uuid,
+        favourite: bool,
+    },
+    /// Tell the project's admins that an app does not work.
+    ReportApp {
+        project: ProjectScope,
+        service_id: Uuid,
+    },
+    ClearAppReport {
+        project: ProjectScope,
+        service_id: Uuid,
     },
     CreateDatabase {
         object: Object,
@@ -287,6 +326,9 @@ pub enum Mutation {
         spec: crate::VolumeSpec,
         #[serde(default, skip_serializing_if = "crate::PermanentManager::is_direct")]
         manager: crate::PermanentManager,
+        /// Fill the volume from this snapshot before anything uses it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        snapshot_id: Option<Uuid>,
     },
     /// Before schema 65, the only change to a volume. Kept so that a log
     /// from then gives the same results: it never grows a volume in use.
@@ -313,6 +355,28 @@ pub enum Mutation {
     },
     DeleteVolume {
         object: Object,
+    },
+    CreateVolumeSnapshot {
+        object: Object,
+        volume_id: Uuid,
+    },
+    DeleteVolumeSnapshot {
+        object: Object,
+    },
+    /// What the node made of its work on a snapshot.
+    ReportVolumeSnapshot {
+        object: Object,
+        report: crate::VolumeSnapshotReport,
+    },
+    /// Turn the volume's own snapshots on, change them or turn them off.
+    SetVolumeSnapshotSchedule {
+        object: Object,
+        times: Option<crate::VolumeSnapshotTimes>,
+    },
+    /// Make the snapshot that is due, for the node that has the volume.
+    RunVolumeSnapshotSchedule {
+        object: Object,
+        snapshot_id: Uuid,
     },
     AllocateVolume {
         object: Object,
@@ -454,6 +518,37 @@ pub enum Mutation {
     SetNodeDefaults {
         roles: NodeRoles,
         budgets: NodeBudgets,
+    },
+    ChangeJoinDefaults {
+        roles: NodeRoles,
+        budgets: NodeBudgets,
+    },
+    ChangeSetting {
+        place: crate::settings::SettingsPlace,
+        key: String,
+        edit: crate::settings::SettingEdit,
+    },
+    SetPriorityLevels {
+        edit: Box<PriorityLevelsEdit>,
+    },
+    /// The highest level a project may choose. `None` follows the cluster.
+    SetProjectPriorityMaximum {
+        project: ProjectScope,
+        maximum: Option<LevelId>,
+    },
+    /// The level of one app, virtual machine or database. `None` takes the
+    /// default of its kind again.
+    SetWorkPriority {
+        project: ProjectScope,
+        work_kind: LevelKind,
+        id: Uuid,
+        level: Option<LevelId>,
+    },
+    /// The copies of apps and virtual machines that wait for room now, in
+    /// order. Sent by the leader's scheduler when they change.
+    NoteWaiting {
+        node: NodeActor,
+        slots: Vec<(Object, u16)>,
     },
     CreateJoinToken {
         id: Uuid,

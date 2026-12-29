@@ -45,6 +45,12 @@ pub enum Action {
     WriteVolume,
     ReadDatabase,
     WriteDatabase,
+    /// The apps a project shows to its members, and nothing else about it.
+    ReadApps,
+    /// Choose favourites and tell the admins that an app does not work.
+    UseApps,
+    /// Choose which services members see, and as what.
+    ManageApps,
     /// A secret's name and revision. No action reads a value back.
     ReadSecret,
     WriteSecret,
@@ -86,6 +92,7 @@ pub enum Action {
     ReadGrantCandidates,
     ReadProjectKeys,
     ManageProjectKeys,
+    ManageProjectSettings,
     WatchInstallation,
     WatchOrganisation,
     WatchProject,
@@ -149,11 +156,17 @@ impl ProjectRules {
         }
     }
 
-    pub fn may_hold_publication(self, role: ProjectRole) -> bool {
+    /// Whether the role builds in the project. Only who builds learns which
+    /// services, volumes and databases there are.
+    pub fn may_build(self, role: ProjectRole) -> bool {
         match self {
             Self::MembersBuild => role != ProjectRole::Viewer,
             Self::OwnersBuild | Self::AdminsBuild => role == ProjectRole::Admin,
         }
+    }
+
+    pub fn may_hold_publication(self, role: ProjectRole) -> bool {
+        self.may_build(role)
     }
 
     fn members_build(self) -> bool {
@@ -274,14 +287,14 @@ pub fn authorise_under(
             Session {
                 project: Some(_), ..
             },
-            ReadProject | WatchProject | ReadEphemeral | ReadPermanent | ReadVolume | ReadDatabase,
+            ReadProject | WatchProject | ReadEphemeral | ReadApps,
         ) => true,
         (
             Session {
                 project: Some(ProjectRole::Admin | ProjectRole::Member),
                 ..
             },
-            UseProject | UseEphemeral | ConnectClient,
+            UseProject | UseEphemeral | UseApps | ConnectClient,
         ) => true,
         (
             Session {
@@ -295,7 +308,11 @@ pub fn authorise_under(
                 project: Some(ProjectRole::Admin),
                 ..
             },
-            WritePermanent
+            ReadPermanent
+            | ReadVolume
+            | ReadDatabase
+            | ManageApps
+            | WritePermanent
             | WriteVolume
             | WriteDatabase
             | ReadSecret
@@ -307,6 +324,7 @@ pub fn authorise_under(
             | ManageProjectMembers
             | ReadProjectKeys
             | ManageProjectKeys
+            | ManageProjectSettings
             | ManageProjectEphemeral
             | ManagePermanent,
         ) => true,
@@ -432,12 +450,17 @@ mod tests {
             Action::ReadProject,
             Action::UseProject,
             Action::WatchProject,
-            Action::ReadPermanent,
+            Action::ReadApps,
+            Action::UseApps,
             Action::ReadEphemeral,
             Action::UseEphemeral,
             Action::ConnectClient,
         ];
         let build_actions = [
+            Action::ReadPermanent,
+            Action::ReadVolume,
+            Action::ReadDatabase,
+            Action::ManageApps,
             Action::WritePermanent,
             Action::WriteVolume,
             Action::WriteDatabase,
@@ -497,7 +520,10 @@ mod tests {
                 } else if role == Some(ProjectRole::Viewer)
                     && matches!(
                         action,
-                        Action::UseProject | Action::UseEphemeral | Action::ConnectClient
+                        Action::UseProject
+                            | Action::UseEphemeral
+                            | Action::UseApps
+                            | Action::ConnectClient
                     )
                 {
                     Err(ErrorCode::Forbidden)

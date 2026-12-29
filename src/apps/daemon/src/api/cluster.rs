@@ -8,14 +8,20 @@
 //! checkpoint and control-request protocols are not part of the contract and
 //! are not served here.
 
+mod direct;
 mod metrics;
 pub(super) mod system;
+
+pub use direct::machine_router;
 
 use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
 use crate::{auth::token_verifier, diagnostics, ApiResult};
 use axum::{extract::Request, http::Method, response::Response};
 use canaveral_api::OperationId;
-use canaveral_domain::*;
+use canaveral_domain::{
+    settings::{SettingLimits, SettingsPlace},
+    *,
+};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -35,7 +41,16 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListNodes, Endpoint::Nodes),
     (OperationId::GetNodeUsage, Endpoint::NodeUsage),
     (OperationId::GetWorkQueue, Endpoint::WorkQueue),
+    (OperationId::GetNodeMaintenance, Endpoint::NodeMaintenance),
     (OperationId::GetProjectWorkQueue, Endpoint::ProjectWorkQueue),
+    (OperationId::GetPriorityLevels, Endpoint::PriorityLevels),
+    (OperationId::SetPriorityLevels, Endpoint::PriorityLevels),
+    (OperationId::GetProjectPriority, Endpoint::ProjectPriority),
+    (
+        OperationId::SetProjectPriorityMaximum,
+        Endpoint::PriorityMaximum,
+    ),
+    (OperationId::SetWorkPriority, Endpoint::WorkPriority),
     (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
     (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
     (OperationId::GetNodeSystem, Endpoint::NodeSystem),
@@ -54,12 +69,26 @@ pub(super) const BINDINGS: &[Binding] = &[
     ),
     (OperationId::ReadNodeLog, Endpoint::NodeLog),
     (OperationId::GetNodeHardware, Endpoint::NodeHardware),
+    (OperationId::GetNodeNetwork, Endpoint::NodeNetwork),
+    (OperationId::SetNodeNetwork, Endpoint::SetNodeNetwork),
+    (OperationId::KeepNodeNetwork, Endpoint::KeepNodeNetwork),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
     (OperationId::RemoveNode, Endpoint::RemoveNode),
     (OperationId::GetNodeDefaults, Endpoint::NodeDefaults),
     (OperationId::SetNodeDefaults, Endpoint::NodeDefaults),
+    (OperationId::ListSettings, Endpoint::Settings),
+    (OperationId::ChangeSetting, Endpoint::Settings),
+    (OperationId::ListNodeSettings, Endpoint::NodeSettings),
+    (OperationId::ChangeNodeSetting, Endpoint::NodeSettings),
+    (OperationId::ListProjectSettings, Endpoint::ProjectSettings),
+    (OperationId::ChangeProjectSetting, Endpoint::ProjectSettings),
+    (OperationId::ListSettingChanges, Endpoint::SettingChanges),
+    (
+        OperationId::ListProjectSettingChanges,
+        Endpoint::ProjectSettingChanges,
+    ),
     (OperationId::GetRecoveryKey, Endpoint::RecoveryKey),
     (OperationId::RegisterRecoveryKey, Endpoint::RecoveryKey),
     (OperationId::RotateRecoveryKey, Endpoint::RecoveryKey),
@@ -87,8 +116,14 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::RestartNodeService,
     Endpoint::NodeLog,
     Endpoint::NodeHardware,
+    Endpoint::NodeNetwork,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
+    Endpoint::Settings,
+    Endpoint::NodeSettings,
+    Endpoint::SettingChanges,
     Endpoint::JoinTokens,
     Endpoint::JoinToken,
     Endpoint::RemoveNode,
@@ -114,12 +149,14 @@ pub(super) const SPECIAL: &[Endpoint] = &[
     Endpoint::GoBackNodeSystem,
     Endpoint::ShutDownNode,
     Endpoint::RestartNodeService,
+    Endpoint::SetNodeNetwork,
+    Endpoint::KeepNodeNetwork,
 ];
 
 /// Cluster's PUT endpoints that replace part of an existing resource and
 /// answer 200 with it, not 201.
 pub(super) fn replies_ok(endpoint: Endpoint) -> bool {
-    matches!(endpoint, Endpoint::NodePlacement)
+    matches!(endpoint, Endpoint::NodePlacement | Endpoint::PriorityLevels)
 }
 
 /// Cluster's reads. `None` for an endpoint Cluster does not read.
@@ -136,23 +173,48 @@ pub(super) async fn query<S: Store>(
         Endpoint::RecoveryKey => Read::Query(QueryKind::RecoveryKey),
         Endpoint::Placement => Read::Query(QueryKind::ExplainPlacement(placement_request(query)?)),
         Endpoint::WorkQueue => Read::Query(QueryKind::WorkQueue),
+        Endpoint::NodeMaintenance => Read::Query(QueryKind::NodeMaintenance),
         Endpoint::ProjectWorkQueue => Read::Query(QueryKind::ProjectWorkQueue(ids.project()?)),
+        Endpoint::PriorityLevels => Read::Query(QueryKind::PriorityLevels),
+        Endpoint::ProjectPriority => Read::Query(QueryKind::ProjectPriority(ids.project()?)),
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
         }),
         Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
         Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
         Endpoint::NodeSystem => Read::Response(system::read(state, actor, ids).await?),
-        Endpoint::NodeServices | Endpoint::NodeLog | Endpoint::NodeHardware => {
+        Endpoint::NodeServices
+        | Endpoint::NodeLog
+        | Endpoint::NodeHardware
+        | Endpoint::NodeNetwork => {
             Read::Response(system::look(state, endpoint, actor, ids, query).await?)
         }
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
         Endpoint::ControlSet => Read::Response(diagnostics::control_set(state, actor).await?),
-        Endpoint::Nodes | Endpoint::JoinTokens => Read::List,
+        Endpoint::Settings | Endpoint::NodeSettings | Endpoint::ProjectSettings => {
+            Read::Query(QueryKind::Settings(settings_place(endpoint, ids)?))
+        }
+        Endpoint::Nodes
+        | Endpoint::JoinTokens
+        | Endpoint::SettingChanges
+        | Endpoint::ProjectSettingChanges => Read::List,
         Endpoint::Node => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
         _ => return Ok(None),
     }))
+}
+
+fn settings_place(endpoint: Endpoint, ids: &Ids) -> ApiResult<SettingsPlace> {
+    Ok(match endpoint {
+        Endpoint::Settings => SettingsPlace::Cluster,
+        Endpoint::NodeSettings => SettingsPlace::Machine {
+            node_id: required(ids.node_id)?,
+        },
+        Endpoint::ProjectSettings => SettingsPlace::Project {
+            project: ids.project()?,
+        },
+        _ => return Err(ErrorCode::Internal.into()),
+    })
 }
 
 #[derive(Deserialize)]
@@ -276,6 +338,27 @@ input!(NodeDefaultsPatch {
     roles: NodeRoles,
     budgets: NodeBudgets
 });
+/// Read null as a value: a body without the level is refused.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PriorityMaximumPut {
+    #[serde(deserialize_with = "Option::deserialize")]
+    level: Option<LevelId>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WorkPriorityPut {
+    kind: LevelKind,
+    id: Uuid,
+    #[serde(deserialize_with = "Option::deserialize")]
+    level: Option<LevelId>,
+}
+input!(SettingPatch {
+    key: String,
+    reset: Option<bool>,
+    value: Option<serde_json::Value>,
+    limits: Option<SettingLimits>
+});
 input!(NodeIdentityPatch { mesh_public_key: String, endpoints: Vec<String> });
 input!(NodePlacementPut { draining: bool });
 input!(JoinTokenPut { token: String, ttl_seconds: Option<u32>, name: Option<String>, roles: Option<NodeRoles> });
@@ -314,8 +397,16 @@ pub(super) async fn mutation(
     use Endpoint::*;
     match (endpoint, method) {
         (RemoveNode | JoinToken, &Method::DELETE)
-        | (Installation | Node | NodeDefaults | NodeIdentity, &Method::PATCH)
-        | (JoinToken | RecoveryKey | NodePlacement, &Method::PUT)
+        | (
+            Installation | Node | NodeDefaults | NodeIdentity | Settings | NodeSettings
+            | ProjectSettings,
+            &Method::PATCH,
+        )
+        | (
+            JoinToken | RecoveryKey | NodePlacement | PriorityLevels | PriorityMaximum
+            | WorkPriority,
+            &Method::PUT,
+        )
         | (RecoveryKey, &Method::PATCH) => Ok(decode(endpoint, method, ids, node, request).await),
         _ => Err(Box::new(request)),
     }
@@ -373,9 +464,42 @@ async fn decode(
                 }
             }
         }
+        (PriorityLevels, &Method::PUT) => Mutation::SetPriorityLevels {
+            edit: Box::new(body(request).await?),
+        },
+        (PriorityMaximum, &Method::PUT) => Mutation::SetProjectPriorityMaximum {
+            project: ids.project()?,
+            maximum: body::<PriorityMaximumPut>(request).await?.level,
+        },
+        (WorkPriority, &Method::PUT) => {
+            let WorkPriorityPut { kind, id, level } = body(request).await?;
+            Mutation::SetWorkPriority {
+                project: ids.project()?,
+                work_kind: kind,
+                id,
+                level,
+            }
+        }
         (NodeDefaults, &Method::PATCH) => {
             let NodeDefaultsPatch { roles, budgets } = body(request).await?;
-            Mutation::SetNodeDefaults { roles, budgets }
+            // The command does not check them, as voters can know other ranges.
+            budgets.validate(settings::LARGEST_BUDGET)?;
+            Mutation::ChangeJoinDefaults { roles, budgets }
+        }
+        (Settings | NodeSettings | ProjectSettings, &Method::PATCH) => {
+            let patch: SettingPatch = body(request).await?;
+            let place = settings_place(endpoint, ids)?;
+            Mutation::ChangeSetting {
+                place,
+                edit: settings::edit(
+                    place,
+                    &patch.key,
+                    patch.reset.unwrap_or_default(),
+                    patch.value,
+                    patch.limits,
+                )?,
+                key: patch.key,
+            }
         }
         (NodeIdentity, &Method::PATCH) => {
             let patch: NodeIdentityPatch = body(request).await?;

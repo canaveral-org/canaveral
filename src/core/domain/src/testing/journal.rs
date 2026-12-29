@@ -181,6 +181,7 @@ fn service_spec() -> PermanentSpec {
                 temporary_folders: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     }
 }

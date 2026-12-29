@@ -23,8 +23,8 @@ use gpui_kit::App;
 use serde_json::{json, Value};
 
 use super::{
-    changes::{client, send},
-    MutationId,
+    changes::{client, reads_again, send, send_reading},
+    MutationId, MutationState,
 };
 use crate::model::{
     errors::{self, Wording},
@@ -231,27 +231,34 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                // Left out it is off.
+                internet_access: entry.internet.then_some(true),
             },
         },
     }
 }
 
-/// Creates a service from its form: `createService`. Answers with the change
-/// and the ID that the service gets.
+/// An ID for something that is not made yet.
+pub fn new_id() -> Id {
+    Uuid::new_v4()
+}
+
+/// Creates a service from its form: `createService`. The ID is a new one, or
+/// the same as before to try again, so that it is never made twice.
 pub fn create_service(
     (organisation, project): (Id, Id),
+    id: Id,
     entry: &ServiceEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
-) -> Result<(MutationId, Id), Wording> {
+) -> Result<MutationId, Wording> {
     let spec = service_spec(entry);
     let body = ServiceWrite {
         manager: None,
         spec,
     };
-    let id = Uuid::new_v4();
     let call = client(cx)?.create_service(organisation, project, id, body);
-    Ok((send(call, false, reload, cx), id))
+    Ok(send(call, false, reload, cx))
 }
 
 /// Whether every field of `input` is in `typed`, what the contract's type made
@@ -610,6 +617,38 @@ pub fn set_stopped(
     edit_service(place, version, read, spec, reload, cx)
 }
 
+/// Lets a service open connections to the internet, or no longer. An edit
+/// keeps what it leaves out, so this says it also when it is off.
+pub fn set_internet(
+    place: Place,
+    version: u64,
+    read: &Value,
+    internet: bool,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    spec["workload"]["config"]["internetAccess"] = json!(internet);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Replaces every copy of a service. Its settings stay, so this asks for no
+/// version. A refusal can mean that the service is no longer as it was read,
+/// so then it is read again too.
+pub fn restart(
+    (organisation, project, id): Place,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let client: CanaveralClient = client(cx)?;
+    let call = client.restart_service(organisation, project, id).untyped();
+    let again = |state: &MutationState| match state {
+        MutationState::Failed(error) if errors::restart_found_other(error) => true,
+        state => reads_again(state, true),
+    };
+    Ok(send_reading(call, again, reload, cx))
+}
+
 /// Changes container `index` of a service from its form.
 pub fn edit_container(
     place: Place,
@@ -620,6 +659,29 @@ pub fn edit_container(
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
     let spec = edited_container(read, index, entry);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Gives container `index` of a service the secret `secret`, or takes it away.
+pub fn edit_secrets(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, secret, give): (usize, Id, bool),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    let path = format!("/workload/config/containers/{index}/secrets");
+    if let Some(secrets) = spec.pointer_mut(&path).and_then(Value::as_array_mut) {
+        let one = json!({ "id": secret });
+        let same = |known: &Value| known["id"] == one["id"];
+        match give {
+            true if secrets.iter().any(same) => {}
+            true => secrets.push(one),
+            false => secrets.retain(|known| !same(known)),
+        }
+    }
     edit_service(place, version, read, spec, reload, cx)
 }
 
@@ -650,17 +712,35 @@ pub fn edit_volumes(
     edit_service(place, version, read, spec, reload, cx)
 }
 
-/// Edits a resource of `kind` with a spec typed as JSON, sent as it is, as
-/// `canaveral permanent edit` sends a file.
+/// Says of each field that `read` has and `spec` does not that it goes. The
+/// API lays an edit over what there is, so a field that is only left out would
+/// stay, such as an access that someone took away.
+fn take_out(read: &Value, spec: &mut Value) {
+    let (Some(read), Some(spec)) = (read.as_object(), spec.as_object_mut()) else {
+        return;
+    };
+    for (name, read) in read {
+        match spec.get_mut(name) {
+            Some(spec) => take_out(read, spec),
+            None => {
+                spec.insert(name.clone(), Value::Null);
+            }
+        }
+    }
+}
+
+/// Edits a resource of `kind` with a spec typed as JSON, which replaces the
+/// one that was `read`, also as JSON.
 pub fn edit_from_json(
     kind: Kind,
     place: Place,
     version: u64,
-    text: &str,
+    (read, text): (&str, &str),
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
-    let spec = spec_object(text)?;
+    let mut spec = spec_object(text)?;
+    take_out(&spec_object(read)?, &mut spec);
     edit(kind, place, version, spec, reload, cx)
 }
 
@@ -844,6 +924,24 @@ mod tests {
         let mut same = entry(Platform::Linux);
         same.resources.cpu_millicores = 1000;
         assert_eq!(edited_vm(&read_vm(), &same), read_vm());
+    }
+
+    #[test]
+    fn what_is_taken_out_of_the_json_goes() {
+        let read = json!({ "name": "api", "schemaVersion": 1, "workload": { "config": {
+            "internetAccess": true, "replicas": 2, "containers": [{ "a": 1, "b": 2 }] } } });
+        let mut spec = json!({ "name": "api", "schemaVersion": 1, "later": 1,
+            "workload": { "config": { "replicas": 3, "containers": [{ "a": 1 }] } } });
+        take_out(&read, &mut spec);
+        // A list replaces the one there was, so nothing is said of its parts.
+        assert_eq!(
+            spec,
+            json!({ "name": "api", "schemaVersion": 1, "later": 1, "workload": { "config": {
+                "internetAccess": null, "replicas": 3, "containers": [{ "a": 1 }] } } })
+        );
+        let mut same = read.clone();
+        take_out(&read, &mut same);
+        assert_eq!(same, read);
     }
 
     #[test]

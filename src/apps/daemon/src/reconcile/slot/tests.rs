@@ -77,7 +77,10 @@ fn view() -> PermanentExecution {
         restart_reserved: false,
         refresh_service_readiness: false,
         retiring_replica: None,
+        standin: false,
+        withdrawn: false,
         restart_due: false,
+        drained: false,
         granted_volumes: vec![],
         volumes: VolumeRequirements {
             node: None,

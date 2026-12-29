@@ -378,6 +378,28 @@ impl NewServiceScreen {
         parts.into_iter().flatten().collect()
     }
 
+    fn internet_content(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let screen = cx.entity().downgrade();
+        let check = kit::check(
+            "service-internet",
+            words::INTERNET_FIELD,
+            self.internet,
+            move |checked, _, cx| {
+                let _ = screen.update(cx, |this, cx| {
+                    if this.editing() {
+                        this.internet = checked;
+                        cx.notify();
+                    }
+                });
+            },
+        );
+        let help = [words::INTERNET_HELP, words::INTERNET_WAITS].map(Into::into);
+        vec![
+            check.into_any_element(),
+            quiet("internet-help", help.into(), cx),
+        ]
+    }
+
     fn command_content(&self, platform: &ImagePlatform, cx: &Context<Self>) -> Vec<AnyElement> {
         vec![
             self.command.render(cx).into_any_element(),
@@ -471,6 +493,14 @@ impl NewServiceScreen {
                 cx,
             ))
             .child(self.part(
+                Part::Internet,
+                "internet",
+                words::INTERNET,
+                words::internet(self.internet).into(),
+                |cx| self.internet_content(cx),
+                cx,
+            ))
+            .child(self.part(
                 Part::Command,
                 "command",
                 words::COMMAND,
@@ -503,14 +533,11 @@ impl NewServiceScreen {
         (name.into(), image)
     }
 
-    /// The block as the form describes it now. There is none any more once the
-    /// service was made.
-    pub fn block(&self, cx: &App) -> Option<BlockVisual> {
+    /// The block as the form describes it now.
+    pub fn block(&self, cx: &App) -> BlockVisual {
         let (name, image) = self.named(cx);
         let copies = usize::try_from(self.copies()).unwrap_or_default();
-        self.made
-            .is_none()
-            .then(|| service_draft(&name, image, copies))
+        service_draft(&name, image, copies)
     }
 
     /// The block as it will be on the canvas, drawn by the canvas. Without room
@@ -641,15 +668,32 @@ impl NewServiceScreen {
                 kit::main_action("retry", text::TRY_AGAIN, true, retry).into_any_element()
             }
             _ => {
-                let label = match self.editing() {
-                    true => words::CREATE,
-                    false => text::dialogs::SENDING,
+                let label = match (self.editing(), &self.plan) {
+                    (false, _) => text::dialogs::SENDING,
+                    (true, None) => words::CREATE,
+                    (true, Some(plan)) if plan.added => words::DONE,
+                    (true, Some(_)) => words::ADD_TO_CANVAS,
                 };
                 let ready = self.editing() && missing.is_none();
-                let create = cx.listener(|this, _, _, cx| this.create(cx));
+                let create = cx.listener(|this, _, window, cx| this.create(window, cx));
                 kit::main_action("create", label, ready, create).into_any_element()
             }
         };
+        let added = self.plan.as_ref().filter(|plan| plan.added);
+        if let Some(plan) = added {
+            let drop = plan.drop.clone();
+            let back = kit::action(
+                "drop",
+                words::NOT_WANTED,
+                None,
+                self.editing(),
+                move |_, window, cx| {
+                    let drop = drop.clone();
+                    window.defer(cx, move |window, cx| drop(window, cx));
+                },
+            );
+            return Self::buttons(said, lacks, vec![main, back.into_any_element()], cx);
+        }
         let cancel = self.act(
             "cancel",
             text::CANCEL,
@@ -660,6 +704,15 @@ impl NewServiceScreen {
             },
             cx,
         );
+        Self::buttons(said, lacks, vec![main, cancel], cx)
+    }
+
+    fn buttons(
+        said: Option<AnyElement>,
+        lacks: Option<AnyElement>,
+        actions: Vec<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
         div()
             .id("footer")
             .flex()
@@ -672,7 +725,7 @@ impl NewServiceScreen {
             .border_color(hue(kit::palette(cx).edge))
             .children(said)
             .children(lacks)
-            .child(kit::row("actions", vec![main, cancel]))
+            .child(kit::row("actions", actions))
             .into_any_element()
     }
 }
@@ -757,14 +810,14 @@ impl Render for NewServiceScreen {
             .gap_6()
             .p_6()
             .child(form)
-            .children((self.pictured && (wide || low)).then(|| self.preview(wide, cx)));
+            .children((self.plan.is_none() && (wide || low)).then(|| self.preview(wide, cx)));
         div()
             .w_full()
             .relative()
             .flex()
             .flex_col()
             .child(self.measure(cx))
-            .children((self.pictured && !wide && !low).then(|| self.preview(false, cx)))
+            .children((self.plan.is_none() && !wide && !low).then(|| self.preview(false, cx)))
             .map(|this| {
                 if low {
                     // It scrolls with what is around it.

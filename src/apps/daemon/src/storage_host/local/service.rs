@@ -19,10 +19,12 @@ pub use filesystem::not_held;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::unpin;
 #[cfg(target_os = "linux")]
+pub(crate) use linux::MountedAt;
+#[cfg(target_os = "linux")]
 pub use linux::{release_mount, ServiceMount, ServiceVolume};
 
 /// Match a node-scoped committed floor and dispatch before handing a service
-/// any disk capability. The operation must belong to this exact execution.
+/// or a virtual machine any disk capability. The operation must belong to this exact execution.
 fn request(
     node: NodeActor,
     work: PermanentWork,
@@ -33,7 +35,7 @@ fn request(
         || !matches!(
             work.object.collection,
             Collection::Permanent {
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
                 ..
             }
         )
@@ -309,6 +311,7 @@ pub(super) mod tests {
             answered_epoch: Some(1),
         };
         let dispatch = VolumeDispatch {
+            restore: None,
             engine_generation: floor.generation,
             engine_consumer: volume_consumer_id(work),
             operation_id: 2,
@@ -352,6 +355,23 @@ pub(super) mod tests {
             ..floor
         };
         assert!(attach_request(node, work, dispatch, no_dispatch).is_err());
+    }
+
+    #[test]
+    fn a_virtual_machine_gets_its_disk_and_a_route_gets_none() {
+        let (node, mut work, mut dispatch, floor) = fixture();
+        for (kind, admitted) in [(PermanentKind::Vm, true), (PermanentKind::Route, false)] {
+            let Collection::Permanent { resource_kind, .. } = &mut work.object.collection else {
+                unreachable!()
+            };
+            *resource_kind = kind;
+            dispatch.consumer = Some(work);
+            dispatch.engine_consumer = volume_consumer_id(work);
+            assert_eq!(
+                attach_request(node, work, dispatch, floor).is_ok(),
+                admitted
+            );
+        }
     }
 
     #[test]
@@ -453,6 +473,7 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         }
     }
 
@@ -469,6 +490,7 @@ pub(super) mod tests {
         drop(engine);
         let mut copy = attached_copy(work, attach, floor);
         copy.dispatch = Some(VolumeDispatch {
+            restore: None,
             operation_id: 3,
             operation: VolumeOperation::Detach,
             proof_id: volume_detach_proof_id(object, &copy),

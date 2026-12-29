@@ -297,6 +297,7 @@ mod pilot {
                 temporary_folders: Vec::new(),
                 command,
                 environment,
+                secret_variables: BTreeMap::new(),
                 limits: LIMITS,
                 ports: vec![Port {
                     number: 8096,

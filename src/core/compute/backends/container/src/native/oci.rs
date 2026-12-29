@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{AttachedNetwork, ContainerSpec, Error};
+use crate::{spec::is_launcher, AttachedNetwork, ContainerSpec, Error};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -371,14 +371,18 @@ fn render(
             "destination":directory.mount.destination,
             "type":"bind",
             "source":directory.source,
-            "options":["bind",access,"nosuid","nodev","noexec"]
+            "options": if is_launcher(directory.mount) {
+                json!(["bind",access,"nosuid","nodev"])
+            } else {
+                json!(["bind",access,"nosuid","nodev","noexec"])
+            }
         }));
     }
     let mut value = json!({
         "ociVersion": "1.1.0",
         "process": {
             "terminal": false, "user": {"uid": 65534, "gid": 65534},
-            "args": member.command, "env": environment,
+            "args": member.process(), "env": environment,
             "cwd": member.working_directory.as_deref().unwrap_or("/"),
             "noNewPrivileges": true, "oomScoreAdj": 1000,
             "rlimits": [
@@ -506,6 +510,7 @@ mod tests {
             temporary_folders: Vec::new(),
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,

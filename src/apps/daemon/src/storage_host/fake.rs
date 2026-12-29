@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
 
+/// The room on the disk of the fake. A larger volume does not fit.
+pub const DISK_BYTES: u64 = 1 << 42;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Entry {
     generation: Version,
@@ -24,6 +27,8 @@ struct Entry {
 struct Root {
     copies: BTreeMap<(Uuid, Uuid), Entry>,
     receipts: BTreeMap<Version, (VolumeCall, VolumeEvent)>,
+    /// Provisions that found no room and made nothing.
+    without_room: Vec<VolumeCall>,
     calls: Vec<VolumeCall>,
 }
 
@@ -176,6 +181,16 @@ impl VolumeDriver for FakeVolumes {
                 && size.is_multiple_of(4096)
                 && this.max_logical_bytes.is_none_or(|limit| size <= limit)
         };
+        if let VolumeEffect::Provision { size_bytes } | VolumeEffect::Grow { size_bytes } =
+            call.effect
+        {
+            if valid(size_bytes) && size_bytes > DISK_BYTES {
+                if entry.is_none() {
+                    root.without_room.push(call);
+                }
+                return Err(VolumeFault::Full);
+            }
+        }
         let event = match (call.effect, live) {
             (VolumeEffect::Provision { size_bytes }, None) if entry.is_none() => {
                 if valid(size_bytes) {
@@ -215,15 +230,18 @@ impl VolumeDriver for FakeVolumes {
                     && !floor.attach_authorized
                     && root
                         .receipts
-                        .range(..call.operation_id)
-                        .any(|(_, (prior, event))| {
+                        .values()
+                        .filter(|(_, event)| *event == rejected)
+                        .map(|(prior, _)| prior)
+                        .chain(&root.without_room)
+                        .any(|prior| {
                             matches!(prior.effect, VolumeEffect::Provision { .. })
+                                && prior.operation_id < call.operation_id
                                 && prior.volume == call.volume
                                 && prior.copy == call.copy
                                 && prior.epoch == call.epoch
                                 && prior.consumer == call.consumer
                                 && prior.generation == call.generation
-                                && *event == rejected
                         }) =>
             {
                 VolumeEvent::Deleted

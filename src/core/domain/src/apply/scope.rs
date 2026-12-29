@@ -115,6 +115,7 @@ pub(crate) enum Owner {
     Container,
     Storage,
     Network,
+    Access,
     /// The execution owner by kind, for keys and handlers that carry no
     /// permanent kind, until CVRL-97 and CVRL-98 split them.
     Execution,
@@ -205,6 +206,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "protected_host_failover", Composed),
     row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
+    row(Co, C, "project_priority", Composed),
+    row(Co, C, "settings", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
     row(Co, E, "ephemeral_policy", Composed),
@@ -269,6 +272,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::DatabaseService(_)
         | K::SecretValue(_)
         | K::SecretName(..)
+        | K::SecretDeliveries(_)
         | K::SecretCount(_)
         | K::SecretsKey
         | K::PinnedServiceImages(_)
@@ -279,8 +283,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ExecutionVolumes(_)
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
-        | K::VolumeOperationSequence(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) => Owner::Container,
+        | K::VolumeOperationSequence(_)
+        | K::VolumeSnapshotData(_)
+        | K::VolumeSnapshotActive(_) => Owner::Storage,
+        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceMoves(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -293,6 +299,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
+        | K::PriorityLevels
+        | K::ProjectPriority(_)
+        | K::WaitingForRoom
+        | K::Settings(_)
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
         | K::HostContact(_)
@@ -373,7 +383,9 @@ fn kind_owner(kind: PermanentKind) -> Owner {
 /// resolve by kind; the shared execution indexes stay with Execution.
 fn object_owner(object: &Object) -> Owner {
     match object.collection {
-        Collection::Nodes | Collection::JoinTokens => Owner::Cluster,
+        Collection::Nodes | Collection::JoinTokens | Collection::SettingChanges { .. } => {
+            Owner::Cluster
+        }
         Collection::Permanent { resource_kind, .. }
         | Collection::PermanentLive { resource_kind, .. } => kind_owner(resource_kind),
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
@@ -383,7 +395,10 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
-        | Collection::VolumeEngineFloors { .. } => Owner::Storage,
+        | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeSnapshots { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. } => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -401,6 +416,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::ProjectMembers { .. }
         | Collection::ProjectKeys { .. }
         | Collection::SetupCredentials { .. } => Owner::Identity,
+        Collection::ShownApps { .. } => Owner::Access,
     }
 }
 
@@ -463,7 +479,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BeginVolumeOperation { .. }
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
-        | M::ClearVolumeHold { .. } => Owner::Storage,
+        | M::ClearVolumeHold { .. }
+        | M::CreateVolumeSnapshot { .. }
+        | M::DeleteVolumeSnapshot { .. }
+        | M::SetVolumeSnapshotSchedule { .. }
+        | M::RunVolumeSnapshotSchedule { .. }
+        | M::ReportVolumeSnapshot { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
@@ -475,6 +496,11 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
         M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
+        M::ShowApp { .. }
+        | M::HideApp { .. }
+        | M::SetAppFavourite { .. }
+        | M::ReportApp { .. }
+        | M::ClearAppReport { .. } => Owner::Access,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt
@@ -486,6 +512,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
+        | M::SetPriorityLevels { .. }
+        | M::SetProjectPriorityMaximum { .. }
+        | M::SetWorkPriority { .. }
+        | M::NoteWaiting { .. }
+        | M::ChangeSetting { .. }
+        | M::ChangeJoinDefaults { .. }
         | M::CreateJoinToken { .. }
         | M::RevokeJoinToken { .. }
         | M::EnrolNode { .. }

@@ -5,6 +5,8 @@
 
 #[path = "../../access/model/text/account.rs"]
 pub mod account;
+#[path = "../../dashboard/model/text.rs"]
+pub mod apps;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
 #[path = "../../update/model/text/compatibility.rs"]
@@ -32,6 +34,8 @@ pub mod projects;
 pub mod queue;
 #[path = "../../networking/model/text/routes.rs"]
 pub mod routes;
+#[path = "../../storage/model/text/secrets.rs"]
+pub mod secrets;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
 #[path = "../../access/model/text/start.rs"]
@@ -65,6 +69,19 @@ pub const SMALLER_TEXT: &str = "Smaller text";
 pub const USUAL_TEXT: &str = "Usual text size";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// What a hidden field says of a pasted text that it keeps as it was.
+pub fn pasted(text: &str) -> String {
+    let lines = text.lines().count();
+    let kept = match text.contains('\t') {
+        _ if lines < 2 => return "Pasted with its tabs.".into(),
+        true => "line breaks and tabs",
+        false => "line breaks",
+    };
+    format!("{lines} lines pasted. The {kept} are kept.")
+}
+/// What it says once that text was edited in the field.
+pub const PASTE_LOST: &str =
+    "The line breaks or tabs are gone because the text was changed here. Paste it again to keep them.";
 /// On a screen that needs someone signed in.
 pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";
@@ -95,6 +112,14 @@ pub const ADD_PROFILE: &str = "Add an address by hand";
 pub const SAVE_PROFILE: &str = "Save profile";
 pub const CLOSE: &str = "Close";
 pub const TECHNICAL: &str = "Technical details";
+/// The button on a card that shows more of it, and then less again.
+pub const DETAILS: &str = "Details";
+pub const HIDE_DETAILS: &str = "Hide details";
+
+/// When something was made, below its name.
+pub fn made(at: u64) -> String {
+    format!("Made on {}", super::format::date(at))
+}
 /// Said for a number that is not known, which is not the same as nothing.
 pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";

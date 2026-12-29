@@ -98,6 +98,7 @@ pub fn run(
             temporary_folders: Vec::new(),
             command: process.command().unwrap(),
             environment: process.environment,
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,
@@ -289,6 +290,7 @@ pub fn recover(
             temporary_folders: Vec::new(),
             command: vec!["/hello".into()],
             environment: Default::default(),
+            secret_variables: Default::default(),
             limits: Limits {
                 cpu_millis: 500,
                 memory_bytes: 32 << 20,

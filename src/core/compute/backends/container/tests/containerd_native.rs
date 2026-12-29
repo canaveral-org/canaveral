@@ -464,6 +464,7 @@ mod linux {
                     temporary_folders: Vec::new(),
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
+                    secret_variables: BTreeMap::new(),
                     limits: Limits {
                         cpu_millis: 500,
                         memory_bytes: 32 << 20,
@@ -531,6 +532,7 @@ mod linux {
                 "[ \"$(pwd)\" = /bin ]; echo kept >/var/cache/app/file; if echo refused >/var/cache/other; then exit 9; fi; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
             environment: [("PATH".into(), "/bin".into())].into(),
+            secret_variables: BTreeMap::new(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
         }

@@ -36,6 +36,22 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetVolumeRecovery, Endpoint::VolumeRecovery),
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
     (OperationId::DiscardVolumeCopy, Endpoint::DiscardVolumeCopy),
+    (
+        OperationId::PreviewVolumeSnapshot,
+        Endpoint::VolumeSnapshotPreview,
+    ),
+    (
+        OperationId::SetVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
+    ),
+    (
+        OperationId::RemoveVolumeSnapshotSchedule,
+        Endpoint::VolumeSnapshotSchedule,
+    ),
+    (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
+    (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::DeleteVolumeSnapshot, Endpoint::VolumeSnapshot),
     (OperationId::ListSecrets, Endpoint::Secrets),
     (OperationId::GetSecret, Endpoint::Secret),
     (OperationId::CreateSecret, Endpoint::SealSecret),
@@ -77,7 +93,13 @@ input!(VolumeCreate {
     name: Option<String>,
     size_bytes: u64,
     placement: VolumePlacement,
-    manager: Option<PermanentManager>
+    manager: Option<PermanentManager>,
+    snapshot_id: Option<Uuid>
+});
+input!(VolumeSnapshotCreate { volume_id: Uuid });
+input!(VolumeSnapshotScheduleInput {
+    every_hours: Option<u16>,
+    keep: Option<u16>
 });
 input!(VolumeEdit {
     name: Option<String>,
@@ -104,12 +126,19 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
-        Endpoint::Databases | Endpoint::Volumes | Endpoint::Models | Endpoint::Secrets => {
-            Read::List
-        }
-        Endpoint::Database | Endpoint::Volume | Endpoint::Model | Endpoint::Secret => {
-            Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
-        }
+        Endpoint::Databases
+        | Endpoint::Volumes
+        | Endpoint::VolumeSnapshots
+        | Endpoint::Models
+        | Endpoint::Secrets => Read::List,
+        Endpoint::Database
+        | Endpoint::Volume
+        | Endpoint::VolumeSnapshot
+        | Endpoint::Model
+        | Endpoint::Secret => Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?))),
+        Endpoint::VolumeSnapshotPreview => Read::Query(QueryKind::VolumeSnapshotPreview {
+            object: endpoint.object(ids)?,
+        }),
         Endpoint::VolumeRecovery => Read::Query(QueryKind::VolumeRecovery {
             object: endpoint.object(ids)?,
         }),
@@ -192,6 +221,7 @@ pub(super) async fn mutation(
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
         | (Database, &Method::PUT | &Method::PATCH)
+        | (VolumeSnapshot | VolumeSnapshotSchedule, &Method::PUT | &Method::DELETE)
         | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE)
         | (Secret, &Method::DELETE) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
@@ -270,6 +300,7 @@ async fn decode(
                     placement: input.placement,
                 },
                 manager: input.manager.unwrap_or_default(),
+                snapshot_id: input.snapshot_id,
             }
         }
         (Volume, &Method::PATCH) => {
@@ -284,6 +315,28 @@ async fn decode(
         (VolumeManagement, &Method::PUT) => Mutation::ManageVolume {
             object: endpoint.object(ids)?,
             manager: body::<VolumeManagementPut>(request).await?.manager,
+        },
+        (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
+            object: endpoint.object(ids)?,
+            volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
+        },
+        (VolumeSnapshotSchedule, &Method::PUT) => {
+            let input: VolumeSnapshotScheduleInput = body(request).await?;
+            let usual = VolumeSnapshotTimes::default();
+            Mutation::SetVolumeSnapshotSchedule {
+                object: endpoint.object(ids)?,
+                times: Some(VolumeSnapshotTimes {
+                    every_hours: input.every_hours.unwrap_or(usual.every_hours),
+                    keep: input.keep.unwrap_or(usual.keep),
+                }),
+            }
+        }
+        (VolumeSnapshotSchedule, &Method::DELETE) => Mutation::SetVolumeSnapshotSchedule {
+            object: endpoint.object(ids)?,
+            times: None,
+        },
+        (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
+            object: endpoint.object(ids)?,
         },
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,

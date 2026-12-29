@@ -107,6 +107,10 @@ pub struct Config {
     pub root: PathBuf,
     pub qemu_system: PathBuf,
     pub qemu_img: PathBuf,
+    /// The folder of a `qemu_system` that brings what it needs instead of
+    /// using the host's: the dynamic `loader`, its libraries in `lib`, QEMU's
+    /// modules in `modules` and its other files in `share`.
+    pub qemu_bundle: Option<PathBuf>,
     /// Trusted executable with early dispatch to [run_helper].
     pub helper: PathBuf,
     /// Dedicated, writable cgroup v2 subtree. The driver creates one cgroup per launch.
@@ -248,6 +252,8 @@ struct Run {
     boot: Uuid,
     helper: PathBuf,
     qemu: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    qemu_bundle: Option<PathBuf>,
     software: bool,
     cgroup_subtree: Option<PathBuf>,
     identity: Option<Identity>,
@@ -271,6 +277,22 @@ struct Run {
 }
 
 impl Run {
+    /// The program to start for QEMU, and what comes before QEMU's own
+    /// arguments.
+    fn program(&self) -> (PathBuf, Vec<std::ffi::OsString>) {
+        let Some(bundle) = &self.qemu_bundle else {
+            return (self.qemu.clone(), Vec::new());
+        };
+        let before = vec![
+            "--library-path".into(),
+            bundle.join("lib").into(),
+            self.qemu.clone().into(),
+            "-L".into(),
+            bundle.join("share").into(),
+        ];
+        (bundle.join("loader"), before)
+    }
+
     fn cgroup(&self, id: Uuid) -> Option<PathBuf> {
         self.cgroup_subtree
             .as_ref()
@@ -564,6 +586,7 @@ impl QemuDriver {
         ]
         .into_iter()
         .chain(config.cgroup_subtree.iter())
+        .chain(config.qemu_bundle.iter())
         .chain(
             config
                 .firmware
@@ -1044,6 +1067,7 @@ impl QemuDriver {
             boot: self.boot,
             helper: self.config.helper.clone(),
             qemu: self.config.qemu_system.clone(),
+            qemu_bundle: self.config.qemu_bundle.clone(),
             software: self.software,
             cgroup_subtree: self.config.cgroup_subtree.clone(),
             identity: None,
@@ -2195,6 +2219,11 @@ impl Driver for QemuDriver {
         let accelerator_present = kvm_available();
         let available = (accelerator_present || self.software)
             && process::native_available(&self.config.qemu_system)
+            && self
+                .config
+                .qemu_bundle
+                .as_ref()
+                .is_none_or(|bundle| process::native_available(&bundle.join("loader")))
             && self.firecracker.as_ref().is_none_or(|pool| {
                 firecracker_adapter::validate_runtime(&pool.runtime(*pool.ids.start())).is_ok()
             });

@@ -7,20 +7,29 @@ use super::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{
     ApiResponse, Body, Call, CanaveralClient, CapabilityCall, CapabilityConnection,
-    CapabilitySession, ClientOptions, Credentials, Error,
+    CapabilitySession, ClientOptions, Credentials, Error, LocalPort, LocalPortError,
+    LocalPortEvent, TargetPortAddress,
 };
-use futures_util::{stream, StreamExt};
+use futures_util::{stream, FutureExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, fs::File, io::Read, sync::Arc, time::Duration};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 const MAX_API_BYTES: usize = 512 * 1024;
 const MAX_LEASE_KEYS: usize = 32;
+const MAX_PORTS: usize = 8;
+/// The API accepts twelve connections at a time for a lease. Two stay free for
+/// the check of a port that opens. A browser opens six to one website.
+const PORT_CONNECTIONS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A simulator can need all of the half minute that a host has for a call.
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
+/// How long to wait before asking again for output of a terminal.
+const OUTPUT_POLL: Duration = Duration::from_millis(100);
+/// How many places `oldest` tries.
+const MAX_SEEKS: usize = 64;
 /// The contract's limit of one part of a file.
 const PART_BYTES: u64 = 32 * 1024;
 /// The contract's limit of a whole file. The target itself says how large its
@@ -134,6 +143,40 @@ struct Claim {
     operation_id: Uuid,
     generation: u64,
     session: Option<CapabilitySession>,
+    ports: Ports,
+}
+
+/// The ports of a target that are open on this computer. They close with the
+/// claim of its lease.
+struct Ports {
+    open: HashMap<u16, OpenPort>,
+    connections: Arc<Semaphore>,
+}
+
+impl Default for Ports {
+    fn default() -> Self {
+        Self {
+            open: HashMap::new(),
+            connections: Arc::new(Semaphore::new(PORT_CONNECTIONS)),
+        }
+    }
+}
+
+struct OpenPort {
+    channel: Uuid,
+    local: LocalPort,
+    /// No program answered the last connection.
+    waiting: bool,
+}
+
+impl OpenPort {
+    fn describe(&mut self, port: u16) -> Value {
+        while let Some(Some(event)) = self.local.event().now_or_never() {
+            self.waiting = !matches!(event, LocalPortEvent::Connected);
+        }
+        let address = self.local.address().to_string();
+        json!({"port": port, "address": address, "waiting": self.waiting})
+    }
 }
 
 pub(super) struct Client {
@@ -203,6 +246,22 @@ impl Client {
         }
     }
 
+    /// Says whether it was open.
+    pub async fn close_port(&self, request: Uuid, lease: Uuid, port: u16) -> bool {
+        let open = {
+            let mut leases = self.leases.lock().await;
+            let claim = leases.get_mut(&(request, lease));
+            claim.and_then(|claim| claim.ports.open.remove(&port))
+        };
+        match open {
+            Some(open) => {
+                open.local.close().await;
+                true
+            }
+            None => false,
+        }
+    }
+
     pub async fn status(&self, request: Uuid) -> Result<Value> {
         let state = self.read(request).await?;
         if request_ended(&state) {
@@ -262,6 +321,7 @@ impl Client {
                     operation_id: Uuid::new_v4(),
                     generation,
                     session: None,
+                    ports: Ports::default(),
                 })
             }
         };
@@ -426,6 +486,65 @@ impl Target<'_> {
             }
         }
         result
+    }
+
+    /// Work with the open ports, unless the lease ended in the meantime.
+    async fn ports<T>(&self, work: impl FnOnce(&mut Ports) -> T) -> Result<T> {
+        let mut leases = self.client.leases.lock().await;
+        let claim = leases.get_mut(&self.scope);
+        let claim = claim.filter(|claim| claim.operation_id == self.claim_id);
+        let claim = claim.ok_or_else(|| Problem::local("not_found"))?;
+        Ok(work(&mut claim.ports))
+    }
+
+    /// Open a port of the target on this computer. One that is open already
+    /// stays as it is.
+    pub async fn open_port(&self, channel: Uuid, port: u16, wanted: Option<u16>) -> Result<Value> {
+        let known = self.ports(|ports| {
+            ports.open.retain(|_, open| !open.local.ended());
+            let same = ports.open.get_mut(&port).filter(|open| {
+                let local = open.local.address().port();
+                open.channel == channel && wanted.is_none_or(|wanted| wanted == local)
+            });
+            if let Some(open) = same {
+                return Ok(Err(open.describe(port)));
+            }
+            let old = ports.open.remove(&port);
+            if ports.open.len() >= MAX_PORTS {
+                return Err(Problem::local("port_limit"));
+            }
+            Ok(Ok((Arc::clone(&ports.connections), old)))
+        });
+        let (connections, old) = match known.await?? {
+            Ok(new) => new,
+            Err(open) => return Ok(open),
+        };
+        // The new one can ask for the same port here.
+        if let Some(old) = old {
+            old.local.close().await;
+        }
+        let target = TargetPortAddress {
+            session: self.session.clone(),
+            channel,
+            port,
+            connections,
+        };
+        let local = match LocalPort::open_target(target, wanted.unwrap_or(0)).await {
+            Ok(local) => local,
+            Err(LocalPortError::Listen(_)) => return Err(Problem::local("local_port_taken")),
+            Err(LocalPortError::Refused(error)) => {
+                let refused = Err(Problem::from_error(error, None));
+                return self.evict_if_ended(refused, false).await;
+            }
+        };
+        let mut open = OpenPort {
+            channel,
+            local,
+            waiting: false,
+        };
+        let shown = open.describe(port);
+        self.ports(|ports| ports.open.insert(port, open)).await?;
+        Ok(shown)
     }
 
     pub async fn advertisement(&self) -> Result<Value> {
@@ -629,6 +748,39 @@ impl Target<'_> {
             .await
     }
 
+    /// Output of a terminal from `cursor`, or an empty part when none comes in
+    /// time. When the target no longer has that output, this is the oldest that
+    /// it does have.
+    pub async fn terminal(
+        &self,
+        channel: Uuid,
+        session: u64,
+        cursor: u64,
+        wait: Duration,
+    ) -> Result<Value> {
+        let reading = async {
+            let mut calls = self.calls(channel, None).await?;
+            loop {
+                let read = attach(&mut calls, session, cursor).await;
+                let output = match read {
+                    Err(problem) if problem.code == "cursor_expired" => {
+                        oldest(&mut calls, session, cursor).await?.ok_or(problem)?
+                    }
+                    read => read?,
+                }["output"]
+                    .take();
+                if output["data"] != "" || output["eof"] != false {
+                    return Ok(output);
+                }
+                tokio::time::sleep(OUTPUT_POLL).await;
+            }
+        };
+        let nothing = json!({"offset": cursor, "eof": false, "data": ""});
+        let result = tokio::time::timeout(wait, reading).await;
+        self.evict_if_ended(result.unwrap_or(Ok(nothing)), false)
+            .await
+    }
+
     pub async fn screenshot(&self, channel: Uuid, view: u64) -> Result<Vec<u8>> {
         let result = self.session.capture_display(channel, view).await;
         let result = result.map(|image| image.png).map_err(Problem::from_stream);
@@ -659,6 +811,35 @@ impl Calls {
         let answer = self.connection.call(call).await;
         answer.map_err(|error| Problem::from_error(error, changed))
     }
+}
+
+async fn attach(calls: &mut Calls, session: u64, cursor: u64) -> Result<Value> {
+    let read = json!({"session": session, "cursor": cursor});
+    calls.make("terminal.attach", None, read).await
+}
+
+/// The target tells where its output starts only to a reader who is at a place
+/// that it has. This looks for one after `expired`.
+async fn oldest(calls: &mut Calls, session: u64, expired: u64) -> Result<Option<Value>> {
+    let (mut before, mut step) = (expired, 64 * 1024);
+    for _ in 0..MAX_SEEKS {
+        match attach(calls, session, before.saturating_add(step)).await {
+            Ok(found) => {
+                let earliest = found["earliest"].as_u64();
+                let earliest = earliest.ok_or_else(|| Problem::local("invalid_api_response"))?;
+                // More output can push it out again in the meantime.
+                let first = attach(calls, session, earliest).await;
+                return Ok(Some(first.unwrap_or(found)));
+            }
+            Err(problem) if problem.code == "cursor_expired" => {
+                before = before.saturating_add(step);
+                step = step.saturating_mul(2);
+            }
+            Err(problem) if problem.code == "invalid_request" && step > 1 => step /= 2,
+            Err(problem) => return Err(problem),
+        }
+    }
+    Ok(None)
 }
 
 /// What the target says about a file before it sends it.
@@ -773,6 +954,7 @@ mod tests {
                     operation_id: claim_id,
                     generation: 1,
                     session: Some(session.clone()),
+                    ports: Ports::default(),
                 },
             )])),
         };

@@ -816,6 +816,7 @@ pub async fn hostname_project_fixture(
                     temporary_folders: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         ),
         (

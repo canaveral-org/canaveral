@@ -7,6 +7,7 @@
 use crate::{Object, ProjectScope, Version};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 /// The largest value a secret may hold, before sealing.
@@ -26,6 +27,57 @@ pub struct Secret {
     pub name: String,
     /// Rises with every new value. The current one was sealed for it.
     pub version: Version,
+    /// The machines that received the current value and have since been
+    /// removed. Filled in when a secret is read, never stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_on: Vec<Uuid>,
+}
+
+/// What the host of a start may receive for one container.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ServiceSecrets {
+    pub project: ProjectScope,
+    /// The revision of every secret that the service names, by secret. The
+    /// containers of one start agree on it, or the host asks for all again.
+    pub revisions: BTreeMap<Uuid, Version>,
+    /// The container's own secrets.
+    pub values: Vec<SealedServiceSecret>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SealedServiceSecret {
+    pub id: Uuid,
+    pub name: String,
+    pub revision: Version,
+    pub sealed: SealedSecret,
+}
+
+/// The newest revision of a secret that each machine received, by node and
+/// incarnation. A machine that joins again under its old ID does not make up
+/// for the one that was removed.
+pub type SecretDeliveries = BTreeMap<Uuid, BTreeMap<u64, Version>>;
+
+/// A snapshot row is tagged, so its object keys arrive as strings. Read the
+/// incarnations from them; the stored form is the same either way.
+pub fn decode_deliveries<'de, D: Deserializer<'de>>(
+    decoder: D,
+) -> Result<SecretDeliveries, D::Error> {
+    BTreeMap::<Uuid, BTreeMap<String, Version>>::deserialize(decoder)?
+        .into_iter()
+        .map(|(node, received)| {
+            let received = received
+                .into_iter()
+                .map(|(key, revision)| {
+                    let incarnation: u64 = key.parse().map_err(serde::de::Error::custom)?;
+                    if incarnation.to_string() != key {
+                        return Err(serde::de::Error::custom("invalid incarnation"));
+                    }
+                    Ok((incarnation, revision))
+                })
+                .collect::<Result<_, D::Error>>()?;
+            Ok((node, received))
+        })
+        .collect()
 }
 
 pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {

@@ -1,5 +1,5 @@
 use super::{
-    body, cluster, compute, container, environment, identity, network, storage, Endpoint, Ids,
+    apps, body, cluster, compute, container, environment, identity, network, storage, Endpoint, Ids,
 };
 use crate::ApiResult;
 use axum::{extract::Request, http::Method};
@@ -29,6 +29,14 @@ pub(super) fn fingerprint(
             return Err(ErrorCode::Internal.into())
         }
         Mutation::VerifyHostname { route, .. } => serde_json::to_vec(&(version, route)),
+        // A request sent before settings were stored can be repeated after it.
+        Mutation::ChangeJoinDefaults { roles, budgets } => serde_json::to_vec(&(
+            version,
+            Mutation::SetNodeDefaults {
+                roles: roles.clone(),
+                budgets: *budgets,
+            },
+        )),
         _ => serde_json::to_vec(&(version, mutation)),
     }
     .map_err(|_| ErrorCode::Internal)?;
@@ -83,6 +91,10 @@ pub(super) async fn mutation(
         Err(request) => *request,
     };
     let request = match environment::mutation(endpoint, method, &ids, request).await {
+        Ok(mutation) => return mutation,
+        Err(request) => *request,
+    };
+    let request = match apps::mutation(endpoint, method, &ids, request).await {
         Ok(mutation) => return mutation,
         Err(request) => *request,
     };

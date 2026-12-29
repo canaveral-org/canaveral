@@ -565,6 +565,7 @@ pub fn service_spec() -> Value {
                 temporary_folders: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     })
     .unwrap()

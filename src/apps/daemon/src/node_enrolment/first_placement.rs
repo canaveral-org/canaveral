@@ -847,11 +847,14 @@ mod tests {
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
+            standin: false,
+            withdrawn: false,
             volumes: VolumeRequirements {
                 node: None,
                 access: VolumeAccess::Ready,
             },
             restart_due: false,
+            drained: false,
             granted_volumes: vec![],
         };
         let bootstrap = || Ok(AuthorityEpoch::BOOTSTRAP);

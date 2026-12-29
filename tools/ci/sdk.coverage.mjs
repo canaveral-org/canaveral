@@ -4,7 +4,7 @@ export const runners = { 'core/sdk': ['ubuntu-24.04', 'macos-15'] };
 export const rustRuns = [{
   job: 'core/sdk',
   command: 'cargo test -p canaveral-sdk --locked',
-  targets: ['canaveral_sdk', 'client', 'contract', 'local_port', 'transport', 'exchanges', 'types', 'conformance', 'stack'],
+  targets: ['canaveral_sdk', 'client', 'contract', 'local_port', 'machine', 'transport', 'exchanges', 'types', 'conformance', 'stack'],
   platformJob: true,
 }, {
   // The generator, its drift check and the API reference it writes.

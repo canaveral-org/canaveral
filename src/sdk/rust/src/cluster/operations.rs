@@ -76,6 +76,24 @@ crate::operations::operations! {
     rotate_recovery_key: ROTATE_RECOVERY_KEY
         () if_match [version] json [body: crate::types::RecoveryKeyRotation]
         -> ();
+    /// List the changes to settings of the cluster and its machines, newest first.
+    ///
+    /// `listSettingChanges`: `GET /installation/setting-changes`
+    list_setting_changes: LIST_SETTING_CHANGES
+        () query [page: ListOptions]
+        -> crate::types::SettingChangePage;
+    /// List the settings of the cluster with the values in use.
+    ///
+    /// `listSettings`: `GET /installation/settings`
+    list_settings: LIST_SETTINGS
+        ()
+        -> crate::types::SettingList;
+    /// Change one setting of the cluster, or go back to the default.
+    ///
+    /// `changeSetting`: `PATCH /installation/settings`
+    change_setting: CHANGE_SETTING
+        () if_match [version] json [body: crate::types::SettingPatch]
+        -> ();
     /// List join token metadata.
     ///
     /// `listJoinTokens`: `GET /join-tokens`
@@ -94,6 +112,12 @@ crate::operations::operations! {
     revoke_join_token: REVOKE_JOIN_TOKEN
         (join_token_id) if_match [version]
         -> ();
+    /// Read whether each node can go down now, and whether it is back.
+    ///
+    /// `getNodeMaintenance`: `GET /node-maintenance`
+    get_node_maintenance: GET_NODE_MAINTENANCE
+        ()
+        -> crate::types::NodeMaintenanceReport;
     /// Read the measured use of every machine.
     ///
     /// `listNodeMetrics`: `GET /node-metrics`
@@ -142,6 +166,18 @@ crate::operations::operations! {
     set_node_placement: SET_NODE_PLACEMENT
         (node_id) if_match [version] json [body: crate::types::NodePlacementPut]
         -> crate::types::Node;
+    /// List the settings of one machine with the values in use.
+    ///
+    /// `listNodeSettings`: `GET /nodes/{nodeId}/settings`
+    list_node_settings: LIST_NODE_SETTINGS
+        (node_id)
+        -> crate::types::SettingList;
+    /// Change one setting of one machine, or go back to the default.
+    ///
+    /// `changeNodeSetting`: `PATCH /nodes/{nodeId}/settings`
+    change_node_setting: CHANGE_NODE_SETTING
+        (node_id) if_match [version] json [body: crate::types::SettingPatch]
+        -> ();
     /// Read the operating system of one machine.
     ///
     /// `getNodeSystem`: `GET /nodes/{nodeId}/system`
@@ -166,6 +202,24 @@ crate::operations::operations! {
     read_node_log: READ_NODE_LOG
         (node_id) query [options: ReadNodeLogOptions]
         -> crate::types::NodeLog;
+    /// Read the network settings of one machine.
+    ///
+    /// `getNodeNetwork`: `GET /nodes/{nodeId}/system/network`
+    get_node_network: GET_NODE_NETWORK
+        (node_id)
+        -> crate::types::NodeNetwork;
+    /// Try new network settings on one machine.
+    ///
+    /// `setNodeNetwork`: `PUT /nodes/{nodeId}/system/network`
+    set_node_network: SET_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Keep the new network settings of one machine.
+    ///
+    /// `keepNodeNetwork`: `POST /nodes/{nodeId}/system/network/keep`
+    keep_node_network: KEEP_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkKeepRequest]
+        -> crate::types::NodeSystemReceipt;
     /// Restart one machine.
     ///
     /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
@@ -208,6 +262,42 @@ crate::operations::operations! {
     get_node_usage: GET_NODE_USAGE
         (node_id)
         -> crate::types::NodeUsage;
+    /// Read the priority levels a project may choose.
+    ///
+    /// `getProjectPriority`: `GET /organisations/{organisationId}/projects/{projectId}/priority`
+    get_project_priority: GET_PROJECT_PRIORITY
+        (organisation_id, project_id)
+        -> crate::types::ProjectPriority;
+    /// Set the highest priority level a project may choose.
+    ///
+    /// `setProjectPriorityMaximum`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/maximum`
+    set_project_priority_maximum: SET_PROJECT_PRIORITY_MAXIMUM
+        (organisation_id, project_id) json [body: crate::types::PriorityMaximumPut]
+        -> ();
+    /// Set the priority level of an app, virtual machine or database.
+    ///
+    /// `setWorkPriority`: `PUT /organisations/{organisationId}/projects/{projectId}/priority/work`
+    set_work_priority: SET_WORK_PRIORITY
+        (organisation_id, project_id) json [body: crate::types::WorkPriorityPut]
+        -> ();
+    /// List the changes to settings of a project, newest first.
+    ///
+    /// `listProjectSettingChanges`: `GET /organisations/{organisationId}/projects/{projectId}/setting-changes`
+    list_project_setting_changes: LIST_PROJECT_SETTING_CHANGES
+        (organisation_id, project_id) query [page: ListOptions]
+        -> crate::types::SettingChangePage;
+    /// List the settings of a project with the values in use.
+    ///
+    /// `listProjectSettings`: `GET /organisations/{organisationId}/projects/{projectId}/settings`
+    list_project_settings: LIST_PROJECT_SETTINGS
+        (organisation_id, project_id)
+        -> crate::types::SettingList;
+    /// Change one setting of a project, or go back to the default.
+    ///
+    /// `changeProjectSetting`: `PATCH /organisations/{organisationId}/projects/{projectId}/settings`
+    change_project_setting: CHANGE_PROJECT_SETTING
+        (organisation_id, project_id) if_match [version] json [body: crate::types::SettingPatch]
+        -> ();
     /// Read what runs and what waits for room in a project.
     ///
     /// `getProjectWorkQueue`: `GET /organisations/{organisationId}/projects/{projectId}/work-queue`
@@ -220,6 +310,18 @@ crate::operations::operations! {
     explain_placement: EXPLAIN_PLACEMENT
         () query [options: ExplainPlacementOptions]
         -> crate::types::PlacementExplanation;
+    /// Read the priority levels.
+    ///
+    /// `getPriorityLevels`: `GET /priority-levels`
+    get_priority_levels: GET_PRIORITY_LEVELS
+        ()
+        -> crate::types::PriorityLevels;
+    /// Replace the priority levels.
+    ///
+    /// `setPriorityLevels`: `PUT /priority-levels`
+    set_priority_levels: SET_PRIORITY_LEVELS
+        () if_match [version] json [body: crate::types::PriorityLevelsPut]
+        -> crate::types::PriorityLevels;
     /// Read what runs and what waits for room.
     ///
     /// `getWorkQueue`: `GET /work-queue`

@@ -4,16 +4,17 @@
 //! as soon as the API says that this person may not see it any more.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     rc::Rc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
+use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember, ShownApps};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, WeakEntity, Window,
 };
 
 use super::{
@@ -21,8 +22,8 @@ use super::{
     applying::Waiting,
     details::{self, Joined},
     layout::covers,
-    map::{Answers, Map, Thing},
-    places::Places,
+    map::{uses_volume, Answers, Map, Thing},
+    places::{self, Places},
     provider::{ProjectBlocks, COPY},
     text as words,
 };
@@ -40,15 +41,24 @@ use crate::{
         look::Kind,
         palette::Appearance,
         route::Route,
+        secrets,
         session::Session as SessionState,
-        text,
+        text::{self, secrets as secret_words, volumes as volume_words},
+        volumes,
     },
-    screens::{self, new_service::NewServiceScreen, Navigate},
+    screens::{
+        self,
+        new_service::{NewServiceScreen, Plan},
+        Navigate,
+    },
     service_panel::{self, ServicePanel},
 };
 
 /// The entry in the menu of an empty spot that adds a service there.
 const ADD: &str = "add-service";
+
+/// Opens a dialog that changes a volume.
+type VolumeDialog = fn(screens::volume::Subject, &mut Window, &mut App);
 
 /// The canvas once it has been drawn, and what it knows of the project.
 struct Drawn {
@@ -66,6 +76,10 @@ pub struct ProjectCanvas {
     members: Entity<Live<Vec<ProjectMember>>>,
     admin: Option<bool>,
     things: Entity<Live<ProjectThings>>,
+    /// What the project shows to its members, which tells what they report.
+    apps: Entity<Live<ShownApps>>,
+    /// The services that a member said do not work, by the last answer.
+    reported: BTreeSet<Id>,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
     /// The last answer about them.
@@ -87,13 +101,15 @@ pub struct ProjectCanvas {
     asked: bool,
     /// The panel of the service selected, which reads that service by itself.
     panel: Option<(Id, Entity<ServicePanel>)>,
-    adding: Adding,
+    pub(super) adding: Adding,
     pub(super) waiting: Waiting,
     /// Where the keyboard is when the form of an empty project closes.
     empty: FocusHandle,
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: Places,
+    /// Someone moved only secrets, of which the project keeps no place.
+    strayed: bool,
     saving: Option<MutationId>,
     /// Runs until the moves stop for a moment. Nothing is saved before.
     pause: Option<Task<()>>,
@@ -101,8 +117,7 @@ pub struct ProjectCanvas {
     unsaved: Option<(Wording, bool)>,
     navigate: Navigate,
     /// Hears of a service that was made while its form was out of sight.
-    form_changed: Option<Subscription>,
-    _observing: [Subscription; 7],
+    _observing: [Subscription; 9],
 }
 
 /// Moves that follow each other this closely are saved together, such as
@@ -121,17 +136,20 @@ impl ProjectCanvas {
         let members = live::project_members(organisation, id, cx);
         let things = live::project_things(organisation, id, cx);
         let saved = live::project_places(organisation, id, cx);
+        let apps = api::project_apps(organisation, id, cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| this.follow(cx)),
                 cx.observe(&project, |this, _, cx| this.read_name(cx)),
                 cx.observe(&members, |this, _, cx| this.follow(cx)),
                 cx.observe(&things, |this, _, cx| this.read(cx)),
+                cx.observe(&apps, |this, _, cx| this.read_apps(cx)),
                 cx.observe(&saved, |this, _, cx| this.read_places(cx)),
                 cx.observe(&Mutations::global(cx), |this, _, cx| {
                     this.settle(cx);
                     this.settle_changes(cx);
                 }),
+                cx.observe_self(|this, cx| this.keep_changes(cx)),
                 cx.on_release(Self::save_rest),
             ],
             place: (organisation, id),
@@ -140,6 +158,8 @@ impl ProjectCanvas {
             members,
             admin: None,
             things,
+            apps,
+            reported: BTreeSet::new(),
             nodes: None,
             known_nodes: Vec::new(),
             account: None,
@@ -155,16 +175,17 @@ impl ProjectCanvas {
             saved,
             asked: false,
             places: Places::default(),
+            strayed: false,
             saving: None,
             pause: None,
             unsaved: None,
             navigate,
-            form_changed: None,
         };
         this.follow(cx);
         // Another screen may have read them already.
         this.read_name(cx);
         this.read(cx);
+        this.read_apps(cx);
         this.read_places(cx);
         this
     }
@@ -206,14 +227,30 @@ impl ProjectCanvas {
         &self.known_nodes
     }
 
+    /// Whether the machines are for this person to see.
+    pub(super) fn sees_nodes(&self) -> bool {
+        self.nodes.is_some()
+    }
+
     /// Whether the machines are for this person to see, and not read yet.
     pub(super) fn nodes_unread(&self) -> bool {
-        self.nodes.is_some() && self.known_nodes.is_empty()
+        self.sees_nodes() && self.known_nodes.is_empty()
     }
 
     /// What was read last.
     pub(super) fn known_things(&self) -> Option<&ProjectThings> {
         self.known.as_ref().map(|(things, _)| things)
+    }
+
+    /// Whose this canvas is, unless they are not signed in any more. The same
+    /// person goes on after a lost connection.
+    pub(super) fn owner(&self, cx: &App) -> Option<Id> {
+        let session = self.session.read(cx);
+        let here = match session.state().me() {
+            Some(me) => Some(me.account.id) == self.account,
+            None => session.is_reconnecting(),
+        };
+        self.account.filter(|_| here)
     }
 
     /// Whether what is known may be old.
@@ -269,7 +306,10 @@ impl ProjectCanvas {
 
     /// Someone goes to another screen.
     pub fn leave(&self, cx: &mut App) {
-        self.adding.leave(cx);
+        if let Some((_, panel)) = &self.panel {
+            let tile = panel.read(cx).service().read(cx).tile().clone();
+            tile.update(cx, |tile, cx| tile.leave(cx));
+        }
     }
 
     /// Whether the form for a new service can be beside what is shown.
@@ -280,49 +320,77 @@ impl ProjectCanvas {
     /// Opens the form for a service, whose block goes to `at` or else to a
     /// free place. It stays open while blocks are selected.
     fn add(&mut self, at: Option<BlockPosition>, window: &mut Window, cx: &mut Context<Self>) {
-        // The block of the last one still holds its spot.
-        if self.adding.made().is_some() {
-            return;
-        }
-        let canvas = cx.weak_entity();
-        let elsewhere = self.navigate.clone();
-        let navigate: Navigate = Rc::new(move |to, window, cx| match to {
-            // Where the form goes when it is given up.
-            Route::Services => Self::close_form(&canvas, window, cx),
-            Route::Service(_, _, service) => {
-                let _ = canvas.update(cx, |canvas, cx| canvas.finish(service, true, cx));
-                Self::close_form(&canvas, window, cx);
+        let id = match self.adding.unfinished() {
+            Some(id) => {
+                self.adding.open(id, Some(window), cx);
+                id
             }
-            to => elsewhere(to, window, cx),
-        });
-        self.adding.open(self.place, navigate, window, cx);
-        if let Some(form) = self.adding.form().filter(|_| self.form_changed.is_none()) {
-            let changed = cx.observe(form, |canvas, form, cx| {
-                if let Some(service) = form.update(cx, |form, _| form.take_unseen()) {
-                    canvas.finish(service, false, cx);
-                    canvas.draw(cx);
-                } else if canvas.adding.give_up(cx) {
-                    canvas.draw(cx);
-                }
-            });
-            self.form_changed = Some(changed);
-        }
-        let (map, shown) = (self.map(), self.shown(cx));
-        self.adding.at = at.filter(|at| !covers(&map, &shown, Thing::New, *at));
+            None => self.plan_service(window, cx),
+        };
+        let thing = Thing::Service(id);
+        let (map, taken) = (self.map(), self.taken(cx));
+        let at = at.filter(|at| !covers(&map, &taken, thing, *at));
+        self.adding.at = at.map(|at| (id, at));
         self.draw(cx);
-        self.select(Thing::New, cx);
+        self.select(thing, cx);
     }
 
-    /// The service of the form was made, so the project is read again for it.
-    fn finish(&mut self, service: Id, awaited: bool, cx: &mut Context<Self>) {
-        self.adding.finish(service, awaited, cx);
-        self.things.update(cx, |things, cx| things.reload(cx));
+    /// Opens an empty form for a service that is not in the project.
+    fn plan_service(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Id {
+        let id = api::new_id();
+        let canvas = cx.weak_entity();
+        let elsewhere = self.navigate.clone();
+        let closing = canvas.clone();
+        let navigate: Navigate = Rc::new(move |to, window, cx| match to {
+            // Where the form goes when it is given up.
+            Route::Services => Self::close_form(&closing, window, cx),
+            to => elsewhere(to, window, cx),
+        });
+        let dropping = canvas.clone();
+        let plan = Plan {
+            add: Rc::new(move |window, cx| {
+                let _ = canvas.update(cx, |canvas, cx| canvas.adding.add(id, cx));
+                Self::close_form(&canvas, window, cx);
+            }),
+            drop: Rc::new(move |window, cx| {
+                let _ = dropping.update(cx, |canvas, _| canvas.adding.take_back(id));
+                Self::close_form(&dropping, window, cx);
+            }),
+            added: false,
+        };
+        let place = self.place;
+        let form =
+            cx.new(|cx| NewServiceScreen::new(place, navigate, window, cx).beside_canvas(plan));
+        let changed = cx.observe(&form, |_, _, cx| cx.notify());
+        self.adding.plan(id, form, changed, cx);
+        self.adding.open(id, None, cx);
+        id
+    }
+
+    /// The form of a planned service is open while its block is selected.
+    fn follow_selection(&mut self, cx: &mut Context<Self>) {
+        let selected = match self.selected(cx) {
+            Some(Thing::Service(id)) if self.adding.is_added(id) => Some(id),
+            _ => None,
+        };
+        let opened = self.adding.opened();
+        if let Some(id) = selected {
+            self.adding.open(id, None, cx);
+        } else if opened.is_some_and(|id| self.adding.is_added(id)) {
+            self.adding.close();
+        }
+        // The block of one that was not added goes with its form.
+        if self.adding.opened() != opened {
+            self.draw(cx);
+        }
     }
 
     /// Closes the form. The keyboard goes on at what the form was beside.
     fn close_form(canvas: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
         let _ = canvas.update(cx, |canvas, cx| {
-            canvas.adding.close(cx);
+            canvas.adding.close();
+            // Selecting its block opens it again.
+            canvas.clear(cx);
             canvas.draw(cx);
             if !canvas.shows_canvas() {
                 canvas.close_canvas();
@@ -337,18 +405,19 @@ impl ProjectCanvas {
 
     fn add_button(&self, cx: &Context<Self>) -> AnyElement {
         let add = cx.listener(|this, _, window, cx| this.add(None, window, cx));
-        let ready = !self.lost && self.adding.made().is_none();
-        kit::action(ADD, words::NEW_SERVICE, None, ready, add).into_any_element()
+        kit::action(ADD, words::NEW_SERVICE, None, !self.lost, add).into_any_element()
     }
 
     /// Forgets what is in the project, and everything made from it.
-    fn forget(&mut self) {
+    fn forget(&mut self, cx: &mut App) {
         self.known = None;
+        self.reported.clear();
         self.lost = false;
-        self.adding.settle();
-        self.waiting = Waiting::default();
+        self.adding = Adding::default();
+        self.forget_changes(cx);
         self.asked = false;
         self.places = Places::default();
+        self.strayed = false;
         self.saving = None;
         self.pause = None;
         self.unsaved = None;
@@ -374,7 +443,7 @@ impl ProjectCanvas {
         if self.account != account {
             // Someone else may sign in, so nothing of this person stays.
             self.account = account;
-            self.forget();
+            self.forget(cx);
             self.nodes = None;
             self.name = None;
             self.admin = None;
@@ -405,17 +474,25 @@ impl ProjectCanvas {
         let things = self.things.read(cx);
         match things.state() {
             LiveState::Loaded(things) => {
-                let made = self.adding.made();
-                if made.is_some_and(|made| !things.services.iter().any(|one| one.id == made)) {
-                    // Someone removed it right away.
-                    self.adding.settle();
-                }
                 self.known = Some((things.clone(), now()));
                 self.lost = false;
+                self.settle_planned(cx);
             }
-            LiveState::Failed(_) if things.refused() => self.forget(),
+            LiveState::Failed(_) if things.refused() => self.forget(cx),
             LiveState::Failed(_) => self.lost = true,
             _ => {}
+        }
+        self.draw(cx);
+    }
+
+    /// Takes in what members report. A read that fails says nothing new.
+    fn read_apps(&mut self, cx: &mut Context<Self>) {
+        let apps = self.apps.read(cx);
+        if let Some(shown) = apps.state().loaded() {
+            let reported = shown.items.iter().filter(|app| app.reported_at.is_some());
+            self.reported = reported.map(|app| app.id).collect();
+        } else if apps.refused() {
+            self.reported.clear();
         }
         self.draw(cx);
     }
@@ -428,15 +505,23 @@ impl ProjectCanvas {
         self.draw(cx);
     }
 
-    /// Where every block of the project is drawn now.
+    /// Where every block is drawn now of which the project keeps the place.
     fn shown(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
+        let mut shown = self.taken(cx);
+        shown.retain(|thing, _| places::is_kept(*thing));
+        shown
+    }
+
+    /// Where a new block can't go: at every block of the project, also one
+    /// of which the project does not keep the place.
+    fn taken(&self, cx: &App) -> BTreeMap<Thing, BlockPosition> {
         let Some(drawn) = &self.drawn else {
             return BTreeMap::new();
         };
         let canvas = drawn.view.read(cx).canvas();
         let blocks = drawn.blocks.all();
         blocks
-            .filter(|(thing, _)| *thing != Thing::New)
+            .filter(|(thing, _)| !self.is_planned(*thing))
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect()
     }
@@ -560,52 +645,62 @@ impl ProjectCanvas {
             vms: &things.vms,
             volumes: &things.volumes,
             routes: &things.routes,
+            secrets: &things.secrets,
             hostnames: Some(&things.hostnames),
             nodes: &self.known_nodes,
         });
-        let made = self.adding.made().map(Thing::Service);
-        if !made.is_some_and(|made| map.blocks.contains_key(&made)) {
-            let coming = self.adding.block().cloned();
-            map.blocks.extend(coming.map(|block| (Thing::New, block)));
+        for service in &self.reported {
+            map.report(*service);
+        }
+        for (id, block) in self.adding.blocks() {
+            map.blocks.insert(Thing::Service(id), block.clone());
+            map.planned.insert(Thing::Service(id));
         }
         map
+    }
+
+    fn is_planned(&self, thing: Thing) -> bool {
+        matches!(thing, Thing::Service(id) if self.adding.has(id))
+    }
+
+    /// The project was read. A planned service that it has now is one like the
+    /// others, and its place is saved with theirs.
+    fn settle_planned(&mut self, cx: &mut Context<Self>) {
+        let Some((things, _)) = &self.known else {
+            return;
+        };
+        let services = things.services.iter().map(|one| one.id);
+        let there = self.adding.read(services, cx);
+        if there.is_empty() {
+            return;
+        }
+        let shown = self.shown(cx);
+        self.places
+            .moved(there.iter().map(|(id, _)| Thing::Service(*id)), &shown);
+        self.save_soon(cx);
+        self.tell_made(&there, cx);
     }
 
     /// Makes the canvas the same as what is known.
     pub(super) fn draw(&mut self, cx: &mut Context<Self>) {
         let map = self.map();
         let shows = map.clone();
-        // What was just made takes the place of the block that it was.
-        let made = self.adding.made().map(Thing::Service);
-        let made = made.filter(|made| self.drawn.is_some() && map.blocks.contains_key(made));
-        if let (Some(made), Some(drawn)) = (made, &self.drawn) {
-            let block = drawn.blocks.block(Thing::New);
-            let canvas = drawn.view.read(cx).canvas();
-            if let Some(at) = block.and_then(|block| canvas.block_position(block)) {
-                let mut shown = self.shown(cx);
-                shown.insert(made, at);
-                self.places.moved([made], &shown);
-                self.save_soon(cx);
-            }
-        }
+
         if let Some(drawn) = &mut self.drawn {
             drawn.blocks.set_stale(self.lost);
-            let refusal = if self.lost {
-                Some(words::STALE)
-            } else {
-                let arriving = self.adding.made().filter(|_| made.is_none());
-                arriving.map(|_| words::ARRIVING)
-            };
             let add = Command {
                 name: ADD,
                 label: words::NEW_SERVICE.into(),
-                answer: refusal.map_or(Ok(()), |why| Err(Refusal::new(why))),
+                answer: match self.lost {
+                    true => Err(Refusal::new(words::STALE)),
+                    false => Ok(()),
+                },
             };
             let view = &drawn.view;
             view.update(cx, |view, _| view.set_commands(vec![add]));
             let (blocks, mut places) = (&mut drawn.blocks, self.places.all());
             let chosen = self.adding.at.take();
-            places.extend(chosen.map(|at| (Thing::New, at)));
+            places.extend(chosen.map(|(id, at)| (Thing::Service(id), at)));
             let shown = drawn.view.update(cx, |view, cx| {
                 view.update(cx, |canvas| blocks.show(map, &places, canvas))
             });
@@ -616,13 +711,6 @@ impl ProjectCanvas {
         }
         if self.drawn.is_some() {
             self.draw_changes(&shows, cx);
-        }
-        if let Some(made) = made {
-            let awaited = self.adding.awaited();
-            self.adding.settle();
-            if awaited {
-                self.select(made, cx);
-            }
         }
         cx.notify();
     }
@@ -644,8 +732,8 @@ impl ProjectCanvas {
                 _events: events,
             });
             self.draw(cx);
-            if self.adding.is_open() {
-                self.select(Thing::New, cx);
+            if let Some(id) = self.adding.opened() {
+                self.select(Thing::Service(id), cx);
             }
         }
         let drawn = self.drawn.as_mut().expect("an empty canvas shows any map");
@@ -670,21 +758,31 @@ impl ProjectCanvas {
         match event {
             CanvasEvent::Open(block) => {
                 let to = drawn.blocks.thing(*block);
+                if let Some(Thing::Service(id)) = to.filter(|thing| self.is_planned(*thing)) {
+                    self.adding.open(id, Some(window), cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(to) = to.and_then(|thing| self.screen(thing)) {
                     (self.navigate)(to, window, cx);
                 }
             }
             CanvasEvent::Moved(blocks) => {
                 let moved = blocks.iter().filter_map(|block| drawn.blocks.thing(*block));
+                let moved: Vec<_> = moved.collect();
+                let secret = |thing: &Thing| matches!(thing, Thing::Secret(_));
+                // Beside a service that moved along, it stands well next time too.
+                self.strayed |= !moved.is_empty() && moved.iter().all(secret);
                 // The block of a service that is being made has no place in the
                 // project yet.
-                let moved: Vec<_> = moved.filter(|thing| *thing != Thing::New).collect();
+                let moved = moved.into_iter().filter(|thing| places::is_kept(*thing));
+                let moved: Vec<_> = moved.filter(|thing| !self.is_planned(*thing)).collect();
                 if !moved.is_empty() {
                     let shown = self.shown(cx);
                     self.places.moved(moved, &shown);
                     self.save_soon(cx);
-                    cx.notify();
                 }
+                cx.notify();
             }
             CanvasEvent::BlockCommand { name, block } if *name == COPY => {
                 let thing = drawn.blocks.thing(*block);
@@ -696,9 +794,12 @@ impl ProjectCanvas {
             CanvasEvent::Command { name, at } if *name == ADD => self.add(Some(*at), window, cx),
             CanvasEvent::Drafted(line) => self.drafted(*line, window, cx),
             CanvasEvent::Removing(_) | CanvasEvent::Withdrawn => self.redrawn(cx),
+            CanvasEvent::Selected => {
+                self.follow_selection(cx);
+                cx.notify();
+            }
             // A block itself may not be changed here yet: it refuses it.
-            CanvasEvent::Selected
-            | CanvasEvent::Folded { .. }
+            CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }
@@ -713,16 +814,16 @@ impl ProjectCanvas {
             Thing::Service(id) => Some(Route::Service(organisation, project, id)),
             Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
             Thing::Vm(id) => Some(Route::Vm(organisation, project, id)),
-            Thing::Volume(_) | Thing::New => None,
+            Thing::Volume(_) | Thing::Secret(_) => None,
         }
     }
 
     fn open(&self, thing: Thing, label: &str) -> Option<AnyElement> {
-        let to = self.screen(thing)?;
+        let to = self.screen(thing).filter(|_| !self.is_planned(thing))?;
         let navigate = self.navigate.clone();
         let id = match thing {
             Thing::Route(id) | Thing::Service(id) | Thing::Vm(id) | Thing::Volume(id) => id,
-            Thing::New => return None,
+            Thing::Secret(_) => return None,
         };
         let button = kit::action(
             ElementId::Name(format!("open-{id}").into()),
@@ -784,7 +885,7 @@ impl ProjectCanvas {
     /// Whether the canvas is on screen, and not the list or a message.
     fn shows_canvas(&self) -> bool {
         let known = self.known.as_ref();
-        let coming = self.adding.block().is_some();
+        let coming = self.adding.blocks().next().is_some();
         let filled = known.is_some_and(|(things, _)| coming || !things.is_empty());
         self.admin == Some(true) && !self.list && filled
     }
@@ -800,6 +901,7 @@ impl ProjectCanvas {
         let texts = match failed {
             Some(wording) => vec![words::NOT_SAVED.into(), wording.what.to_string()],
             None if self.places.only_here() => vec![words::NOT_KEPT.into()],
+            None if self.strayed => vec![words::SECRET_NOT_KEPT.into()],
             None => return None,
         };
         let again = failed.is_some().then(|| {
@@ -898,7 +1000,12 @@ impl ProjectCanvas {
                 .filter(|(thing, _)| belongs(thing))
                 .map(|(thing, block)| {
                     let state = block.state.as_ref().map(|state| state.text.as_str());
-                    let beside: Vec<_> = state.into_iter().chain(block.detail.as_deref()).collect();
+                    let rows = block.rows.iter().filter_map(|row| match row {
+                        BlockRow::Text { name, value } => Some(format!("{name}: {value}")),
+                        BlockRow::Meter { .. } | BlockRow::Chart(_) => None,
+                    });
+                    let state = state.into_iter().chain(block.detail.as_deref());
+                    let beside: Vec<_> = state.map(str::to_owned).chain(rows).collect();
                     let beside = beside.join(". ");
                     ListRow {
                         main: block.label.clone(),
@@ -930,6 +1037,9 @@ impl ProjectCanvas {
             .children(part("volumes", words::VOLUMES, |thing| {
                 matches!(thing, Thing::Volume(_))
             }))
+            .children(part("secrets", words::SECRETS, |thing| {
+                matches!(thing, Thing::Secret(_))
+            }))
             .into_any_element()
     }
 
@@ -939,6 +1049,83 @@ impl ProjectCanvas {
         let mut selection = drawn.view.read(cx).selection();
         let block = selection.next().filter(|_| selection.next().is_none())?;
         drawn.blocks.thing(block)
+    }
+
+    /// How full a volume is, and what a person can do with it.
+    fn volume(&self, thing: Thing, name: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Thing::Volume(id) = thing else {
+            return None;
+        };
+        let (things, _) = self.known.as_ref()?;
+        let volume = things.volumes.iter().find(|volume| volume.id == id)?;
+        let used = self.uses(id, things);
+        let space = screens::volume::space(volume, cx);
+        let (organisation, project) = self.place;
+        let button = |key: &'static str, label, spoken, dialog: VolumeDialog, unused: bool| {
+            let things = self.things.clone();
+            let subject = screens::volume::Subject {
+                volume: volume.clone(),
+                name: name.into(),
+                newest: Self::newest(id, unused, cx),
+                reload: Rc::new(move |cx: &mut App| {
+                    things.update(cx, |things, cx| things.reload(cx));
+                    live::reload_volumes(organisation, project, cx);
+                }),
+            };
+            let open = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                dialog(subject.clone(), window, cx);
+            };
+            kit::action(key, label, Some(spoken), !self.lost, open).into_any_element()
+        };
+        let mut buttons = Vec::new();
+        if volumes::grows(volume) {
+            let spoken = volume_words::grow_name(name);
+            let grow = screens::volume::grow;
+            buttons.push(button("grow", volume_words::GROW, spoken, grow, false));
+        }
+        if volumes::changes(volume) {
+            let spoken = volume_words::named(volume_words::RENAME, name);
+            let rename = screens::volume::rename;
+            buttons.push(button(
+                "rename",
+                volume_words::RENAME,
+                spoken,
+                rename,
+                false,
+            ));
+        }
+        let removes = volumes::removes(volume, used);
+        if removes {
+            let spoken = volume_words::named(volume_words::REMOVE, name);
+            let remove = screens::volume::remove;
+            buttons.push(button("remove", volume_words::REMOVE, spoken, remove, true));
+        }
+        let in_use = !removes && volumes::changes(volume) && volume.drift.is_none();
+        let in_use =
+            in_use.then(|| kit::paragraphs("in-use", vec![volume_words::IN_USE.into()], cx));
+        let buttons = (!buttons.is_empty()).then(|| kit::row("volume-actions", buttons));
+        let part = div().flex().flex_col().gap_3().children(space);
+        Some(part.children(buttons).children(in_use).into_any_element())
+    }
+
+    /// Whether something names a volume, or is about to: the edit of a service
+    /// does not ask whether the volume is still there.
+    fn uses(&self, volume: Id, things: &ProjectThings) -> bool {
+        uses_volume(volume, &things.services, &things.vms) || self.waiting.attaches(volume)
+    }
+
+    /// Reads a volume as it is by then. With `unused`, there is none once
+    /// something uses it.
+    fn newest(id: Id, unused: bool, cx: &Context<Self>) -> screens::volume::Newest {
+        let canvas = cx.weak_entity();
+        Rc::new(move |cx| {
+            let canvas = canvas.upgrade()?;
+            let canvas = canvas.read(cx);
+            let (things, _) = canvas.known.as_ref()?;
+            let used = unused && canvas.uses(id, things);
+            let volume = things.volumes.iter().find(|volume| volume.id == id);
+            volume.filter(|_| !used).cloned()
+        })
     }
 
     /// The panel of a service. It stays as long as the service is selected,
@@ -983,11 +1170,56 @@ impl ProjectCanvas {
         self.known_details(selected?, cx)
     }
 
+    /// What can be done with a secret: it gets a new value, and one that no
+    /// service uses can be deleted.
+    fn secret(&self, id: Id, cx: &App) -> Option<AnyElement> {
+        let (things, _) = self.known.as_ref()?;
+        let secret = things.secrets.iter().find(|secret| secret.id == id)?;
+        let readers = secrets::readers_of(id, &things.services);
+        let (organisation, project) = self.place;
+        let (place, version) = ((organisation, project, id), secret.version);
+        let reload: screens::secrets::Reload =
+            Rc::new(move |cx| live::reload_secrets(organisation, project, cx));
+        let label = |words| Some(secret_words::named(words, &secret.name));
+        let replace = {
+            let note = secret_words::replacing_for_all(&secret.name, &readers);
+            let reload = reload.clone();
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let (note, reload) = (note.clone(), reload.clone());
+                screens::secrets::replace(place, version, note, reload, window, cx);
+            }
+        };
+        let words = secret_words::REPLACE;
+        let replace = kit::action("replace", words, label(words), !self.lost, replace);
+        let mut actions = vec![replace.into_any_element()];
+        if readers.is_empty() {
+            let name = secret.name.clone();
+            let delete = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let (name, reload) = (name.clone(), reload.clone());
+                screens::secrets::delete(place, version, name, reload, window, cx);
+            };
+            let words = secret_words::DELETE;
+            let delete = kit::action("delete", words, label(words), !self.lost, delete);
+            actions.push(delete.into_any_element());
+        }
+        let later = (!readers.is_empty())
+            .then(|| details::quiet("delete-later", secret_words::DELETE_LATER, cx));
+        let part = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(kit::row("secret-actions", actions))
+            .children(later);
+        Some(part.into_any_element())
+    }
+
     /// What the canvas itself knows of anything but a service.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {
+            // The space of a volume is drawn by itself.
+            BlockRow::Meter { .. } if matches!(thing, Thing::Volume(_)) => None,
             BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
                 Some((name.clone(), value.clone()))
             }
@@ -1026,9 +1258,14 @@ impl ProjectCanvas {
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
             address.map(details::address),
+            self.volume(thing, &shown.label, cx),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),
+            match thing {
+                Thing::Secret(id) => self.secret(id, cx),
+                _ => None,
+            },
         ];
         let parts = div()
             .flex()
@@ -1062,8 +1299,8 @@ impl Render for ProjectCanvas {
         if !self.shows_canvas() {
             self.panel = None;
         }
-        if self.adding.is_open() && !self.may_add() {
-            self.adding.close(cx);
+        if self.adding.opened().is_some() && !self.may_add() {
+            self.adding.close();
             self.draw(cx);
         }
         // What is typed in the form shows on the canvas at once.
@@ -1098,7 +1335,7 @@ impl Render for ProjectCanvas {
                 return frame.child(padded(content));
             }
         };
-        let empty = known.is_empty() && self.adding.block().is_none();
+        let empty = known.is_empty() && self.adding.blocks().next().is_none();
         let canvas = self.shows_canvas();
         let frame = frame.when(self.lost, |frame| frame.child(self.old(since, cx)));
         if empty {
@@ -1123,7 +1360,7 @@ impl Render for ProjectCanvas {
         let low = kit::is_low(window, cx);
         // The keys of the canvas are of no use while the form is filled in, and
         // it needs all the room there is.
-        if self.adding.is_open() && kit::is_narrow(window, cx) {
+        if self.adding.opened().is_some() && kit::is_narrow(window, cx) {
             self.panel = None;
             let form = self.form_panel(low, cx);
             let form = div().size_full().flex().justify_center().children(form);
