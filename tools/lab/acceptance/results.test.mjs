@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { unrun } from './results.mjs';
+
+test('three-node inventory marks every check not run and supports individual groups', () => {
+  const results = unrun('all', 'no guests');
+  const counts = {A: 9, B: 3, C: 6, D: 5, E: 5, F: 3, G: 5, H: 8};
+  assert.equal(results.length, 44);
+  assert.equal(new Set(results.map(({group, check}) => `${group}:${check}`)).size, results.length);
+  for (const [group, count] of Object.entries(counts)) {
+    const selected = unrun(group, 'no guests');
+    assert.equal(selected.length, count);
+    assert.deepEqual(selected, results.filter(result => result.group === group));
+  }
+  assert.ok(results.every(result => result.status === 'not run' && result.reason === 'no guests'));
+});
+
+test('three-node inventory rejects unsupported group names', () => {
+  for (const invalid of ['', 'a', 'ABC', 'constructor', '../lab']) {
+    assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through H/);
+  }
+});

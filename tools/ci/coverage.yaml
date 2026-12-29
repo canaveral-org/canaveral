@@ -1151,6 +1151,17 @@ coverage:
           - "lab::phase1 pause expiry guest removes only the request its nonce wrote, idempotently and after an interrupted create"
           - "lab::phase1 pause expiry guest reads the mesh kernel deadline and classifies pings without their text"
           - "lab::phase1 pause expiry entry point refuses without the phase1 lab profile or owned slots before any guest call"
+  - capabilities:
+      - feature:lab_three_node_acceptance_results
+    checks:
+      - job: core/lab-linux
+        tests:
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
+      - job: core/lab-macos
+        tests:
+          - "lab::three-node inventory marks every check not run and supports individual groups"
+          - "lab::three-node inventory rejects unsupported group names"
   # The service upgrade rehearsal runs tools/lab/service-upgrade-guest.sh against
   # a fake guest and grades its evidence. It proves the helper and the grader,
   # not a guest, containerd, the registry or either release.
