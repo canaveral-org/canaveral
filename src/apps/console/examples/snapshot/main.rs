@@ -16,7 +16,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --route <name>         The screen, such as cluster or virtual-machines, or
                          pieces for every shared piece on one sheet, or
                          placement, organisation, canvas, project, service,
-                         new-service, vm, request or route for one of the fake
+                         new-service, vm, request, simulator or route for one
+                         of the fake
                          API's, or node:ID, project:ID/ID, canvas:ID/ID and so
                          on for a real one
                          [connection]

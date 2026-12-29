@@ -358,3 +358,42 @@ async fn each_shell_gets_a_script_for_both_names() {
     let output = canaveral(home.path(), &["completion", "tcsh"]).await;
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_login_needs_no_account_id() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(Mutex::new(Vec::new()));
+    let api = serve(sessions.clone()).await;
+    let password = home.path().join("password");
+    std::fs::write(&password, "secret\n").unwrap();
+    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let password = password.to_str().unwrap();
+    let login = async |api: &str, account: &[&str]| {
+        let words = [
+            &["--api", api, "login"],
+            account,
+            &["--password-file", password],
+        ];
+        canaveral(home.path(), &words.concat()).await
+    };
+
+    // Nobody signed in yet, so there is no account to choose, and nothing is sent.
+    let refused = login(&api, &[]).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("account ID"));
+    assert!(sessions.lock().unwrap().is_empty());
+
+    json(&login(&api, &["00000000-0000-0000-0000-000000000007"]).await);
+    json(&canaveral(home.path(), &["--api", &api, "logout"]).await);
+    json(&login(&api, &[]).await);
+    assert_eq!(sessions.lock().unwrap().len(), 2);
+    let profiles = ProfileStore::new(state(home.path()).join("profiles"));
+    let saved = profiles.get(&ProfileName::default_profile()).unwrap();
+    let account = saved.unwrap().account.unwrap().to_string();
+    assert_eq!(account, "00000000-0000-0000-0000-000000000007");
+
+    // Another address is another cluster.
+    let other = serve(sessions.clone()).await;
+    assert_eq!(login(&other, &[]).await.status.code(), Some(2));
+    assert_eq!(sessions.lock().unwrap().len(), 2);
+}
