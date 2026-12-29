@@ -14382,6 +14382,14 @@ coverage:
           - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
           - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
   - capabilities:
+      - feature:container-look-on-one-engine-connection
+    checks:
+      - job: core/container-native
+        tests:
+          - canaveral_container::native::rpc::tests::a_look_asks_everything_on_one_connection_and_never_reaches_another_engine
+          - canaveral_container::native::rpc::tests::a_call_with_one_answer_refuses_several
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - feature:container-replica-process-share
     checks:
       - job: core/container-native
