@@ -22,6 +22,7 @@ pub enum Resource {
     Node(Node),
     NodeDefaults(NodeDefaults),
     PriorityLevels(Box<PriorityLevels>),
+    SettingChange(Box<crate::settings::SettingChange>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
@@ -73,6 +74,7 @@ impl Resource {
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
             Self::PriorityLevels(value) => value.version,
+            Self::SettingChange(_) => 1,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
@@ -99,6 +101,7 @@ impl Resource {
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
             Self::PriorityLevels(value) => value.version = version,
+            Self::SettingChange(_) => unreachable!("setting changes are append-only"),
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
@@ -515,6 +518,15 @@ pub enum Mutation {
     SetNodeDefaults {
         roles: NodeRoles,
         budgets: NodeBudgets,
+    },
+    ChangeJoinDefaults {
+        roles: NodeRoles,
+        budgets: NodeBudgets,
+    },
+    ChangeSetting {
+        place: crate::settings::SettingsPlace,
+        key: String,
+        edit: crate::settings::SettingEdit,
     },
     SetPriorityLevels {
         edit: Box<PriorityLevelsEdit>,

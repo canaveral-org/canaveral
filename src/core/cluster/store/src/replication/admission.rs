@@ -211,6 +211,8 @@ mod tests {
             | "cancel_ephemeral"
             | "configure_node"
             | "create_join_token"
+            | "change_join_defaults"
+            | "change_setting"
             | "create_organisation"
             | "create_organisation_member"
             | "create_permanent"
@@ -527,7 +529,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 139, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 141, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

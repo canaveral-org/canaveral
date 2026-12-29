@@ -1934,7 +1934,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
     Some(match mutation {
         Mutation::ReportInventory { .. } => Report,
         Mutation::ConfigureNode { .. } => Configure,
-        Mutation::SetNodeDefaults { .. } => Defaults,
+        Mutation::SetNodeDefaults { .. }
+        | Mutation::ChangeJoinDefaults { .. }
+        | Mutation::ChangeSetting { .. } => Defaults,
         Mutation::CreateJoinToken { .. } => CreateToken,
         Mutation::RevokeJoinToken { .. } => RevokeToken,
         Mutation::EnrolNode { .. } => Enrol,
@@ -4906,6 +4908,8 @@ mod model_tests;
 mod project_role_tests;
 #[path = "secret_tests.rs"]
 mod secret_tests;
+#[path = "settings_tests.rs"]
+mod settings_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 
