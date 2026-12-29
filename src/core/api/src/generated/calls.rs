@@ -1673,6 +1673,17 @@ impl Validate for GetNodeHardwareParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetNodeMaintenanceParams {
+}
+
+impl Validate for GetNodeMaintenanceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetNodeMetricsParams {
     pub node_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1687,6 +1698,19 @@ impl Validate for GetNodeMetricsParams {
         self.since.validate().map_err(|e| e.within("since"))?;
         validate::field(&self.step, "step", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
         self.step.validate().map_err(|e| e.within("step"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetNodeNetworkParams {
+    pub node_id: Id,
+}
+
+impl Validate for GetNodeNetworkParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
         Ok(())
     }
 }
@@ -2415,6 +2439,21 @@ impl Validate for IssueSetupCredentialParams {
 }
 
 pub type IssueSetupCredentialRequest = SetupIssuePut;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeepNodeNetworkParams {
+    pub node_id: Id,
+}
+
+impl Validate for KeepNodeNetworkParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type KeepNodeNetworkRequest = NodeNetworkKeepRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -3404,6 +3443,21 @@ impl Validate for SetNodeDefaultsParams {
 }
 
 pub type SetNodeDefaultsRequest = NodeDefaultsPatch;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetNodeNetworkParams {
+    pub node_id: Id,
+}
+
+impl Validate for SetNodeNetworkParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        Ok(())
+    }
+}
+
+pub type SetNodeNetworkRequest = NodeNetworkRequest;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4406,6 +4460,29 @@ impl AddModelResponse {
     }
 }
 
+/// The successes of `getNodeMaintenance`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetNodeMaintenanceResponse {
+    /// 200
+    Ok(NodeMaintenanceReport),
+}
+
+impl GetNodeMaintenanceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `listNodeMetrics`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListNodeMetricsResponse {
@@ -4759,6 +4836,75 @@ pub enum ReadNodeLogResponse {
 }
 
 impl ReadNodeLogResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getNodeNetwork`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetNodeNetworkResponse {
+    /// 200
+    Ok(NodeNetwork),
+}
+
+impl GetNodeNetworkResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setNodeNetwork`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetNodeNetworkResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl SetNodeNetworkResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `keepNodeNetwork`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum KeepNodeNetworkResponse {
+    /// 200
+    Ok(NodeSystemReceipt),
+}
+
+impl KeepNodeNetworkResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

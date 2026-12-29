@@ -436,6 +436,85 @@ pub fn describe_service_removal(error: &Error) -> Wording {
     }
 }
 
+/// A new size of a volume that is not a whole number of GB, or too large.
+pub const GROWTH_INVALID: Wording = w(
+    "This is not a size that a volume can have.",
+    "Enter a whole number of GB, up to 1024.",
+);
+
+/// A new size of a volume that is not larger than `now`.
+pub fn growth_too_small(now: &str) -> Wording {
+    Wording {
+        what: "A volume can only become larger.".into(),
+        then: format!("Enter more than the {now} that it has now.").into(),
+    }
+}
+
+/// A name of a volume that the contract does not take.
+pub const VOLUME_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as uploads.",
+);
+
+/// The text for a volume that could not be removed.
+pub fn describe_volume_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeReferenced) => w(
+            "A service or virtual machine still has this volume, so it was not removed.",
+            "Take the volume away from it first.",
+        ),
+        Some(ErrorCode::VolumeWriterBusy) => w(
+            "The machine has not let go of this volume yet, so it was not removed.",
+            "Wait a moment, then try again.",
+        ),
+        _ => describe_volume_change(error),
+    }
+}
+
+/// The text for a failed change of a volume.
+pub fn describe_volume_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => w(
+            "The volume changed just before this arrived, so nothing was done.",
+            "Try again. The Console has read it again, and says so if someone else changed it.",
+        ),
+        Some(ErrorCode::Forbidden) => w(
+            "Only admins of this project change its volumes.",
+            "Ask an admin of the project to make the change, or to make you an admin too.",
+        ),
+        Some(ErrorCode::VolumeQuota) => w(
+            "This is more than the volumes of the project may have together.",
+            "Choose a smaller size, or ask an owner to raise the limit.",
+        ),
+        Some(ErrorCode::VolumeContribution) => w(
+            "The machine of this volume does not give this much space to volumes.",
+            "Choose a smaller size, or let the machine give more space to volumes.",
+        ),
+        _ => describe_change(error),
+    }
+}
+
+pub const SIMULATOR_NOT_YOURS: Wording = w(
+    "Only the person who borrowed this simulator can use it.",
+    "Borrow one of your own: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_KEY_GONE: Wording = w(
+    "The key to this simulator was already given out, and it is given once.",
+    "Use it where it was opened first. If that is closed, return this simulator and borrow another one.",
+);
+
+pub const SIMULATOR_ENDED: Wording = w(
+    "The simulator was returned, or its time is up.",
+    "Borrow another one: canaveral simulator borrow.",
+);
+
+pub const SIMULATOR_AWAY: Wording = w(
+    "The Mac with this simulator does not answer.",
+    "Open the screen again in a moment.",
+);
+
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
     "A mesh public key is needed.",
@@ -730,6 +809,24 @@ pub fn describe_restart(error: &Error) -> Wording {
 pub fn describe_service_output(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for the screen of a borrowed simulator that ended or did not open.
+pub fn describe_simulator_screen(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::NotFound | ErrorCode::Forbidden) => SIMULATOR_NOT_YOURS,
+        Some(ErrorCode::LeaseKeyAlreadyIssued | ErrorCode::LeaseKeyClaimRaced) => {
+            SIMULATOR_KEY_GONE
+        }
+        Some(ErrorCode::CapabilityLeaseEnded) => SIMULATOR_ENDED,
+        Some(
+            ErrorCode::CapabilityUnavailable
+            | ErrorCode::CapabilityUnsupported
+            | ErrorCode::CapabilityRemote
+            | ErrorCode::CapabilityChannelLost,
+        ) => SIMULATOR_AWAY,
         _ => describe(error),
     }
 }
