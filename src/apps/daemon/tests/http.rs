@@ -4112,13 +4112,22 @@ async fn cli_output(
     session: &std::path::Path,
     args: &[&str],
 ) -> std::process::Output {
+    cli_output_as(server, session, args, "json").await
+}
+
+async fn cli_output_as(
+    server: &Server,
+    session: &std::path::Path,
+    args: &[&str],
+    format: &'static str,
+) -> std::process::Output {
     let bin = common::client_binary();
     let base = server.base.clone();
     let session = session.to_owned();
     let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     tokio::task::spawn_blocking(move || {
         std::process::Command::new(bin)
-            .args(["--output", "json", "--api", &base])
+            .args(["--output", format, "--api", &base])
             .arg("--session-file")
             .arg(&session)
             .args(&args)

@@ -8867,6 +8867,12 @@ components:
           type: string
         opens:
           $ref: '#/components/schemas/AppTarget'
+        port:
+          description: The name of the service port the app opens, while it accepts client connections.
+          maxLength: 63
+          minLength: 1
+          pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+          type: string
         reportedAt:
           anyOf:
           - $ref: '#/components/schemas/Timestamp'
@@ -14659,7 +14665,7 @@ paths:
       x-domain-binding: Mutation::CreateProject
   /organisations/{organisationId}/projects/{projectId}/apps:
     get:
-      description: Returns every shown app with its current state and the names of the project's admins. It says nothing about the project's other services. Only an admin receives what an app opens and who reported it.
+      description: Returns every shown app with its current state, public address or client port when available, and the names of the project's admins. Only an admin receives the configured target and who reported the app.
       operationId: listShownApps
       responses:
         '200':

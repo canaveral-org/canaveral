@@ -83,6 +83,8 @@ pub fn tone(app: &ShownApp) -> Tone {
 pub enum Opening<'a> {
     /// It opens this address.
     Address(&'a str),
+    /// It opens a private service by its declared port.
+    Private(&'a str),
     /// It works, and the Console cannot reach it: it has no public address.
     NoAddress,
     /// There is nothing to open until it works.
@@ -98,7 +100,11 @@ pub fn opening(app: &ShownApp) -> Opening<'_> {
         {
             Opening::Address(url)
         }
-        (AppState::Works, _) => Opening::NoAddress,
+        (AppState::Works, None) => app
+            .port
+            .as_deref()
+            .map_or(Opening::NoAddress, Opening::Private),
+        (AppState::Works, Some(_)) => Opening::NoAddress,
         _ => Opening::Unavailable,
     }
 }
@@ -247,10 +253,17 @@ mod tests {
             let app = serde_json::from_value(app(state, url, false)).unwrap();
             let found = match opening(&app) {
                 Opening::Address(_) => "opens",
+                Opening::Private(_) => "private",
                 Opening::NoAddress => "no address",
                 Opening::Unavailable => "unavailable",
             };
             assert_eq!(found, expected, "{state} {url:?}");
         }
+        let mut private = app("works", None, false);
+        private["opens"] = serde_json::json!({"kind": "port", "port": "http"});
+        let read = |value| serde_json::from_value(value).unwrap();
+        assert_eq!(opening(&read(private.clone())), Opening::NoAddress);
+        private["port"] = serde_json::json!("web");
+        assert_eq!(opening(&read(private)), Opening::Private("web"));
     }
 }
