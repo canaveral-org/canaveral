@@ -30294,6 +30294,262 @@
         "x-domain-binding": "Mutation::ManagePermanent"
       }
     },
+    "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/screen": {
+      "get": {
+        "description": "Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.\nThe bytes are RFB 3.8, as a VNC viewer speaks it, and carry the picture, the mouse and\nthe keyboard. RFB asks for no password here: the API checks the caller.\n\nThe screen is there as soon as the virtual machine runs, before its system has started,\nand needs nothing inside it. Whoever has it can do anything a person at the machine can.\nA virtual machine that is off is refused with client_no_healthy_copy.\n\nThe connection ends as soon as the caller may no longer operate the virtual machine, or\nit stops.\n",
+        "operationId": "openVmScreen",
+        "parameters": [
+          {
+            "description": "Must offer canaveral.connect.v1.",
+            "in": "header",
+            "name": "Sec-WebSocket-Protocol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade accepted. The connection to the virtual machine is open."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "426": {
+            "$ref": "#/components/responses/Problem426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Open the screen of a virtual machine over WebSocket",
+        "x-authorization": [
+          {
+            "action": "operate_vm",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::VmTarget",
+        "x-websocket-refusals": {
+          "1013": [
+            "client_copy_lost",
+            "service_clock_unavailable",
+            "unavailable"
+          ],
+          "4400": [
+            "invalid_request",
+            "limit_exceeded"
+          ],
+          "4401": [
+            "unauthenticated",
+            "invalid_credentials"
+          ],
+          "4403": [
+            "forbidden"
+          ],
+          "4404": "not_found"
+        },
+        "x-websocket-subprotocols": {
+          "canaveral.connect.v1": {
+            "binary": true,
+            "control": {
+              "$ref": "#/components/schemas/NetworkControl"
+            },
+            "event": {
+              "$ref": "#/components/schemas/NetworkEvent"
+            },
+            "problem": {
+              "$ref": "#/components/schemas/CapabilityFrame"
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/vms/{resourceId}/ssh": {
+      "get": {
+        "description": "Negotiate canaveral.connect.v1, with the framing, limits and refusals of connectService.\nThe bytes are those of one TCP connection to port 22 of the virtual machine. Its own SSH\nserver then asks for a key, such as one of sshKeys. Terminals, commands and file copies\nall work over it.\n\nA virtual machine without an SSH server, or whose system is still starting, is refused\nwith client_connection_refused. Its screen works meanwhile.\n\nThe connection ends as soon as the caller may no longer operate the virtual machine, or\nit stops.\n",
+        "operationId": "openVmSsh",
+        "parameters": [
+          {
+            "description": "Must offer canaveral.connect.v1.",
+            "in": "header",
+            "name": "Sec-WebSocket-Protocol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade accepted. The connection to the virtual machine is open."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "426": {
+            "$ref": "#/components/responses/Problem426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Reach the SSH server of a virtual machine over WebSocket",
+        "x-authorization": [
+          {
+            "action": "operate_vm",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::VmTarget",
+        "x-websocket-refusals": {
+          "1013": [
+            "client_copy_lost",
+            "service_clock_unavailable",
+            "unavailable"
+          ],
+          "4400": [
+            "invalid_request",
+            "limit_exceeded"
+          ],
+          "4401": [
+            "unauthenticated",
+            "invalid_credentials"
+          ],
+          "4403": [
+            "forbidden"
+          ],
+          "4404": "not_found"
+        },
+        "x-websocket-subprotocols": {
+          "canaveral.connect.v1": {
+            "binary": true,
+            "control": {
+              "$ref": "#/components/schemas/NetworkControl"
+            },
+            "event": {
+              "$ref": "#/components/schemas/NetworkEvent"
+            },
+            "problem": {
+              "$ref": "#/components/schemas/CapabilityFrame"
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
     "/organisations/{organisationId}/projects/{projectId}/volume-snapshots": {
       "get": {
         "operationId": "listVolumeSnapshots",

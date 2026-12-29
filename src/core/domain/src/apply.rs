@@ -2074,6 +2074,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ClientTarget { object, port } => View::ClientTarget(
             endpoint_projection::client_target(reader, identity, object, &port)?,
         ),
+        QueryKind::VmTarget { object, door } => View::ClientTarget(endpoint_projection::vm_target(
+            reader, identity, object, door,
+        )?),
         QueryKind::ServiceEndpoints {
             object,
             consumer,

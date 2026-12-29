@@ -80,6 +80,18 @@ fn restore_bridge_filter(namespace: &std::path::Path) {
     }
 }
 
+impl Host {
+    /// Where this host's side of the project networks is, if not in the
+    /// executor's own namespace.
+    pub(super) fn bridges(&self) -> Result<Option<Arc<File>>, Failure> {
+        let Some(settings) = &self.settings.routed_network else {
+            return Ok(None);
+        };
+        let namespace = File::open(&settings.namespace).map_err(engine_unavailable)?;
+        Ok(Some(Arc::new(namespace)))
+    }
+}
+
 impl Settings {
     pub(super) fn keep_bridges_unfiltered(&self) -> Result<(), Failure> {
         let namespace = self.namespace.clone();
