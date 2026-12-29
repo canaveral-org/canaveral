@@ -255,7 +255,16 @@ mod native {
             },
         );
         scoped.acknowledge_exit(&run).unwrap();
-        scoped.destroy(&prepared.instance).unwrap();
+        // The kernel can still be taking down the cgroups of the lost watchdog.
+        await_condition("the lost watchdog left its cgroup behind", || match scoped
+            .destroy(&prepared.instance)
+        {
+            Err(DriverError::OutcomeUnknown(ErrorCode::CannotVerifyEmptyInstanceCgroup)) => None,
+            result => {
+                result.unwrap();
+                Some(())
+            }
+        });
         assert_removed(root, &run);
     }
 

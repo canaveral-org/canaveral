@@ -97,6 +97,9 @@ pub enum VolumeCondition {
     StaleCopy,
     ManagementDrift,
     NearlyFull,
+    /// The disk of its node has no room for the volume, or for its growth.
+    NodeFull,
+    RestorePending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -116,6 +119,13 @@ pub struct VolumeUsage {
     pub available_bytes: u64,
 }
 
+impl VolumeUsage {
+    /// Less than a tenth free.
+    pub fn nearly_full(&self) -> bool {
+        self.available_bytes < self.total_bytes / 10
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Volume {
@@ -132,6 +142,9 @@ pub struct Volume {
     pub observed: Option<VolumeObservation>,
     #[serde(default)]
     pub usage: Option<VolumeUsage>,
+    /// The snapshot that the volume was filled from when it was made.
+    #[serde(default)]
+    pub restored_from: Option<Uuid>,
     pub conditions: Vec<VolumeCondition>,
 }
 
@@ -211,6 +224,9 @@ pub struct VolumeCopy {
     pub epoch: Version,
     pub attachment: Option<VolumeAttachment>,
     pub dispatch: Option<VolumeDispatch>,
+    /// The node had no room to do `dispatch`. It keeps trying.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_room: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -244,6 +260,9 @@ pub enum VolumeEvent {
     Refused {
         reason: VolumeRefusal,
     },
+    /// The node's disk is full. Nothing changed on it and the operation stays
+    /// open, so this is no answer to it.
+    NoRoom,
     Deleted,
     Observed {
         state: VolumeEngineState,
@@ -329,6 +348,10 @@ pub struct VolumeDispatch {
     pub consumer: Option<PermanentWork>,
     pub operation: VolumeOperation,
     pub proof_id: Option<Uuid>,
+    /// The engine's name of the snapshot that a new volume is filled from
+    /// before its provision is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Uuid>,
     /// The committed target size for Provision and Grow.
     pub size_bytes: Option<u64>,
 }
@@ -409,7 +432,7 @@ pub fn volume_consumer_id(work: PermanentWork) -> Uuid {
     engine_uuid(&work)
 }
 
-fn engine_uuid(identity: &impl Serialize) -> Uuid {
+pub(crate) fn engine_uuid(identity: &impl Serialize) -> Uuid {
     let identity = serde_json::to_vec(identity).expect("serializable engine identity");
     let hash = crate::Fingerprint::of(&identity);
     Uuid::from_bytes(hash.bytes()[..16].try_into().expect("fixed length"))

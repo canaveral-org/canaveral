@@ -71,6 +71,7 @@ pub struct NewServiceScreen {
     port_number: Field,
     port_problem: Option<Wording>,
     check: bool,
+    internet: bool,
     command: Field,
     variables: Vec<Variable>,
     next_row: usize,
@@ -149,6 +150,7 @@ impl NewServiceScreen {
             port_number,
             port_problem: None,
             check: true,
+            internet: false,
             command,
             variables: Vec::new(),
             next_row: 0,
@@ -465,6 +467,7 @@ impl NewServiceScreen {
             memory: &memory,
             ports: &self.all_ports(cx),
             check: self.check,
+            internet: self.internet,
             command: &self.command.value(cx),
             variables: &variables,
         };
