@@ -13,10 +13,11 @@ use canaveral_console::{
     kit,
 };
 use gpui_kit::{
-    canvas, div, point, px, size, App, AppContext as _, Bounds, Context, Entity, IntoElement,
-    Modifiers, MouseButton, MouseDownEvent, MouseEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, PinchEvent, Pixels, PlatformInput, Point, Render, Result, ScrollDelta,
-    ScrollEvent, Styled as _, TitlebarOptions, TouchPhase, Window, WindowBounds, WindowOptions,
+    canvas, div, point, px, size, App, AppContext as _, Bounds, Context, Entity, FileDropEvent,
+    IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseEvent, MouseExitEvent,
+    MouseMoveEvent, MousePressureEvent, MouseUpEvent, ParentElement as _, PinchEvent, Pixels,
+    PlatformInput, Point, Render, Result, ScrollDelta, ScrollEvent, Styled as _, TitlebarOptions,
+    TouchPhase, Window, WindowBounds, WindowOptions,
 };
 
 const BLOCKS: u64 = 500;
@@ -38,15 +39,21 @@ const PHASES: [(&str, f32); 4] = [
 type PointInWindow = Point<Pixels>;
 const WARM_UP: Duration = Duration::from_millis(750);
 const TARGET_DEADLINE: Duration = Duration::from_millis(25);
+/// A person sees one frame that takes longer than this as a stop.
+const STALL: Duration = Duration::from_millis(100);
 /// The zoom that the script ends at.
 const LAST_ZOOM: f32 = 0.7;
 
-/// Tells the events of the script from those of a person. One of those would
-/// end the drag halfway, and the frames after it would be nearly idle.
+/// Tells the events of the script from those of a person. One of those can end
+/// the drag halfway, select every block or look at another part, and then the
+/// numbers are about something else.
 #[derive(Default)]
 struct Input {
     scripted: Cell<bool>,
     disturbed: Cell<bool>,
+    /// Since the warm-up began. A pointer that comes to rest before it changes
+    /// nothing on the canvas.
+    running: Cell<bool>,
 }
 
 impl Input {
@@ -56,13 +63,23 @@ impl Input {
         self.scripted.set(false);
     }
 
-    fn watch<E: MouseEvent>(self: &Rc<Self>, window: &mut Window) {
+    fn watch<E: MouseEvent>(self: &Rc<Self>, only_running: bool, window: &mut Window) {
         let input = self.clone();
         window.on_mouse_event(move |_: &E, _, _, _| {
-            if !input.scripted.get() {
+            if !input.scripted.get() && (input.running.get() || !only_running) {
                 input.disturbed.set(true);
             }
         });
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.disturbed.get() {
+            return Err(io::Error::other(
+                "The mouse, trackpad or keyboard was used. Leave them alone for 15 seconds and run this again.",
+            )
+            .into());
+        }
+        Ok(())
     }
 }
 
@@ -75,9 +92,13 @@ struct Stage {
 impl Stage {
     fn new(window: &mut Window, cx: &mut App) -> Self {
         let sample = crate::samples::many(BLOCKS, LINES);
+        let input = Rc::<Input>::default();
+        let pressed = input.clone();
+        cx.intercept_keystrokes(move |_, _, _| pressed.disturbed.set(true))
+            .detach();
         Self {
             view: cx.new(|cx| CanvasView::new(sample.canvas, window, cx)),
-            input: Rc::default(),
+            input,
         }
     }
 }
@@ -86,11 +107,14 @@ impl Render for Stage {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let input = self.input.clone();
         let listen = move |_, (), window: &mut Window, _: &mut App| {
-            input.watch::<MouseMoveEvent>(window);
-            input.watch::<MouseDownEvent>(window);
-            input.watch::<MouseUpEvent>(window);
-            input.watch::<ScrollEvent>(window);
-            input.watch::<PinchEvent>(window);
+            input.watch::<MouseMoveEvent>(true, window);
+            input.watch::<MouseExitEvent>(true, window);
+            input.watch::<MouseDownEvent>(false, window);
+            input.watch::<MouseUpEvent>(false, window);
+            input.watch::<MousePressureEvent>(false, window);
+            input.watch::<ScrollEvent>(false, window);
+            input.watch::<PinchEvent>(false, window);
+            input.watch::<FileDropEvent>(false, window);
         };
         div()
             .size_full()
@@ -206,6 +230,7 @@ fn wait_until_drawn(
                 }
             })
             .detach();
+        input.running.set(true);
         let motion = Motion::for_phase(0, view.read(cx), window);
         warm_up(view, input, window, Instant::now(), motion, 0.);
     });
@@ -265,7 +290,6 @@ impl Script {
         cx: &mut App,
     ) -> Self {
         let motion = Motion::for_phase(0, view.read(cx), window);
-        input.disturbed.set(false);
         motion.begin(&input, window, cx);
         Self {
             input,
@@ -288,12 +312,7 @@ impl Script {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool> {
-        if self.input.disturbed.get() {
-            return Err(io::Error::other(
-                "The mouse or trackpad was used. Leave them alone for 15 seconds and run this again.",
-            )
-            .into());
-        }
+        self.input.check()?;
         if self.refresh != window.refresh_interval(cx) {
             self.refresh = None;
         }
@@ -346,7 +365,7 @@ impl Script {
             println!("{phase}: {}", summary(times, self.refresh));
         }
         println!(
-            "60 frames per second in every part: {}. That is an average of at least 59, with at most 1% of the frames after more than 25 ms.",
+            "60 frames per second in every part: {}. That is an average of at least 59, at most 1% of the frames after more than 25 ms, and none after more than 100 ms.",
             if self.times.iter().all(|times| holds_60(times)) { "yes" } else { "no" }
         );
         Ok(())
@@ -505,10 +524,14 @@ fn rate(times: &[Duration]) -> f64 {
 }
 
 /// The deadline alone is not enough: at a steady 50 frames per second no frame
-/// is late. A display of 59.94 Hz counts as 60.
+/// is late. The average and the share hide one long stop on a fast display. A
+/// display of 59.94 Hz counts as 60.
 fn holds_60(times: &[Duration]) -> bool {
     let late = times.iter().filter(|&&time| time > TARGET_DEADLINE).count();
-    !times.is_empty() && rate(times) >= 59. && late * 100 <= times.len()
+    !times.is_empty()
+        && rate(times) >= 59.
+        && late * 100 <= times.len()
+        && times.iter().all(|&time| time <= STALL)
 }
 
 fn summary(times: &mut [Duration], refresh: Option<Duration>) -> String {

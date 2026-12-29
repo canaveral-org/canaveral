@@ -1,5 +1,5 @@
 use canaveral_console::canvas::Zoom;
-use gpui_kit::{test::TestWindowExt as _, TestAppContext};
+use gpui_kit::{test::TestWindowExt as _, KeyDownEvent, Keystroke, TestAppContext};
 
 use super::*;
 
@@ -54,7 +54,20 @@ fn sixty_frames_per_second_needs_the_average_and_the_deadline() {
     let stalled = [every(8_333, 290), every(40_000, 10)].concat();
     assert!(rate(&stalled) >= 59.);
     assert!(!holds_60(&stalled));
+    // One late frame in a hundred may be, but not a stop of a second.
+    let once = |micros| [every(8_333, 180), every(micros, 1)].concat();
+    assert!(holds_60(&once(30_000)));
+    assert!(rate(&once(1_000_000)) >= 59.);
+    assert!(!holds_60(&once(1_000_000)));
     assert!(!holds_60(&[]));
+}
+
+fn nudge() -> PlatformInput {
+    PlatformInput::MouseMove(MouseMoveEvent {
+        position: point(px(20.), px(20.)),
+        pressed_button: None,
+        modifiers: Modifiers::none(),
+    })
 }
 
 /// Plays the script, and calls `between` after each frame. Returns the phases
@@ -66,9 +79,16 @@ fn play(
     cx.update(kit::init);
     let window = cx.add_window(|window, cx| Stage::new(window, cx));
     cx.simulate_window_resize(window.into(), size(px(WIDTH), px(HEIGHT)));
+    // What a person does before the warm-up counts, except where the pointer is.
     let stage = window.root(cx).unwrap();
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
+        window.dispatch_event(nudge(), cx);
+        stage.read(cx).input.check().unwrap();
+        stage.read(cx).input.running.set(true);
+    })
+    .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
         let started = Instant::now();
         let (view, input) = {
             let stage = stage.read(cx);
@@ -120,21 +140,50 @@ fn the_window_script_drives_all_four_phases_through_gpui_input(cx: &mut TestAppC
 
 /// A nudge of the real mouse has no button, so the canvas lets the block go.
 #[gpui_kit::test]
-fn a_person_who_moves_the_mouse_stops_the_measurement(cx: &mut TestAppContext) {
-    let error = play(cx, |script, _, events| {
-        if script.phase == 2 && script.progress > 0.5 {
-            events.push(PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(20.), px(20.)),
-                pressed_button: None,
-                modifiers: Modifiers::none(),
-            }));
-        }
-    })
-    .err()
-    .unwrap();
-    assert!(error
-        .to_string()
-        .starts_with("The mouse or trackpad was used."));
+fn a_person_who_uses_the_window_stops_the_measurement(cx: &mut TestAppContext) {
+    let position = point(px(20.), px(20.));
+    let pinch = PlatformInput::Pinch(PinchEvent {
+        position,
+        delta: 0.01,
+        modifiers: Modifiers::none(),
+        phase: TouchPhase::Moved,
+    });
+    let scroll = PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(1.))),
+        ..Default::default()
+    });
+    let press = PlatformInput::MouseDown(MouseDownEvent {
+        position,
+        button: MouseButton::Right,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    });
+    let select_all = PlatformInput::KeyDown(KeyDownEvent {
+        keystroke: Keystroke::parse("cmd-a").unwrap(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    for (phase, event) in [
+        (2, nudge()),
+        (0, pinch),
+        (1, scroll),
+        (3, press),
+        (3, select_all),
+    ] {
+        let error = play(cx, |script, _, events| {
+            if script.phase == phase && script.progress > 0.5 {
+                events.push(event.clone());
+            }
+        })
+        .err()
+        .unwrap();
+        assert!(
+            error.to_string().ends_with("and run this again."),
+            "{event:?}: {error}"
+        );
+    }
 }
 
 #[gpui_kit::test]
