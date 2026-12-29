@@ -32,7 +32,7 @@ icon_assets!(
     Pictures,
     [
         House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
-        Braces, Building2, KeyRound, Users
+        Braces, Building2, Users, KeyRound, Mail
     ]
 );
 
@@ -71,6 +71,10 @@ pub enum Symbol {
     People,
     /// Something that this person may not look into.
     Locked,
+    /// What a program uses to get in.
+    Key,
+    /// What someone needs to join.
+    Invitation,
     /// The text that a resource is written in.
     Json,
     /// A password or a key.
@@ -90,6 +94,8 @@ impl Symbol {
             Symbol::Organisation => IconName::Building2,
             Symbol::People => IconName::Users,
             Symbol::Locked => IconName::Lock,
+            Symbol::Key => IconName::KeyRound,
+            Symbol::Invitation => IconName::Mail,
             Symbol::Json => IconName::Braces,
             Symbol::Secret => IconName::KeyRound,
             Symbol::Kind(Kind::Service) => IconName::Box,

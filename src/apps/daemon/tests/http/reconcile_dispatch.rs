@@ -948,6 +948,7 @@ async fn provisioned_volume(f: &ReconcileFixture, volume: Object, copy_id: Uuid)
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object: volume,
             spec: VolumeSpec {

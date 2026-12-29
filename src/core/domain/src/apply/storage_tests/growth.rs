@@ -2,16 +2,22 @@
 
 use super::*;
 
-const ATTACH: VolumeOperation = VolumeOperation::Attach {
+pub(super) const ATTACH: VolumeOperation = VolumeOperation::Attach {
     exposure: VolumeExposure::Path,
 };
 
 impl Volumes {
-    fn create_named(&mut self, number: u128, name: &str, manager: PermanentManager) -> Applied {
+    pub(super) fn create_named(
+        &mut self,
+        number: u128,
+        name: &str,
+        manager: PermanentManager,
+    ) -> Applied {
         self.send(
             self.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 object: volume_object(self.project, id(number)),
                 spec: VolumeSpec {
                     name: name.into(),
@@ -23,7 +29,7 @@ impl Volumes {
         )
     }
 
-    fn edit(
+    pub(super) fn edit(
         &mut self,
         object: Object,
         name: Option<&str>,
@@ -42,17 +48,17 @@ impl Volumes {
         )
     }
 
-    fn grow(&mut self, object: Object, size_bytes: u64) -> Applied {
+    pub(super) fn grow(&mut self, object: Object, size_bytes: u64) -> Applied {
         self.edit(object, None, Some(size_bytes), PermanentManager::Direct)
     }
 
-    fn delete(&mut self, object: Object) -> Applied {
+    pub(super) fn delete(&mut self, object: Object) -> Applied {
         let version = self.volume(object).version;
         self.send(self.owner, Some(version), Mutation::DeleteVolume { object })
     }
 
     /// A provisioned volume with a service that is using it.
-    fn in_use(&mut self) -> (Object, PermanentWork) {
+    pub(super) fn in_use(&mut self) -> (Object, PermanentWork) {
         let (volume, _) = self.create(300, 4096);
         self.allocate(volume, id(400), HOST);
         self.begin(volume, VolumeOperation::Provision);
@@ -67,7 +73,7 @@ impl Volumes {
         (volume, work)
     }
 
-    fn access(&self, work: PermanentWork) -> VolumeAccess {
+    pub(super) fn access(&self, work: PermanentWork) -> VolumeAccess {
         let View::PermanentExecution(view) = read_as(
             &self.tx,
             Actor::Node(HOST),
@@ -82,7 +88,7 @@ impl Volumes {
         view.volumes.access
     }
 
-    fn stop(&mut self, work: PermanentWork) {
+    pub(super) fn stop(&mut self, work: PermanentWork) {
         let report = ReplicaReport {
             permit_id: work.permit.id,
             replica: work.replica,
@@ -104,7 +110,7 @@ impl Volumes {
         ));
     }
 
-    fn report_usage(&mut self, object: Object, epoch: Version, free: u64) -> Applied {
+    pub(super) fn report_usage(&mut self, object: Object, epoch: Version, free: u64) -> Applied {
         let copy_id = self.copy(object).id;
         self.send(
             Actor::Node(HOST),
@@ -376,4 +382,111 @@ fn only_the_current_writer_reports_how_full_a_volume_is() {
     assert_eq!(f.volume(volume).version, roomy.version);
     f.report_usage(volume, epoch, 399);
     assert_eq!(f.volume(volume).conditions, [VolumeCondition::NearlyFull]);
+}
+
+#[test]
+fn a_volume_says_that_its_node_is_full_until_there_is_room() {
+    let stale = Applied::Rejected(ErrorCode::VolumeReportStale);
+    let full = |f: &Volumes, volume| {
+        let conditions = f.volume(volume).conditions;
+        conditions.contains(&VolumeCondition::NodeFull)
+    };
+    let mut f = Volumes::new();
+    let (volume, _) = f.create(300, 4096);
+    f.allocate(volume, id(400), HOST);
+    f.begin(volume, VolumeOperation::Provision);
+    f.complete(volume, VolumeEvent::NoRoom);
+    assert!(full(&f, volume));
+    let waits = f.volume(volume);
+    let pending = f.copy(volume).dispatch;
+    assert!(pending.is_some());
+    // To say it again changes nothing, so it wakes no watcher.
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), Applied::Empty);
+    assert_eq!(f.volume(volume).version, waits.version);
+    assert_eq!(f.copy(volume).dispatch, pending);
+    f.complete(volume, VolumeEvent::Provisioned { size_bytes: 4096 });
+    assert!(f.volume(volume).conditions.is_empty());
+    // The rows of other volumes stay as an earlier version wrote them.
+    let row = serde_json::to_value(f.copy(volume)).unwrap();
+    assert_eq!(row.get("noRoom"), None);
+
+    // The same for more space under a running service, which keeps running.
+    let mut f = Volumes::new();
+    let (volume, work) = f.in_use();
+    f.begin(volume, ATTACH);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), stale);
+    f.complete(volume, VolumeEvent::Attached);
+    f.grow(volume, 8192);
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::NoRoom);
+    assert_eq!(
+        f.volume(volume).conditions,
+        [VolumeCondition::NodeFull, VolumeCondition::GrowthPending]
+    );
+    assert_eq!(f.access(work), VolumeAccess::Ready);
+    f.complete(volume, VolumeEvent::Grown { size_bytes: 8192 });
+    assert!(f.volume(volume).conditions.is_empty());
+
+    // A delete does not wait for room.
+    let mut f = Volumes::new();
+    let (volume, _) = f.create(300, 4096);
+    f.allocate(volume, id(400), HOST);
+    f.begin(volume, VolumeOperation::Provision);
+    f.complete(volume, VolumeEvent::NoRoom);
+    f.delete(volume);
+    f.begin(volume, VolumeOperation::Delete);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), stale);
+    assert_eq!(f.complete(volume, VolumeEvent::Deleted), Applied::Empty);
+}
+
+#[test]
+fn growth_without_room_does_not_keep_a_service_from_starting() {
+    let mut f = Volumes::new();
+    let (volume, work) = f.in_use();
+    f.begin(volume, ATTACH);
+    f.complete(volume, VolumeEvent::Attached);
+    f.grow(volume, 8192);
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::NoRoom);
+    f.stop(work);
+    let Applied::VolumeDispatch(detach) = f.begin(volume, VolumeOperation::Detach) else {
+        panic!("a growth without room held the detach")
+    };
+    let proof_id = detach.proof_id;
+    f.complete(volume, VolumeEvent::Detached { proof_id });
+    let waits = [VolumeCondition::NodeFull, VolumeCondition::GrowthPending];
+    assert_eq!(f.volume(volume).conditions, waits);
+
+    // Its node tries again without a writer. The next copy of the service does
+    // not wait for that either, and a late answer changes nothing.
+    f.begin(volume, VolumeOperation::Grow);
+    assert_eq!(f.complete(volume, VolumeEvent::NoRoom), Applied::Empty);
+    let late = Mutation::ReportVolume {
+        object: volume,
+        report: f.report(volume, VolumeEvent::Grown { size_bytes: 8192 }),
+    };
+    let mut host = fixture_node(&f.tx, HOST);
+    host.cluster.budgets.permanent.disk_bytes = 8192;
+    put_node(&mut f.tx, host);
+    let workload = f.workload(volume, 1);
+    let next = f.grant(workload, 0);
+    let grant = Mutation::GrantVolumeAttachments { work: next };
+    assert_eq!(f.send(Actor::Node(HOST), None, grant), Applied::Empty);
+    assert_eq!(
+        f.send(Actor::Node(HOST), None, late),
+        Applied::Rejected(ErrorCode::VolumeReportStale)
+    );
+    assert!(matches!(
+        f.begin(volume, ATTACH),
+        Applied::VolumeDispatch(_)
+    ));
+    assert_eq!(f.access(next), VolumeAccess::RequiresAttachment);
+    f.complete(volume, VolumeEvent::Attached);
+    assert_eq!(f.access(next), VolumeAccess::Ready);
+    assert_eq!(f.volume(volume).conditions, waits);
+
+    // Once there is room, it grows under that service.
+    f.begin(volume, VolumeOperation::Grow);
+    f.complete(volume, VolumeEvent::Grown { size_bytes: 8192 });
+    assert!(f.volume(volume).conditions.is_empty());
 }

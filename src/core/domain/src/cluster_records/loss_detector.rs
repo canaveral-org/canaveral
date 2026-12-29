@@ -145,6 +145,27 @@ pub fn protected_host_failover(reader: &dyn Reader) -> StorageResult<bool> {
     }
 }
 
+/// Whether `command` drains or undrains a host of protected VMs. Such a VM
+/// stops as soon as its host drains, so the voters must be able to move it.
+pub fn moves_protected_vms(reader: &dyn Reader, command: &crate::Command) -> StorageResult<bool> {
+    let crate::Command::V2(body) = command;
+    let crate::Mutation::SetNodeDraining { node, .. } = body.mutation else {
+        return Ok(false);
+    };
+    if !protected_host_failover(reader)? {
+        return Ok(false);
+    }
+    let key = RecordKey::Subject(crate::Subject::Object(crate::Object {
+        collection: crate::Collection::Nodes,
+        id: node.node_id,
+    }));
+    Ok(matches!(
+        reader.get(&key)?,
+        Some(Record::Resource(crate::Resource::Node(node)))
+            if node.cluster.roles.host.contains(&crate::HostRole::Vm)
+    ))
+}
+
 impl LossTimingProvenance {
     pub fn qualifies(self, lab: bool) -> bool {
         matches!(

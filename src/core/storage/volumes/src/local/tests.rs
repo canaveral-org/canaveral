@@ -1764,7 +1764,12 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     else {
         panic!("not provisioned")
     };
-    assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    // Linux takes the space at once. Elsewhere the file starts empty.
+    if cfg!(target_os = "linux") {
+        assert!(empty.allocated >= empty.logical, "{empty:?}");
+    } else {
+        assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    }
     let mut holder = attach(&engine);
     let descriptor = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
     let data: Vec<u8> = (0..BLOCK as usize * 64)
@@ -1774,12 +1779,20 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     drop(descriptor);
     assert_eq!(detach(&engine, req(3, 2), &mut holder), detached(2));
     let used = known(&engine).unwrap().usage.unwrap();
-    assert!(used.allocated > empty.allocated, "{used:?}");
+    if cfg!(target_os = "linux") {
+        assert_eq!(used.allocated, empty.allocated);
+    } else {
+        assert!(used.allocated > empty.allocated, "{used:?}");
+    }
     let Outcome::Grown(grown, _) = engine.grow(req(4, 2), empty.logical * 2, NO).unwrap() else {
         panic!("not grown")
     };
     assert_eq!(grown.logical, empty.logical * 2);
-    assert_eq!(grown.allocated, used.allocated);
+    if cfg!(target_os = "linux") {
+        assert!(grown.allocated >= grown.logical, "{grown:?}");
+    } else {
+        assert_eq!(grown.allocated, used.allocated);
+    }
     let mut read = vec![0; data.len()];
     File::open(path(&engine))
         .unwrap()
@@ -1790,6 +1803,110 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
         engine.grow(req(5, 2), empty.logical, NO).unwrap(),
         Outcome::Refused(Refusal::Shrink)
     );
+}
+
+#[test]
+fn a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    let journal = |engine: &LocalVolumes| std::fs::read(engine.root.path.join(JOURNAL)).unwrap();
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert!(known(&engine).is_none());
+    // A repeat asks again and writes nothing, so waiting costs no space.
+    let waits = journal(&engine);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), waits);
+    assert_eq!(
+        engine.provision(req(1, 1), 2 * BLOCK, NO).unwrap(),
+        Outcome::Refused(Refusal::OperationConflict)
+    );
+    let engine = reopen(&engine).unwrap();
+    let made = engine.provision(req(1, 1), BLOCK, NO).unwrap();
+    assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), made);
+
+    engine.root.full.set(true);
+    let before = journal(&engine);
+    assert_eq!(engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap(), no_room);
+    assert_eq!(journal(&engine), before);
+    engine.root.full.set(false);
+    let grown = engine.grow(req(2, 1), 2 * BLOCK, NO).unwrap();
+    assert!(matches!(grown, Outcome::Grown(..)), "{grown:?}");
+    // Where the space is reserved, asking for the same size needs no more.
+    if cfg!(target_os = "linux") {
+        engine.root.full.set(true);
+        let again = engine.grow(req(3, 1), 2 * BLOCK, NO).unwrap();
+        assert!(matches!(again, Outcome::Grown(..)), "{again:?}");
+    }
+}
+
+#[test]
+fn volumes_leave_a_small_part_of_every_disk_free() {
+    use crate::disk::spare;
+    const MIB: u64 = 1 << 20;
+    assert_eq!(spare(4 * MIB), MIB);
+    assert_eq!(spare(20_000 * MIB), 1000 * MIB);
+    assert_eq!(spare(4_000_000 * MIB), 2048 * MIB);
+}
+
+#[test]
+fn a_volume_that_never_fitted_can_be_deleted() {
+    let (_dir, engine) = fixture();
+    let no_room = Outcome::Refused(Refusal::NoRoom);
+    engine.root.full.set(true);
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert_eq!(
+        engine.delete(req(2, 1), NO).unwrap(),
+        Outcome::Refused(Refusal::Missing)
+    );
+    let engine = reopen(&engine).unwrap();
+    // A late repeat must not make the volume that its delete found absent.
+    assert_eq!(engine.provision(req(1, 1), BLOCK, NO).unwrap(), no_room);
+    assert!(!path(&engine).exists());
+    assert!(engine.confirms_unprovisioned_delete(req(2, 1), NO).unwrap());
+}
+
+#[test]
+fn a_provision_that_waited_for_room_survives_a_crash_at_any_step() {
+    for step in 0.. {
+        let (_dir, engine) = fixture();
+        engine.root.full.set(true);
+        engine.provision(req(1, 1), BLOCK, NO).unwrap();
+        engine.root.full.set(false);
+        engine.cut.set(Some(step));
+        if engine.provision(req(1, 1), BLOCK, NO).is_ok() {
+            assert!(step > 4);
+            break;
+        }
+        // Afterwards the volume is there, or its delete can prove it is not.
+        let engine = reopen(&engine).unwrap();
+        let there = path(&engine).exists();
+        let deleted = engine.delete(req(2, 1), NO).unwrap();
+        if there {
+            assert!(matches!(deleted, Outcome::Deleted(_)), "{step} {deleted:?}");
+        } else {
+            assert_eq!(deleted, Outcome::Refused(Refusal::Missing), "{step}");
+            let confirmed = engine.confirms_unprovisioned_delete(req(2, 1), NO);
+            assert!(confirmed.unwrap(), "{step}");
+        }
+        assert!(!path(&engine).exists());
+    }
+}
+
+/// Volumes from before space was reserved have holes.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_attachment_takes_the_space_a_volume_still_misses() {
+    use rustix::fs::{fallocate, FallocateFlags};
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let file = File::options().write(true).open(path(&engine)).unwrap();
+    let holes = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+    fallocate(&file, holes, 0, 8 * BLOCK).unwrap();
+    assert!(usage(&file).unwrap().allocated < 8 * BLOCK);
+    let _holder = attach(&engine);
+    assert!(usage(&file).unwrap().allocated >= 8 * BLOCK);
 }
 
 #[test]

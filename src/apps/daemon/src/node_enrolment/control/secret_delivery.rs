@@ -1,6 +1,6 @@
 //! Hands a starting container its secrets. The dispatcher in `control`
-//! authenticates the host; this module puts the delivery on record, and only
-//! then opens the values.
+//! authenticates the host; this module checks that it has the key, puts the
+//! delivery on record, and only then opens the values.
 
 use super::*;
 
@@ -21,6 +21,7 @@ pub(super) async fn reply(
     let custody = services
         .secrets
         .ok_or(Failure::Api(ErrorCode::Unavailable))?;
+    custody.can_open().await.map_err(Failure::Api)?;
     for _ in 0..ATTEMPTS {
         // Committed every time, also when nothing is new: it proves that this
         // node still leads and that the permit still stands.

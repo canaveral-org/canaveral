@@ -1583,10 +1583,14 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 71 places a service that names a secret only on a host that
-    // delivers it. An entry from before was answered without asking for that.
-    SecretFiles {
-        secret_files: RuleCommand,
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
+    // Before schema 71 a drain of a host with services was refused. Keep
+    // that answer for the entries that were logged then.
+    HostDrain {
+        host_drain: RuleCommand,
     },
     // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
@@ -1683,11 +1687,6 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: vm_settings.forwarded_by,
                 rules: CommandRules::VmSettings,
             },
-            EncodedCommand::SecretFiles { secret_files } => Self::Command {
-                command: Box::new(secret_files.command),
-                forwarded_by: secret_files.forwarded_by,
-                rules: CommandRules::SecretFiles,
-            },
             EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
                 command: Box::new(service_secrets.command),
                 forwarded_by: service_secrets.forwarded_by,
@@ -1702,6 +1701,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            },
+            EncodedCommand::HostDrain { host_drain } => Self::Command {
+                command: Box::new(host_drain.command),
+                forwarded_by: host_drain.forwarded_by,
+                rules: CommandRules::HostDrain,
             },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
@@ -1804,16 +1813,6 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
-                rules: CommandRules::SecretFiles,
-            } => Self::SecretFiles {
-                secret_files: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
                 rules: CommandRules::ServiceSecrets,
             } => Self::ServiceSecrets {
                 service_secrets: RuleCommand {
@@ -1837,6 +1836,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::HostDrain,
+            } => Self::HostDrain {
+                host_drain: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
