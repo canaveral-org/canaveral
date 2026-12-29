@@ -49,7 +49,7 @@ pub fn status(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, Strin
     let recovery = match &diagnostics.loss_retention {
         None => "No extra history is being kept for recovery.",
         Some(retention) if retention.warning => {
-            "The history kept for recovery is close to its limit. At that limit, the installation refuses most new changes until the machines that confirm changes catch up."
+            "The history kept for recovery is close to its limit. At that limit, the installation refuses most new changes until the machines that confirm changes catch up. If the warning persists, check that those machines are online and can reach one another."
         }
         Some(_) => "The machine is keeping extra history for recovery.",
     };
@@ -185,6 +185,7 @@ mod tests {
         assert!(recovery.contains("history kept for recovery is close to its limit"));
         assert!(recovery.contains("refuses most new changes"));
         assert!(recovery.contains("until the machines that confirm changes catch up"));
+        assert!(recovery.contains("check that those machines are online and can reach one another"));
         let mut labels: Vec<_> = fields.iter().map(|(label, _)| *label).collect();
         labels.sort_unstable();
         labels.dedup();
