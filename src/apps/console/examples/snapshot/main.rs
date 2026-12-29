@@ -42,6 +42,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          work
   --vms <number>         The virtual machines beside those blocks [0]
   --lone <true|false>    A service and a volume that nothing uses as well [false]
+  --canvas-databases     A canvas with two databases and a managed service
+  --text-size <percent>  Text size in percent [100]
   --machines <number>    So many made-up machines on the Cluster screen
   --projects <number>    So many made-up projects on the Projects screen
 
@@ -86,6 +88,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         reported: false,
         vms: 0,
         lone: false,
+        canvas_databases: false,
+        text_size: 100,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -98,6 +102,10 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
         if argument == "--reported" {
             snapshot.reported = true;
+            continue;
+        }
+        if argument == "--canvas-databases" {
+            snapshot.canvas_databases = true;
             continue;
         }
         let value = arguments
@@ -180,6 +188,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             "--blocks" => snapshot.blocks = value.parse().map_err(|_| unknown())?,
             "--vms" => snapshot.vms = value.parse().map_err(|_| unknown())?,
             "--lone" => snapshot.lone = value.parse().map_err(|_| unknown())?,
+            "--text-size" => snapshot.text_size = value.parse().map_err(|_| unknown())?,
             "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps

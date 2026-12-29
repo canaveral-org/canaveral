@@ -169,6 +169,9 @@ pub struct Snapshot {
     pub vms: usize,
     /// Also a service without a volume, and a volume that nothing uses.
     pub lone: bool,
+    /// Two databases, one saved connection, and a service kept by a stack.
+    pub canvas_databases: bool,
+    pub text_size: u16,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -236,6 +239,21 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
     if snapshot.blocks > 0 {
         shop = shop.with_secrets();
+    }
+    if snapshot.canvas_databases {
+        shop = shop.with_databases();
+        let stack = shop::id(0x7c, 1);
+        shop.services[0]["managedBy"] = serde_json::json!({ "kind": "stack", "id": stack });
+        for (kind, id, x, y) in [
+            ("route", &shop.routes[0]["id"], -340, 0),
+            ("service", &shop.services[0]["id"], 0, 0),
+            ("volume", &shop.volumes[0]["id"], 340, -140),
+            ("database", &shop.databases[0]["id"], 340, 55),
+            ("volume", &shop.volumes[1]["id"], 680, 55),
+        ] {
+            shop.places
+                .push(serde_json::json!({ "kind": kind, "id": id, "x": x, "y": y }));
+        }
     }
     if snapshot.reported {
         shop.report(1.min(shop.services.len() - 1));
@@ -436,10 +454,29 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 ),
             );
         }
-        FakeSession::Member => fixture.answer_member([
-            fixture::shown_apps(false),
-            fixture::no_apps(&["Ada Example", "Lin Example"]),
-        ]),
+        FakeSession::Member => {
+            fixture.answer_member([
+                fixture::shown_apps(false),
+                fixture::no_apps(&["Ada Example", "Lin Example"]),
+            ]);
+            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
+                fixture
+                    .api
+                    .reply("getProject", FakeResponse::new(200, fixture::project()));
+                for _ in 0..2 {
+                    fixture.answer_apps([fixture::shown_apps(false), fixture::other_apps()]);
+                }
+                for operation in ["listProjectMembers", "listRoutes", "getProjectCanvas"] {
+                    fixture
+                        .api
+                        .reply(operation, FakeResponse::problem(403, "forbidden"));
+                }
+                fixture.api.reply(
+                    "listShownApps",
+                    FakeResponse::new(200, fixture::shown_apps(false)),
+                );
+            }
+        }
         FakeSession::ProjectAdmin => {
             let mut apps = fixture::shown_apps(true);
             apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
@@ -689,6 +726,7 @@ fn open<V: Render>(
         init(connection, cx)?;
         // A dialog is drawn as it is after its entrance.
         cx.set_reduce_motion(true);
+        kit::text_size::set(snapshot.text_size, cx);
         let (width, height) = snapshot.size;
         let mut options = window_options();
         options.window_bounds = Some(WindowBounds::Windowed(Bounds {
