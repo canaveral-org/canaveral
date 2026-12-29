@@ -125,13 +125,29 @@ impl Provider for Things {
             .unwrap_or_default()
     }
 
+    fn offers(&self, block: BlockId, action: Action) -> bool {
+        let Some(thing) = self.0.things.borrow().get(&block).copied() else {
+            return true;
+        };
+        let map = self.0.map.borrow();
+        if map.planned.contains(&thing) {
+            // A planned block is changed in its form and can stand elsewhere.
+            return matches!(action, Action::Look | Action::Open | Action::Move);
+        }
+        match action {
+            Action::Change | Action::Remove => false,
+            Action::ConnectFrom | Action::ConnectTo => {
+                matches!(thing, Thing::Service(_) | Thing::Volume(_))
+            }
+            _ => true,
+        }
+    }
+
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
         if self.0.map.borrow().planned.contains(&thing) {
-            // It is changed in its form, and can stand elsewhere.
-            let can = matches!(action, Action::Look | Action::Open | Action::Move);
-            return can.then_some(Ok(()));
+            return Some(Ok(()));
         }
         let refused = |why: Option<&String>| why.map_or(Ok(()), |why| Err(Refusal::new(why)));
         let map = self.0.map.borrow();
@@ -142,14 +158,12 @@ impl Provider for Things {
                 Thing::Secret(_) => Err(Refusal::new(text::SECRET_NOT_OPENED)),
                 Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) => Ok(()),
             },
-            // Not possible on the canvas yet, so the menu leaves it out.
             Action::Change | Action::Remove => return None,
-            Action::ConnectFrom | Action::ConnectTo if !map.joins.contains_key(&thing) => {
-                return None
-            }
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
-            Action::ConnectFrom | Action::ConnectTo => refused(map.joins[&thing].as_ref().err()),
+            Action::ConnectFrom | Action::ConnectTo => {
+                refused(map.joins.get(&thing)?.as_ref().err())
+            }
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => match thing {
                 Thing::Route(_) => Err(Refusal::new(text::LINE_OF_ADDRESS)),

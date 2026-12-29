@@ -19,6 +19,7 @@ type Submission = (SubmissionId, BlockId, &'static str, PortType);
 
 #[derive(Default)]
 pub(super) struct CounterState {
+    pub(super) unsupported: Cell<Option<Action>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) rule_override: RefCell<Option<Answer>>,
     /// The answer for one port, before that for all of them.
@@ -90,6 +91,10 @@ impl Provider for Counter {
                 .collect(),
             draft: false,
         }
+    }
+
+    fn offers(&self, _: BlockId, action: Action) -> bool {
+        self.0.unsupported.get() != Some(action)
     }
 
     fn action(&self, _: BlockId, action: Action) -> Answer {

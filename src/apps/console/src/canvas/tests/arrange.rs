@@ -336,6 +336,9 @@ fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAp
         // It is not there when no block can ever move.
         let over = Some((Action::Move, None));
         stage.counter.action_override.replace(over);
+        assert_eq!(may(None, cx), Some(Err(Refusal::new("Not known yet."))));
+        stage.counter.unsupported.set(Some(Action::Move));
+        stage.readout.unsupported.set(Some(Action::Move));
         assert_eq!(may(None, cx), None);
         stage.view.update(cx, |view, cx| view.arrange(cx));
         assert_eq!(stage.position(OTHER_COUNTER, cx), (500., 300.));

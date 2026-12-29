@@ -262,7 +262,18 @@ fn every_action_has_its_own_answer_and_missing_answers_disable_it() {
             );
         }
         counter.action_override.replace(Some((denied, None)));
-        assert!(canvas.action(COUNTER, denied).is_err());
+        let unknown = Err(Refusal::new("Not known yet."));
+        assert_eq!(canvas.action(COUNTER, denied), unknown);
+        assert_eq!(canvas.offered(COUNTER, denied), Some(unknown));
+
+        counter.action_override.take();
+        counter.unsupported.set(Some(denied));
+        assert_eq!(canvas.offered(COUNTER, denied), None);
+        assert_eq!(
+            canvas.action(COUNTER, denied),
+            Err(Refusal::new("This cannot be done here."))
+        );
+        counter.unsupported.set(None);
     }
 }
 

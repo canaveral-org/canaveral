@@ -195,8 +195,14 @@ pub struct ConnectionRequest<'a> {
 pub trait Provider {
     fn visual(&self, block: BlockId, zoom: Zoom) -> BlockVisual;
 
+    /// Whether this block offers the action at all. An offered action with
+    /// no answer is disabled, while an unsupported action is omitted.
+    fn offers(&self, _block: BlockId, _action: Action) -> bool {
+        true
+    }
+
     /// The answer affects the canvas affordance. The operation must still
-    /// be checked by the authority that applies it.
+    /// be checked by the authority that applies it. None means unknown.
     fn action(&self, _block: BlockId, _action: Action) -> Option<Result<(), Refusal>> {
         None
     }
@@ -209,7 +215,8 @@ pub trait Provider {
 
     /// Whether this port may be an end of a line to a port of that type. A
     /// refusal here also means that no line starts at the port, so nobody
-    /// begins one that can end nowhere.
+    /// begins one that can end nowhere. None means the port does not offer
+    /// a connection of that type.
     fn connection(
         &self,
         _block: BlockId,

@@ -996,8 +996,7 @@ fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
             window.painted_quads().len()
         };
         let rest = drawn(window, cx);
-        let none = Some((Action::ConnectFrom, None));
-        stage.counter.action_override.replace(none);
+        stage.counter.unsupported.set(Some(Action::ConnectFrom));
         stage.refresh(cx);
         // There is no point to draw from, and what is there is the block.
         let port = stage.on(COUNTER, 240., 28., cx);

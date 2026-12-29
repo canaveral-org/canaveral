@@ -111,15 +111,39 @@ fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
         assert_eq!(stage.fits(cx), [true, true]);
         keys(&["escape"], window, cx);
 
-        // An action without an answer is not in it.
-        stage
-            .counter
-            .action_override
-            .replace(Some((Action::Remove, None)));
-        keys(&["m"], window, cx);
-        assert!(!stage.menu(cx).contains(&"Remove…".into()));
-        assert_eq!(stage.menu(cx).len(), 5);
+        for (action, label) in [
+            (Action::Open, "Open"),
+            (Action::Change, "Change…"),
+            (Action::ConnectFrom, "Draw a line"),
+            (Action::Remove, "Remove…"),
+        ] {
+            let close = |window: &mut Window, cx: &mut App| {
+                stage
+                    .view
+                    .update(cx, |view, cx| view.close_menu(window, cx));
+                window.render_frame(cx);
+            };
+            close(window, cx);
+            stage.counter.action_override.replace(Some((action, None)));
+            stage.refresh(cx);
+            right_click(stage.on(COUNTER, 60., 30., cx), window, cx);
+            assert!(stage.menu(cx).contains(&format!("{label}: Not known yet.")));
+            let name = format!("{label}. Not known yet.");
+            let row = window.find_by_label(&name);
+            assert!(row.visible());
+            assert_eq!(row.disabled(), Some(true));
+            close(window, cx);
 
+            stage.counter.action_override.take();
+            stage.counter.unsupported.set(Some(action));
+            stage.refresh(cx);
+            right_click(stage.on(COUNTER, 60., 30., cx), window, cx);
+            assert!(!stage.menu(cx).iter().any(|entry| entry.starts_with(label)));
+            close(window, cx);
+            stage.counter.unsupported.set(None);
+        }
+
+        right_click(stage.on(COUNTER, 60., 30., cx), window, cx);
         // A line needs a port that it can start at.
         let line = |answer: Option<Result<(), Refusal>>, cx: &mut App| {
             stage.counter.rule_override.replace(Some(answer));

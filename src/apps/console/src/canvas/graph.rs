@@ -409,29 +409,47 @@ impl Canvas {
     }
 
     pub fn action(&self, id: BlockId, action: Action) -> Result<(), Refusal> {
-        let block = self.block(id)?;
-        let provider = self.provider(block)?;
-        let answer = block.call(|| provider.action(id, action))?;
-        answer.unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
+        self.action_offer(id, action)?
+            .unwrap_or_else(|| Err(Refusal::new("This cannot be done here.")))
     }
 
-    /// The answer for a menu, where an action without one is left out.
+    /// An unsupported action has no menu entry.
     pub(super) fn offered(&self, id: BlockId, action: Action) -> Option<Result<(), Refusal>> {
-        let block = self.block(id).ok()?;
-        let provider = self.provider(block).ok()?;
-        block.call(|| provider.action(id, action)).ok()?
+        self.action_offer(id, action).ok().flatten()
+    }
+
+    fn action_offer(
+        &self,
+        id: BlockId,
+        action: Action,
+    ) -> Result<Option<Result<(), Refusal>>, Refusal> {
+        let block = self.block(id)?;
+        let provider = self.provider(block)?;
+        block.call(|| {
+            provider.offers(id, action).then(|| {
+                provider
+                    .action(id, action)
+                    .unwrap_or_else(|| Err(Refusal::new("Not known yet.")))
+            })
+        })
     }
 
     /// Whether a line can start at this port of a block, or None without an
     /// answer. Only ports of one type can be joined, so that is the type its
     /// provider is asked about.
     pub(super) fn starts_at(&self, id: BlockId, port: &Port) -> Option<Result<(), Refusal>> {
-        // Its refusal is about the whole block, and is told apart from this.
-        let _ = self.offered(id, Action::ConnectFrom)?;
         let block = self.block(id).ok()?;
         let provider = self.provider(block).ok()?;
+        // An explicitly refused action may still have a visible point
+        // that explains why. Without an answer, the point cannot start.
         block
-            .call(|| provider.connection(id, port, port.kind))
+            .call(|| {
+                if !provider.offers(id, Action::ConnectFrom) {
+                    return None;
+                }
+                let _ = provider.action(id, Action::ConnectFrom)?;
+                provider.connection(id, port, port.kind)
+            })
             .unwrap_or_else(|refusal| Some(Err(refusal)))
     }
 
