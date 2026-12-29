@@ -378,6 +378,28 @@ impl NewServiceScreen {
         parts.into_iter().flatten().collect()
     }
 
+    fn internet_content(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let screen = cx.entity().downgrade();
+        let check = kit::check(
+            "service-internet",
+            words::INTERNET_FIELD,
+            self.internet,
+            move |checked, _, cx| {
+                let _ = screen.update(cx, |this, cx| {
+                    if this.editing() {
+                        this.internet = checked;
+                        cx.notify();
+                    }
+                });
+            },
+        );
+        let help = [words::INTERNET_HELP, words::INTERNET_WAITS].map(Into::into);
+        vec![
+            check.into_any_element(),
+            quiet("internet-help", help.into(), cx),
+        ]
+    }
+
     fn command_content(&self, platform: &ImagePlatform, cx: &Context<Self>) -> Vec<AnyElement> {
         vec![
             self.command.render(cx).into_any_element(),
@@ -468,6 +490,14 @@ impl NewServiceScreen {
                 words::PORTS,
                 ports,
                 |cx| self.ports_content(cx),
+                cx,
+            ))
+            .child(self.part(
+                Part::Internet,
+                "internet",
+                words::INTERNET,
+                words::internet(self.internet).into(),
+                |cx| self.internet_content(cx),
                 cx,
             ))
             .child(self.part(

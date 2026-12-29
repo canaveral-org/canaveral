@@ -19,6 +19,7 @@ pub use hub::{Hub, Job, Outcome, CURRENT};
 pub mod details;
 #[cfg(any(target_os = "linux", test))]
 mod look;
+pub mod network;
 
 use details::LogRequest;
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,9 @@ pub enum Request {
     Services {},
     Log(LogRequest),
     Hardware {},
+    Network {},
+    TryNetwork(network::Try),
+    KeepNetwork(network::Keep),
 }
 
 impl Request {
@@ -65,7 +69,11 @@ impl Request {
     pub fn looks(&self) -> bool {
         matches!(
             self,
-            Self::Status {} | Self::Services {} | Self::Log(_) | Self::Hardware {}
+            Self::Status {}
+                | Self::Services {}
+                | Self::Log(_)
+                | Self::Hardware {}
+                | Self::Network {}
         )
     }
 
@@ -81,6 +89,7 @@ impl Request {
             Self::Services {} => Some(SERVICES),
             Self::Log(_) => Some(LOG),
             Self::Hardware {} => Some(HARDWARE),
+            Self::Network {} | Self::TryNetwork(_) | Self::KeepNetwork(_) => Some(NETWORK),
         }
     }
 }
@@ -94,6 +103,7 @@ pub const RESTART_SERVICE: &str = "restart-service";
 pub const SERVICES: &str = "services";
 pub const LOG: &str = "log";
 pub const HARDWARE: &str = "hardware";
+pub const NETWORK: &str = "network";
 
 /// Where new versions come from and when they are installed. This replaces all
 /// of the earlier choices.
@@ -219,12 +229,13 @@ pub enum Answer {
     /// What the request names is not there any more.
     Changed,
     Unsupported,
-    /// The machine is about to restart.
+    /// The machine is about to restart, or still tries other settings.
     Busy,
     Refused,
     Services(Vec<details::Service>),
     Log(details::Log),
     Hardware(Box<details::Hardware>),
+    Network(Box<network::Network>),
 }
 
 impl Answer {
@@ -235,6 +246,7 @@ impl Answer {
             (Self::Services(services), Request::Services {}) => details::services_valid(services),
             (Self::Log(log), Request::Log(_)) => log.valid(),
             (Self::Hardware(hardware), Request::Hardware {}) => hardware.valid(),
+            (Self::Network(network), Request::Network {}) => network.valid(),
             (Self::Unsupported | Self::Refused, _) => true,
             (Self::Accepted | Self::Changed | Self::Busy, request) => !request.looks(),
             _ => false,

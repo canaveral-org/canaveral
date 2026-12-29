@@ -100,6 +100,7 @@ coverage:
           - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+          - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
   - capabilities:
       - feature:openapi-probe
     checks:
@@ -1874,6 +1875,18 @@ coverage:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
   - capabilities:
+      - mcp-tool:terminal_open
+      - mcp-tool:terminal_read
+      - mcp-tool:terminal_write
+      - mcp-tool:terminal_resize
+      - mcp-tool:terminal_close
+    checks:
+      - job: core/mcp
+        tests:
+          - http::capability_routes::rfb::mcp::mcp_types_into_a_terminal_and_reads_it
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
       - mcp-tool:ports_open
       - mcp-tool:ports_close
     checks:
@@ -2362,6 +2375,7 @@ coverage:
         tests:
           - http::cli_end_to_end
           - canaveral-bin::cli::resources::tests::project_creation_names_the_first_admin
+          - profiles::a_second_login_needs_no_account_id
           - exchanges::the_cli_replays_the_first_release_corpus
   - capabilities:
       - cli:logout
@@ -5200,6 +5214,32 @@ coverage:
           - canaveral-bin::cli::os::medium::tests::another_image_is_not_written
           - canaveral-bin::cli::os::medium::tests::a_disk_is_written_only_when_it_is_the_one_that_was_agreed_to
   - capabilities:
+      - cli:os machines
+      - cli:os install
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::os::link::tests::a_machine_is_found_by_the_medium_that_it_started_from
+          - canaveral-bin::cli::os::machine::tests::the_machine_gets_exactly_what_was_approved
+          - canaveral-bin::cli::os::machine::tests::nothing_is_asked_of_a_machine_that_changed_or_whose_disk_is_not_empty
+          - canaveral-bin::cli::os::machine::tests::a_refusal_of_the_machine_is_shown
+          - canaveral-bin::cli::os::machine::tests::an_approval_fits_one_disk_in_one_state
+          - canaveral-bin::cli::os::machine::tests::a_machine_with_another_key_is_not_seen
+          - canaveral-bin::cli::os::machine::tests::a_machine_with_a_chip_gets_a_key_that_was_saved_first
+          - canaveral-bin::cli::os::machine::tests::data_is_kept_with_the_keys_of_this_disk
+          - canaveral-bin::cli::os::recovery::tests::a_key_is_saved_for_its_user_only_and_stays_the_same_for_one_order
+          - canaveral-bin::cli::os::recovery::tests::a_disk_gets_only_its_own_keys_and_the_newest_first
+          - canaveral-bin::cli::os::recovery::tests::a_key_can_come_from_a_file_with_only_the_key
+          - canaveral-bin::cli::os::machine::tests::the_key_of_a_machine_is_kept_also_when_nobody_sees_the_end
+          - canaveral-bin::cli::os::machine::tests::strangers_who_dawdle_do_not_hide_a_machine
+          - canaveral-bin::cli::os::machine::tests::a_machine_that_needs_long_for_its_disks_can_get_more_time
+          - canaveral-bin::cli::os::machine::tests::a_machine_that_cannot_answer_says_why_and_does_not_steer_the_terminal
+          - canaveral-bin::cli::os::machine::tests::an_order_without_an_answer_does_not_claim_that_it_arrived
+          - canaveral-bin::cli::os::reach::tests::a_key_is_saved_before_its_machine_is_known_and_opens_that_machine_only
+          - canaveral-bin::cli::os::reach::tests::a_machine_that_keeps_its_data_keeps_its_name_and_the_key_before_stays
+          - canaveral-bin::cli::os::reach::tests::the_key_still_works_when_saving_the_next_one_stops_halfway
+          - canaveral-bin::cli::os::reach::tests::what_a_machine_says_does_not_choose_another_file
+  - capabilities:
       - command:ReplaceNodeEnrolmentKey
     checks:
       - job: core/foundation-store
@@ -7833,6 +7873,7 @@ coverage:
           - stack_wire::hostnames_follow_the_rules_of_the_api
           - stack_wire::images_follow_the_rules_of_the_api
           - stack_wire::a_cluster_says_what_it_can_do_in_its_contract
+          - stack_wire::a_port_that_is_open_to_clients_is_one_setting
           - stack::a_new_stack_is_created_in_the_order_of_its_references
           - stack::a_name_that_was_deleted_before_gets_the_next_id
           - stack::two_runs_at_once_do_not_create_a_service_twice
@@ -8725,6 +8766,7 @@ coverage:
           - cluster_map::a_ring_on_its_way_already_says_the_new_number
           - canaveral_console::kit::gauge::tests::a_ring_moves_from_where_it_was_to_where_it_is
           - canaveral_console::kit::gauge::tests::a_ring_that_is_still_on_its_way_goes_on_from_there
+          - canaveral_console::kit::gauge::tests::a_ring_repeats_nothing_after_less_motion
           - canaveral_console::kit::gauge::tests::a_ring_does_not_move_out_of_what_was_not_known
           - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - cluster_map::the_last_hour_of_a_machine_ends_where_it_went_silent
@@ -8768,6 +8810,7 @@ coverage:
           - canaveral_console::model::map::tests::nothing_on_a_machine_that_is_away_looks_healthy
           - canaveral_console::model::map::tests::a_virtual_machine_is_healthy_only_while_every_machine_is_there
           - canaveral_console::model::map::tests::a_machine_is_empty_only_when_nothing_can_be_there_unseen
+          - canaveral_console::model::map::tests::a_virtual_machine_is_drawn_on_its_machine
           - canaveral_console::model::map::tests::everything_is_healthy_only_when_each_thing_is
           - canaveral_console::model::map::tests::a_volume_is_on_a_machine_only_where_that_is_known
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
@@ -8920,6 +8963,7 @@ coverage:
           - canaveral_console::model::specs::tests::a_virtual_machine_form_is_checked_before_it_is_sent
           - canaveral_console::model::specs::tests::the_small_fields_of_workloads_are_checked
           - canaveral_console::api::permanent::tests::an_edit_keeps_what_the_form_does_not_cover
+          - canaveral_console::api::permanent::tests::what_is_taken_out_of_the_json_goes
           - canaveral_console::api::permanent::tests::a_new_spec_typed_as_json_is_checked_as_the_tool_checks_it
           - canaveral_console::api::permanent::tests::a_route_edit_keeps_the_redirect_choice_of_its_hostname
           - canaveral_console::model::text::permanent::tests::conditions_and_block_reasons_are_worded
@@ -8940,6 +8984,11 @@ coverage:
           - services::several_containers_are_held_against_the_machines_together
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
+          - services::internet_access_is_turned_on_and_off_again
+          - services::a_service_is_restarted_in_one_step
+          - services::a_restart_of_a_service_that_was_stopped_shows_that
+          - services::a_restart_of_a_service_that_was_removed_shows_that
+          - services::a_service_without_running_copies_has_no_restart
           - services::a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before
           - services::a_service_stays_on_screen_when_it_is_read_again_twice
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
@@ -8997,6 +9046,7 @@ coverage:
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
           - new_service::a_service_is_created_from_an_image_and_watched
+          - new_service::a_service_gets_internet_access_only_when_someone_asks
           - new_service::an_image_that_is_not_found_is_named_again
           - new_service::another_version_fills_in_what_the_person_left
           - new_service::an_image_that_cannot_start_is_not_created
@@ -9026,6 +9076,29 @@ coverage:
           - canaveral_console::api::permanent::tests::a_change_of_a_container_keeps_what_the_form_does_not_cover
           - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
           - canaveral_console::model::services::tests::output_from_before_a_stop_tells_a_broken_copy_from_a_new_one
+  - capabilities:
+      - feature:console-simulator-screen
+    checks:
+      - job: core/console
+        tests:
+          - queue::a_borrower_watches_and_controls_their_simulator
+          - queue::a_key_that_arrives_after_the_screen_closed_is_kept
+          - queue::a_short_outage_costs_nobody_their_simulator
+          - queue::only_who_is_signed_in_uses_the_key_of_a_simulator
+          - queue::a_picture_that_breaks_during_a_drag_lets_go_of_it
+          - queue::the_page_scrolls_past_a_screen_in_use
+          - queue::a_simulator_that_is_not_theirs_or_ends_says_so
+          - queue::only_a_simulator_that_runs_has_a_screen
+          - canaveral_console::api::simulator_screen::tests::a_slow_simulator_gets_a_drag_in_fewer_steps_and_is_let_go
+          - canaveral_console::api::simulator_screen::tests::a_screen_that_ended_leaves_the_one_after_it_alone
+          - canaveral_console::api::simulator_screen::tests::nothing_is_held_down_after_the_end
+          - canaveral_console::model::simulator_keys::tests::every_character_of_a_us_keyboard_has_its_key
+          - canaveral_console::model::screen_keys::tests::a_us_keyboard_types_as_it_is
+          - canaveral_console::model::screen_keys::tests::another_keyboard_writes_the_same_characters
+          - canaveral_console::model::screen_keys::tests::option_writes_characters_on_a_mac_and_is_alt_otherwise
+          - canaveral_console::model::screen_keys::tests::a_shortcut_presses_the_key_with_its_modifiers
+          - canaveral_console::model::screen_keys::tests::no_key_stays_down_when_a_person_leaves_or_its_name_changes
+          - canaveral_console::kit::screen::tests::a_place_on_the_page_is_a_place_on_the_picture
   - capabilities:
       - feature:console-queue
     checks:
@@ -12642,6 +12715,9 @@ coverage:
       - api:restartNodeService
       - api:readNodeLog
       - api:getNodeHardware
+      - api:getNodeNetwork
+      - api:setNodeNetwork
+      - api:keepNodeNetwork
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
@@ -12653,6 +12729,9 @@ coverage:
       - cli:node restart-service
       - cli:node log
       - cli:node hardware
+      - cli:node network
+      - cli:node network-settings
+      - cli:node network-keep
       - cli:node report
       - feature:node-direct-access
     checks:
@@ -12681,6 +12760,9 @@ coverage:
           - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
           - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
           - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
+          - canaverald::node_system::boundary::tests::network_settings_go_to_the_part_that_tries_them
+          - canaverald::node_system::network::tests::network_settings_have_one_form
+          - canaverald::node_system::network::tests::a_newer_machine_can_say_more_about_its_network
           - canaverald::node_system::details::tests::only_one_service_can_be_named
           - canaverald::node_system::look::tests::services_are_read_from_systemctl
           - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
@@ -12702,6 +12784,10 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
           - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
+          - canaveral-bin::cli::cluster::tests::new_network_settings_stay_only_after_an_answer_over_them
+          - canaveral-bin::cli::cluster::tests::network_settings_that_cannot_be_meant_are_not_sent
+          - canaveral-bin::cli::cluster::tests::a_machine_that_moved_is_asked_at_its_new_address
+          - canaveral-bin::cli::cluster::tests::the_way_to_a_new_address_names_the_machine_and_never_its_node
           - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
           - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
           - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing
@@ -13430,6 +13516,66 @@ coverage:
           - canaveral_store::snapshot::volume_dispatch_and_ledger_survive_restart_and_snapshot
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - api:listVolumeSnapshots
+      - api:getVolumeSnapshot
+      - api:createVolumeSnapshot
+      - api:deleteVolumeSnapshot
+      - api:previewVolumeSnapshot
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume restore
+      - cli:volume snapshot
+      - cli:volume snapshot preview
+      - cli:volume snapshot create
+      - cli:volume snapshot list
+      - cli:volume snapshot show
+      - cli:volume snapshot delete
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_snapshot_cli_says_the_cost_and_restores
+          - canaveral-bin::cli::volume::tests::a_snapshot_says_its_cost_before_it_is_made
+  - capabilities:
+      - command:CreateVolumeSnapshot
+      - command:DeleteVolumeSnapshot
+      - command:ReportVolumeSnapshot
+      - query:VolumeSnapshotWork
+      - query:VolumeSnapshotPreview
+      - state:VolumeSnapshotState.creating
+      - state:VolumeSnapshotState.ready
+      - state:VolumeSnapshotState.failed
+      - state:VolumeSnapshotState.deleting
+      - state:VolumeCondition.RestorePending
+      - error:volume_snapshot_in_progress
+      - error:volume_snapshot_in_use
+      - error:volume_snapshot_not_ready
+      - error:volume_snapshot_unsupported
+      - feature:volume-snapshot-accounting
+      - feature:volume-restore-before-use
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_snapshot_is_charged_in_full_until_its_size_is_known
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_goes_on_with_a_volume_that_is_copied
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_restored_volume_is_filled_before_anything_uses_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_volume_that_is_never_filled_lets_its_snapshot_go
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_what_a_snapshot_takes_or_why_there_is_none
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_lost_node_takes_its_snapshots_with_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_volume_that_is_not_filled_yet_cannot_grow_or_be_used
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_waits_until_its_volume_is_filled
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_project_can_go_once_its_snapshots_are_gone
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_that_the_project_has_no_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_copy_of_the_state_holds_only_whole_snapshot_rows
+          - canaveral_store::snapshot::a_member_catches_up_while_a_volume_snapshot_exists
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - command:AllocateVolume
       - query:LocalVolumeCandidate
       - query:EnrolledVolumeCandidate
@@ -13622,6 +13768,22 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - state:VolumeCondition.NodeFull
+      - state:VolumeEvent.NoRoom
+      - feature:volume-waits-for-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_says_that_its_node_is_full_until_there_is_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::growth_without_room_does_not_keep_a_service_from_starting
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::disk::tests::a_worker_without_room_says_so_and_keeps_its_work
+          - canaverald::storage_compose::substitution::fake::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::local::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::fake::a_volume_that_never_fitted_can_be_deleted
+          - canaverald::storage_compose::substitution::local::a_volume_that_never_fitted_can_be_deleted
+  - capabilities:
       - feature:volume-grow-in-use
     checks:
       - job: core/host-executor-native
@@ -13658,7 +13820,9 @@ coverage:
           - canaverald::storage_compose::substitution::local::provision_grow_restart_and_delete
           - canaverald::storage_compose::substitution::fake::restart_discovers_the_copy_and_replays_its_dispatch
           - canaverald::storage_compose::substitution::local::restart_discovers_the_copy_and_replays_its_dispatch
+          - canaverald::storage_compose::substitution::fake::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::fake::superseded_incarnation_cannot_step
+          - canaverald::storage_compose::substitution::local::a_volume_to_restore_is_never_made_empty
           - canaverald::storage_compose::substitution::local::superseded_incarnation_cannot_step
           - canaverald::storage_compose::substitution::fake::out_of_date_dispatch_is_refused_before_the_engine
           - canaverald::storage_compose::substitution::local::out_of_date_dispatch_is_refused_before_the_engine
@@ -13764,6 +13928,33 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
+  - capabilities:
+      - volume-refusal:NoRoom
+      - feature:volume-space-is-reserved
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room
+          - canaveral_volume::local::tests::a_volume_that_never_fitted_can_be_deleted
+          - canaveral_volume::local::tests::volumes_leave_a_small_part_of_every_disk_free
+          - canaveral_volume::local::tests::a_provision_that_waited_for_room_survives_a_crash_at_any_step
+          - canaveral_volume::local::tests::an_attachment_takes_the_space_a_volume_still_misses
+          - canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full
+  - capabilities:
+      - feature:volume-usage-and-nearly-full
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::service::enrolled::tests::usage_is_news_only_when_it_tells_people_something
+          - canaverald::storage_host::service::enrolled::tests::a_volume_that_keeps_changing_does_not_hide_the_others
+          - canaverald::storage_host::member::disk::tests::volumes_with_constant_news_never_keep_other_work_waiting
+          - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
   - capabilities:
       - volume-operation:grow_attached
       - feature:local-volume-grow-in-use
@@ -15273,6 +15464,15 @@ coverage:
           - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_check_repeats_and_a_failed_one_does_not_trigger_itself
           - canaverald-bin::node_enrolment::mesh::tests::internet_link_needs_a_worker_that_admits_it
           - canaverald-bin::node_enrolment::mesh::worker::tests::legacy_worker_keeps_forwarding_without_replicated_provenance
+  - capabilities:
+      - feature:host-executor-opens-the-internet-link-only-for-a-service-that-asks
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::only_a_service_with_the_setting_gets_a_way_out
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_copy_that_asks_starts_only_beside_an_open_link
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_link_opens_for_the_first_that_asks_and_closes_after_the_last
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_daemon_hears_each_change_until_it_can_read_it
   - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:

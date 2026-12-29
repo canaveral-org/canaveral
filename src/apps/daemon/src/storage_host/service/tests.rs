@@ -92,6 +92,7 @@ impl Fixture {
                 .unwrap(),
             ),
             dispatch: None,
+            no_room: false,
         };
         Self {
             work,
@@ -233,6 +234,7 @@ impl Store for Fixture {
                 } else {
                     state.revision += 1;
                     let dispatch = VolumeDispatch {
+                        restore: None,
                         engine_generation: state.copy.engine_generation,
                         engine_consumer: state.copy.engine_consumer,
                         operation_id: state.revision,
@@ -302,6 +304,7 @@ impl Store for Fixture {
                     managed_by: Default::default(),
                     drift: None,
                     usage: None,
+                    restored_from: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {

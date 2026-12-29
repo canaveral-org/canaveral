@@ -34,6 +34,11 @@ pub const PORT_NAME: &str = "Name, if you want one";
 pub const ADD_PORT: &str = "Add port";
 pub const NO_PORTS: &str = "None. Nothing can reach this service.";
 pub const CHECK_FIELD: &str = "Send traffic only while the first port answers";
+pub const INTERNET: &str = "Internet access";
+pub const INTERNET_FIELD: &str = "Let it open connections to the internet";
+pub const INTERNET_HELP: &str = "For example to send mail or fetch data. It still cannot reach the machines, your local network or other projects, and this lets nobody in from the internet.";
+pub const INTERNET_WAITS: &str =
+    "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
 pub const COMMAND: &str = "Command";
 pub const COMMAND_FIELD: &str = "Program and what it gets, or empty for what the image starts";
 pub const VARIABLES: &str = "Environment variables";
@@ -146,6 +151,14 @@ pub fn variables(count: usize) -> String {
         0 => "None".into(),
         1 => "1 variable".into(),
         count => format!("{count} variables"),
+    }
+}
+
+/// Whether a service may open connections to the internet.
+pub fn internet(on: bool) -> &'static str {
+    match on {
+        true => "On",
+        false => "Off. It reaches only its own project.",
     }
 }
 

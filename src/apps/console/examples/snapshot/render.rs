@@ -25,7 +25,10 @@ use canaveral_console::{
     shell::Shell,
     window_options,
 };
-use canaveral_sdk::testing::FakeResponse;
+use canaveral_sdk::{
+    testing::{FakeResponse, FakeStream},
+    types::Id,
+};
 use fixture::Fixture;
 use gpui_kit::{
     div, platform, point, px, size,
@@ -154,7 +157,8 @@ pub struct Snapshot {
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
 /// A screen of one thing of the fake API, by name: `organisation` is Example
 /// Lab, `project` is Example Website, `service` its API, `vm` its builder,
-/// `request` its waiting ephemeral request and `route` its HTTPS route. With
+/// `request` its waiting ephemeral request, `simulator` the one it borrowed and
+/// `route` its HTTPS route. With
 /// the identifiers of an organisation, a project and a thing after the name,
 /// such as `node:ID` or `vm:ID/ID/ID`, it is a screen of a real installation.
 pub fn detail(name: &str) -> Option<Route> {
@@ -197,6 +201,7 @@ pub fn detail(name: &str) -> Option<Route> {
             project,
             fixture::WAITING.parse().ok()?,
         )),
+        "simulator" => Some(Route::Ephemeral(lab, project, borrowed())),
         "route" => Some(Route::RouteDetail(lab, project, fixture::WEB.parse().ok()?)),
         _ => None,
     }
@@ -223,6 +228,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         .steps
         .iter()
         .any(|step| matches!(step, Step::Create));
+    let mut screen = None;
     let fixture = match snapshot.session {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
@@ -359,10 +365,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("getRoute", FakeResponse::new(200, fixture::web()));
-            fixture.api.reply(
-                "getEphemeral",
-                FakeResponse::new(200, fixture::waiting_request()),
-            );
+            let mut request = fixture::waiting_request();
+            if matches!(snapshot.route, Route::Ephemeral(_, _, id) if id == borrowed()) {
+                request = fixture::borrowed_simulator();
+                fixture.answer_lease_key();
+                fixture.answer_screen(fixture::PROJECT, false, snapshot.steps.len());
+                screen = Some(answer_picture(&fixture));
+            }
+            fixture
+                .api
+                .reply("getEphemeral", FakeResponse::new(200, request));
             fixture.api.reply(
                 "explainEphemeral",
                 FakeResponse::new(
@@ -425,6 +437,20 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         }
         settle(&mut cx);
     }
+    // A picture arrives without a request that ends.
+    if screen.is_some() {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            let shown = cx.update_window(window, |_, window, _| {
+                let mut elements = window.elements().into_iter();
+                elements.any(|one| one.label() == Some("Home") && one.disabled() == Some(false))
+            })?;
+            if shown {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     // What moves by the clock of the context, such as a dialog that fades in
     // or a canvas that glides, comes to rest.
@@ -432,6 +458,29 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
+}
+
+/// The simulator that Ada Example borrowed.
+fn borrowed() -> Id {
+    fixture::LEASED.parse().expect("the fixture has IDs")
+}
+
+/// A made-up app on the simulator, for when its screen is opened.
+fn answer_picture(fixture: &Fixture) -> FakeStream {
+    let stream = fixture.api.accept("streamCapabilities");
+    stream.send(serde_json::json!({ "type": "open" }));
+    let (width, height) = (473, 1024);
+    let app = image::RgbImage::from_fn(width, height, |x, y| {
+        let row = y.saturating_sub(180) % 120;
+        image::Rgb(match (x, y) {
+            (_, 0..130) => [58, 94, 214],
+            (24..449, 180..780) if row < 100 => [255, 255, 255],
+            (60..413, 850..930) => [58, 94, 214],
+            _ => [232, 235, 242],
+        })
+    });
+    fixture::send_picture(&stream, 1, &app);
+    stream
 }
 
 /// So many projects in Example Lab, from an empty one to a large shop. The
