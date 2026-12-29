@@ -437,13 +437,14 @@ fn read_block<'a>(
     Ok((Sha256::digest(&*data).into(), Some(data)))
 }
 
-/// Make a block read as zeros and return its space where that is possible.
+/// Make a block read as zeros. It keeps its space, which is reserved for the
+/// volume.
 fn clear(file: &File, offset: u64, length: usize) -> Result<(), Error> {
     #[cfg(target_os = "linux")]
     {
         use fs::FallocateFlags as Flags;
-        let punch = Flags::PUNCH_HOLE | Flags::KEEP_SIZE;
-        match fs::fallocate(file, punch, offset, length as u64) {
+        let zero = Flags::ZERO_RANGE | Flags::KEEP_SIZE;
+        match fs::fallocate(file, zero, offset, length as u64) {
             Err(Errno::OPNOTSUPP | Errno::NOSYS) => {}
             done => return Ok(done?),
         }

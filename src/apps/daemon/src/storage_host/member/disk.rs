@@ -2,12 +2,12 @@
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
     local::{LocalVolumeDriver, LIMITS},
-    VolumeDriver, FLOOR_PAGE,
+    VolumeDriver, VolumeFault, FLOOR_PAGE,
 };
 use super::{Moves, Reply, Request, Work};
 #[cfg(target_os = "linux")]
 use super::{WriterJob, WriterReceipt};
-use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
+use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::{
@@ -72,6 +72,8 @@ pub struct Haste {
     writer_turns: u32,
     /// Ordinary calls since the last one for moves.
     since_moves: u32,
+    /// The last ordinary turn went to the disks, so usage may follow.
+    after_disk: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -88,6 +90,7 @@ impl Default for Haste {
             sent: VecDeque::new(),
             writer_turns: 0,
             since_moves: 0,
+            after_disk: false,
         }
     }
 }
@@ -160,7 +163,15 @@ impl Haste {
         let first = self.active(now) && self.running + self.waiting <= WRITERS_FIRST;
         let disk = self.writer_turns >= if first { 3 } else { 1 };
         self.writer_turns = if disk { 0 } else { self.writer_turns + 1 };
+        self.after_disk = disk;
         disk
+    }
+
+    /// Whether a report of the used space may take this ordinary call. It has
+    /// at most the one after a disk turn, since busy volumes always have news.
+    /// A volume that changes hands goes first.
+    pub fn usage_turn(&mut self, now: Instant) -> bool {
+        !self.active(now) && std::mem::take(&mut self.after_disk)
     }
 
     pub fn arm(&mut self, now: Instant) {
@@ -174,11 +185,13 @@ impl Haste {
     }
 }
 
-pub struct MemberDisk {
-    pub(super) driver: LocalVolumeDriver,
+pub struct MemberDisk<D = LocalVolumeDriver> {
+    pub(super) driver: D,
     pub(super) recovery: Option<Recovery>,
     after: Option<Uuid>,
     moves: Option<Moves>,
+    /// The last fault, so that the log names it once and not on every sweep.
+    fault: Option<(Uuid, VolumeFault)>,
     #[cfg(target_os = "linux")]
     pub(super) writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
@@ -198,6 +211,7 @@ impl MemberDisk {
             recovery: Some(Recovery::default()),
             after: None,
             moves: None,
+            fault: None,
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
@@ -232,10 +246,10 @@ impl MemberDisk {
     }
 
     /// With the optional mount port installed, take turns between disk work,
-    /// writer work and moves. Never use a partial recovery snapshot or hold a
-    /// runtime lock while waiting for the controller. While a volume changes
-    /// hands the worker goes on for a few requests instead of waiting for its
-    /// turn.
+    /// writer work, moves and reports of the used space. Never use a partial
+    /// recovery snapshot or hold a runtime lock while waiting for the
+    /// controller. While a volume changes hands the worker goes on for a few
+    /// requests instead of waiting for its turn.
     #[cfg(target_os = "linux")]
     pub async fn worker_step(
         &mut self,
@@ -257,7 +271,16 @@ impl MemberDisk {
             if self.recovery.is_some() || !self.haste.spend(Instant::now()) {
                 return Ok(());
             }
-        } else if self.haste.disk_turn(Instant::now()) {
+        } else if let Some(report) = self
+            .haste
+            .usage_turn(now)
+            .then(|| writers.measure(now))
+            .flatten()
+        {
+            let reply = exchange(Request::Usage { report }).await;
+            writers.measured(report, matches!(reply, Ok(Reply::Reported)), now);
+            return Ok(());
+        } else if self.haste.disk_turn(now) {
             self.step(&mut exchange).await?;
             if !self.haste.spend(Instant::now()) {
                 return Ok(());
@@ -314,6 +337,7 @@ impl MemberDisk {
             return Ok(None);
         }
         let receipt = apply(&self.driver, &job)?;
+        let waits = receipt.no_room();
         // The report counts too, but it is never left out.
         self.haste.spend(Instant::now());
         if !matches!(
@@ -324,6 +348,9 @@ impl MemberDisk {
             .await?,
             Reply::Reported
         ) {
+            return Err(ErrorCode::VolumeNotReady);
+        }
+        if waits {
             return Err(ErrorCode::VolumeNotReady);
         }
         Ok(Some(*job))
@@ -349,7 +376,9 @@ impl MemberDisk {
         self.writer_after = next_after;
         Ok(job)
     }
+}
 
+impl<D: VolumeDriver> MemberDisk<D> {
     /// One recovery page or one detached step. The caller runs this off
     /// the lease and queue threads, serially, through the member channel.
     pub async fn step(
@@ -422,9 +451,19 @@ impl MemberDisk {
         }
         let event = match self.driver.call(call, floor) {
             Ok(event) => event,
-            Err(_) => {
+            Err(fault) => {
+                if self.fault.as_ref() != Some(&(call.volume, fault.clone())) {
+                    tracing::warn!(volume = %call.volume, ?fault, "work on a volume cannot finish");
+                    self.fault = Some((call.volume, fault.clone()));
+                }
                 self.recovery = Some(Recovery::default());
                 self.after = next_after;
+                if fault == VolumeFault::Full && call.effect.takes_room() {
+                    // An earlier control refuses this. It then only shows that
+                    // the volume waits.
+                    let event = VolumeEvent::NoRoom;
+                    let _ = exchange(Request::Report { after, call, event }).await;
+                }
                 return Err(held);
             }
         };
@@ -444,7 +483,115 @@ impl MemberDisk {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::{VolumeCall, VolumeEffect};
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn volumes_with_constant_news_never_keep_other_work_waiting() {
+        let turn = |haste: &mut Haste, news: bool, now| {
+            haste.begin(now);
+            match haste.usage_turn(now) && news {
+                true => "usage",
+                false if haste.disk_turn(now) => "disk",
+                false => "writer",
+            }
+        };
+        let now = Instant::now();
+        let turns = |news| {
+            let mut haste = Haste::default();
+            [(); 6].map(|()| turn(&mut haste, news, now))
+        };
+        let all = ["writer", "disk", "usage", "writer", "disk", "usage"];
+        assert_eq!(turns(true), all);
+        assert_eq!(turns(false), ["writer", "disk"].repeat(3)[..]);
+        // Usage waits until a volume has changed hands, and then comes at once.
+        let mut haste = Haste::default();
+        assert_eq!([(); 2].map(|()| turn(&mut haste, true, now)), all[..2]);
+        haste.arm(now);
+        assert_eq!([(); 3].map(|()| turn(&mut haste, true, now)), ["writer"; 3]);
+        assert_eq!(turn(&mut haste, true, now), "disk");
+        assert_eq!(turn(&mut haste, true, now + HURRY), "usage");
+    }
+
+    /// A disk without room for anything.
+    struct Full;
+
+    impl VolumeDriver for Full {
+        fn open(&mut self, _: &[VolumeEngineFloor]) -> Result<(), VolumeFault> {
+            Ok(())
+        }
+        fn call(
+            &mut self,
+            _: VolumeCall,
+            _: VolumeEngineFloor,
+        ) -> Result<VolumeEvent, VolumeFault> {
+            Err(VolumeFault::Full)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_worker_without_room_says_so_and_keeps_its_work() {
+        let floor = VolumeEngineFloor {
+            volume_id: Uuid::from_u128(2),
+            copy_id: Uuid::from_u128(3),
+            generation: 1,
+            epoch: 1,
+            deleted: false,
+            attach_authorized: false,
+            answered_epoch: None,
+        };
+        let call = |effect| VolumeCall {
+            operation_id: 1,
+            volume: floor.volume_id,
+            copy: floor.copy_id,
+            generation: 1,
+            epoch: 1,
+            consumer: floor.copy_id,
+            effect,
+        };
+        let grow = VolumeEffect::Grow { size_bytes: 8192 };
+        let provision = VolumeEffect::Provision { size_bytes: 4096 };
+        for (effect, said) in [
+            (provision, true),
+            (grow, true),
+            (VolumeEffect::Delete, false),
+        ] {
+            let mut disk = MemberDisk {
+                driver: Full,
+                recovery: None,
+                after: None,
+                moves: None,
+                fault: None,
+                #[cfg(target_os = "linux")]
+                writer_after: None,
+                #[cfg(target_os = "linux")]
+                haste: Haste::default(),
+            };
+            let mut events = Vec::new();
+            let result = disk
+                .step(async |request| match request {
+                    Request::Next { after: None } => Ok(Reply::Next {
+                        next_after: Some(floor.volume_id),
+                        work: Some(Box::new(Work {
+                            call: call(effect),
+                            floor,
+                        })),
+                    }),
+                    Request::Report {
+                        after: None, event, ..
+                    } => {
+                        events.push(event);
+                        // As an earlier control answers.
+                        Err(ErrorCode::InvalidRequest)
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .await;
+            assert_eq!(result, Err(ErrorCode::VolumeNotReady));
+            assert_eq!(events == [VolumeEvent::NoRoom], said, "{events:?}");
+        }
+    }
 
     #[tokio::test]
     async fn recovery_restarts_at_the_first_page_when_the_floor_revision_changes() {

@@ -69,6 +69,8 @@ pub struct ServiceVolumeSlot<H> {
 }
 
 struct Writer<H> {
+    /// The engine's name for the volume, which a move changes.
+    volume: Uuid,
     copy: (Uuid, Version, Version),
     holder: H,
     state: WriterState,
@@ -233,7 +235,8 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 let attached = attachment.attached && copy.dispatch.is_none();
                 // An attached volume can have been asked to grow since. That
                 // must not hold up the other volumes of its service.
-                let current = copy.observed_bytes == Some(volume.spec.size_bytes);
+                // Without room to grow, it starts at the size it has.
+                let current = copy.no_room || copy.observed_bytes == Some(volume.spec.size_bytes);
                 if attachment.held || volume.state != VolumeState::Desired || !(attached || current)
                 {
                     return Ok(Held(VolumeHold::Attachment));
@@ -550,6 +553,7 @@ impl<H> ServiceVolumeSlot<H> {
                         .acquire_writer(node, self.work, object, &copy, floor)
                         .map_err(VolumeHold::Fault)?;
                     self.writer = Some(Writer {
+                        volume: floor.volume_id,
                         copy: identity,
                         holder,
                         state: WriterState::Acquired,

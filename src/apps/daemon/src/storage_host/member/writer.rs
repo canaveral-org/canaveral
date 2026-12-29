@@ -28,6 +28,10 @@ pub struct WriterReceipt {
     generation: Version,
     operation: Version,
     proof: Option<Uuid>,
+    /// The volume could not grow yet: the disk under it is full. An earlier
+    /// control refuses a receipt that says so.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    no_room: bool,
 }
 
 impl WriterReceipt {
@@ -56,6 +60,7 @@ impl WriterReceipt {
             generation: dispatch.generation,
             operation: dispatch.operation_id,
             proof: dispatch.proof_id,
+            no_room: false,
         })
     }
 
@@ -66,6 +71,19 @@ impl WriterReceipt {
         | RemoteVolumeWork::Release { work, .. }) = step;
         work.permit.id == self.permit
     }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn no_room(&self) -> bool {
+        self.no_room
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::storage_host) fn without_room(self) -> Self {
+        Self {
+            no_room: true,
+            ..self
+        }
+    }
 }
 
 impl WriterJob {
@@ -75,7 +93,7 @@ impl WriterJob {
 }
 
 impl Member<'_> {
-    async fn local_copy(
+    pub(super) async fn local_copy(
         &self,
         store: &impl Store,
         object: Object,
@@ -246,15 +264,24 @@ impl Member<'_> {
                     return Err(DENIED);
                 }
                 let event = if let Some(receipt) = receipt {
+                    let done = WriterReceipt {
+                        no_room: false,
+                        ..*receipt
+                    };
                     if dispatch.operation != operation
-                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != *receipt
+                        || WriterReceipt::for_dispatch(object, &copy, dispatch)? != done
+                        || (receipt.no_room && operation != VolumeOperation::Grow)
                     {
                         return Err(DENIED);
+                    }
+                    if receipt.no_room && copy.no_room {
+                        return Ok(None);
                     }
                     Some(match operation {
                         VolumeOperation::Detach => VolumeEvent::Detached {
                             proof_id: dispatch.proof_id,
                         },
+                        VolumeOperation::Grow if receipt.no_room => VolumeEvent::NoRoom,
                         VolumeOperation::Grow => VolumeEvent::Grown {
                             size_bytes: dispatch.size_bytes.ok_or(DENIED)?,
                         },
@@ -330,7 +357,8 @@ fn done(operation: VolumeOperation, volume: &Volume, copy: &VolumeCopy) -> Resul
     if attachment.attached && copy.dispatch.is_none() {
         return Ok(true);
     }
-    if current {
+    // Without room to grow, it starts at the size it has.
+    if current || copy.no_room {
         Ok(false)
     } else {
         Err(HELD)
@@ -370,7 +398,7 @@ mod tests {
 
     #[test]
     fn a_volume_that_grows_while_its_service_starts_lets_the_others_attach() {
-        let turn = |operation, desired: u64, attached: bool| {
+        let waiting = |operation, desired: u64, attached: bool, no_room: bool| {
             let id = Uuid::from_u128(1);
             let node = json!({ "nodeId": id, "incarnation": 1 });
             let project = json!({ "organisationId": id, "projectId": id });
@@ -397,15 +425,18 @@ mod tests {
                     "exposure": null, "held": false,
                 },
                 "dispatch": null,
+                "noRoom": no_room,
             }))
             .unwrap();
             done(operation, &volume, &copy)
         };
+        let turn = |operation, desired, attached| waiting(operation, desired, attached, false);
         assert_eq!(turn(ATTACH, 4096, false), Ok(false));
         assert_eq!(turn(ATTACH, 4096, true), Ok(true));
         assert_eq!(turn(ATTACH, 8192, true), Ok(true));
-        // It first grows without a writer.
+        // It first grows without a writer, unless its node has no room.
         assert_eq!(turn(ATTACH, 8192, false), Err(HELD));
+        assert_eq!(waiting(ATTACH, 8192, false, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 8192, true), Ok(false));
         assert_eq!(turn(VolumeOperation::Grow, 4096, true), Ok(true));
         assert_eq!(turn(VolumeOperation::Grow, 8192, false), Err(HELD));
@@ -506,6 +537,7 @@ mod tests {
                 generation: 1,
                 operation: 1,
                 proof: None,
+                no_room: false,
             };
             let reply = member.writer(&store, None, Some(&receipt), time, || {});
             let error = reply.await.unwrap_err();
