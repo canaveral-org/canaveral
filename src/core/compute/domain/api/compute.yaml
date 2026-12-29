@@ -50,7 +50,7 @@ paths:
         Stores where the image is and its checksum. Nothing is downloaded until
         a node needs it, and a node refuses a file with another checksum. An
         image can't be changed: add a changed file under a new ID. Everybody who
-        can read the project sees the address, so don't put a password in it.
+        can list the project's VMs sees the address, so don't put a password in it.
       x-authorization:
         - action: write_permanent
           actors: [project_admin, permanent_key]

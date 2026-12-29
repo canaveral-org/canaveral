@@ -60,8 +60,8 @@ impl OwnImageSpec {
     }
 }
 
-/// An `https` address without a user name or password: everybody in the
-/// project can read it. Whether a node may connect to it is the node's rule.
+/// An `https` address without a user name or password: whoever can
+/// list the project's VMs can read it. Whether a node may connect to it is the node's rule.
 fn address(value: &str) -> bool {
     let Some(rest) = value.strip_prefix("https://") else {
         return false;
