@@ -20496,6 +20496,7 @@ coverage:
           - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
           - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
           - project_canvas::app_and_service_changes_wait_for_project_access
+          - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
           - project_canvas::an_unknown_project_role_closes_the_canvas
           - project_canvas::returning_to_a_project_keeps_logs_open_without_reading_before_access
           - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_version

@@ -1333,6 +1333,18 @@ async fn app_and_service_changes_wait_for_project_access(cx: &mut TestAppContext
         click(cx, window, id);
         assert!(!common::dialog_open(cx, window), "{id}");
     }
+    let focused = common::focused(cx, window);
+    for id in choices {
+        click(cx, window, id);
+        assert!(!common::dialog_open(cx, window), "{id}");
+        assert_eq!(common::focused(cx, window), focused, "{id}");
+        let name = cx
+            .update_window(window, |_, window, _| {
+                window.find(id).label().unwrap().to_owned()
+            })
+            .unwrap();
+        assert!(!name.contains(".."), "{name}");
+    }
     for operation in ["showApp", "hideApp", "clearAppReport", "editService"] {
         assert!(
             volume_changes(&fixture, operation).is_empty(),

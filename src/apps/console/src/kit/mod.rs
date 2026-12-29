@@ -900,10 +900,14 @@ impl RenderOnce for Pressable {
                 })
             })
             .track_focus(&focus)
+            // It keeps the focus when it is switched off in the meantime.
+            .focus_visible(move |style| style.border_color(ring))
             .when(!self.disabled, |this| {
-                this.cursor_pointer()
-                    .focus_visible(move |style| style.border_color(ring))
-                    .on_click(self.on_press)
+                this.cursor_pointer().on_click(self.on_press)
+            })
+            // A click on what is off leaves the focus where it was.
+            .when(self.disabled, |this| {
+                this.on_any_mouse_down(|_, window, _| window.prevent_default())
             })
             // A screen scrolls only to the controls that are wrapped in this.
             .a11y_disabled(self.disabled)

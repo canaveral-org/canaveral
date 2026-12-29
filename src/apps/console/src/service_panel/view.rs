@@ -127,6 +127,7 @@ impl ServicePanel {
         let size = if large { 20. } else { 14. };
         div()
             .id("glance")
+            .test_support()
             .role(Role::Group)
             .aria_label(SharedString::from(name.clone()))
             .flex()
@@ -898,8 +899,7 @@ impl ServicePanel {
         let change = |what: String, now: String| {
             let mut name = format!("{what}. {now}");
             if let Some(why) = self.change_unavailable {
-                name.push_str(". ");
-                name.push_str(why);
+                name = format!("{}. {why}", name.trim_end_matches('.'));
             }
             let surface = div()
                 .flex()
@@ -1036,6 +1036,7 @@ impl ServicePanel {
             let name = SharedString::from(service.spec.name.clone());
             div()
                 .id("name")
+                .test_support()
                 .role(Role::Heading)
                 .aria_level(2)
                 .aria_label(name.clone())
@@ -1049,7 +1050,8 @@ impl ServicePanel {
         let actions = div()
             .flex_none()
             .flex()
-            .justify_end()
+            // Without a name, while it is read, they stay on the right.
+            .ml_auto()
             .child(kit::icon_button_sized(
                 "own-screen",
                 Icon::Maximize,
