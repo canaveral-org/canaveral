@@ -304,17 +304,21 @@ impl Drop for FixtureProcess {
     }
 }
 
-fn all_features() -> std::collections::BTreeSet<String> {
-    let daemon = [
+/// Whether the executor has told this daemon what it can run. It then says
+/// all of it, and what it runs itself.
+fn reports_executor(inventory: &NodeInventory) -> bool {
+    let software = NodeSoftware::from_features(&inventory.features);
+    assert!(software.daemon.is_some());
+    let reported = software.executor.is_some();
+    let others = [
         canaverald::CONTROL_CHANGE_FEATURE,
         VOLUME_SNAPSHOT_FEATURE,
         VOLUME_SNAPSHOT_FOLLOW_FEATURE,
     ];
-    SERVICE_FEATURES
-        .iter()
-        .chain(&daemon)
-        .map(|name| (*name).to_owned())
-        .collect()
+    for feature in SERVICE_FEATURES.into_iter().chain(others) {
+        assert_eq!(inventory.features.contains(feature), reported, "{feature}");
+    }
+    reported
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -1371,7 +1375,7 @@ async fn run(case: Case) {
         let mut unreported = true;
         let mut pass = async |host: &mut RestartedHost<'_>| {
             let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-            if unreported && !inventory.features.is_empty() {
+            if unreported && reports_executor(&inventory) {
                 unreported = false;
                 let report = Mutation::ReportInventory {
                     node_id: subject.node_id,
@@ -1585,7 +1589,7 @@ async fn run(case: Case) {
                 // The service is not placed before the executor says that it
                 // passes variables and pulls an image named by digest.
                 let inventory = canaverald::inventory(&daemon, true).await.unwrap();
-                if unreported && !inventory.features.is_empty() {
+                if unreported && reports_executor(&inventory) {
                     unreported = false;
                     let service = fixture
                         .store
@@ -1600,7 +1604,6 @@ async fn run(case: Case) {
                         .value;
                     assert!(matches!(service,
                         View::PermanentExecution(view) if view.reservation.is_none()));
-                    assert_eq!(inventory.features, all_features());
                     propose(
                         fixture.store.as_ref(),
                         None,
@@ -2299,7 +2302,7 @@ async fn run(case: Case) {
     }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
-    assert_eq!(shared.features, all_features());
+    assert!(reports_executor(&shared));
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()

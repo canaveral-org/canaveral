@@ -397,10 +397,6 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
     assert!(own_directory(&below.join("file")).is_err());
 }
 
-fn features_named() -> std::collections::BTreeSet<String> {
-    features(false).into_iter().map(String::from).collect()
-}
-
 /// A daemon that cannot open the queue still learns what its executor does,
 /// and reports nothing on doubt.
 #[tokio::test]
@@ -408,7 +404,7 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let features = |account| canaverald::executor_features_beside(&host.socket, account);
-    let all = features_named();
+    let all = super::super::features(false);
     assert!(features(own()).is_empty());
     drop(host.bind().unwrap());
     assert_eq!(features(own()), all);
@@ -500,7 +496,10 @@ async fn only_the_daemons_account_gets_through() {
     let socket = host.socket.clone();
     let features = move || canaverald::executor_features_beside(&socket, 0);
     assert!(as_account(OTHER, OTHER, features.clone()).is_empty());
-    assert_eq!(as_account(DAEMON, DAEMON, features), features_named());
+    assert_eq!(
+        as_account(DAEMON, DAEMON, features),
+        super::super::features(false)
+    );
     // The daemon can ask for a launch but neither read nor replace one, nor
     // change what its executor says it can do.
     let (queue, socket) = (host.queue.root.clone(), host.socket.clone());

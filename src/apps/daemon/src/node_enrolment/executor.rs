@@ -58,10 +58,10 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Every feature this executor carries out, and whether the machine has
-/// a checked way to the internet now.
+/// Every feature this executor carries out, whether the machine has a checked
+/// way to the internet now, and what the executor runs itself.
 #[cfg(any(target_os = "linux", test))]
-fn features(internet: bool) -> Vec<&'static str> {
+fn features(internet: bool) -> BTreeSet<String> {
     let follows = traces_disks(std::path::Path::new("/sys/block"));
     #[cfg(target_os = "linux")]
     let follows = follows && !canaveral_volume::linux::locked_down();
@@ -70,6 +70,8 @@ fn features(internet: bool) -> Vec<&'static str> {
         .chain([VOLUME_SNAPSHOT_FEATURE])
         .chain(follows.then_some(VOLUME_SNAPSHOT_FOLLOW_FEATURE))
         .chain(internet.then_some(INTERNET_READY_FEATURE))
+        .map(String::from)
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
         .collect()
 }
 
