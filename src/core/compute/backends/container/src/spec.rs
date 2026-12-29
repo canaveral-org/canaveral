@@ -274,16 +274,23 @@ pub struct VolumeMount {
 /// Where a container finds its secrets, one file for each. No volume can be
 /// mounted there or above it.
 pub const SECRETS_DIRECTORY: &str = "/run/secrets";
-
-pub(crate) fn is_secrets(mount: &VolumeMount) -> bool {
-    mount.read_only && mount.destination == SECRETS_DIRECTORY
-}
+/// Where a container finds the files of its AI model. No volume can be mounted
+/// there or above it.
+pub const MODEL_DIRECTORY: &str = "/run/model";
 
 /// Where a container finds the launcher, if it takes secrets as variables. It
 /// is the only mount from which a program can run.
 pub const LAUNCHER_DIRECTORY: &str = "/run/canaveral";
 /// The launcher's name in its directory.
 pub const LAUNCHER_NAME: &str = "launch";
+
+pub(crate) fn is_secrets(mount: &VolumeMount) -> bool {
+    mount.read_only && mount.destination == SECRETS_DIRECTORY
+}
+
+pub(crate) fn is_model(mount: &VolumeMount) -> bool {
+    mount.read_only && mount.destination == MODEL_DIRECTORY
+}
 
 pub(crate) fn is_launcher(mount: &VolumeMount) -> bool {
     mount.read_only && mount.destination == LAUNCHER_DIRECTORY
@@ -292,13 +299,31 @@ pub(crate) fn is_launcher(mount: &VolumeMount) -> bool {
 /// A mount that the host adds by itself. No volume can take its place.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn is_own(mount: &VolumeMount) -> bool {
-    is_secrets(mount) || is_launcher(mount)
+    is_secrets(mount) || is_launcher(mount) || is_model(mount)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SecretReference {
     pub secret: SecretId,
     pub destination: String,
+}
+
+/// What a container may do beyond an ordinary application. The recorded
+/// form of an ordinary container does not change.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    #[default]
+    Standard,
+    /// PostgreSQL's own process model: System V shared memory to guard its
+    /// data directory, timers, and file modes and flushes on its volume.
+    Postgresql,
+}
+
+impl Profile {
+    fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -322,6 +347,8 @@ pub struct ContainerSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporary_folders: Vec<String>,
     pub secrets: Vec<SecretReference>,
+    #[serde(default, skip_serializing_if = "Profile::is_standard")]
+    pub profile: Profile,
 }
 
 impl ContainerSpec {

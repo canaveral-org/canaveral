@@ -54,7 +54,7 @@ cleanup_container_fixture() {
   # Limit unmounts to worker queues created by the native executor fixture.
   sudo -n bash -c '
     result=0
-    for pin in "$1"/host-executor/run-*/{,unaccepted/}queue/*/{netns,secrets}; do
+    for pin in "$1"/host-executor/run-*/{,unaccepted/}queue/*/{netns,secrets,model-*}; do
       if mountpoint -q -- "$pin"; then
         umount -- "$pin" || result=1
       fi
@@ -95,7 +95,7 @@ fetch_pin containerd
 fetch_pin runc
 sudo install -d -m 0700 -- "$fixture"/{run,journal,state,root}
 # The engine's fixed-size ext4 image and the journal use different devices.
-truncate -s 256M -- "$downloads/cache.ext4"
+truncate -s "${CNV_CONTAINER_FIXTURE_CACHE:-256M}" -- "$downloads/cache.ext4"
 mkfs.ext4 -q -F "$downloads/cache.ext4"
 sudo mount -o loop,nodev,nosuid -- "$downloads/cache.ext4" "$fixture/root"
 sudo chmod 0700 -- "$fixture/root"

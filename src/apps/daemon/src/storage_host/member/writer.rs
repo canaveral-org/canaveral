@@ -3,9 +3,9 @@
 use super::{unavailable, Member, Reply, VolumeAuthority, WriterJob};
 use crate::storage_host::ServiceVolumeStep;
 use canaveral_domain::{
-    volume_engine_id, volume_object, Applied, ErrorCode, Mutation, Object, PermanentWork,
-    PlacementTime, QueryKind, RemoteVolumeWork, Store, Version, View, Volume, VolumeCopy,
-    VolumeDispatch, VolumeEvent, VolumeExposure, VolumeOperation, VolumePlacement, VolumeState,
+    volume_object, Applied, ErrorCode, Mutation, Object, PermanentWork, PlacementTime, QueryKind,
+    RemoteVolumeWork, Store, Version, View, Volume, VolumeCopy, VolumeDispatch, VolumeEvent,
+    VolumeExposure, VolumeOperation, VolumePlacement, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -53,7 +53,7 @@ impl WriterReceipt {
             return Err(DENIED);
         }
         Ok(Self {
-            volume: volume_engine_id(object),
+            volume: copy.engine_volume(object),
             copy: copy.id,
             permit: work.permit.id,
             epoch: dispatch.epoch,

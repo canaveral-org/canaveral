@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{ListOptions, LookUpModelOptions};
+use crate::generated::options::{ListOptions, LookUpModelOptions, PreviewVolumeMoveOptions, RemoveVolumeMoveCopyOptions};
 
 crate::operations::operations! {
     /// Look up a published AI model before adding it.
@@ -70,6 +70,18 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
+    /// Delete a database and its data.
+    ///
+    /// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+    delete_database: DELETE_DATABASE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> serde_json::Value;
+    /// Start or stop a database.
+    ///
+    /// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+    set_database_running: SET_DATABASE_RUNNING
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseRunning]
+        -> crate::types::SetDatabaseRunningResponse;
     /// List secrets.
     ///
     /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
@@ -172,6 +184,30 @@ crate::operations::operations! {
     manage_volume: MANAGE_VOLUME
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::PermanentManagement]
         -> crate::types::VolumeResource;
+    /// Preview a volume move.
+    ///
+    /// `previewVolumeMove`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview`
+    preview_volume_move: PREVIEW_VOLUME_MOVE
+        (organisation_id, project_id, resource_id) query [options: PreviewVolumeMoveOptions]
+        -> crate::types::VolumeMovePreview;
+    /// Move a volume to another node.
+    ///
+    /// `startVolumeMove`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+    start_volume_move: START_VOLUME_MOVE
+        (organisation_id, project_id, resource_id, move_id) if_match [version] json [body: crate::types::VolumeMoveRequest]
+        -> crate::types::StartVolumeMoveResponse;
+    /// Cancel a volume move.
+    ///
+    /// `cancelVolumeMove`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+    cancel_volume_move: CANCEL_VOLUME_MOVE
+        (organisation_id, project_id, resource_id, move_id)
+        -> crate::types::CancelVolumeMoveResponse;
+    /// Remove the copy a move left behind.
+    ///
+    /// `removeVolumeMoveCopy`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy`
+    remove_volume_move_copy: REMOVE_VOLUME_MOVE_COPY
+        (organisation_id, project_id, resource_id, move_id) query [options: RemoveVolumeMoveCopyOptions]
+        -> crate::types::RemoveVolumeMoveCopyResponse;
     /// Read recovery status for a volume copy.
     ///
     /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`

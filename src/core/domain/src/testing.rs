@@ -2948,6 +2948,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: id(1) }.into(),
@@ -2966,6 +2967,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                     timeout_seconds: 2,
                     failure_threshold: 2,
                     success_threshold: 1,
+                    path: None,
                 }),
                 restart_policy: RestartPolicy::Never,
                 volumes: Vec::new(),
@@ -2973,6 +2975,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             stopped: false,

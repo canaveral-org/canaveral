@@ -1297,7 +1297,7 @@ fn a_preview_says_what_stops_and_what_is_in_the_way() {
     };
     let there = preview(&model, HOST.node_id);
     assert_eq!(there.block, None);
-    assert_eq!(there.services, [model.f.service.id]);
+    assert_eq!(there.services, Some(vec![model.f.service.id]));
     assert_eq!((there.copy_seconds, there.downtime_seconds), (1, 31));
     for (node_id, block) in [
         (SECOND.node_id, VolumeMoveBlock::SameNode),
@@ -1329,7 +1329,7 @@ fn a_preview_says_what_stops_and_what_is_in_the_way() {
     model.stop_service(true);
     model.settle();
     let there = preview(&model, HOST.node_id);
-    assert_eq!((there.block, there.services), (None, vec![]));
+    assert_eq!((there.block, there.services), (None, Some(vec![])));
     model.stop_service(false);
     model.settle();
     // The new node must also be able to run the service as it is written.

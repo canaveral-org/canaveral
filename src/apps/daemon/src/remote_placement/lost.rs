@@ -248,6 +248,7 @@ mod tests {
             workload: PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas,
+                engine: None,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
                     image: ImageRef {
@@ -264,6 +265,7 @@ mod tests {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                 }],
                 stopped: false,
                 internet_access: false,

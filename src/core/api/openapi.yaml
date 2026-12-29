@@ -231,6 +231,7 @@ components:
                   enum:
                   - model_in_use
                   - model_removing
+                  - model_unresolved
                   - image_access_denied
                   - image_unsupported
                   - service_version_not_kept
@@ -327,6 +328,7 @@ components:
                   - volume_moving
                   - volume_move_refused
                   - volume_move_finished
+                  - no_eligible_node
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -2143,12 +2145,16 @@ components:
           $ref: '#/components/schemas/Id'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        runtime:
+          $ref: '#/components/schemas/DatabaseRuntime'
         serviceId:
           anyOf:
           - $ref: '#/components/schemas/Id'
           - type: 'null'
         spec:
           $ref: '#/components/schemas/DatabaseSpec'
+        status:
+          $ref: '#/components/schemas/DatabaseStatus'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -2157,6 +2163,64 @@ components:
       - version
       - spec
       - serviceId
+      type: object
+    DatabaseRunning:
+      additionalProperties: false
+      properties:
+        running:
+          type: boolean
+      required:
+      - running
+      type: object
+    DatabaseRuntime:
+      additionalProperties: false
+      description: The server behind the database. Absent when the database was only declared.
+      properties:
+        engineVersion:
+          maxLength: 32
+          minLength: 1
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        serviceId:
+          $ref: '#/components/schemas/Id'
+          description: The service that runs the server.
+        state:
+          description: What was last asked for.
+          enum:
+          - running
+          - stopped
+          - deleting
+      required:
+      - state
+      - nodeId
+      - serviceId
+      - engineVersion
+      type: object
+    DatabaseServer:
+      additionalProperties: false
+      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      properties:
+        cpuMillicores:
+          maximum: 9007199254740991
+          minimum: 100
+          type: integer
+        memoryBytes:
+          maximum: 9007199254740991
+          minimum: 268435456
+          type: integer
+        nodeId:
+          $ref: '#/components/schemas/Id'
+          description: The node that must hold the data. The data does not move to another node by itself.
+        sizeBytes:
+          maximum: 1099511627776
+          minimum: 536870912
+          multipleOf: 4096
+          type: integer
+      required:
+      - sizeBytes
+      - cpuMillicores
+      - memoryBytes
       type: object
     DatabaseSpec:
       additionalProperties: false
@@ -2168,9 +2232,37 @@ components:
           minLength: 1
           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
           type: string
+        server:
+          $ref: '#/components/schemas/DatabaseServer'
       required:
       - name
       - engine
+      type: object
+    DatabaseStatus:
+      additionalProperties: false
+      description: What the database does now. Present on reads, absent from write responses and watch events.
+      properties:
+        address:
+          description: The name that services of the same project connect to, on port 5432.
+          maxLength: 67
+          minLength: 1
+          type: string
+        phase:
+          enum:
+          - declared
+          - starting
+          - running
+          - not_ready
+          - stopping
+          - stopped
+          - deleting
+        reason:
+          description: Why the database is not running yet, in the terms of its service.
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - phase
       type: object
     DeviceAppearance:
       additionalProperties: false
@@ -3171,6 +3263,7 @@ components:
       - internal
       - model_in_use
       - model_removing
+      - model_unresolved
       - model_not_found
       - model_publisher_unavailable
       - unavailable
@@ -6311,6 +6404,9 @@ components:
           - type: 'null'
         image:
           $ref: '#/components/schemas/ServiceImage'
+        model:
+          $ref: '#/components/schemas/ServiceModelRef'
+          description: An AI model of this installation. The container finds its files read-only in `/run/model`, under the paths of the model's record. The service runs only on a machine that has all of them.
         name:
           maxLength: 63
           minLength: 1
@@ -6368,6 +6464,12 @@ components:
           maximum: 3600
           minimum: 1
           type: integer
+        path:
+          description: Ask this path with an HTTP GET. The container is healthy while it answers with a 2xx status. Omit it to only open a connection. Visible ASCII without a fragment, at most 256 bytes.
+          maxLength: 256
+          minLength: 1
+          pattern: ^/[!"$-~]*$
+          type: string
         port:
           maxLength: 63
           minLength: 1
@@ -6609,6 +6711,11 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          enum:
+          - postgresql
+          readOnly: true
         internetAccess:
           description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.
           type: boolean
@@ -6769,6 +6876,7 @@ components:
       - host_project_network_limit
       - project_network_cleanup_pending
       - volume_host_mismatch
+      - model_not_ready
       - capacity_held
       - architecture_mismatch
       - insufficient_budget
@@ -7942,6 +8050,14 @@ components:
       required:
       - now
       - copies
+      type: object
+    ServiceModelRef:
+      additionalProperties: false
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+      required:
+      - id
       type: object
     ServicePage:
       properties:
@@ -9259,7 +9375,7 @@ components:
           $ref: '#/components/schemas/VolumeBytes'
         snapshotId:
           $ref: '#/components/schemas/Id'
-          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use.
       required:
       - sizeBytes
       - placement
@@ -9383,6 +9499,47 @@ components:
       - removing
       - ended
       type: string
+    VolumeMovePreview:
+      additionalProperties: false
+      properties:
+        block:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeMoveBlock'
+          - type: 'null'
+        copySeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        downtimeSeconds:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        services:
+          description: The services that stop for the move. A key that cannot read the project gets neither these nor sizeBytes.
+          items:
+            $ref: '#/components/schemas/Id'
+          type: array
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+      required:
+      - block
+      - copySeconds
+      - downtimeSeconds
+      type: object
+    VolumeMoveRequest:
+      additionalProperties: false
+      properties:
+        keepSeconds:
+          default: 604800
+          description: How long the previous copy is kept after the move. Seven days by default.
+          maximum: 31536000
+          minimum: 0
+          type: integer
+        nodeId:
+          $ref: '#/components/schemas/Id'
+      required:
+      - nodeId
+      type: object
     VolumeName:
       description: Unique among the volumes of the project, including one that is being deleted.
       maxLength: 63
@@ -9787,6 +9944,9 @@ components:
       additionalProperties: false
       description: The volume, with the name it had then. It may no longer exist.
       properties:
+        database:
+          description: It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.
+          type: boolean
         id:
           $ref: '#/components/schemas/Id'
         name:
@@ -9794,6 +9954,7 @@ components:
       required:
       - id
       - name
+      - database
       type: object
     VolumeSnapshotState:
       enum:
@@ -14914,6 +15075,68 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}:
+    delete:
+      description: Stops the server, then removes the data for good. Refused while a service is connected.
+      operationId: deleteDatabase
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/DatabaseResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Deletion recorded. The database remains visible until its data is removed.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The database had no data on a node and is gone.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a database and its data
+      x-authorization:
+      - action: write_database
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteDatabase
     get:
       operationId: getDatabase
       responses:
@@ -15043,7 +15266,7 @@ paths:
         scope: project
       x-domain-binding: Mutation::BindDatabase
     put:
-      description: Records the desired database name and engine. The database starts without a service binding.
+      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
       operationId: createDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -15103,6 +15326,85 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::CreateDatabase
+  /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      operationId: setDatabaseRunning
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseRunning'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/DatabaseResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Start or stop a database
+      x-authorization:
+      - action: write_database
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetDatabaseRunning
   /organisations/{organisationId}/projects/{projectId}/ephemeral-choices:
     get:
       operationId: listEphemeralChoices
@@ -20540,7 +20842,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     put:
-      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume.
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume. The volume of a database also needs the right to change databases.
       operationId: createVolumeSnapshot
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -21119,6 +21421,297 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::ManageVolume
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview:
+    get:
+      description: Says whether the volume can move to a node now, which services stop for it and for how long. The times are estimates from the size of the volume.
+      operationId: previewVolumeMove
+      parameters:
+      - in: query
+        name: nodeId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeMovePreview'
+          description: What the move would do
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Preview a volume move
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: QueryKind::VolumeMovePreview
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}:
+    delete:
+      description: Keeps the volume where it is and removes the unfinished copy. Repeating it changes nothing. Returns volume_move_finished once the volume has switched.
+      operationId: cancelVolumeMove
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The move was cancelled
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Cancel a volume move
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::CancelVolumeMove
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: moveId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: Copies the volume while its services run, stops them for the last changes and starts them on the new node. The caller chooses the ID of the move. Until the volume has switched, every failure leaves it where it was. Read the volume to follow the move.
+      operationId: startVolumeMove
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VolumeMoveRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The move was recorded
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Move a volume to another node
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::StartVolumeMove
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy:
+    delete:
+      description: Removes the second copy before its time, also one that a cancelled move could not remove yet. Returns volume_not_ready while the node with the volume itself is away or lost, because this copy may then be all that is left. Set evenIfLast to give it up anyway.
+      operationId: removeVolumeMoveCopy
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - description: Remove the copy even when it may hold the only data that is left.
+        in: query
+        name: evenIfLast
+        schema:
+          default: false
+          type: boolean
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/VolumeResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The removal was recorded
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Remove the copy a move left behind
+      x-authorization:
+      - action: write_volume
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::RemoveVolumeMoveCopy
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: moveId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     get:
       operationId: getVolumeRecovery

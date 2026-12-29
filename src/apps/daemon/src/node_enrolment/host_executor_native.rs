@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::
 mod machine;
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+const INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 const LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
 /// How long the client resolves the ready server every 250 ms from its own
@@ -190,6 +191,24 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
         format!("/v2/host/fixture/blobs/{}", digest(&layer)),
         ("application/octet-stream", layer),
     );
+    // The database case serves the pinned image that the script downloaded.
+    if let Ok(files) = std::fs::read_dir(root.join("postgresql")) {
+        for file in files {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let (kind, digest) = name.split_once('-').unwrap();
+            let media_type = match kind {
+                "index" => INDEX,
+                "manifest" => MANIFEST,
+                _ => "application/octet-stream",
+            };
+            let folder = if kind == "blob" { "blobs" } else { "manifests" };
+            routes.insert(
+                format!("/v2/library/postgres/{folder}/sha256:{digest}"),
+                (media_type, std::fs::read(&path).unwrap()),
+            );
+        }
+    }
     let cert = CertificateDer::from(std::fs::read(root.join("registry-cert.der")).unwrap());
     let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(
         std::fs::read(root.join("registry-key.der")).unwrap(),
@@ -272,12 +291,16 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, case: Ca
         "containerdVersion": std::fs::read_to_string(root.join("version")).unwrap().trim(),
         "cgroupParent": std::fs::read_to_string(root.join("cgroup")).unwrap().trim(),
         "cpuMillis": 1000, "memoryBytes": 268_435_456u64, "processLimit": 64,
-        "imageRoot": root.join("root"), "imageCacheBytes": 268_435_456u64, "imageBytes": 33_554_432u64,
+        "imageRoot": root.join("root"), "imageCacheBytes": 2_147_483_648u64, "imageBytes": 33_554_432u64,
         "range": { "base": "10.80.0.0", "prefix": 24, "project_prefix": 28 },
         "ctr": bin("ctr"), "shim": bin("containerd-shim-runc-v2"), "runc": bin("runc"),
         "ip": system("ip"), "nsenter": system("nsenter"), "nft": system("nft"),
         "conntrack": system("conntrack"),
     });
+    if case == Case::Database {
+        config["memoryBytes"] = serde_json::json!(1_u64 << 30);
+        config["imageBytes"] = serde_json::json!(1_u64 << 30);
+    }
     if case != Case::Renewal {
         // The machine of a test ends without a keeper.
         if case != Case::Machine {
@@ -639,6 +662,12 @@ async fn enrolled_vm_keeps_its_disk_and_reaches_its_project() {
 }
 
 #[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture with the PostgreSQL image"]
+async fn enrolled_host_runs_a_postgresql_database_and_keeps_its_data() {
+    run(Case::Database).await;
+}
+
+#[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
 async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
     run(Case::VolumeAfterStop).await;
@@ -674,6 +703,7 @@ async fn enrolled_container_fills_its_managed_volume_and_goes_on() {
     run(Case::VolumeFull).await;
 }
 
+/// What a run of the enrolled host proves.
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -695,6 +725,7 @@ enum Case {
     VolumeGrowth,
     /// Fills its volume and goes on once there is room again.
     VolumeFull,
+    Database,
 }
 
 impl Case {
@@ -932,6 +963,27 @@ async fn set_stopped(store: &impl Store, operator: Actor, object: Object, stoppe
     );
 }
 
+/// The model that the managed service reads at `/run/model`.
+const MODEL: Uuid = Uuid::from_u128(940);
+const MODEL_FILE: (&str, &[u8]) = ("tiny.gguf", b"fixture-model-marker\n");
+
+/// Puts the model on this host as a finished download leaves it.
+fn stock_model(daemon: &Path) -> canaveral_image_cache::models::shelf::Shelf {
+    use std::os::unix::fs::PermissionsExt;
+    let root = daemon.join(crate::node_enrolment::models::FOLDER);
+    let shelf = canaveral_image_cache::models::shelf::Shelf::open(&root).unwrap();
+    let folder = root.join("models").join(MODEL.to_string());
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let file = folder.join(MODEL_FILE.0);
+    std::fs::write(&file, MODEL_FILE.1).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444)).unwrap();
+    // A download makes this too, before the model appears.
+    std::fs::create_dir(root.join("holds").join(MODEL.to_string())).unwrap();
+    assert_eq!(shelf.list().unwrap(), [MODEL]);
+    shelf
+}
+
 /// The one volume the fixture's executor has mounted.
 fn mounted_volume(root: &Path) -> Option<PathBuf> {
     // A flush in progress has a file here too.
@@ -942,6 +994,342 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     let mount = mounts.next()?;
     assert!(mounts.next().is_none(), "one volume has two mounts");
     Some(mount)
+}
+
+fn walk(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        }
+        found.push(path);
+    }
+    found
+}
+
+/// One enrolled host and its controller, driven until the database of an
+/// owner reaches what the owner asked for.
+struct DatabaseHost<'a> {
+    store: &'a SqliteStore,
+    output: &'a canaverald::container_output::Relay,
+    owner: Actor,
+    probe: &'a mesh::Probe,
+    identity: (&'a MemberState, &'a KeyPair),
+    member: placement::Member,
+    queue: executor::Queue,
+    subject: NodeActor,
+    planner: crate::remote_placement::PlacementReconciler,
+    root: &'a Path,
+    object: Object,
+    worker: tokio::task::JoinHandle<Result<(), Failure>>,
+}
+
+impl DatabaseHost<'_> {
+    async fn read(&self) -> Option<Database> {
+        let reply = self
+            .store
+            .read(Query {
+                actor: self.owner,
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(self.object)),
+            })
+            .await
+            .unwrap();
+        match reply {
+            Ok(view) => match view.value {
+                View::Resource(Resource::Database(database)) => Some(*database),
+                other => panic!("not a database: {other:?}"),
+            },
+            Err(ErrorCode::NotFound) => None,
+            Err(error) => panic!("database read failed: {error:?}"),
+        }
+    }
+
+    async fn ask(&self, mutation: Mutation) {
+        let version = self.read().await.map(|database| database.version);
+        let operation = Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+        };
+        let command = Command::V2(CommandV2 {
+            actor: self.owner,
+            at: 0,
+            operation: Some(operation),
+            if_match: version,
+            mutation,
+        });
+        let reply = self.store.propose(command).await.unwrap();
+        assert!(
+            matches!(
+                reply,
+                Outcome::V1(Applied::Resource(Resource::Database(_)) | Applied::Empty)
+            ),
+            "{reply:?}"
+        );
+    }
+
+    /// Runs the host and the controller until the database is in `phase`, or
+    /// gone for `None`, and its server is no longer the process `not`.
+    async fn until(&mut self, phase: Option<DatabasePhase>, not: Option<u32>) {
+        let began = std::time::Instant::now();
+        let mut last = None;
+        loop {
+            assert!(!self.worker.is_finished(), "the database worker stopped");
+            let (state, key) = self.identity;
+            let passed = self
+                .member
+                .pass(self.probe, Some(&self.queue), &mut |request, probe| {
+                    contact_placement(state, key, request, probe)
+                })
+                .await
+                .is_ok();
+            // No import catalogue: the database carries its own image.
+            self.planner
+                .step(self.store, true, None, None)
+                .await
+                .unwrap();
+            let status = self
+                .read()
+                .await
+                .map(|database| database.status.expect("a read has a status"));
+            if last != Some(status.clone()) {
+                println!("database after {:?}: {status:?}", began.elapsed());
+                last = Some(status.clone());
+            }
+            if status.map(|status| status.phase) == phase
+                && (not.is_none() || self.pid().is_some_and(|pid| Some(pid) != not))
+            {
+                return;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(180),
+                "the database did not become {phase:?}"
+            );
+            tokio::time::sleep(self.member.next_pause(passed)).await;
+        }
+    }
+
+    /// The server's process on the host, from containerd.
+    fn pid(&self) -> Option<u32> {
+        let tasks = owned_tasks(self.root, self.object.collection.project().unwrap());
+        let mut tasks = tasks.lines().skip(1);
+        let task = tasks.next()?;
+        assert!(tasks.next().is_none(), "a database has one server");
+        Some(task.split_whitespace().nth(1).unwrap().parse().unwrap())
+    }
+
+    /// What the running server printed since it started.
+    async fn log(&self) -> String {
+        use canaverald::container_output::{Read, Slot, Tail};
+        let object = Object {
+            collection: Collection::Permanent {
+                project: self.object.collection.project().unwrap(),
+                resource_kind: PermanentKind::Service,
+            },
+            id: self.read().await.unwrap().runtime.unwrap().service_id,
+        };
+        let subject = self.subject;
+        let reply = self
+            .store
+            .read(Query {
+                actor: Actor::Node(subject),
+                at: 0,
+                kind: QueryKind::PermanentExecution { object, replica: 0 },
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let View::PermanentExecution(view) = reply.value else {
+            panic!("no execution of the server");
+        };
+        let permit = view.permit.unwrap();
+        let slot = Slot {
+            object,
+            generation: permit.generation,
+            replica: 0,
+            reservation_revision: permit.reservation_revision.unwrap(),
+        };
+        let read = Read {
+            slot,
+            prefer_exit: false,
+            log: None,
+        };
+        match self.output.read(subject, vec![read]).await.unwrap().pop() {
+            Some(Tail::Running { members }) => members[0].stderr.text.clone(),
+            _ => panic!("no output of the running server"),
+        }
+    }
+
+    /// Runs one of PostgreSQL's own tools inside the container, as its user.
+    fn tool(&self, args: &[&str]) -> (bool, String) {
+        let output = std::process::Command::new("nsenter")
+            .arg(format!("--target={}", self.pid().expect("server task")))
+            .args(["--mount", "--net", "--ipc", "--pid"])
+            .args(["--setuid=65534", "--setgid=65534", "--"])
+            .arg(format!("/usr/lib/postgresql/18/bin/{}", args[0]))
+            .args(&args[1..])
+            .env_clear()
+            .output()
+            .unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.success(),
+            String::from_utf8(text).unwrap().trim().to_owned(),
+        )
+    }
+
+    fn sql(&self, query: &str) -> String {
+        let base = ["psql", "-h", "/tmp", "-U", "canaveral", "-d", "postgres"];
+        let (passed, text) = self.tool(&[&base[..], &["-XAt", "-c", query]].concat());
+        assert!(passed, "{query}: {text}");
+        text
+    }
+
+    /// Tells control what this host's executor can run, once it says so.
+    /// Control ignores a report from the same second as the one before, and
+    /// this host may have enrolled in this very second.
+    async fn report_features(&self, daemon: &Path) {
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            assert!(!self.worker.is_finished(), "the database worker stopped");
+            let inventory = canaverald::inventory(daemon, true).await.unwrap();
+            if reports_executor(&inventory) {
+                let report = Mutation::ReportInventory {
+                    node_id: self.subject.node_id,
+                    incarnation: self.subject.incarnation,
+                    inventory,
+                };
+                let actor = Actor::Node(self.subject);
+                match propose(self.store, None, actor, report, None)
+                    .await
+                    .unwrap()
+                {
+                    Applied::Resource(_) => return,
+                    Applied::Empty => {}
+                    other => panic!("control refused the report: {other:?}"),
+                }
+            }
+            assert!(std::time::Instant::now() < until, "no executor features");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    async fn check(
+        mut self,
+        daemon: &Path,
+        registry: String,
+    ) -> tokio::task::JoinHandle<Result<(), Failure>> {
+        self.report_features(daemon).await;
+        let mut launch = postgresql_launch();
+        for image in &mut launch.images {
+            image.name.registry.clone_from(&registry);
+        }
+        let ServiceImage::Registry(image) = &mut launch.image else {
+            panic!("the database image has no name");
+        };
+        image.registry = registry;
+        let server = DatabaseServer {
+            size_bytes: MIN_DATABASE_BYTES,
+            memory_bytes: 256 << 20,
+            cpu_millicores: 500,
+            node_id: None,
+        };
+        let start = || {
+            Some(Box::new(DatabaseStart {
+                server,
+                launch: launch.clone(),
+            }))
+        };
+        let object = self.object;
+        self.ask(Mutation::CreateDatabase {
+            object,
+            spec: DatabaseSpec {
+                name: "orders".into(),
+                engine: DatabaseEngine::Postgresql,
+                server: Some(server),
+            },
+            launch: Some(Box::new(launch.clone())),
+        })
+        .await;
+        self.until(Some(DatabasePhase::Running), None).await;
+        assert!(self
+            .sql("select version()")
+            .contains(&format!("PostgreSQL {}", launch.engine_version)));
+        self.sql("create table kept (value text)");
+        self.sql("insert into kept values ('before the crash')");
+        // Nobody can log in over the network without a password, not even
+        // with the name of the owner.
+        for user in ["canaveral", "someone"] {
+            let (passed, text) = self.tool(&[
+                "psql",
+                "-h",
+                "127.0.0.1",
+                "-w",
+                "-U",
+                user,
+                "-d",
+                "postgres",
+                "-c",
+                "select 1",
+            ]);
+            assert!(!passed, "{user} logged in over the network: {text}");
+        }
+
+        // A crash: the same data comes back in a new container.
+        let crashed = self.pid().unwrap();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(i32::try_from(crashed).unwrap()).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let service = self.read().await.unwrap().runtime.unwrap().service_id;
+        self.until(Some(DatabasePhase::Running), Some(crashed))
+            .await;
+        assert!(self.log().await.contains("not properly shut down"));
+        assert_eq!(
+            self.read().await.unwrap().runtime.unwrap().service_id,
+            service
+        );
+        assert_eq!(self.sql("select value from kept"), "before the crash");
+        self.sql("insert into kept values ('before the stop')");
+
+        self.ask(Mutation::SetDatabaseRunning {
+            object,
+            start: None,
+        })
+        .await;
+        self.until(Some(DatabasePhase::Stopped), None).await;
+        self.ask(Mutation::SetDatabaseRunning {
+            object,
+            start: start(),
+        })
+        .await;
+        self.until(Some(DatabasePhase::Running), None).await;
+        // The stop let the server write everything, so nothing is recovered.
+        let log = self.log().await;
+        assert!(log.contains("database system was shut down at"), "{log}");
+        assert_eq!(
+            self.sql("select value from kept order by value"),
+            "before the crash\nbefore the stop"
+        );
+
+        // Asked back while it stops: the old server still ends first, and
+        // cleanly, before a new one opens the data.
+        let stopping = self.pid();
+        for start in [None, start()] {
+            self.ask(Mutation::SetDatabaseRunning { object, start })
+                .await;
+        }
+        self.until(Some(DatabasePhase::Running), stopping).await;
+        let log = self.log().await;
+        assert!(log.contains("database system was shut down at"), "{log}");
+        assert_eq!(self.sql("select count(*) from kept"), "2");
+
+        self.ask(Mutation::DeleteDatabase { object }).await;
+        self.until(None, None).await;
+        self.worker
+    }
 }
 
 /// What the managed service reads at `/run/secrets/fixture-token`.
@@ -1090,7 +1478,7 @@ async fn run(case: Case) {
     private_file::private_state_dir(&daemon).unwrap();
     // The settings of this case's daemon. The script runs one case at a time.
     let socket = local.path().join("executor.sock");
-    if managed {
+    if managed && case != Case::Database {
         std::env::set_var("CANAVERAL_HOST_EXECUTOR_SOCKET", &socket);
     } else {
         std::env::set_var("CANAVERAL_HOST_EXECUTOR_QUEUE", &queue_path);
@@ -1187,6 +1575,7 @@ async fn run(case: Case) {
     const VOLUME_BYTES: u64 = 16 << 20;
     let final_bytes = match case {
         Case::VolumeGrowth => VOLUME_BYTES * 3,
+        Case::Database => MIN_DATABASE_BYTES,
         _ => VOLUME_BYTES,
     };
     let volume_bytes = match case {
@@ -1197,18 +1586,22 @@ async fn run(case: Case) {
         Case::VolumeAfterRestart => VOLUME_BYTES * 4,
         _ => final_bytes,
     };
+    // A database gets the smallest server.
+    let scale = if case == Case::Database { 8 } else { 1 };
     let budget = if case == Case::Machine {
         machine::BUDGET
     } else {
         Resources {
-            cpu_millicores: resources.cpu_millicores * 4,
-            memory_bytes: resources.memory_bytes * 4,
+            cpu_millicores: resources.cpu_millicores * 4 * scale,
+            memory_bytes: resources.memory_bytes * 4 * scale,
             disk_bytes: resources.disk_bytes * 4,
             gpu_memory_bytes: 0,
         }
     };
-    let volume = (keeps && case != Case::Restart).then(|| volume_object(project, Uuid::new_v4()));
-    let secret = (keeps && case != Case::Restart).then(|| secret_object(project, Uuid::new_v4()));
+    let own = keeps && !matches!(case, Case::Restart | Case::Database);
+    let volume = own.then(|| volume_object(project, Uuid::new_v4()));
+    let secret = own.then(|| secret_object(project, Uuid::new_v4()));
+    let shelf = volume.map(|_| stock_model(&daemon));
     for (mutation, if_match) in [
         (
             Mutation::CreateOrganisation {
@@ -1290,6 +1683,7 @@ async fn run(case: Case) {
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
                                 success_threshold: 2,
+                                path: None,
                                 failure_threshold: 1,
                             }),
                             restart_policy: if managed {
@@ -1332,7 +1726,9 @@ async fn run(case: Case) {
                                     value: "hello from the service".into(),
                                 }]
                             }),
+                            model: volume.map(|_| canaveral_domain::ServiceModelRef { id: MODEL }),
                         }],
+                        engine: None,
                         stopped: false,
                         internet_access: false,
                     }),
@@ -1341,6 +1737,10 @@ async fn run(case: Case) {
             None,
         ),
     ] {
+        // The database brings its own service.
+        if case == Case::Database && matches!(mutation, Mutation::CreatePermanent { .. }) {
+            continue;
+        }
         if let (Some(object), Mutation::CreatePermanent { .. }) = (secret, &mutation) {
             use canaverald::SecretCustody as _;
             let operation_id = Uuid::new_v4();
@@ -1374,6 +1774,39 @@ async fn run(case: Case) {
             .unwrap();
         }
         if let (Some(pin), Mutation::CreatePermanent { .. }) = (volume, &mutation) {
+            let add = Mutation::AddModel {
+                id: MODEL,
+                spec: Box::new(ModelSpec {
+                    repository: "example/tiny".into(),
+                    revision: "0".repeat(40),
+                    license: None,
+                    files: vec![ModelFile {
+                        path: MODEL_FILE.0.into(),
+                        size_bytes: MODEL_FILE.1.len() as u64,
+                        sha256: hex(MODEL_FILE.1),
+                    }],
+                }),
+                nodes: vec![subject.node_id],
+            };
+            let operation = Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(b"fixture model"),
+            };
+            let store = fixture.store.as_ref();
+            propose(store, None, fixture.operator, add, Some(operation))
+                .await
+                .unwrap();
+            let ready = Mutation::ReportModel {
+                node: subject.actor(),
+                id: MODEL,
+                report: ModelReport::Held {
+                    progress: ModelProgress::Ready,
+                    in_use: false,
+                },
+            };
+            propose(store, None, Actor::Node(subject.actor()), ready, None)
+                .await
+                .unwrap();
             propose(
                 fixture.store.as_ref(),
                 None,
@@ -1477,6 +1910,56 @@ async fn run(case: Case) {
         after: None,
     };
     let mut planner = crate::remote_placement::PlacementReconciler::new(controller);
+    if case == Case::Database {
+        let config = configure_worker(&root, local.path(), project, case);
+        let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
+        let _keeper = crate::host_keeper::native::keeper(
+            Path::new(parent.trim()),
+            &keeper_socket(local.path()),
+        );
+        let control = Arc::new(executor::FixtureControl::default());
+        let finish = FinishWorker(control.clone());
+        let host = DatabaseHost {
+            store: &fixture.store,
+            output: &output_relay,
+            owner: fixture.operator,
+            probe: &probe,
+            identity: (&state, &key),
+            member: placement::Member::open(&daemon, subject).unwrap(),
+            queue: executor::Queue::open(queue_path.clone(), subject).unwrap(),
+            subject: subject.actor(),
+            planner,
+            root: &root,
+            object: database_object(project, Uuid::new_v4()),
+            worker: {
+                let daemon = daemon.clone();
+                tokio::task::spawn_blocking(move || {
+                    executor::Worker::run_fixture(daemon, queue_path, config, None, ca, control)
+                })
+            },
+        };
+        let name = format!("registry.canaveral.test:{}", registry_address.port());
+        let worker = host.check(&daemon, name).await;
+        drop(finish);
+        tokio::time::timeout(Duration::from_secs(15), worker)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 0);
+        for left in [root.join("service-mounts"), local.path().join("disks")] {
+            let left: Vec<_> = walk(&left);
+            assert!(
+                !left.iter().any(|path| path.ends_with("PG_VERSION")
+                    || path.extension().is_some_and(|kind| kind == "ext4")),
+                "the deleted database left {left:?}"
+            );
+        }
+        drop(stop);
+        server.await.unwrap();
+        clock_worker.abort();
+        return;
+    }
     if case == Case::Machine {
         configure_worker(&root, local.path(), project, case);
         machine::Case {
@@ -1900,6 +2383,8 @@ async fn run(case: Case) {
                     // While it runs, the value is in one directory in memory
                     // and in no file of the executor or of containerd.
                     assert_eq!(search_for_the_secret(&root), 1);
+                    let shelf = shelf.as_ref().unwrap();
+                    assert!(shelf.held(MODEL).unwrap(), "the model must stay in use");
                     if case == Case::VolumeAfterRestart {
                         println!(
                             "killed the executor of a service that waits to write to its paused volume"
@@ -2070,6 +2555,12 @@ async fn run(case: Case) {
         assert_eq!(mounted_volume(&root), None);
         assert_eq!(search_for_the_secret(&root), 0, "a directory stayed behind");
         assert_eq!(search_for_the_secret(fixture.directory.path()), 0);
+        // Nothing uses the model now, and its file is as it was.
+        let shelf = shelf.unwrap();
+        assert!(!shelf.held(MODEL).unwrap());
+        let file = shelf.path(MODEL).unwrap().join(MODEL_FILE.0);
+        assert_eq!(std::fs::read(file).unwrap(), MODEL_FILE.1);
+        assert!(shelf.remove(MODEL).unwrap());
         if case == Case::VolumeAfterRestart {
             let name = format!("volume-{}-", volume_engine_id(restored));
             let disk = std::fs::read_dir(local.path().join("disks"))
@@ -2532,8 +3023,10 @@ async fn run(case: Case) {
                         STEADY_SECONDS.to_string(),
                     ]),
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 }],
+                engine: None,
                 stopped: false,
                 internet_access: false,
             }),

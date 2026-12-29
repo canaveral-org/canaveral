@@ -946,6 +946,8 @@ pub enum CommandRules {
     /// Also accepts nested volume paths, temporary folders and commands given
     /// by name.
     ServiceFolders,
+    /// Also recognizes a service's AI model and HTTP health path in an edit.
+    ServiceModels,
     /// Also keeps the earlier settings of a service.
     ServiceHistory,
 }
@@ -970,7 +972,7 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings => false,
-            Self::ServiceFolders | Self::ServiceHistory => true,
+            Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => true,
         }
     }
 
@@ -991,6 +993,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1010,6 +1013,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1030,7 +1034,9 @@ impl CommandRules {
             | Self::ServiceInternet
             | Self::SecretVariables
             | Self::LevelOrder => false,
-            Self::Settings | Self::ServiceFolders | Self::ServiceHistory => true,
+            Self::Settings | Self::ServiceFolders | Self::ServiceModels | Self::ServiceHistory => {
+                true
+            }
         }
     }
 
@@ -1052,6 +1058,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1074,6 +1081,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1097,6 +1105,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1119,6 +1128,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1141,6 +1151,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1163,7 +1174,8 @@ impl CommandRules {
             | Self::SecretVariables
             | Self::LevelOrder
             | Self::Settings
-            | Self::ServiceFolders => false,
+            | Self::ServiceFolders
+            | Self::ServiceModels => false,
             Self::ServiceHistory => true,
         }
     }
@@ -1186,6 +1198,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1208,6 +1221,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1230,6 +1244,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => true,
         }
     }
@@ -1249,7 +1264,33 @@ impl CommandRules {
             | Self::HostDrain
             | Self::ServiceInternet
             | Self::SecretVariables => false,
-            Self::LevelOrder | Self::Settings | Self::ServiceFolders | Self::ServiceHistory => true,
+            Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders
+            | Self::ServiceModels
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn service_models(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceInternet
+            | Self::SecretVariables
+            | Self::LevelOrder
+            | Self::Settings
+            | Self::ServiceFolders => false,
+            Self::ServiceModels | Self::ServiceHistory => true,
         }
     }
 
@@ -1270,6 +1311,7 @@ impl CommandRules {
             | Self::LevelOrder
             | Self::Settings
             | Self::ServiceFolders
+            | Self::ServiceModels
             | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
@@ -1812,6 +1854,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     &endpoint_projection::ComposedEndpoints { reader },
                 )
                 .map_err(projection_failure)?;
+            }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
             }
             View::Resource(value)
         }
@@ -2616,6 +2664,12 @@ fn list(
                     .map_err(projection_failure)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
+            }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

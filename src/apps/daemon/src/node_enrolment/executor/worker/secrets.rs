@@ -369,6 +369,7 @@ mod tests {
             args: None,
             temporary_folders: None,
             environment: None,
+            model: None,
         };
         let files = ["seven", "eight", "nine"].map(|name| SecretFile {
             name: name.into(),

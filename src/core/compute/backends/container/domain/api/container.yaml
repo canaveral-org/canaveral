@@ -658,6 +658,12 @@ components:
       required: [ port, intervalSeconds, timeoutSeconds, failureThreshold ]
       properties:
         port: { type: string, minLength: 1, maxLength: 63, pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" }
+        path:
+          description: Ask this path with an HTTP GET. The container is healthy while it answers with a 2xx status. Omit it to only open a connection. Visible ASCII without a fragment, at most 256 bytes.
+          type: string
+          minLength: 1
+          maxLength: 256
+          pattern: "^/[!\"$-~]*$"
         intervalSeconds: { type: integer, minimum: 1, maximum: 3600 }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 3600 }
         failureThreshold: { type: integer, minimum: 1, maximum: 20 }
@@ -671,6 +677,12 @@ components:
         clients:
           description: Whether people and project keys may reach the port from their own device with connectService. Omit it to keep the port closed to them. Changing only this keeps the service's generation and its running copies.
           type: boolean
+    ServiceModelRef:
+      type: object
+      additionalProperties: false
+      required: [ id ]
+      properties:
+        id: { $ref: "#/components/schemas/Id" }
     ServiceVolumeRef:
       type: object
       additionalProperties: false
@@ -733,6 +745,9 @@ components:
           items: { $ref: "#/components/schemas/ServiceSecretRef" }
           minItems: 0
           maxItems: 8
+        model:
+          description: An AI model of this installation. The container finds its files read-only in `/run/model`, under the paths of the model's record. The service runs only on a machine that has all of them.
+          $ref: "#/components/schemas/ServiceModelRef"
         environment:
           description: Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.
           type: array
@@ -789,6 +804,10 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          readOnly: true
+          enum: [ postgresql ]
         internetAccess:
           type: boolean
           description: While true the containers of this service may open connections to the internet (TCP and UDP over IPv4). It gives no access to a host, a private network or another project. A replica is placed only on a host with a verified internet connection. A change replaces the replicas. Omitted or false means no internet access; reads omit it then.

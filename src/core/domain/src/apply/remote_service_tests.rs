@@ -411,6 +411,9 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     }
 }
 
+#[path = "remote_service_tests/databases.rs"]
+mod databases;
+
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
 
@@ -3995,6 +3998,54 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         Some(HostVerdict::Refused(InternetAccessUnavailable))
     );
     reached.insert(InternetAccessUnavailable);
+
+    // An AI model that the host does not have, still downloads or gives up.
+    let mut modelled = value.clone();
+    if let PermanentConfig::Service(service) = &mut modelled.spec.workload {
+        service.containers[0].model = Some(ServiceModelRef { id: id(4_043) });
+    }
+    let mut waiting = tx.clone();
+    report_features(&mut waiting, HOST, &SERVICE_FEATURES);
+    attest(&mut waiting, HOST);
+    put_resource(
+        &mut waiting,
+        Subject::Object(object),
+        Resource::Permanent(Box::new(modelled)),
+    );
+    shows(&waiting, ModelNotReady);
+    reached.insert(ModelNotReady);
+    for (node, progress, removing, placeable) in [
+        (HOST, ModelProgress::Ready, false, true),
+        (HOST, ModelProgress::Ready, true, false),
+        (HOST, ModelProgress::Waiting, false, false),
+        (SECOND, ModelProgress::Ready, false, false),
+    ] {
+        put_resource(
+            &mut waiting,
+            Subject::Object(obj(Collection::Models, id(4_043))),
+            Resource::Model(Box::new(Model {
+                id: id(4_043),
+                version: 1,
+                spec: ModelSpec {
+                    repository: "example/tiny".into(),
+                    revision: "0".repeat(40),
+                    license: None,
+                    files: Vec::new(),
+                },
+                removing: false,
+                copies: vec![ModelCopy {
+                    progress,
+                    removing,
+                    ..ModelCopy::waiting(node.node_id)
+                }],
+            })),
+        );
+        if placeable {
+            assert_eq!(steps(&waiting, owner, object), [PENDING]);
+        } else {
+            shows(&waiting, ModelNotReady);
+        }
+    }
 
     // A volume on another host: the only qualified host is the wrong one.
     let clock = maintenance::clock(&tx).unwrap().at;

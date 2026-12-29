@@ -79,7 +79,13 @@ impl ProjectLevels {
             for (_, record) in page {
                 match record {
                     Record::Resource(Resource::Database(value)) => {
-                        databases.extend(value.service_id.map(|service| (service, value.id)));
+                        // One without a server runs as the service it is bound to.
+                        // Otherwise that service only uses the database.
+                        let server = match value.runtime {
+                            Some(runtime) => Some(runtime.service_id),
+                            None => value.service_id,
+                        };
+                        databases.extend(server.map(|service| (service, value.id)));
                     }
                     Record::Tombstone => {}
                     _ => return Err(StoreError::Corrupt),

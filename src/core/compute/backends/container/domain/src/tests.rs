@@ -6,6 +6,7 @@ fn service() -> ServiceSpec {
     ServiceSpec {
         architecture: "aarch64".into(),
         replicas: 1,
+        engine: None,
         containers: vec![ServiceContainer {
             name: "web".into(),
             image: ImageRef {
@@ -27,6 +28,7 @@ fn service() -> ServiceSpec {
                 timeout_seconds: 1,
                 failure_threshold: 2,
                 success_threshold: 2,
+                path: None,
             }),
             restart_policy: RestartPolicy::OnFailure,
             volumes: Vec::new(),
@@ -34,6 +36,7 @@ fn service() -> ServiceSpec {
             command: None,
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         }],
         stopped: false,
@@ -358,6 +361,34 @@ fn folders_are_apart_and_outside_what_the_system_provides() {
 }
 
 #[test]
+fn a_health_path_is_one_request_line_and_a_model_has_an_id() {
+    let with = |change: &dyn Fn(&mut ServiceContainer)| {
+        let mut service = service();
+        change(&mut service.containers[0]);
+        service.valid_workload() == Ok(true)
+    };
+    let path = |path: &str| {
+        with(&|container| container.health_check.as_mut().unwrap().path = Some(path.into()))
+    };
+    for good in ["/", "/health", "/v1/health?full=1&x=%20"] {
+        assert!(path(good), "{good:?}");
+    }
+    for bad in [
+        "",
+        "health",
+        "/a b",
+        "/a\r\nHost: other",
+        "/a#b",
+        "/\u{e9}",
+        &format!("/{}", "a".repeat(256)),
+    ] {
+        assert!(!path(bad), "{bad:?}");
+    }
+    let model = |id| with(&|container| container.model = Some(ServiceModelRef { id }));
+    assert!(model(Uuid::from_u128(1)) && !model(Uuid::nil()));
+}
+
+#[test]
 fn a_secret_variable_has_one_source_and_needs_a_newer_host() {
     let secret = |variable: Option<&str>| ServiceSecretRef {
         id: Uuid::from_u128(4),
@@ -443,6 +474,20 @@ fn only_the_new_inputs_need_a_newer_host() {
         known.containers[0].volumes
     );
 
+    let mut modelled = service();
+    let model = Uuid::from_u128(9);
+    modelled.containers[0].model = Some(ServiceModelRef { id: model });
+    assert_eq!(modelled.model_ids(), BTreeSet::from([model]));
+    assert!(modelled.supported_by(&feature(SERVICE_MODEL_FEATURE)));
+    assert!(!modelled.supported_by(&none));
+
+    let mut asked = service();
+    asked.containers[0].health_check.as_mut().unwrap().path = Some("/health".into());
+    assert!(asked.supported_by(&feature(SERVICE_HTTP_CHECK_FEATURE)));
+    assert!(!asked.supported_by(&none));
+
+    named.containers[0].model = modelled.containers[0].model;
+    named.containers[0].health_check = asked.containers[0].health_check.clone();
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
@@ -451,6 +496,13 @@ fn only_the_new_inputs_need_a_newer_host() {
     let older = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
     assert!(!named.supported_by(&older.map(Into::into).into()));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+
+    let mut database = service();
+    database.engine = Some(ServiceEngine::Postgresql);
+    assert!(database.supported_by(&feature(POSTGRESQL_FEATURE)));
+    assert!(!database.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+    assert_eq!(database.for_earlier_host(), service());
+
     let earlier = named.for_earlier_host();
     assert!(earlier.supported_by(&none));
     assert_eq!(

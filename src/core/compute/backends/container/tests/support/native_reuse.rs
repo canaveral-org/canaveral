@@ -63,6 +63,7 @@ impl Fixture<'_> {
                 volumes: Vec::new(),
                 temporary_folders: Vec::new(),
                 secrets: Vec::new(),
+                profile: canaveral_container::Profile::Standard,
             }],
         };
         let create = self.request(1, permit);

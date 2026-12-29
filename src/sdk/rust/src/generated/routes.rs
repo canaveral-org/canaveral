@@ -998,6 +998,26 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+pub(crate) const DELETE_DATABASE: Route = Route {
+    operation_id: "deleteDatabase",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+pub(crate) const SET_DATABASE_RUNNING: Route = Route {
+    operation_id: "setDatabaseRunning",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `listEphemeralChoices`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-choices`
 pub(crate) const LIST_EPHEMERAL_CHOICES: Route = Route {
     operation_id: "listEphemeralChoices",
@@ -1898,6 +1918,46 @@ pub(crate) const MANAGE_VOLUME: Route = Route {
     body: true,
 };
 
+/// `previewVolumeMove`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview`
+pub(crate) const PREVIEW_VOLUME_MOVE: Route = Route {
+    operation_id: "previewVolumeMove",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview",
+    query: &["nodeId"],
+    versioned: false,
+    body: false,
+};
+
+/// `startVolumeMove`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const START_VOLUME_MOVE: Route = Route {
+    operation_id: "startVolumeMove",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `cancelVolumeMove`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}`
+pub(crate) const CANCEL_VOLUME_MOVE: Route = Route {
+    operation_id: "cancelVolumeMove",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `removeVolumeMoveCopy`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy`
+pub(crate) const REMOVE_VOLUME_MOVE_COPY: Route = Route {
+    operation_id: "removeVolumeMoveCopy",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy",
+    query: &["evenIfLast"],
+    versioned: false,
+    body: false,
+};
+
 /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`
 pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
@@ -2139,6 +2199,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    DELETE_DATABASE,
+    SET_DATABASE_RUNNING,
     LIST_EPHEMERAL_CHOICES,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
@@ -2229,6 +2291,10 @@ pub(crate) const ROUTES: &[Route] = &[
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
     MANAGE_VOLUME,
+    PREVIEW_VOLUME_MOVE,
+    START_VOLUME_MOVE,
+    CANCEL_VOLUME_MOVE,
+    REMOVE_VOLUME_MOVE_COPY,
     GET_VOLUME_RECOVERY,
     PREVIEW_VOLUME_SNAPSHOT,
     SET_VOLUME_SNAPSHOT_SCHEDULE,

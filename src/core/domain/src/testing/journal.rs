@@ -159,6 +159,7 @@ fn service_spec() -> PermanentSpec {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: IMAGE }.into(),
@@ -178,6 +179,7 @@ fn service_spec() -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
                 temporary_folders: None,
             }],
             stopped: false,

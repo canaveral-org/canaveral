@@ -31,9 +31,11 @@ pub(super) fn spec(kind: PermanentKind, cpu: u64) -> PermanentSpec {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 })
                 .collect(),
+            engine: None,
             stopped: false,
             internet_access: false,
         }),
@@ -3367,6 +3369,7 @@ fn service_limits_and_duplicate_ports_are_pinned() {
             interval_seconds: 10,
             timeout_seconds: 2,
             success_threshold: threshold,
+            path: None,
             failure_threshold: threshold,
         });
         assert_eq!(value.validate().is_ok(), (1..=20).contains(&threshold));
@@ -5478,6 +5481,7 @@ fn service_probe_pacing_survives_frozen_clock_and_exhausted_receipts() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     }));
     let host = Actor::Node(HOST);
@@ -5766,6 +5770,7 @@ fn service_freshness_keeps_the_issuer_margin_and_expires_at_the_boundary() {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 2,
+        path: None,
         failure_threshold: 1,
     }));
     let at = maintenance::clock(&tx).unwrap().at;
@@ -5869,6 +5874,7 @@ fn frozen_clock_probe_failures_can_withdraw_but_cannot_flap() {
         interval_seconds: 10,
         timeout_seconds: 2,
         success_threshold: 1,
+        path: None,
         failure_threshold: 2,
     }));
     let probe = |container, sequence, passed| Mutation::ReportServiceProbe {
@@ -6142,6 +6148,7 @@ fn drive_report_channel(seed: u64, channel: &ReportChannel) -> (MemoryTransactio
             interval_seconds: channel.interval,
             timeout_seconds: channel.timeout,
             success_threshold: 2,
+            path: None,
             failure_threshold: 2,
         }),
         channel.checked == 2,

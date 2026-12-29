@@ -230,6 +230,7 @@ mod tests {
                 volumes,
                 temporary_folders: temporary.iter().map(|path| (*path).to_owned()).collect(),
                 secrets: Vec::new(),
+                profile: crate::Profile::Standard,
             };
             let bindings: Vec<_> = member
                 .volumes
@@ -321,7 +322,10 @@ pub use linux::{GUEST_UID, RAMFS_MAGIC};
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
-    use crate::{spec::is_secrets, ReplicaSpec};
+    use crate::{
+        spec::{is_model, is_secrets},
+        ReplicaSpec,
+    };
     use rustix::fd::OwnedFd;
     use rustix::fs::{self, AtFlags, Mode, OFlags, StatVfsMountFlags, StatxAttributes, StatxFlags};
     use std::path::Path;
@@ -371,7 +375,12 @@ mod linux {
         ) -> Result<VolumeMount, Error> {
             let own = read_only
                 && service_volume.is_none()
-                && [crate::SECRETS_DIRECTORY, crate::LAUNCHER_DIRECTORY].contains(&destination);
+                && [
+                    crate::SECRETS_DIRECTORY,
+                    crate::LAUNCHER_DIRECTORY,
+                    crate::MODEL_DIRECTORY,
+                ]
+                .contains(&destination);
             if !own && !canaveral_domain::service_volume_destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
@@ -436,7 +445,9 @@ mod linux {
                                 || (binding.member == pin.member
                                     && binding.mount.destination == pin.mount.destination)
                                 || binding.mount.attachment == pin.mount.attachment))
+                        // Any number of containers may read one model.
                         || (overlaps
+                            && !(is_model(&binding.mount) && is_model(&pin.mount))
                             && (*other == execution
                                 || !pin.mount.read_only
                                 || !binding.mount.read_only))
@@ -745,8 +756,10 @@ mod linux {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                     temporary_folders: None,
                 }],
+                engine: None,
                 stopped: false,
                 internet_access: false,
             };

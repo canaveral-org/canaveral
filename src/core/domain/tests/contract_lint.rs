@@ -170,7 +170,8 @@ fn string_set(value: &Value) -> BTreeSet<&str> {
 /// Codes only internal protocols return. `node_not_active`, `node_fenced`
 /// and `no_role` are placement refusals too, but public routes also return
 /// them (`setNodePlacement` refuses a fenced node and one with no host role),
-/// so they stay in the public `Problem409`.
+/// so they stay in the public `Problem409`. So does `no_eligible_node`:
+/// `createDatabase` places the server.
 fn internal_problem(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::UntrustedCertificateIssuer => Some("EnrolmentProblem"),
@@ -180,7 +181,6 @@ fn internal_problem(code: ErrorCode) -> Option<&'static str> {
         | ErrorCode::PlatformMismatch
         | ErrorCode::MacosGuestLimit
         | ErrorCode::PreemptionRequired
-        | ErrorCode::NoEligibleNode
         | ErrorCode::NodeAffinityMismatch
         | ErrorCode::NodeExcluded
         | ErrorCode::NodeDraining
@@ -370,11 +370,15 @@ fn contract_lint() {
                 method != "get" && id != "invokeCapability",
                 "{id}"
             );
+            // A move changes its volume's version at every step, so a version
+            // would refuse most requests to end it. The move's ID is exact.
+            let ends_a_move = matches!(id, "cancelVolumeMove" | "removeVolumeMoveCopy");
             assert_eq!(
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
                     || (method == "delete"
-                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport"))
+                        && !matches!(id, "signOut" | "hideApp" | "clearAppReport")
+                        && !ends_a_move)
                     || matches!(
                         id,
                         "manageVm"
@@ -385,6 +389,8 @@ fn contract_lint() {
                             | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setDatabaseRunning"
+                            | "startVolumeMove"
                             | "setPriorityLevels"
                     ),
                 "{id}"
