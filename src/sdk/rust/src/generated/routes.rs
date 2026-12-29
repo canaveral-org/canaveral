@@ -488,6 +488,36 @@ pub(crate) const READ_NODE_LOG: Route = Route {
     body: false,
 };
 
+/// `getNodeNetwork`: `GET /nodes/{nodeId}/system/network`
+pub(crate) const GET_NODE_NETWORK: Route = Route {
+    operation_id: "getNodeNetwork",
+    method: "GET",
+    path: "/nodes/{nodeId}/system/network",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `setNodeNetwork`: `PUT /nodes/{nodeId}/system/network`
+pub(crate) const SET_NODE_NETWORK: Route = Route {
+    operation_id: "setNodeNetwork",
+    method: "PUT",
+    path: "/nodes/{nodeId}/system/network",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `keepNodeNetwork`: `POST /nodes/{nodeId}/system/network/keep`
+pub(crate) const KEEP_NODE_NETWORK: Route = Route {
+    operation_id: "keepNodeNetwork",
+    method: "POST",
+    path: "/nodes/{nodeId}/system/network/keep",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
 pub(crate) const RESTART_NODE: Route = Route {
     operation_id: "restartNode",
@@ -1768,6 +1798,9 @@ pub(crate) const ROUTES: &[Route] = &[
     GO_BACK_NODE_SYSTEM,
     GET_NODE_HARDWARE,
     READ_NODE_LOG,
+    GET_NODE_NETWORK,
+    SET_NODE_NETWORK,
+    KEEP_NODE_NETWORK,
     RESTART_NODE,
     RESTART_NODE_SERVICE,
     LIST_NODE_SERVICES,

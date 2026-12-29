@@ -172,6 +172,24 @@ crate::operations::operations! {
     read_node_log: READ_NODE_LOG
         (node_id) query [options: ReadNodeLogOptions]
         -> crate::types::NodeLog;
+    /// Read the network settings of one machine.
+    ///
+    /// `getNodeNetwork`: `GET /nodes/{nodeId}/system/network`
+    get_node_network: GET_NODE_NETWORK
+        (node_id)
+        -> crate::types::NodeNetwork;
+    /// Try new network settings on one machine.
+    ///
+    /// `setNodeNetwork`: `PUT /nodes/{nodeId}/system/network`
+    set_node_network: SET_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Keep the new network settings of one machine.
+    ///
+    /// `keepNodeNetwork`: `POST /nodes/{nodeId}/system/network/keep`
+    keep_node_network: KEEP_NODE_NETWORK
+        (node_id) json [body: crate::types::NodeNetworkKeepRequest]
+        -> crate::types::NodeSystemReceipt;
     /// Restart one machine.
     ///
     /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
