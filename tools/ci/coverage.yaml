@@ -4303,6 +4303,15 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::machine::the_engine_and_the_system_image_are_on_this_host
   - capabilities:
+      - feature:host-knows-the-own-image-of-a-linux-vm
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_vm_brings_the_address_of_its_own_image_to_its_host
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::an_own_image_is_known_only_to_the_project_that_added_it
+  - capabilities:
       - feature:linux-vm-runs-on-an-enrolled-host
       - feature:linux-vm-keeps-its-disk
       - feature:linux-vm-reaches-its-project
@@ -15670,6 +15679,8 @@ coverage:
           - canaveral_image_cache::system::node::tests::a_listed_image_is_fetched_once_and_shared_as_a_plain_disk
           - canaveral_image_cache::system::node::tests::an_image_in_use_stays_across_a_restart_and_goes_when_unused
           - canaveral_image_cache::system::node::tests::an_own_image_is_invisible_to_other_projects
+          - canaveral_image_cache::system::node::tests::an_own_image_never_comes_from_this_machine_or_its_network
+          - canaveral_image_cache::system::node::tests::a_project_id_counts_only_within_its_organisation
           - canaveral_image_cache::system::node::tests::a_new_image_takes_the_room_of_unused_ones_only
           - canaveral_image_cache::system::node::tests::an_unusable_file_says_why_and_is_not_fetched_in_a_loop
           - canaveral_image_cache::system::node::tests::a_checksum_gives_a_project_nothing_of_another_project

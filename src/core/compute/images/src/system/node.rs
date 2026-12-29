@@ -28,6 +28,20 @@ use room::{Need, Row};
 
 /// Owns the files of listed images. No project can have this ID.
 const LISTED: Uuid = Uuid::from_u128(0xca7a_1061_0000_8000_8000_0000_0000_0001);
+
+/// The ID under which a node keeps what one project added. Project IDs are
+/// chosen by who creates them and unique only within their organisation.
+pub fn project_scope(organisation: Uuid, project: Uuid) -> Uuid {
+    let digest = Sha256::new()
+        .chain_update(b"canaveral project images")
+        .chain_update(organisation)
+        .chain_update(project)
+        .finalize();
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_custom_bytes(id).into_uuid()
+}
+
 const DOWNLOADS: usize = 2;
 /// A caller that polls must not turn one failure into constant retries.
 const RETRY_AFTER: Duration = Duration::from_secs(60);
@@ -46,7 +60,7 @@ pub enum Packing {
 /// Where the exact bytes of one image come from.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Source {
-    /// The project that added the image, or none for a listed image.
+    /// The [`project_scope`] that added the image, or none for a listed image.
     pub project: Option<Uuid>,
     pub url: String,
     pub checksum: Checksum,
@@ -55,7 +69,7 @@ pub struct Source {
     pub media: MediaKind,
 }
 
-/// Finds the image that `project` knows by this ID. An image must stay known
+/// Finds the image that `project`, a [`project_scope`], knows by this ID. An image must stay known
 /// for as long as something holds it, or that hold can never end.
 pub trait Sources: Send + Sync + 'static {
     fn find(&self, project: Uuid, image: Uuid) -> Option<Source>;
@@ -101,6 +115,9 @@ struct Inner {
     keep_free: u64,
     sources: Box<dyn Sources>,
     downloader: Downloader,
+    /// For addresses that a project chose. It must not reach this machine or
+    /// its network through the node.
+    public_downloader: Downloader,
     runtime: Handle,
     turns: Turns,
     /// Held while an image is unpacked, so that each one finds the room that
@@ -175,6 +192,11 @@ impl NodeImages {
             keep_free,
             sources: Box::new(sources),
             downloader: Downloader::new().map_err(ImageProblem::Download)?,
+            public_downloader: Downloader::with(download::Options {
+                public_only: true,
+                ..download::Options::default()
+            })
+            .map_err(ImageProblem::Download)?,
             runtime,
             turns: Turns {
                 listed: Semaphore::new(DOWNLOADS),
@@ -402,11 +424,12 @@ impl NodeImages {
         let mut seen = progress.subscribe();
         let never = Cancellation::default();
         let mut tries = 0;
+        let downloader = match source.project {
+            Some(_) => &self.0.public_downloader,
+            None => &self.0.downloader,
+        };
         let file = loop {
-            let download = self
-                .0
-                .downloader
-                .fetch(&request, &partial, &progress, &never);
+            let download = downloader.fetch(&request, &partial, &progress, &never);
             tokio::pin!(download);
             let result = loop {
                 tokio::select! {
