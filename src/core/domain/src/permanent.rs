@@ -217,6 +217,7 @@ pub enum PlacementBlockReason {
     HostProjectNetworkLimit,
     ProjectNetworkCleanupPending,
     VolumeHostMismatch,
+    ModelNotReady,
     CapacityHeld,
     ArchitectureMismatch,
     InsufficientBudget,
@@ -226,7 +227,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -245,6 +246,7 @@ impl PlacementBlockReason {
         Self::HostProjectNetworkLimit,
         Self::ProjectNetworkCleanupPending,
         Self::VolumeHostMismatch,
+        Self::ModelNotReady,
         Self::CapacityHeld,
         Self::ArchitectureMismatch,
         Self::InsufficientBudget,
@@ -268,6 +270,7 @@ impl PlacementBlockReason {
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::InternetAccessUnavailable => "internet_access_unavailable",
             Self::VolumeHostMismatch => "volume_host_mismatch",
+            Self::ModelNotReady => "model_not_ready",
             Self::CapacityHeld => "capacity_held",
             Self::ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
             Self::ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -387,6 +390,14 @@ impl PermanentSpec {
                 .map(|volume| volume.id)
                 .collect(),
             PermanentConfig::Route(_) => BTreeSet::new(),
+        }
+    }
+
+    /// The AI models whose files this workload reads.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        match &self.workload {
+            PermanentConfig::Service(service) => service.model_ids(),
+            PermanentConfig::Vm(_) | PermanentConfig::Route(_) => BTreeSet::new(),
         }
     }
 

@@ -57,6 +57,7 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     });
     for index in [

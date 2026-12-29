@@ -127,6 +127,29 @@ pub fn register_cancel_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::CancelEphemeral), call);
 }
 
+/// `cancelVolumeMove`: DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}.
+pub trait CancelVolumeMove: Send + Sync {
+    fn cancel_volume_move(&self, cx: &Context, params: CancelVolumeMoveParams) -> impl Future<Output = Result<CancelVolumeMoveResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `cancelVolumeMove`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_cancel_volume_move<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl CancelVolumeMove + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.cancel_volume_move(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::CancelVolumeMove), call);
+}
+
 /// `changeNodeSetting`: PATCH /nodes/{nodeId}/settings.
 pub trait ChangeNodeSetting: Send + Sync {
     fn change_node_setting(&self, cx: &Context, params: ChangeNodeSettingParams, body: ChangeNodeSettingRequest) -> impl Future<Output = Result<ChangeNodeSettingResponse, Problem>> + Send;
@@ -3643,6 +3666,29 @@ pub fn register_place_canvas_blocks<R: Registrar + ?Sized>(registrar: &mut R, ha
     registrar.add(operation(OperationId::PlaceCanvasBlocks), call);
 }
 
+/// `previewVolumeMove`: GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/move-preview.
+pub trait PreviewVolumeMove: Send + Sync {
+    fn preview_volume_move(&self, cx: &Context, params: PreviewVolumeMoveParams) -> impl Future<Output = Result<PreviewVolumeMoveResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `previewVolumeMove`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_preview_volume_move<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl PreviewVolumeMove + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.preview_volume_move(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::PreviewVolumeMove), call);
+}
+
 /// `previewVolumeSnapshot`: GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview.
 pub trait PreviewVolumeSnapshot: Send + Sync {
     fn preview_volume_snapshot(&self, cx: &Context, params: PreviewVolumeSnapshotParams) -> impl Future<Output = Result<PreviewVolumeSnapshotResponse, Problem>> + Send;
@@ -3887,6 +3933,29 @@ pub fn register_remove_system_image<R: Registrar + ?Sized>(registrar: &mut R, ha
         })
     });
     registrar.add(operation(OperationId::RemoveSystemImage), call);
+}
+
+/// `removeVolumeMoveCopy`: DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}/previous-copy.
+pub trait RemoveVolumeMoveCopy: Send + Sync {
+    fn remove_volume_move_copy(&self, cx: &Context, params: RemoveVolumeMoveCopyParams) -> impl Future<Output = Result<RemoveVolumeMoveCopyResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `removeVolumeMoveCopy`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_remove_volume_move_copy<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RemoveVolumeMoveCopy + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.remove_volume_move_copy(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RemoveVolumeMoveCopy), call);
 }
 
 /// `removeVolumeSnapshotSchedule`: DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule.
@@ -4814,6 +4883,33 @@ pub fn register_sign_out<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<
     registrar.add(operation(OperationId::SignOut), call);
 }
 
+/// `startVolumeMove`: PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/moves/{moveId}.
+pub trait StartVolumeMove: Send + Sync {
+    fn start_volume_move(&self, cx: &Context, params: StartVolumeMoveParams, body: StartVolumeMoveRequest) -> impl Future<Output = Result<StartVolumeMoveResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `startVolumeMove`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_start_volume_move<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl StartVolumeMove + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.start_volume_move(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::StartVolumeMove), call);
+}
+
 /// `streamCapabilities`: GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capability-stream.
 pub trait StreamCapabilities: Send + Sync {
     fn stream_capabilities(&self, cx: &Context, params: StreamCapabilitiesParams) -> impl Future<Output = Result<StreamCapabilitiesResponse, Problem>> + Send;
@@ -5212,14 +5308,15 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule {}
+pub trait StorageApi: AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove {}
 
-impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + CancelVolumeMove + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteDatabase + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeMove + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeMoveCopy + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetDatabaseRunning + SetModelNodes + SetVolumeSnapshotSchedule + StartVolumeMove> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
     register_add_model(registrar, Arc::clone(&handler));
     register_bind_database(registrar, Arc::clone(&handler));
+    register_cancel_volume_move(registrar, Arc::clone(&handler));
     register_clear_volume_hold(registrar, Arc::clone(&handler));
     register_create_database(registrar, Arc::clone(&handler));
     register_create_secret(registrar, Arc::clone(&handler));
@@ -5244,11 +5341,14 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_list_volumes(registrar, Arc::clone(&handler));
     register_look_up_model(registrar, Arc::clone(&handler));
     register_manage_volume(registrar, Arc::clone(&handler));
+    register_preview_volume_move(registrar, Arc::clone(&handler));
     register_preview_volume_snapshot(registrar, Arc::clone(&handler));
     register_remove_model(registrar, Arc::clone(&handler));
+    register_remove_volume_move_copy(registrar, Arc::clone(&handler));
     register_remove_volume_snapshot_schedule(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
     register_set_database_running(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));
     register_set_volume_snapshot_schedule(registrar, Arc::clone(&handler));
+    register_start_volume_move(registrar, Arc::clone(&handler));
 }

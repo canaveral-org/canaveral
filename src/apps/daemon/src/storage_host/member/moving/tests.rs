@@ -107,7 +107,10 @@ impl Machine {
     fn listens(&self) {
         let door = self.moves.door.as_ref().unwrap();
         for _ in 0..500 {
-            if !lock(&door.callers).is_empty() {
+            if lock(&door.port)
+                .as_ref()
+                .is_some_and(|known| !known.is_empty())
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -454,9 +457,9 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut slow = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, address) = listener.accept().unwrap();
-    let callers = Callers::default();
+    let port = Port::new(Mutex::new(Some(BTreeMap::new())));
     let access = fingerprint(&[1; 32]);
-    let expected = Caller::expect(callers.clone(), address.ip(), access);
+    let expected = Caller::expect(port.clone(), address.ip(), access).unwrap();
     let dribble = std::thread::spawn(move || {
         for _ in 0..32 {
             if slow.write_all(&[1]).is_err() {
@@ -468,7 +471,7 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     let run = AtomicBool::new(false);
     let within = Duration::from_millis(500);
     let started = Instant::now();
-    let error = greet(&callers, address.ip(), stream, &run, within).unwrap_err();
+    let error = greet(&port, address.ip(), stream, &run, within).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(expected.stream.try_recv().is_err());
@@ -480,8 +483,182 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     run.store(true, Ordering::Relaxed);
     let started = Instant::now();
     let long = Duration::from_secs(60);
-    assert!(greet(&callers, address.ip(), stream, &run, long).is_err());
+    assert!(greet(&port, address.ip(), stream, &run, long).is_err());
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// A port that failed ends the half that waits for a call, and a later turn
+/// opens another one. Without that the half would wait for good.
+#[tokio::test]
+async fn a_source_does_not_wait_on_a_port_that_closed() {
+    let (network, mut source, mut target) = pair();
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    source.listens();
+    let first = *lock(&network.0);
+    let door = source.moves.door.as_ref().unwrap();
+    let run = AtomicBool::new(false);
+    receive(|| Err(ErrorKind::OutOfMemory.into()), &door.port, &run);
+    assert!(door.is_closed());
+    control
+        .until(&mut source, &mut target, |control| {
+            control.sent().is_some() && control.received().is_some()
+        })
+        .await;
+    assert_ne!(*lock(&network.0), first);
+}
+
+/// A half that holds its copy until `done` is dropped, as one does that is
+/// still storing data.
+fn stuck(side: VolumeMoveSide, copy: Option<CopyTarget>) -> (SyncSender<()>, Half) {
+    let (done, busy) = sync_channel::<()>(1);
+    let work = std::thread::spawn(move || {
+        let _ = busy.recv();
+        drop(copy);
+        Ended::Again
+    });
+    let half = Half {
+        id: Uuid::from_u128(1),
+        side,
+        pass: VolumeMovePass::Final,
+        access: None,
+        stop: Arc::default(),
+        work: Some(work),
+        ended: None,
+        accepted: None,
+    };
+    (done, half)
+}
+
+fn soon(mut done: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("it did not happen");
+}
+
+/// Only its own volume waits for a half that cannot stop at once.
+#[tokio::test]
+async fn a_half_that_cannot_stop_yet_holds_up_only_its_own_volume() {
+    let (_, mut source, _) = pair();
+    let volume = source.floor.volume_id;
+    let (done, half) = stuck(VolumeMoveSide::Source, None);
+    source.moves.halves.insert(volume, half);
+    // Services may come and go while a source is read.
+    assert!(source.moves.unlocked(volume));
+    assert_eq!(source.moves.halves.len(), 1);
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    // Control wants another half on that volume. The turn does not wait.
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    assert!(source.moves.halves.is_empty());
+    assert!(source.moves.release(Uuid::from_u128(77)));
+    assert!(!source.moves.release(volume));
+    drop(done);
+    soon(|| source.moves.release(volume));
+}
+
+/// The engine keeps a refused attach for good, so the volume's service would
+/// never start. It is only asked once the copy is no longer locked.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_moved_volume_gets_its_writer_only_after_the_last_half_ended() {
+    use crate::storage_host::member::{MemberDisk, WriterJob};
+    use canaveral_volume::Outcome;
+    let (_, _, mut target) = pair();
+    let floor = target.floor;
+    let copy = target
+        .driver
+        .fill_copy(floor, floor.copy_id, Pass::Final)
+        .unwrap();
+    let (done, half) = stuck(VolumeMoveSide::Target, Some(copy));
+    target.moves.halves.insert(floor.volume_id, half);
+    let none = &Floors::unplaced();
+    let engine = LocalVolumes::open(&target.root, LIMITS, none).unwrap();
+    let number = |value| NonZeroU64::new(value).unwrap();
+    let attach = EngineRequest {
+        operation: number(2),
+        identity: Identity {
+            volume: VolumeId::try_from(floor.volume_id).unwrap(),
+            copy: CopyId::try_from(floor.copy_id).unwrap(),
+            generation: number(1),
+            epoch: number(2),
+            consumer: ConsumerId::try_from(floor.copy_id).unwrap(),
+        },
+    };
+    let mut disk = MemberDisk::new(target.root.clone()).with_moves(Some(target.moves));
+    disk.driver = target.driver;
+    disk.recovery = None;
+    let project = canaveral_domain::ProjectScope {
+        organisation_id: Uuid::from_u128(20),
+        project_id: Uuid::from_u128(21),
+    };
+    let job = WriterJob {
+        object: canaveral_domain::volume_object(project, floor.volume_id),
+        copy: canaveral_domain::VolumeCopy {
+            id: floor.copy_id,
+            node: NodeActor {
+                node_id: Uuid::from_u128(9),
+                incarnation: 1,
+            },
+            reserved_bytes: SIZE,
+            engine_id: None,
+            engine_generation: 1,
+            engine_consumer: floor.copy_id,
+            provision_started: true,
+            provisioned: true,
+            ownership_uncertain: false,
+            refusal: None,
+            stale: false,
+            answered_epoch: Some(1),
+            observed_bytes: None,
+            observed_sequence: 0,
+            epoch: 2,
+            attachment: None,
+            dispatch: None,
+            no_room: false,
+        },
+        floor,
+    };
+    let mut answer = async || {
+        let mut answer = None;
+        disk.writer_after = None;
+        let apply = |_: &_, _: &_| {
+            let sealed = Exposure::Descriptor(Confinement::OtherUser);
+            answer = Some(engine.attach(attach, sealed, none).unwrap());
+            Err(ErrorCode::VolumeNotReady)
+        };
+        let exchange = async |_| {
+            Ok(Reply::Writer {
+                next_after: Some(floor.volume_id),
+                job: Some(Box::new(job)),
+            })
+        };
+        let _ = disk.writer_turn(apply, exchange).await;
+        answer.map(|reply| reply.outcome)
+    };
+    for _ in 0..3 {
+        assert!(answer().await.is_none());
+    }
+    drop(done);
+    for _ in 0..500 {
+        if let Some(outcome) = answer().await {
+            assert!(matches!(outcome, Outcome::Attached(_)), "{outcome:?}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!("the volume never got its writer");
 }
 
 #[tokio::test]
@@ -500,7 +677,7 @@ async fn the_engine_gets_a_copy_back_from_a_half_that_waits() {
             .await
             .unwrap();
     }
-    target.moves.release(target.floor.volume_id);
+    soon(|| target.moves.release(target.floor.volume_id));
     let event = target
         .driver
         .call(call(target.floor, 2, VolumeEffect::Delete), target.floor)

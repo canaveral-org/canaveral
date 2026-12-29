@@ -209,6 +209,9 @@ enum Endpoint {
     Volume,
     VolumeManagement,
     VolumeRecovery,
+    VolumeMovePreview,
+    VolumeMove,
+    VolumeMoveCopy,
     ClearVolumeHold,
     DiscardVolumeCopy,
     VolumeSnapshotPreview,
@@ -652,6 +655,7 @@ struct Ids {
     request_id: Option<Uuid>,
     resource_id: Option<Uuid>,
     model_id: Option<Uuid>,
+    move_id: Option<Uuid>,
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
@@ -718,6 +722,9 @@ impl Endpoint {
             | Self::Volumes
             | Self::VolumeManagement
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
@@ -776,6 +783,9 @@ impl Endpoint {
             | Self::Volume
             | Self::VolumeManagement
             | Self::VolumeRecovery
+            | Self::VolumeMovePreview
+            | Self::VolumeMove
+            | Self::VolumeMoveCopy
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::VolumeSnapshotPreview
@@ -932,8 +942,14 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::DatabaseRunning
             | Endpoint::PriorityLevels
     ) || expected == Method::PATCH
-        || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
-    {
+        || (expected == Method::PUT && matches!(endpoint, Endpoint::VolumeMove))
+        // The ID of a move already says which one is meant, and the volume's
+        // version changes with every step of it.
+        || (expected == Method::DELETE
+            && !matches!(
+                endpoint,
+                Endpoint::Logout | Endpoint::VolumeMove | Endpoint::VolumeMoveCopy
+            )) {
         version(&parts.headers)?
     } else {
         None
@@ -1013,12 +1029,13 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status =
-                if expected == Method::PUT && !matches!(endpoint, Endpoint::DatabaseRunning) {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                };
+            // These change what is there.
+            let changes = matches!(endpoint, Endpoint::VolumeMove | Endpoint::DatabaseRunning);
+            let status = if expected == Method::PUT && !changes {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
             let mut response = (status, Json(json!({ "version": version }))).into_response();
             set_etag(&mut response, version);
             Ok(response)
@@ -1032,6 +1049,7 @@ async fn dispatch<S: Store + 'static>(
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
                             | Endpoint::DatabaseRunning
+                            | Endpoint::VolumeMove
                             | Endpoint::VolumeSnapshotSchedule
                     )) {
                 StatusCode::CREATED
@@ -1273,6 +1291,7 @@ async fn get<S: Store>(
             Ok(response)
         }
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeMovePreview(preview) => Ok(Json(preview).into_response()),
         View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
@@ -1653,6 +1672,7 @@ mod tests {
             port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
+            move_id: id(13),
             capability_operation: Some("files.read".into()),
         }
     }
@@ -1783,6 +1803,7 @@ mod tests {
                 &[
                     "addModel",
                     "bindDatabase",
+                    "cancelVolumeMove",
                     "clearVolumeHold",
                     "createDatabase",
                     "createSecret",
@@ -1807,13 +1828,16 @@ mod tests {
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeMove",
                     "previewVolumeSnapshot",
                     "removeModel",
+                    "removeVolumeMoveCopy",
                     "removeVolumeSnapshotSchedule",
                     "replaceSecret",
                     "setDatabaseRunning",
                     "setModelNodes",
                     "setVolumeSnapshotSchedule",
+                    "startVolumeMove",
                 ],
             ),
             (

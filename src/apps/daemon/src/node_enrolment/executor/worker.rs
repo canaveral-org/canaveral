@@ -21,6 +21,7 @@ mod images;
 mod ingress;
 mod internet;
 mod machine;
+mod models;
 mod routed;
 mod secrets;
 mod takeover;
@@ -41,6 +42,10 @@ const LAUNCH_PHASE: &str = "host_executor_launch_phase";
 /// such as containment after an executor restart, which it does not, or
 /// `refused` when nothing started.
 const EXIT_CLASSIFIED: &str = "host_executor_exit_classified";
+
+/// What each container gets for its secrets, and the folder of its AI model,
+/// by its name.
+type Inputs = (secrets::Mounts, models::Mounts);
 
 /// The milestones of one launch.
 struct LaunchClock {
@@ -2170,12 +2175,13 @@ impl Host {
                 let (directory, mounts) = self
                     .secrets_directory(service, scope, driver.execution, private)?
                     .unzip();
+                let models = self.mount_models(service, scope, driver.execution, private)?;
                 let ready = self.ready_images(
                     intent,
                     service,
                     scope,
                     driver.execution,
-                    mounts.unwrap_or_default(),
+                    (mounts.unwrap_or_default(), models),
                     launch,
                 )?;
                 (Some(ready), directory.map(|directory| (directory, service)))
@@ -2789,12 +2795,12 @@ impl Host {
         service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
-        secrets: secrets::Mounts,
+        inputs: Inputs,
         launch: &LaunchClock,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         let (spec, images) = self
             .io
-            .block_on(self.pull(intent, service, scope, execution, secrets))?;
+            .block_on(self.pull(intent, service, scope, execution, inputs))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
@@ -2847,7 +2853,7 @@ impl Host {
         service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
-        secrets: secrets::Mounts,
+        (secrets, models): Inputs,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
@@ -2882,6 +2888,7 @@ impl Host {
                 self.settings.process_limit,
                 mounted.clone(),
                 secrets.clone(),
+                models.clone(),
             ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
@@ -3404,7 +3411,8 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             .map_err(engine_unavailable)?
             .discard_unused_directory_bindings(self.execution)
             .map_err(engine_unavailable)?;
-        secrets::remove(self.private)
+        secrets::remove(self.private)?;
+        self.host.release_models(self.execution, self.private)
     }
 }
 

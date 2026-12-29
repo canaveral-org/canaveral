@@ -85,6 +85,18 @@ crate::operations::options! {
         /// With step, return only points that start at or after this moment.
         since: Option<u64> => "since",
     }
+    /// The query parameters of [`CanaveralClient::preview_volume_move`](crate::CanaveralClient::preview_volume_move).
+    #[derive(Default)]
+    PreviewVolumeMoveOptions {
+        node_id: Uuid => "nodeId",
+    }
+    /// The query parameters of [`CanaveralClient::remove_volume_move_copy`](crate::CanaveralClient::remove_volume_move_copy).
+    #[derive(Default)]
+    RemoveVolumeMoveCopyOptions {
+        /// Remove the copy even when it may hold the only data that is left.
+        /// The API defaults to `false`.
+        even_if_last: Option<bool> => "evenIfLast",
+    }
     /// The query parameters of [`CanaveralClient::explain_placement`](crate::CanaveralClient::explain_placement).
     ExplainPlacementOptions {
         architecture: String => "architecture",

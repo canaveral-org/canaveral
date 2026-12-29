@@ -1,7 +1,8 @@
 //! What a service container runs: its image and its environment variables.
 
 use crate::{
-    RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec, SERVICE_FOLDERS_FEATURE,
+    HealthCheck, RegistryImageDescriptor, ServiceContainer, ServiceEngine, ServiceSpec,
+    SERVICE_FOLDERS_FEATURE,
 };
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,10 @@ pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 pub const INTERNET_READY_FEATURE: &str = "internet_ready";
 /// A host with this feature gives a container the secrets it names, as files.
 pub const SERVICE_SECRETS_FEATURE: &str = "service_secrets";
+/// A host with this feature asks an HTTP path for a service's health.
+pub const SERVICE_HTTP_CHECK_FEATURE: &str = "service_http_check";
+/// A host with this feature gives a container the files of an AI model.
+pub const SERVICE_MODEL_FEATURE: &str = "service_model";
 /// A host with this feature also sets the environment variables that secrets
 /// are named for.
 pub const SERVICE_SECRET_ENVIRONMENT_FEATURE: &str = "service_secret_environment";
@@ -44,13 +49,15 @@ pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
 /// processes serve one volume.
 pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
 /// The features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 8] = [
+pub const SERVICE_FEATURES: [&str; 10] = [
     EXECUTOR_CONTROL_CHANGE_FEATURE,
     POSTGRESQL_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_FOLDERS_FEATURE,
+    SERVICE_HTTP_CHECK_FEATURE,
     SERVICE_IMAGE_FEATURE,
     SERVICE_INTERNET_FEATURE,
+    SERVICE_MODEL_FEATURE,
     SERVICE_SECRET_ENVIRONMENT_FEATURE,
     SERVICE_SECRETS_FEATURE,
 ];
@@ -355,6 +362,7 @@ impl ServiceSpec {
             .iter()
             .flat_map(|container| {
                 let image = matches!(container.image, ServiceImage::Registry(_));
+                let http = |check: &HealthCheck| check.path.is_some();
                 [
                     image.then_some(SERVICE_IMAGE_FEATURE),
                     container
@@ -362,6 +370,12 @@ impl ServiceSpec {
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
                     (!container.secrets.is_empty()).then_some(SERVICE_SECRETS_FEATURE),
+                    container
+                        .health_check
+                        .as_ref()
+                        .is_some_and(http)
+                        .then_some(SERVICE_HTTP_CHECK_FEATURE),
+                    container.model.is_some().then_some(SERVICE_MODEL_FEATURE),
                     container
                         .secrets
                         .iter()
@@ -375,6 +389,14 @@ impl ServiceSpec {
                 ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
             }))
             .chain(self.internet_access.then_some(SERVICE_INTERNET_FEATURE))
+            .collect()
+    }
+
+    /// The AI models that a machine must hold to run this service.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        self.containers
+            .iter()
+            .filter_map(|container| container.model.map(|model| model.id))
             .collect()
     }
 
@@ -398,6 +420,10 @@ impl ServiceSpec {
             .into();
             container.environment = None;
             container.without_folders();
+            container.model = None;
+            if let Some(check) = &mut container.health_check {
+                check.path = None;
+            }
         }
         service
     }

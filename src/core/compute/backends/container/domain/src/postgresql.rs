@@ -146,7 +146,9 @@ impl DatabaseLaunch {
                     timeout_seconds: 3,
                     failure_threshold: 3,
                     success_threshold: 1,
+                    path: None,
                 }),
+                model: None,
                 restart_policy: RestartPolicy::Always,
                 volumes: vec![ServiceVolumeRef {
                     id: volume_id,

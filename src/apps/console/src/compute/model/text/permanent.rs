@@ -114,6 +114,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
             "the project's network on the machine is still being cleaned up"
         }
         VolumeHostMismatch => "its volumes are on another machine",
+        ModelNotReady => "no machine has its AI model yet",
         CapacityHeld => "the room it needs is held",
         ArchitectureMismatch => "no machine has the processor it needs",
         InsufficientBudget => "no machine has enough room left",

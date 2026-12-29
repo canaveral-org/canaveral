@@ -2131,6 +2131,7 @@ pub(super) mod tests {
                 name: "GREETING".into(),
                 value: "hello".into(),
             }]),
+            model: None,
         });
         queue.enqueue(&dispatch).unwrap();
         assert!(serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).is_err());
@@ -2338,6 +2339,7 @@ pub(super) mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            model: None,
             temporary_folders: None,
         });
         assert!(queue.intent(&substituted).is_err());

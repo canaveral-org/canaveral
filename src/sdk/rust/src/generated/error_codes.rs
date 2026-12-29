@@ -236,6 +236,8 @@ pub enum ErrorCode {
     ModelPublisherUnavailable,
     /// `model_removing`
     ModelRemoving,
+    /// `model_unresolved`
+    ModelUnresolved,
     /// `no_eligible_node`
     NoEligibleNode,
     /// `no_role`
@@ -520,6 +522,7 @@ impl ErrorCode {
         Self::ModelNotFound,
         Self::ModelPublisherUnavailable,
         Self::ModelRemoving,
+        Self::ModelUnresolved,
         Self::NoEligibleNode,
         Self::NoRole,
         Self::NodeAffinityMismatch,
@@ -720,6 +723,7 @@ impl ErrorCode {
             Self::ModelNotFound => "model_not_found",
             Self::ModelPublisherUnavailable => "model_publisher_unavailable",
             Self::ModelRemoving => "model_removing",
+            Self::ModelUnresolved => "model_unresolved",
             Self::NoEligibleNode => "no_eligible_node",
             Self::NoRole => "no_role",
             Self::NodeAffinityMismatch => "node_affinity_mismatch",
@@ -923,6 +927,7 @@ impl From<&str> for ErrorCode {
             "model_not_found" => Self::ModelNotFound,
             "model_publisher_unavailable" => Self::ModelPublisherUnavailable,
             "model_removing" => Self::ModelRemoving,
+            "model_unresolved" => Self::ModelUnresolved,
             "no_eligible_node" => Self::NoEligibleNode,
             "no_role" => Self::NoRole,
             "node_affinity_mismatch" => Self::NodeAffinityMismatch,
