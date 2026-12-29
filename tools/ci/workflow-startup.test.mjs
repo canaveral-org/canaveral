@@ -643,6 +643,7 @@ test('a merge can only start the OS build, once the owner has turned that on', (
   assert.deepEqual(Object.keys(jobs), ['start']);
   assert.equal(jobs.start.if, "vars.CANAVERAL_OS_BUILDS == 'enabled'");
   assert.equal(jobs.start.environment, 'os-build');
+  assert.deepEqual(jobs.start.steps.map(step => step.env), [{ GH_TOKEN: '${{ secrets.OS_BUILD_TOKEN }}' }]);
   // It passes nothing on, so the other repository decides what it builds.
   assert.deepEqual(jobs.start.steps.map(step => step.run), ['gh workflow run dev-build.yaml --repo canaveralorg/canaveral-os --ref main']);
 });
