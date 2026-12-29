@@ -604,7 +604,8 @@ fn candidate(cluster: &impl CapacityReservations, node: &Node, volume: &Volume) 
 }
 
 /// Read at most one index key. Descend into each project in turn without
-/// scanning a whole tenant in one transaction. This is a discovery hint:
+/// scanning a whole tenant in one transaction. Enrolled hosts also discover
+/// scheduled volumes. This is a discovery hint:
 /// PlanVolume and AllocateVolume still decide admission at the current revision.
 pub(super) fn local_candidate(
     reader: &impl Reader,
@@ -615,17 +616,19 @@ pub(super) fn local_candidate(
         return Err(ErrorCode::Unauthenticated.into());
     };
     scheduler_control(reader, identity)?;
-    pinned_candidate(
+    volume_candidate(
         reader,
         actor,
         cursor.unwrap_or(LocalVolumeCursor::Organisations { after: None }),
+        false,
     )
 }
 
-pub(in crate::apply) fn pinned_candidate(
+pub(in crate::apply) fn volume_candidate(
     reader: &impl Reader,
     actor: NodeActor,
     cursor: LocalVolumeCursor,
+    include_scheduled: bool,
 ) -> Decision<View> {
     use LocalVolumeCursor::{Organisations, Projects, Volumes};
     let mut object = None;
@@ -661,11 +664,18 @@ pub(in crate::apply) fn pinned_candidate(
                     if volume.project != project || volume.id != id {
                         return Err(StoreError::Corrupt.into());
                     }
-                    if volume.state == VolumeState::Desired
-                        && matches!(volume.spec.placement, VolumePlacement::Local { node_id } if node_id == actor.node_id)
-                        && copy(reader, key)?.is_none()
-                    {
-                        object = Some(key);
+                    if volume.state == VolumeState::Desired && copy(reader, key)?.is_none() {
+                        let can_discover = match volume.spec.placement {
+                            VolumePlacement::Local { node_id } => node_id == actor.node_id,
+                            VolumePlacement::Scheduled if include_scheduled => {
+                                volume_allocation(reader, &volume)?
+                                    .is_some_and(|plan| plan.node == actor)
+                            }
+                            _ => false,
+                        };
+                        if can_discover {
+                            object = Some(key);
+                        }
                     }
                     Volumes {
                         project,
@@ -692,32 +702,36 @@ pub(super) fn plan_volume(
     if value.state != VolumeState::Desired || copy(reader, object)?.is_some() {
         return Ok(View::VolumeAllocation(None));
     }
+    Ok(View::VolumeAllocation(volume_allocation(reader, &value)?))
+}
+
+fn volume_allocation(reader: &impl Reader, value: &Volume) -> Decision<Option<VolumeAllocation>> {
     let cluster = ClusterReservations::reading(reader);
     let mut after = None;
     loop {
         let page = reader.objects(Collection::Nodes, after, 128)?;
         if page.is_empty() {
-            return Ok(View::VolumeAllocation(None));
+            return Ok(None);
         }
         for (index, record) in page {
             after = Some(index.id);
             let Record::Resource(Resource::Node(node)) = record else {
                 continue;
             };
-            if candidate(&cluster, &node, &value).is_err()
-                || !snapshots::fits_source(reader, &value, &node)?
+            if candidate(&cluster, &node, value).is_err()
+                || !snapshots::fits_source(reader, value, &node)?
             {
                 continue;
             }
             if let Some(ledger_revision) = cluster.probe_volume(&node, value.spec.size_bytes)? {
-                return Ok(View::VolumeAllocation(Some(VolumeAllocation {
+                return Ok(Some(VolumeAllocation {
                     node: NodeActor {
                         node_id: node.id,
                         incarnation: node.cluster.incarnation,
                     },
                     ledger_revision,
                     volume_version: value.version,
-                })));
+                }));
             }
         }
     }

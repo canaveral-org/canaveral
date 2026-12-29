@@ -1506,16 +1506,18 @@ pub(in crate::apply) fn enrolled_volume_candidate(
             next: None,
         });
     }
-    Ok(match storage::pinned_candidate(reader, host, cursor)? {
-        View::LocalVolumeCandidate {
-            next: Some(Organisations { .. }),
-            ..
-        } => View::LocalVolumeCandidate {
-            object: None,
-            next: None,
+    Ok(
+        match storage::volume_candidate(reader, host, cursor, true)? {
+            View::LocalVolumeCandidate {
+                next: Some(Organisations { .. }),
+                ..
+            } => View::LocalVolumeCandidate {
+                object: None,
+                next: None,
+            },
+            page => page,
         },
-        page => page,
-    })
+    )
 }
 
 const VOLUME_WORK_PAGE: usize = 32;
