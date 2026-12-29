@@ -6,7 +6,7 @@ use canaveral_sdk::types::{
     DatabaseEngine, DatabaseResource, DatabaseStatusPhase, Id, PlacementBlockReason,
 };
 
-use crate::model::{databases::ServiceName, look::Tone, text::permanent::block_reason};
+use crate::model::{databases::ServiceName, format, look::Tone, text::permanent::block_reason};
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
@@ -14,6 +14,9 @@ pub const LOADING: &str = "Loading databases…";
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
+
+/// What to do about a disk that is nearly full.
+pub const NEARLY_FULL: &str = "The disk is nearly full. Remove data you do not need: a database with a full disk stops accepting changes.";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";
 pub const NO_SERVICE: &str = "This project has no service to connect a database to.";
@@ -181,14 +184,40 @@ pub fn version(database: &DatabaseResource) -> String {
     }
 }
 
+/// How much of its disk a database uses, in words.
+pub enum Disk {
+    Roomy(String),
+    NearlyFull(String),
+}
+
+/// Nothing before the machine of the database has measured it.
+pub fn disk(database: &DatabaseResource) -> Option<Disk> {
+    let disk = database.status.as_ref()?.disk.as_ref()?;
+    let used = format!(
+        "{} of disk used, {} free",
+        format::bytes(disk.used_bytes),
+        format::bytes(disk.available_bytes)
+    );
+    Some(if disk.nearly_full {
+        Disk::NearlyFull(used)
+    } else {
+        Disk::Roomy(used)
+    })
+}
+
 /// What the row of a database shows below its name.
 pub fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
     let connection = connection(database, services);
-    let engine = version(database);
-    match server(database) {
-        Some((_, server)) => format!("{engine}, {server}, {connection}"),
-        None => format!("{engine}, {connection}"),
-    }
+    let parts = [
+        Some(version(database)),
+        server(database).map(|(_, server)| server),
+        Some(connection),
+        disk(database).map(|disk| match disk {
+            Disk::Roomy(words) => words,
+            Disk::NearlyFull(words) => format!("{words}. {NEARLY_FULL}"),
+        }),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 /// What a screen reader reads for the row of a database.
@@ -206,7 +235,8 @@ pub fn action_name(action: &str, database: &DatabaseResource) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::types::{
-        DatabaseRuntime, DatabaseRuntimeState, DatabaseSpec, DatabaseStatus, ProjectScope,
+        DatabaseDisk, DatabaseRuntime, DatabaseRuntimeState, DatabaseSpec, DatabaseStatus,
+        ProjectScope,
     };
 
     const SERVICE_ID: &str = "2c000000-0000-4000-8000-000000000001";
@@ -239,6 +269,7 @@ mod tests {
                 phase,
                 address: address.map(str::to_owned),
                 reason: None,
+                disk: None,
             });
             row_detail(&database, None)
         };
@@ -269,6 +300,7 @@ mod tests {
                 phase,
                 address: None,
                 reason: Some(reason.into()),
+                disk: None,
             });
             row_detail(&database, None)
         };
@@ -306,6 +338,29 @@ mod tests {
             database.spec.name = "a".repeat(length);
             assert_eq!(crate::model::databases::can_run(&database), offered);
         }
+    }
+
+    #[test]
+    fn a_database_says_how_full_its_disk_is_and_warns_in_time() {
+        let mut database = database(None);
+        let mut shown = |used_bytes, available_bytes, nearly_full| {
+            database.status = Some(DatabaseStatus {
+                phase: DatabaseStatusPhase::Running,
+                address: None,
+                reason: None,
+                disk: Some(DatabaseDisk {
+                    available_bytes,
+                    nearly_full,
+                    used_bytes,
+                }),
+            });
+            row_detail(&database, None)
+        };
+        let roomy = shown(2 << 30, 8 << 30, false);
+        assert!(roomy.ends_with(", 2 GB of disk used, 8 GB free"), "{roomy}");
+        let full = shown(19 << 30, 1 << 30, true);
+        let expected = format!(", 19 GB of disk used, 1 GB free. {NEARLY_FULL}");
+        assert!(full.ends_with(&expected), "{full}");
     }
 
     #[test]

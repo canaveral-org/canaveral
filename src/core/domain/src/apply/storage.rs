@@ -1181,6 +1181,18 @@ pub(in crate::apply) fn delete_data(
     }
 }
 
+/// What the volume last reported, while it exists.
+pub(in crate::apply) fn reported_usage(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Option<VolumeUsage>> {
+    match reader.get(&RecordKey::Subject(Subject::Object(object)))? {
+        None | Some(Record::Tombstone) => Ok(None),
+        Some(Record::Resource(Resource::Volume(value))) => Ok(value.usage),
+        Some(_) => Err(StoreError::Corrupt),
+    }
+}
+
 /// Whether a node of this cluster still has the current copy of a volume.
 /// One on a removed node is stale.
 pub(in crate::apply) fn has_current_copy(

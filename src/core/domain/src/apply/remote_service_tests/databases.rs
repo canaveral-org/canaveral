@@ -869,6 +869,13 @@ fn a_running_database_says_that_its_node_is_out_of_reach() {
     let host = f.host();
     attest(&mut f.tx, host);
     assert_eq!(status(&f), (DatabasePhase::Running, None));
+    // In contact, but it has said nothing about the server for a minute.
+    maintenance::advance(&mut f.tx, later + 60).unwrap();
+    attest(&mut f.tx, host);
+    assert_eq!(
+        status(&f),
+        (DatabasePhase::NotReady, Some("execution_unreported".into()))
+    );
     let lost = (DatabasePhase::NotReady, Some("volume_not_ready".into()));
     f.remove_host();
     assert_eq!(status(&f), lost);
@@ -886,6 +893,42 @@ fn a_running_database_says_that_its_node_is_out_of_reach() {
     attest(&mut f.tx, next);
     assert_eq!(status(&f), lost);
     assert_eq!(f.read().status.unwrap().address, None);
+}
+
+#[test]
+fn a_database_says_how_full_its_disk_is_also_after_a_stop() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    assert_eq!(f.read().status.unwrap().disk, None);
+    let measure = |f: &mut Served, available_bytes| {
+        let (object, copy) = (f.volume(), f.copy().unwrap());
+        let report = Mutation::ReportVolumeUsage {
+            object,
+            copy_id: copy.id,
+            epoch: copy.epoch,
+            usage: VolumeUsage {
+                total_bytes: 1000,
+                used_bytes: 1000 - available_bytes,
+                available_bytes,
+            },
+        };
+        assert_eq!(f.by(Actor::Node(copy.node), None, report), Applied::Empty);
+    };
+    for (available_bytes, nearly_full) in [(100, false), (99, true)] {
+        measure(&mut f, available_bytes);
+        let expected = DatabaseDisk {
+            used_bytes: 1000 - available_bytes,
+            available_bytes,
+            nearly_full,
+        };
+        assert_eq!(f.read().status.unwrap().disk, Some(expected));
+    }
+    f.set_running(false);
+    f.leave(work);
+    let stopped = f.read().status.unwrap();
+    assert_eq!(stopped.phase, DatabasePhase::Stopped);
+    assert!(stopped.disk.unwrap().nearly_full);
 }
 
 #[test]

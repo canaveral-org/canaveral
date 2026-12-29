@@ -93,6 +93,21 @@ fn running(
         .untyped()
 }
 
+/// How full the disk of a database is, or nothing before it is measured.
+fn disk(database: &Value) -> Cell {
+    let disk = &database["status"]["disk"];
+    if disk.is_null() {
+        return Cell::of(disk);
+    }
+    let [used, free] = ["usedBytes", "availableBytes"].map(|part| render::bytes(&disk[part]));
+    let words = format!("{used} used, {free} free");
+    if disk["nearlyFull"] == true {
+        Cell::toned(format!("{words}, nearly full"), Tone::Bad)
+    } else {
+        Cell::new(words)
+    }
+}
+
 static DATABASES: Listing = Listing {
     columns: &[
         ("NAME", |database| Cell::of(&database["spec"]["name"])),
@@ -107,6 +122,7 @@ static DATABASES: Listing = Listing {
             };
             Cell::toned(render::words(phase), tone)
         }),
+        ("DISK", disk),
         ("CONNECTED SERVICE ID", |database| {
             Cell::of(&database["serviceId"])
         }),
@@ -180,5 +196,26 @@ impl Command {
             Self::Delete { id, version } => client.delete_database(org, project, id, version),
         };
         api.send(call).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_list_says_how_full_a_disk_is() {
+        let disk_of = |used: u64, free: u64, nearly_full| {
+            disk(&json!({ "status": { "disk": {
+                "usedBytes": used << 30, "availableBytes": free << 30, "nearlyFull": nearly_full,
+            } } }))
+        };
+        assert_eq!(disk_of(2, 8, false), Cell::new("2 GiB used, 8 GiB free"));
+        assert_eq!(
+            disk_of(19, 1, true),
+            Cell::toned("19 GiB used, 1 GiB free, nearly full", Tone::Bad)
+        );
+        assert_eq!(disk(&json!({ "status": {} })), Cell::new("-"));
     }
 }

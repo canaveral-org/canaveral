@@ -22,7 +22,7 @@ use crate::{
         databases::{self, ServiceName},
         errors,
         live::LiveState,
-        look::Kind,
+        look::{Kind, Tone},
         text::{databases as words, volumes as volume_words},
         volumes::{volume_rows, VolumeRow},
     },
@@ -669,6 +669,20 @@ fn card(
     )
     .into_any_element()];
     parts.extend(state);
+    match words::disk(database) {
+        None => {}
+        Some(words::Disk::Roomy(used)) => parts.push(kit::quiet(used, cx).into_any_element()),
+        Some(words::Disk::NearlyFull(used)) => parts.extend([
+            kit::status(
+                ElementId::Name(format!("database-disk-{id}").into()),
+                Tone::Warning,
+                used,
+                cx,
+            )
+            .into_any_element(),
+            kit::card_text("nearly-full", words::NEARLY_FULL, cx).into_any_element(),
+        ]),
+    }
     parts.extend([
         kit::joined(Kind::Service, service.ok(), nothing, cx).into_any_element(),
         div()
