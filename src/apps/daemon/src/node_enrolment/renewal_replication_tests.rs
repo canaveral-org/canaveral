@@ -2039,3 +2039,221 @@ pub(super) async fn elected(
     }
     panic!("seed {SEED}: no quorum-backed leader with {excluded:?} isolated");
 }
+
+#[tokio::test]
+async fn client_offer_on_a_nonfirst_voter_survives_loss_of_the_first_listener() {
+    use super::renewal_tests::{fixture_node, settle};
+    use crate::node_enrolment::member::{poll_clients, MemberState};
+    use canaverald::client_stream::{Answer, Offer, Relay};
+    use futures_util::StreamExt;
+
+    let _cluster = CLUSTER.lock().await;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (mut voters, stores, _network, checkpoint, operator) = fixed_voters_with_clock(
+            VoterFixture::Renewal,
+            Arc::new(TokioClock),
+            tempfile::tempdir,
+        )
+        .await;
+        assert_eq!(voters.len(), 3);
+        let leader = elected(&voters, &stores, None).await;
+        let endpoints: Vec<_> = voters.iter().map(TestVoter::address).collect();
+        let mut listeners: Vec<_> = voters
+            .iter_mut()
+            .zip(&stores)
+            .map(|(voter, store)| {
+                let relay = Arc::<Relay>::default();
+                let listener = Listener {
+                    socket: voter.listener.take(),
+                    replicated: true,
+                    clients: Arc::clone(&relay),
+                    ..Listener::new(None)
+                };
+                let (stop, receiver) = tokio::sync::watch::channel(());
+                let directory = voter.directory.path().to_owned();
+                let store = Arc::clone(store);
+                let task = tokio::spawn(async move {
+                    listen(listener, store, &directory, true, 600, None, receiver).await;
+                });
+                (relay, Some((stop, task)))
+            })
+            .collect();
+
+        let inventory = NodeInventory {
+            platform: HostPlatform::Linux,
+            architecture: "aarch64".into(),
+            logical_cpus: 2,
+            memory_bytes: 1 << 30,
+            gpu_memory_bytes: None,
+            reported_at: 1,
+            disk: None,
+            os_name: None,
+            os_version: None,
+            virtualisation: None,
+            health: None,
+            features: Default::default(),
+        };
+        let (key, host) = tests::enrol_host(
+            &stores[leader],
+            operator,
+            &inventory,
+            endpoints[leader],
+            &checkpoint.authorities.values().cloned().collect::<Vec<_>>(),
+            [21; 32],
+            (HostRole::Container, None),
+        )
+        .await;
+        let subject = host.subject;
+        let organisation_id = Uuid::new_v4();
+        let version = fixture_node(&stores[leader], subject.node_id).await.version;
+        for (mutation, if_match) in [
+            (
+                Mutation::CreateOrganisation {
+                    organisation_id,
+                    name: "Client fixture".into(),
+                    first_owner_id: Uuid::new_v4(),
+                    setup: None,
+                },
+                None,
+            ),
+            (
+                Mutation::ConfigureNode {
+                    node: subject.actor(),
+                    name: None,
+                    roles: None,
+                    budgets: Some(NodeBudgets::default()),
+                    tenancy: Some(NodeTenancy::Dedicated { organisation_id }),
+                },
+                Some(version),
+            ),
+        ] {
+            let applied = settle(
+                &stores[leader],
+                Command::V2(CommandV2 {
+                    actor: operator,
+                    at: now(),
+                    if_match,
+                    operation: Some(Operation {
+                        id: Uuid::new_v4(),
+                        fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+                    }),
+                    mutation,
+                }),
+            )
+            .await;
+            assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+        }
+        let through = stores[leader].leader_barrier().await.unwrap().through.index;
+        wait_applied(&stores, through).await;
+        let home = tempfile::tempdir().unwrap();
+        let state = MemberState::enrolled_fixture(home.path(), &key, host, &checkpoint, endpoints);
+        let offer = Offer {
+            work: PermanentWork {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: ProjectScope {
+                            organisation_id,
+                            project_id: Uuid::new_v4(),
+                        },
+                        resource_kind: PermanentKind::Service,
+                    },
+                    id: Uuid::new_v4(),
+                },
+                replica: 0,
+                permit: ReportPermit {
+                    id: 1,
+                    reservation_revision: Some(1),
+                    protection: PermanentProtection::Local,
+                    node: subject.actor(),
+                    generation: 1,
+                },
+            },
+            door: ClientDoor::Port(8080),
+        };
+        let answer = async || {
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            while let Some(response) = polls.next().await {
+                if let Ok(Some((received, mut stream))) = response {
+                    assert_eq!(received, offer);
+                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
+                        .await
+                        .unwrap();
+                    return;
+                }
+            }
+            panic!("no voter supplied the queued offer");
+        };
+        let relay = Arc::clone(&listeners[2].0);
+        let (result, ()) = tokio::join!(relay.open(offer), answer());
+        drop(result.expect("offer on the third voter"));
+
+        // As with concurrent database clients, offers can collect on every
+        // API voter at once. Each offer must reach the host exactly once.
+        const PER_VOTER: u16 = 6;
+        let offers = listeners
+            .iter()
+            .enumerate()
+            .flat_map(|(voter, (relay, _))| {
+                (0..PER_VOTER).map(move |index| {
+                    let replica = 1 + voter as u16 * PER_VOTER + index;
+                    let work = PermanentWork {
+                        replica,
+                        ..offer.work
+                    };
+                    (relay, Offer { work, ..offer })
+                })
+            });
+        let opened =
+            futures_util::future::try_join_all(offers.map(|(relay, offer)| relay.open(offer)));
+        let answer_batch = async {
+            let expected: BTreeSet<_> = (1..=PER_VOTER * 3).collect();
+            let mut seen = BTreeSet::new();
+            let mut polls = std::pin::pin!(poll_clients(&state, subject, &key));
+            while seen.len() < expected.len() {
+                if let Some(Ok(Some((received, mut stream)))) = polls.next().await {
+                    let replica = received.work.replica;
+                    assert!(expected.contains(&replica));
+                    assert!(seen.insert(replica), "duplicate offer {replica}");
+                    write_frame(&mut stream, &Answer::Ready, REPLY_LIMIT)
+                        .await
+                        .unwrap();
+                }
+            }
+            assert_eq!(seen, expected);
+        };
+        let (opened, ()) = tokio::join!(opened, answer_batch);
+        assert_eq!(
+            opened.expect("every concurrent offer was answered").len(),
+            18
+        );
+
+        let pending = relay.open(offer);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(pending.as_mut()).is_pending());
+        let accepting = answer();
+        tokio::pin!(accepting);
+        assert!(futures_util::poll!(accepting.as_mut()).is_pending());
+        let (stop, listener) = listeners[0].1.take().unwrap();
+        drop(stop);
+        listener.await.unwrap();
+        let (result, ()) = tokio::join!(pending, accepting);
+        drop(result.expect("offer while the first voter is unavailable"));
+
+        for (_, server) in listeners {
+            if let Some((stop, task)) = server {
+                drop(stop);
+                task.await.unwrap();
+            }
+        }
+        for store in stores {
+            Arc::try_unwrap(store)
+                .ok()
+                .unwrap()
+                .shutdown()
+                .await
+                .unwrap();
+        }
+    })
+    .await
+    .expect("the three-voter relay fixture hung");
+}

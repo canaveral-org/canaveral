@@ -2606,6 +2606,51 @@ pub(super) async fn serve_output(
     }
 }
 
+/// Poll every voter's local relay. A quiet or unavailable voter must not
+/// keep another voter from handing an offer to this host.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) fn poll_clients<'a>(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &'a KeyPair,
+) -> impl futures_util::Stream<
+    Item = Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure>,
+> + 'a {
+    use futures_util::stream::{select_all, unfold};
+    let retry = Duration::from_secs(1);
+    select_all(state.for_each_voter().into_iter().map(move |voter| {
+        Box::pin(unfold(
+            (voter, Duration::ZERO, retry),
+            move |(voter, delay, backoff)| async move {
+                tokio::time::sleep(delay).await;
+                let response = tokio::time::timeout(DEADLINE, poll_client(&voter, subject, key))
+                    .await
+                    .unwrap_or(Err(Failure::Network));
+                let (delay, backoff) = if response.is_ok() {
+                    (Duration::from_millis(50), retry)
+                } else {
+                    (backoff, (backoff * 2).min(DEADLINE))
+                };
+                Some((response, (voter, delay, backoff)))
+            },
+        ))
+    }))
+}
+
+/// When the member receives new trust, replace the pollers as a set.
+#[cfg(target_os = "linux")]
+pub(super) fn client_poll_trust_matches(previous: &MemberState, current: &MemberState) -> bool {
+    previous.endpoints == current.endpoints
+        && previous.authorities == current.authorities
+        && previous.checkpoint == current.checkpoint
+        && previous.private_key == current.private_key
+        && matches!(
+            (&previous.phase, &current.phase),
+            (Phase::Active { certificate: old }, Phase::Active { certificate: new })
+                if old.subject == new.subject && old.certificate == new.certificate
+        )
+}
+
 /// Asks control for one client connection to a copy on this host. The
 /// returned connection waits for the host's answer to the offer.
 #[cfg(any(test, target_os = "linux"))]
