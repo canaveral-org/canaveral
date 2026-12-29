@@ -17,7 +17,9 @@ pub mod update;
 
 use std::process;
 
-use gpui_kit::{px, size, App, TitlebarOptions, WindowOptions};
+use gpui_kit::{
+    px, size, App, AppContext as _, Empty, PromptLevel, TitlebarOptions, WindowOptions,
+};
 
 use model::text::{self, APP_NAME};
 use shell::Shell;
@@ -32,6 +34,35 @@ pub fn run() {
             process::exit(1);
         }
         cx.set_app_identity(desktop::APP_ID, APP_NAME);
+        if let Err(error) = project_canvas::provider::validate_kinds() {
+            let heading = format!("{APP_NAME} could not start.");
+            let detail = error.to_string();
+            eprintln!("{heading} {detail}");
+            let window = cx.open_window(window_options(), |_, cx| cx.new(|_| Empty));
+            cx.spawn(async move |cx| {
+                let prompt = window.await.and_then(|handle| {
+                    handle.update(cx, |_, window, cx| {
+                        window.prompt(
+                            PromptLevel::Critical,
+                            &heading,
+                            Some(&detail),
+                            &["Quit"],
+                            cx,
+                        )
+                    })
+                });
+                match prompt {
+                    Ok(answer) => {
+                        let _ = answer.await;
+                    }
+                    Err(_) => desktop::notify(format!("{heading} {detail}"), cx).await,
+                }
+                process::exit(1);
+            })
+            .detach();
+            cx.activate(true);
+            return;
+        }
         init(api::Connection::from_environment(), cx);
         // The application is its one window.
         cx.on_window_closed(|cx, _| {

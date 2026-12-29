@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, num::NonZeroUsize};
+use std::{collections::BTreeMap, fmt, num::NonZeroUsize};
 
 use super::{RemovalSubmissionId, Rgb, SubmissionId};
 use crate::model::palette::{Appearance, Contrast, Palette};
@@ -38,6 +38,7 @@ pub struct Port {
 }
 
 /// Names identify kinds across all providers, and ports within a kind.
+#[derive(Clone, Copy)]
 pub struct BlockKind {
     pub name: &'static str,
     /// The path of an image in the application's assets, such as
@@ -249,12 +250,25 @@ pub(super) struct Registration {
     pub(super) provider: Box<dyn Provider>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationError {
     DuplicateKind(&'static str),
     InvalidKind,
     InvalidPort(&'static str),
     DuplicatePort(&'static str),
+}
+
+impl fmt::Display for RegistrationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateKind(name) => write!(f, "The block kind {name:?} is registered twice."),
+            Self::InvalidKind => f.write_str("A block kind has an invalid name."),
+            Self::InvalidPort(name) => write!(f, "The port {name:?} has an invalid declaration."),
+            Self::DuplicatePort(name) => {
+                write!(f, "The port {name:?} is declared twice in a block kind.")
+            }
+        }
+    }
 }
 
 /// Assemble this during initialization. A canvas takes ownership of it so a
@@ -263,6 +277,22 @@ pub enum RegistrationError {
 pub struct Registry(BTreeMap<&'static str, Registration>);
 
 impl Registry {
+    /// Reuse validated kinds with a provider that holds this canvas's state.
+    pub(crate) fn with_provider(&self, provider: impl Provider + Clone + 'static) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|(&name, entry)| {
+                    let registration = Registration {
+                        kind: entry.kind,
+                        provider: Box::new(provider.clone()),
+                    };
+                    (name, registration)
+                })
+                .collect(),
+        )
+    }
+
     pub fn register(
         &mut self,
         kind: BlockKind,

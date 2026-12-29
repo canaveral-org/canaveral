@@ -20,7 +20,8 @@ use super::{
 use crate::canvas::{
     Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, Command,
     ConnectionId, ConnectionRequest, ConnectionState, Direction, Endpoint, Port, PortType,
-    Provider, Refusal, Registry, RemovalState, RemovalSubmissionId, Rgb, Side, SubmissionId, Zoom,
+    Provider, Refusal, RegistrationError, Registry, RemovalState, RemovalSubmissionId, Rgb, Side,
+    SubmissionId, Zoom,
 };
 
 /// A connection to a port of a service.
@@ -112,6 +113,7 @@ pub fn service_kind() -> BlockKind {
     }
 }
 
+#[derive(Clone)]
 struct Things(Rc<Known>);
 
 impl Provider for Things {
@@ -243,6 +245,25 @@ fn kinds() -> [BlockKind; 5] {
     [route, service_kind(), vm, volume, secret]
 }
 
+fn validate_at_startup(
+    kinds: impl IntoIterator<Item = BlockKind>,
+) -> Result<Registry, RegistrationError> {
+    let provider = Things(Rc::new(Known::default()));
+    let mut registry = Registry::default();
+    for kind in kinds {
+        registry.register(kind, provider.clone())?;
+    }
+    Ok(registry)
+}
+
+thread_local! {
+    static KINDS: Result<Registry, RegistrationError> = validate_at_startup(kinds());
+}
+
+pub(crate) fn validate_kinds() -> Result<(), RegistrationError> {
+    KINDS.with(|result| result.as_ref().map(|_| ()).map_err(|error| *error))
+}
+
 /// Keeps a canvas the same as the project.
 pub struct ProjectBlocks {
     known: Rc<Known>,
@@ -255,12 +276,12 @@ impl ProjectBlocks {
     /// An empty canvas that knows the kinds of blocks of a project.
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
-        let mut registry = Registry::default();
-        for kind in kinds() {
-            registry
-                .register(kind, Things(known.clone()))
-                .expect("each kind has its own name");
-        }
+        let registry = KINDS.with(|result| {
+            result
+                .as_ref()
+                .expect("validated project canvas block kinds")
+                .with_provider(Things(known.clone()))
+        });
         let blocks = Self {
             known,
             ids: BTreeMap::new(),
@@ -531,6 +552,19 @@ mod tests {
 
     use super::*;
     use crate::kit;
+
+    #[test]
+    fn startup_refuses_duplicate_block_kinds() {
+        assert_eq!(validate_kinds(), Ok(()));
+        let error = validate_at_startup(kinds().into_iter().chain([service_kind()]))
+            .err()
+            .unwrap();
+        assert_eq!(error, RegistrationError::DuplicateKind(SERVICE));
+        assert_eq!(
+            error.to_string(),
+            format!("The block kind {SERVICE:?} is registered twice.")
+        );
+    }
 
     #[test]
     fn every_kind_of_block_has_an_icon_that_the_application_carries() {
