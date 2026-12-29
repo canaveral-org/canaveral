@@ -8262,6 +8262,7 @@ coverage:
           - client::a_display_refuses_an_image_that_its_manifest_does_not_describe
           - client::a_display_yields_complete_images_and_grants_credit_for_each
           - client::a_response_keeps_unknown_fields_and_reports_its_headers
+          - client::the_fake_api_answers_by_what_is_asked_after_its_queued_replies
           - client::a_terminal_is_followed_to_its_end
           - client::a_watch_ends_without_access_and_on_a_message_it_cannot_read
           - client::a_watch_relists_resumes_and_reports_its_state
@@ -8798,6 +8799,7 @@ coverage:
           - accessibility::every_screen_works_with_only_a_keyboard
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
+          - accessibility::the_apps_stay_while_two_screens_read_them
           - accessibility::every_screen_works_with_the_largest_text
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text

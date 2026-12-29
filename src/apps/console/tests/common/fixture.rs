@@ -1756,6 +1756,14 @@ impl Fixture {
         apps["items"][2]["reportedBy"] = json!("Lin Example");
         let mut none = no_apps(&["Ada Example"]);
         none["manages"] = json!(true);
+        // Example Website of Example Lab shows apps, so an app is there once.
+        // The dashboard reads four projects and the panel of a service one of
+        // them, at the same time.
+        let shows = format!("/{LAB}/projects/{PROJECT}/");
+        self.api.reply_by("listShownApps", move |request| {
+            let shown = request.path.contains(&shows);
+            FakeResponse::new(200, if shown { &apps } else { &none }.clone())
+        });
         for _ in 0..times {
             self.answer_operator();
             self.answer_machines();
@@ -1773,12 +1781,6 @@ impl Fixture {
             self.answer_settings("listSettings", Some("listSettingChanges"));
             self.answer_vms();
             self.answer_queue(true);
-            // The dashboard reads four projects, and the panel of a service one.
-            // One of each four shows apps, so an app is there once.
-            for body in [&apps, &none, &none, &none] {
-                self.api
-                    .reply("listShownApps", FakeResponse::new(200, body.clone()));
-            }
             // These buttons of a tile act without a dialog.
             for operation in ["setAppFavourite", "reportApp", "clearAppReport"] {
                 self.api
