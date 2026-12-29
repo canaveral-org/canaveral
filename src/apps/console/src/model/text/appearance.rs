@@ -52,7 +52,7 @@ pub const NEWER: &str = "A newer Console wrote these appearance choices.";
 pub const DISMISS: &str = "Dismiss";
 pub const ORANGE: &str = "This is too close to the orange that marks what is changed and not applied yet. Choose another colour.";
 pub const EDIT_CHANGED: &str =
-    "The original theme changed or was removed. Your edit was saved as a new theme.";
+    "The original theme changed or was removed. Your edit is now a new theme.";
 pub const ALREADY_GONE: &str = "That theme changed or was already removed.";
 pub const COPIED: &str = "Theme copied.";
 pub const SAVED: &str = "Theme saved.";

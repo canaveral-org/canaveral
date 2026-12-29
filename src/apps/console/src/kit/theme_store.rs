@@ -128,12 +128,19 @@ impl Store {
             None => (shown, None),
         };
         let before = themes.clone();
+        let mut found = None;
         if from_file {
             for earlier in unsaved {
-                earlier(&mut themes);
+                if let Said::Shown(text) = earlier(&mut themes) {
+                    found = Some(text);
+                }
             }
         }
-        let said = edit(&mut themes);
+        let said = match (edit(&mut themes), found) {
+            // An earlier change met something that nobody would see otherwise.
+            (Said::Heard(_), Some(text)) => Said::Shown(text),
+            (said, _) => said,
+        };
         let nothing_new = themes == before && (from_file || unsaved.is_empty());
         let mut kept = false;
         let mut old = recovery.map(|reason| (reason, self.0.clone()));
@@ -298,6 +305,8 @@ mod tests {
             Choice::BuiltIn(BuiltIn::Harbour)
         );
         let held = store.lock().unwrap();
+        let flags = rustix::io::fcntl_getfd(&held).unwrap();
+        assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
         let started = Instant::now();
         let change = store.change(themes, &[], &|themes| {
             themes.mode = Mode::Light;
@@ -328,7 +337,7 @@ mod tests {
         // A folder in place of the file can't be read, and has no room for a copy.
         fs::remove_file(&store.0).unwrap();
         fs::create_dir(&store.0).unwrap();
-        let again = store.change(shown.themes, &[dark.clone()], &nothing);
+        let again = store.change(shown.themes, std::slice::from_ref(&dark), &nothing);
         assert!(!again.kept);
         assert_eq!(again.themes.mode, Mode::Dark);
 

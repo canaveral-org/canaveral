@@ -161,10 +161,12 @@ impl Palette {
             .into_iter()
             .any(|colour| colour.is_change_orange() || colour.distance(p.change) < APART)
         };
-        // What ships with the Console is never refused. Its colours move away instead.
+        // What ships with the Console is never refused, also not a copy with
+        // another name. Its colours move away instead.
+        let colours = |theme: &Theme| (theme.background, theme.text, theme.accent);
         let built_in = BuiltIn::ALL
             .into_iter()
-            .any(|built_in| built_in.theme() == *theme);
+            .any(|built_in| colours(&built_in.theme()) == colours(theme));
         let fit = |seed: &Theme| {
             let mut p = Self::fit_field(seed, contrast, &field);
             if built_in {
@@ -785,6 +787,13 @@ mod tests {
                 let derived = Palette::derive(&theme.theme(), contrast);
                 assert_eq!(derived.orange, None, "{theme:?}");
                 let p = derived.palette;
+                let copy = Theme::from_text(&theme.theme().to_text().replacen(
+                    theme.theme().name(),
+                    "A copy",
+                    1,
+                ));
+                let copy = Palette::derive(&copy.unwrap(), contrast);
+                assert!((copy.orange, copy.palette) == (None, p), "{theme:?}");
                 let colours = [p.action, p.focus, p.selected]
                     .into_iter()
                     .chain(Kind::ALL.map(|kind| kind.color(&p)));

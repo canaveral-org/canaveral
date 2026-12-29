@@ -426,3 +426,42 @@ async fn an_edit_of_a_theme_that_changed_elsewhere_says_so_on_the_page(cx: &mut 
     choose(cx, window, words::DARK);
     assert_eq!(notice(cx), None);
 }
+
+#[gpui_kit::test]
+async fn a_kept_change_that_finds_its_theme_changed_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(12);
+    let file = fixture.connection().appearance_file().unwrap();
+    let folder = file.parent().unwrap();
+    let writable = |mode| fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    visit(cx, window, &shell, Route::Appearance);
+    choose(cx, window, words::ADD);
+    enter(cx, window, words::NAME, "Shared");
+    enter(cx, window, words::BACKGROUND, "#101820");
+    enter(cx, window, words::TEXT, "#f0f4f8");
+    choose(cx, window, words::SAVE);
+    let mut second = cx.new_app();
+    let (other, other_shell) = open(&mut second, fixture.connection()).await;
+    visit(&mut second, other, &other_shell, Route::Appearance);
+
+    writable(0o500);
+    choose(cx, window, &words::for_theme(words::DELETE, "Shared"));
+    choose(cx, window, words::DELETE);
+    says(cx, window, words::WRITE_FAILED);
+    writable(0o700);
+    let change = words::for_theme(words::EDIT, "Shared");
+    choose(&mut second, other, &change);
+    enter(&mut second, other, words::NAME, "Renamed");
+    choose(&mut second, other, words::SAVE);
+
+    choose(cx, window, TRY_AGAIN);
+    says(cx, window, words::ALREADY_GONE);
+    let shown = spoken(cx, window);
+    assert!(shown.contains("Renamed") && shown.contains(words::ALREADY_GONE));
+    assert!(!shown.contains(words::WRITE_FAILED));
+    assert_eq!(
+        cx.update(|cx| theme::notice(cx)).as_deref(),
+        Some(words::ALREADY_GONE)
+    );
+}

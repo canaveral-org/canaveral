@@ -8863,6 +8863,9 @@ coverage:
           - appearance::appearance_survives_a_restart_and_recovers_from_a_damaged_file
           - appearance::a_failed_save_at_the_largest_text_shows_the_error_below_its_field
           - appearance::a_second_console_sees_choices_after_its_window_becomes_active
+          - appearance::changes_that_could_not_be_saved_go_along_with_the_next_one
+          - appearance::an_edit_of_a_theme_that_changed_elsewhere_says_so_on_the_page
+          - appearance::a_kept_change_that_finds_its_theme_changed_says_so
           - canaveral_console::model::themes::review_tests::damaged_entries_leave_the_other_themes_and_remap_the_choice
           - canaveral_console::model::themes::review_tests::names_need_visible_text_and_cannot_change_direction
           - canaveral_console::model::themes::review_tests::stale_edits_and_deletes_use_the_original_and_renames_keep_selection
@@ -8873,6 +8876,7 @@ coverage:
           - canaveral_console::kit::theme_store::tests::only_owned_regular_files_that_others_cannot_write_are_read
           - canaveral_console::kit::theme_store::tests::recovery_never_replaces_an_old_backup_or_the_only_original
           - canaveral_console::kit::theme_store::tests::competing_writes_merge_and_wait_at_most_about_a_second
+          - canaveral_console::kit::theme_store::tests::a_change_that_is_only_shown_is_never_called_saved
           - canaveral_console::kit::hue::tests::chart_marks_keep_amber_distinct_from_warning
   - capabilities:
       - feature:console-shared-pieces
