@@ -9422,6 +9422,8 @@ pub struct VmResource {
     pub observed: Vec<PermanentReplicaReport>,
     #[serde(rename = "project")]
     pub project: PermanentProjectScope,
+    #[serde(rename = "replicaSteps", default, skip_serializing_if = "Option::is_none")]
+    pub replica_steps: Option<Vec<ServiceReplicaSteps>>,
     #[serde(rename = "spec")]
     pub spec: VmSpec,
     #[serde(rename = "state")]
@@ -9440,6 +9442,7 @@ impl Fits for VmResource {
             && self.managed_by.fits()
             && self.observed.fits()
             && self.project.fits()
+            && self.replica_steps.fits()
             && self.spec.fits()
             && self.state.fits()
             && self.version.fits()
