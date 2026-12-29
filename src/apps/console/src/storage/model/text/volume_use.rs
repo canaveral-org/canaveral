@@ -64,7 +64,7 @@ pub fn full(several: bool) -> String {
     format!("It cannot have more volumes. {each} takes at most {PER_CONTAINER}.")
 }
 
-/// A volume to choose, such as "volume-0000, 10 GB, on Birch".
+/// A volume to choose, such as "uploads, 10 GB, on Birch".
 pub fn offer(offer: &Offer, nodes: &[Node]) -> String {
     let mut words = vec![offer.name.clone(), format::bytes(offer.size)];
     let node = nodes.iter().find(|node| Some(node.id) == offer.machine);

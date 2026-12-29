@@ -223,10 +223,16 @@ pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, S
     if tone != Tone::Active {
         return (tone, says);
     }
+    let unsure = says == map_text::NO_ATTENTION;
+    let says = match (all, unsure) {
+        (true, _) => says,
+        (false, true) => text::SEEN_NO_ATTENTION.into(),
+        (false, false) => text::SEEN_HEALTHY.into(),
+    };
     match addresses(work) {
+        Some(but) if unsure => (Tone::Busy, format!("{says}, but {but}")),
         Some(but) => (Tone::Busy, text::healthy_but(all, but)),
-        None if all => (tone, says),
-        None => (tone, text::SEEN_HEALTHY.into()),
+        None => (tone, says),
     }
 }
 
@@ -360,16 +366,16 @@ mod tests {
             said,
             [
                 ("One", "Machine".into(), danger),
-                ("/data", "Shop".into(), danger),
                 ("api", "Shop".into(), danger),
+                ("data", "Shop".into(), danger),
             ]
         );
         assert_eq!(concerns[0].what, "Away for 1 minute");
         assert!(concerns.iter().all(|it| !it.what.is_empty()));
         let shop = ONE.parse().unwrap();
         assert_eq!(concerns[0].opens, Route::Node(shop));
-        assert_eq!(concerns[1].opens, Route::ProjectCanvas(shop, shop));
-        assert!(matches!(concerns[2].opens, Route::Service(..)));
+        assert!(matches!(concerns[1].opens, Route::Service(..)));
+        assert_eq!(concerns[2].opens, Route::ProjectCanvas(shop, shop));
         let headline = headline(&map, &work, &concerns);
         assert_eq!(headline, (danger, "3 things need a look".into()));
     }
@@ -393,6 +399,19 @@ mod tests {
         assert_eq!(says(&[], &hidden), (Tone::Idle, text::NOTHING_SEEN.into()));
         let seen = (Tone::Active, text::SEEN_HEALTHY.into());
         assert_eq!(says(&nodes, &hidden), seen);
+        // Two run the cluster, and one of them only does that and is silent.
+        let mut silent = node(ONE, "One", 1_100);
+        silent.cluster.roles.control = true;
+        silent.cluster.roles.host.clear();
+        silent.inventory.disk = None;
+        silent.inventory.health = None;
+        let both = [node(TWO, "Two", 1_100), silent];
+        let calm = (Tone::Active, map_text::NO_ATTENTION.into());
+        assert_eq!(says(&both, &nothing), calm);
+        let seen = (Tone::Active, text::SEEN_NO_ATTENTION.into());
+        assert_eq!(says(&both, &hidden), seen);
+        let but = "Nothing needs attention, but not every address is ready";
+        assert_eq!(says(&both, &site("http", "pending")).1, but);
         // Its copy has not said yet that it runs.
         let work = Work {
             services: vec![api(vec![on(TWO)], vec![], json!([]))],

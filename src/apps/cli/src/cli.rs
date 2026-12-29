@@ -74,6 +74,8 @@ mod service_image;
 mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
