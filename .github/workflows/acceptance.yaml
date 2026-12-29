@@ -1,0 +1,39 @@
+name: Installed Linux acceptance
+on:
+  push:
+    branches: ['acceptance/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: acceptance-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  installed-linux:
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils busybox-static acl libcap2-bin
+      - run: cargo build --locked -p canaverald -p canaveral-cli --features lab-acme-authority
+      - run: bash tools/lab/acceptance/hosted.sh
+      - if: always()
+        run: node tools/lab/acceptance/summary.mjs
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installed-linux-results
+          path: ${{ runner.temp }}/cvl-acceptance-results.jsonl
+          if-no-files-found: ignore

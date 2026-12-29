@@ -20,3 +20,15 @@ test('three-node inventory rejects unsupported group names', () => {
     assert.throws(() => unrun(invalid, 'no guests'), /choose all or A through H/);
   }
 });
+
+test('three-node summary distinguishes observed checks from checks never reached', async () => {
+  const { summarize } = await import('./summary.mjs');
+  const summary = summarize([
+    { preflight: 'cluster', status: 'fail', exit: 1 },
+    { group: 'A', check: 'plan before mutation', status: 'pass', measurement: 'steps=5' },
+  ]);
+  assert.match(summary, /\| cluster \| fail \| 1 \|/);
+  assert.match(summary, /\| A \| plan before mutation \| pass \| steps=5 \|/);
+  assert.match(summary, /\| H \| stop and resume \| not run \| no observation \|/);
+  assert.equal((summary.match(/\| not run \|/g) ?? []).length, 43);
+});

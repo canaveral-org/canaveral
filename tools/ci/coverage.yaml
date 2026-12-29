@@ -1158,10 +1158,14 @@ coverage:
         tests:
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+
       - job: core/lab-macos
         tests:
           - "lab::three-node inventory marks every check not run and supports individual groups"
           - "lab::three-node inventory rejects unsupported group names"
+          - "lab::three-node summary distinguishes observed checks from checks never reached"
+
   # The service upgrade rehearsal runs tools/lab/service-upgrade-guest.sh against
   # a fake guest and grades its evidence. It proves the helper and the grader,
   # not a guest, containerd, the registry or either release.

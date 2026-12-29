@@ -1,0 +1,24 @@
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { unrun } from './results.mjs';
+
+export function summarize(records) {
+  const preflight = records.filter(record => record.preflight || record.milestone);
+  const findings = new Map(records.filter(record => record.group).map(record => [`${record.group}:${record.check}`, record]));
+  const checks = unrun('all', 'no observation').map(record => findings.get(`${record.group}:${record.check}`) ?? record);
+  const safe = (value) => String(value ?? '').replaceAll(/[|\r\n]/g, ' ');
+  return [
+    '## Installed Linux acceptance', '',
+    '| Preflight | Status | Exit |', '| --- | --- | --- |',
+    ...preflight.map(record => `| ${safe(record.preflight ?? record.milestone)} | ${safe(record.status)} | ${safe(record.exit)} |`), '',
+    '| Group | Check | Status | Observation |', '| --- | --- | --- | --- |',
+    ...checks.map(record => `| ${safe(record.group)} | ${safe(record.check)} | ${safe(record.status)} | ${safe(record.measurement || record.reason || (record.exit ? `exit=${record.exit}` : ''))} |`), '',
+  ].join('\n');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const report = join(process.env.RUNNER_TEMP, 'cvl-acceptance-results.jsonl');
+  const records = existsSync(report) ? readFileSync(report, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)) : [];
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, summarize(records));
+}
