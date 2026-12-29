@@ -651,6 +651,32 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     .unwrap();
     assert_eq!(ended["state"], "cancelled");
 
+    // It works in a terminal.
+    let open = json!({"program": "/bin/sh", "args": [], "env": {}, "cwd": "",
+        "rows": 24, "cols": 80});
+    let open = on_target(Some(next + 2), open);
+    let opened = agent.call("terminal_open", open).await.unwrap();
+    let session = &opened["session"];
+    let typed = json!({"session": session, "text": "tty; echo $((6 * 7))\r"});
+    let typed = on_target(Some(next + 3), typed);
+    agent.call("terminal_write", typed).await.unwrap();
+    let mut seen = String::new();
+    timeout(Duration::from_secs(20), async {
+        let mut cursor = 0;
+        while !seen.contains("42") {
+            let read = json!({"session": session, "cursor": cursor});
+            let read = agent.call("terminal_read", on_target(None, read)).await;
+            let read = read.unwrap();
+            seen += read["data"].as_str().unwrap();
+            cursor = read["offset"].as_u64().unwrap() + read["size"].as_u64().unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no answer in {seen:?}"));
+    assert!(seen.contains("/dev/pts/"), "{seen:?}");
+    let close = on_target(Some(next + 4), json!({"session": session}));
+    agent.call("terminal_close", close).await.unwrap();
+
     // Another agent of the same project cannot reach into it.
     let mut other = Agent::new(&cluster, "Other").await;
     let refused = other.call("capabilities_list", target.clone()).await;

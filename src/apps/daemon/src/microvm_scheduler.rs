@@ -96,10 +96,10 @@ pub(crate) async fn run(
         };
         if failure != failing {
             match failure {
-                // Usual in a cluster with more than one voter.
+                // Usual while the control nodes or their leader change.
                 Some(Failure::Rejected(ErrorCode::EphemeralClockUnavailable)) => tracing::info!(
                     condition = "microvm_scheduler_off",
-                    "sandbox requests wait until this cluster has one stable voter"
+                    "sandbox requests wait while the control nodes or their leader change"
                 ),
                 Some(failure) => tracing::warn!(
                     condition = "microvm_scheduler_waiting",

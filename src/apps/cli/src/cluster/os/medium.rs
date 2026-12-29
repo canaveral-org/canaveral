@@ -229,6 +229,13 @@ fn choose(disks: Vec<Disk>, id: &str, erase: bool, bytes: u64) -> Result<Disk, F
     Ok(disk)
 }
 
+fn is_administrator() -> bool {
+    #[cfg(unix)]
+    return rustix::process::geteuid().is_root();
+    #[cfg(not(unix))]
+    false
+}
+
 /// Opens the disk for this program alone. The system refuses that for a disk
 /// that is mounted, and refuses to mount it until this program is done.
 fn open(disk: &Disk) -> io::Result<File> {
@@ -312,6 +319,16 @@ fn create_on(
             let device = disk.device.clone();
             let file = open(&disk).map_err(|error| {
                 problem(match error.kind() {
+                    ErrorKind::PermissionDenied if is_administrator() => format!(
+                        "this system does not let even an administrator write to {}. {}",
+                        device.display(),
+                        if cfg!(target_os = "macos") {
+                            "Allow it for your terminal in System Settings, Privacy & Security, \
+                             Full Disk Access"
+                        } else {
+                            "Its rules for security forbid it"
+                        }
+                    ),
                     ErrorKind::PermissionDenied => format!(
                         "writing to {} needs administrator rights. Run this command again with \
                          `{SUDO}`",
@@ -356,6 +373,9 @@ fn create_on(
     )
     .inspect_err(|_| leave_no_file())?;
 
+    // A slow stick needs minutes, and somebody may think that nothing happens.
+    let megabytes = layout.bytes.div_ceil(1_000_000);
+    eprintln!("writing {megabytes} MB to {}", path.display());
     let written = copy(&mut source, &layout, &settings, &mut medium)
         .and_then(|digest| {
             if let Some(disk) = &disk {
@@ -367,6 +387,7 @@ fn create_on(
             Ok(digest)
         })
         .and_then(|digest| {
+            eprintln!("checking {}", path.display());
             if read_back(&mut medium, layout.bytes)? == digest {
                 Ok(())
             } else {

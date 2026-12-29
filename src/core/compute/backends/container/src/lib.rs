@@ -43,11 +43,13 @@ pub use attached_network::AttachedNetwork;
 #[cfg(all(test, not(target_os = "linux")))]
 use attached_network::AttachedNetwork;
 #[cfg(target_os = "linux")]
+pub use attached_volumes::{GUEST_UID, RAMFS_MAGIC};
+#[cfg(target_os = "linux")]
 pub use native::OutputReader;
 #[cfg(target_os = "linux")]
 pub use native::{
     CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
-    VerifiedTool,
+    VerifiedTool, LAUNCHER,
 };
 pub use output::{
     read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,

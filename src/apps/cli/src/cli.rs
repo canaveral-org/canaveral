@@ -13,12 +13,14 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
-    io::ErrorKind,
+    io::{ErrorKind, IsTerminal},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
+#[path = "access/apps.rs"]
+mod apps;
 #[path = "cluster/backup.rs"]
 mod backup;
 #[path = "networking/client_connect.rs"]
@@ -74,6 +76,8 @@ mod service_image;
 mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -161,7 +165,7 @@ enum Operation {
         #[command(subcommand)]
         command: cluster::Token,
     },
-    /// Make an install medium for Canaveral OS.
+    /// Install Canaveral OS on a machine.
     Os {
         #[command(subcommand)]
         command: os::Os,
@@ -200,8 +204,12 @@ enum Operation {
         #[command(subcommand)]
         command: backup::Backup,
     },
+    /// Sign in to an account.
+    #[command(after_help = "Example:\n  canaveral login")]
     Login {
-        account_id: Uuid,
+        /// The ID that `setup` printed [default: the account that this profile
+        /// signed in to last, at the same address]
+        account_id: Option<Uuid>,
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
@@ -307,6 +315,13 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Project,
     },
+    /// Choose the apps a project shows to its members, and use them.
+    App {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: apps::Command,
+    },
     /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
@@ -407,6 +422,7 @@ impl Args {
             Operation::Project { command, .. } => command.listing(),
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
+            Operation::Secret { command, .. } => command.listing(),
             Operation::Permanent {
                 kind,
                 command: permanent::Stored::Common(command),
@@ -1136,6 +1152,15 @@ impl Signing {
         };
         Ok((url, signing))
     }
+
+    /// The account that the profile signed in to last. Another address is
+    /// another cluster, where that account does not exist.
+    fn last_account(&self, origin: &ApiOrigin) -> Result<Option<Uuid>, Failure> {
+        let saved = self.profiles.get(&self.name)?;
+        Ok(saved
+            .filter(|saved| saved.origin == *origin)
+            .and_then(|saved| saved.account))
+    }
 }
 
 impl Api {
@@ -1281,6 +1306,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             .await
             .map(Some);
     }
+    let elsewhere = args.api.is_some()
+        || args.ca_cert.is_some()
+        || args.session_file.is_some()
+        || args.profile.is_some();
     let (mut api, signing) = open(
         args.api,
         args.session_file,
@@ -1352,13 +1381,35 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                     other => other,
                 }
             };
-            result?
+            let account = result?;
+            if api.person && std::io::stderr().is_terminal() && !accept {
+                let options = if elsewhere {
+                    ", with the same --api, --ca-cert, --profile or --session-file"
+                } else {
+                    ""
+                };
+                eprintln!("Next, sign in{options}: canaveral login {account_id}");
+            }
+            account
         }
         Operation::Login {
             account_id,
             password_file,
         } => {
-            let password = secret(password_file.as_deref(), "Password: ")?;
+            let (account_id, prompt) = match account_id {
+                Some(id) => (id, "Password: ".to_owned()),
+                None => {
+                    let last = signing
+                        .as_ref()
+                        .map_or(Ok(None), |it| it.last_account(client.origin()))?
+                        .ok_or(local(
+                            "this profile has not signed in here before. Give the account ID that \
+                         `canaveral setup` printed",
+                        ))?;
+                    (last, format!("Password of account {last}: "))
+                }
+            };
+            let password = secret(password_file.as_deref(), &prompt)?;
             let body = json!({
                 "accountId": account_id, "password": password.expose(), "delivery": "bearer",
             });
@@ -1492,6 +1543,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => {
             let organisation = context::organisation(&api, organisation.as_ref()).await?;
             command.run(&api, organisation).await?
+        }
+        Operation::App { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
         }
         Operation::Model { command } => command.run(&api).await?,
         Operation::Image { place, command } => {

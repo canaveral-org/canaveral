@@ -36,18 +36,19 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete`, `files_upload`, `files_download` |
 | Ports | `ports_open`, `ports_close` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
+| Terminals | `terminal_open`, `terminal_read`, `terminal_write`, `terminal_resize`, `terminal_close` |
 | Display and input | `display_screenshot`, `display_record_start`, `display_record_stop`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
 | Screen elements | `accessibility_tree`, `accessibility_query`, `accessibility_act` |
 | Apps | `apps_install`, `apps_list`, `apps_launch`, `apps_terminate`, `apps_remove`, `apps_open`, `apps_notify`, `apps_log`, `apps_crashes`, `apps_crash` |
 | Device | `device_controls`, `device_press`, `device_rotation`, `device_appearance`, `device_language`, `device_location`, `device_permission` |
 | Power | `lifecycle_start`, `lifecycle_stop`, `lifecycle_restart` |
 
-Call `capabilities_list` first: a target may not offer every area. There are no
-terminal tools.
+Call `capabilities_list` first: a target may not offer every area.
 
 ## Limits
 
 - 8 KiB per `files_read` or `files_write`, and per command output stream per call
+- 8 KiB per `terminal_read`. A target keeps the last `terminal_replay_bytes` of a terminal, which discovery gives. On a target that is reached over SSH, a terminal can no longer be read once it printed nothing new for 30 seconds
 - `files_upload` and `files_download` copy a whole file between this computer and the target, up to `transfer_bytes` in the limits from discovery and never more than 2 GiB. They take several `mutation` numbers; go on with `nextMutation`, also after an error. A file here is replaced only with `replace`
 - 8 open ports for a lease, with 10 connections at a time together. More connections wait
 - Screenshots up to 4 MiB
@@ -71,7 +72,7 @@ an open connection. Run discovery and open the ports again then.
 ## Retries
 
 Changing tools need an `operationId` that you choose. Ordered writes (files,
-commands, display, input, apps and device settings) also need the `channel` from discovery and a
+commands, terminals, display, input, apps and device settings) also need the `channel` from discovery and a
 `mutation` number, starting at 1 on a new channel. Send them one at a time.
 
 | Result | What to do |

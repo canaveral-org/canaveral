@@ -206,6 +206,17 @@ pub(super) fn send<R>(
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> MutationId {
+    let again = move |state: &MutationState| reads_again(state, on_conflict);
+    send_reading(call, again, reload, cx)
+}
+
+/// As [`send`], but `again` says after which outcomes it calls `reload`.
+pub(super) fn send_reading<R>(
+    call: Call<R>,
+    again: impl Fn(&MutationState) -> bool + 'static,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> MutationId {
     Mutations::global(cx).update(cx, |mutations, cx| {
         mutations.send_then(
             call,
@@ -213,7 +224,7 @@ pub(super) fn send<R>(
                 if let MutationState::Failed(error) = state {
                     report(error, cx);
                 }
-                if reads_again(state, on_conflict) {
+                if again(state) {
                     reload(cx);
                 }
             },

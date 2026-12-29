@@ -21,6 +21,7 @@ fn remote(tx: &mut MemoryTransaction, controller: NodeActor, action: RemotePlace
                 controller,
                 time: SAMPLE,
                 action: Box::new(action),
+                secret_files: true,
             },
         }),
     )
@@ -261,6 +262,7 @@ fn the_controller_must_find_a_local_pin_to_a_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
+        snapshot_id: None,
         manager: Default::default(),
         object,
         spec: VolumeSpec {
@@ -418,6 +420,8 @@ mod restored_control;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
+#[path = "remote_service_tests/secrets.rs"]
+mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
@@ -509,6 +513,7 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
+                    snapshot_id: None,
                     manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
@@ -3978,6 +3983,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
         None,
         clock,
         Gate::Committed,
+        true,
     );
     assert_eq!(
         verdict.ok(),
@@ -3997,6 +4003,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
+            true,
         )
         .ok()
         .unwrap()

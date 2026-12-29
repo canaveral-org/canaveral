@@ -43,6 +43,19 @@ pub const PLACEMENT_LOADING: &str = "Loading what holds it back…";
 pub const LEASE_SECTION: &str = "Lease";
 pub const NO_LEASE: &str = "The request has no lease.";
 
+pub const SCREEN_SECTION: &str = "Screen";
+pub const SCREEN_INTRO: &str = "Only the person who borrowed this simulator can open its screen. An app in it can reach the files of the Mac it runs on, so use only apps that you trust.";
+pub const OPEN_SCREEN: &str = "Open screen";
+pub const CLOSE_SCREEN: &str = "Close screen";
+pub const SCREEN_CONNECTING: &str = "Opening the screen…";
+pub const SCREEN_OPEN: &str = "The screen is open.";
+/// How to use it, and how to get back out.
+pub const SCREEN_KEYS: &str = if cfg!(target_os = "macos") {
+    "Click to tap, and drag to swipe. After a click, what you type goes to the simulator. Control, Option and G together leave it again."
+} else {
+    "Click to tap, and drag to swipe. After a click, what you type goes to the simulator. Ctrl, Alt and G together leave it again."
+};
+
 pub const CANCEL: &str = "Cancel request";
 pub const CANCEL_TITLE: &str = "Cancel the request";
 pub const CANCEL_INTRO: &str =
@@ -137,6 +150,30 @@ fn workload(kind: &EphemeralSpecWorkloadKind) -> String {
         EphemeralSpecWorkloadKind::IosSimulator => "iOS simulator".into(),
         EphemeralSpecWorkloadKind::Unknown(other) => format!("Other ({other})"),
     }
+}
+
+/// Whether the request holds a simulator whose screen its borrower can open.
+pub fn simulator(request: &EphemeralRequest) -> bool {
+    request.spec.workload_kind == EphemeralSpecWorkloadKind::IosSimulator
+        && request.state == EphemeralState::Ready
+}
+
+/// What a screen reader reads for the screen of `iPhone-17e@iOS-27-3`.
+pub fn screen_name(request: &EphemeralRequest) -> String {
+    let device = request.spec.image.split('@').next().unwrap_or_default();
+    format!("Screen of {}", device.replace('-', " "))
+}
+
+/// A button of a device by its name in the API, if the Console knows it.
+pub fn button(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "home" => "Home",
+        "lock" => "Lock",
+        "siri" => "Siri",
+        "volume_up" => "Volume up",
+        "volume_down" => "Volume down",
+        _ => return None,
+    })
 }
 
 fn source(source: &EphemeralImageSource) -> String {

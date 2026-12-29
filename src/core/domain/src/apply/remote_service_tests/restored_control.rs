@@ -281,6 +281,75 @@ fn a_second_restore_moves_on_from_the_first() {
     );
 }
 
+/// The engine keeps the lost writer on record until the next one attaches, and
+/// grows no volume before that.
+#[test]
+fn a_volume_that_was_growing_is_attached_after_a_restore() {
+    const ATTACH: VolumeOperation = VolumeOperation::Attach {
+        exposure: VolumeExposure::Path,
+    };
+    // Whether the host asks the engine to grow it before the service starts.
+    for asked in [false, true] {
+        let mut f = service_with_volume();
+        f.attach();
+        give_volume_room(&mut f.tx, 8192);
+        let (owner, version) = (f.owner, f.volume_row().version);
+        let edited = run(
+            &mut f.tx,
+            command(
+                owner,
+                30,
+                Some(version),
+                Mutation::EditVolume {
+                    object: f.volume,
+                    name: None,
+                    size_bytes: Some(8192),
+                    manager: PermanentManager::Direct,
+                },
+            ),
+        );
+        assert!(
+            matches!(edited, Applied::Resource(Resource::Volume(_))),
+            "{edited:?}"
+        );
+        assert_eq!(f.copy().observed_bytes, Some(4096));
+        assert!(!f.copy().no_room);
+
+        restore(&mut f.tx);
+        attest(&mut f.tx, HOST);
+        attest(&mut f.tx, SECOND);
+        if asked {
+            let grow = f.begin(31, VolumeOperation::Grow);
+            assert!(matches!(grow, Applied::VolumeDispatch(_)), "{grow:?}");
+            let refused = VolumeEvent::Refused {
+                reason: VolumeRefusal::Rejected,
+            };
+            f.report_volume(32, refused);
+        }
+        let permit = offer_again(&mut f.tx, f.service).expect("the service is not offered again");
+        let work = PermanentWork {
+            object: f.service,
+            replica: 0,
+            permit,
+        };
+        let grant = Mutation::GrantVolumeAttachments { work };
+        assert_eq!(f.on_host(33, grant), Applied::Empty, "{asked}");
+        let attach = f.begin(34, ATTACH);
+        assert!(matches!(attach, Applied::VolumeDispatch(_)), "{attach:?}");
+        f.report_volume(35, VolumeEvent::Attached);
+        assert_eq!(f.copy().refusal, None);
+
+        // Now it grows under the service.
+        let grow = f.begin(36, VolumeOperation::Grow);
+        assert!(matches!(grow, Applied::VolumeDispatch(_)), "{grow:?}");
+        f.report_volume(37, VolumeEvent::Grown { size_bytes: 8192 });
+        let copy = f.copy();
+        assert_eq!(copy.observed_bytes, Some(8192));
+        assert!(!copy.no_room && copy.attachment.unwrap().attached);
+        assert!(f.volume_row().conditions.is_empty());
+    }
+}
+
 /// Offer both services and return their permits.
 fn offer_all(tx: &mut MemoryTransaction, services: [Object; 2]) -> Vec<Version> {
     services
@@ -398,5 +467,57 @@ fn a_deleted_service_does_not_stop_a_restore() {
         assert!(permanent::row(tx, deleted).is_err());
         restore(tx);
         assert!(permanent::row(tx, deleted).is_err());
+    }
+}
+
+#[test]
+fn a_restored_linux_vm_runs_again_beside_its_disk() {
+    for started in [false, true] {
+        let (mut f, old) = if started {
+            super::vm::running_vm()
+        } else {
+            // Offered to its host, which may have started it since.
+            let mut f = super::vm::vm_with_disk();
+            for host in [HOST, SECOND] {
+                report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+            }
+            super::stop::drive(&mut f.tx, f.service);
+            let work = super::stop::work(&f.tx, f.service, 0);
+            f.attach_to(work);
+            (f, work)
+        };
+        let copy = f.copy();
+        let superseded = restore(&mut f.tx);
+        assert_eq!((superseded.executions, superseded.volumes), (1, 1));
+        assert_eq!(super::vm::retired_lease(&f.tx, old), started);
+        assert_eq!(f.copy().attachment, None);
+
+        // Its host may have run a later edit, and refuses an earlier one.
+        let vm = permanent::row(&f.tx, f.service).ok().unwrap();
+        assert_eq!(vm.generation, 1 + MARGIN);
+        for host in [HOST, SECOND] {
+            attest(&mut f.tx, host);
+        }
+        assert!(dispatch(&f.tx, SECOND, None).0.is_none());
+        let permit = offer_again(&mut f.tx, f.service).expect("the VM is not offered again");
+        assert_eq!((permit.node, permit.generation), (SECOND, vm.generation));
+        assert!(permit.id > MARGIN);
+        let work = PermanentWork {
+            object: f.service,
+            replica: 0,
+            permit,
+        };
+        assert_eq!(f.volume_work(), Some(RemoteVolumeWork::Grant { work }));
+        assert_eq!(f.copy().id, copy.id);
+        let late = RemotePlacement::Report {
+            progress: RemoteProgress {
+                work: old,
+                sequence: 9,
+                result: RemoteResult::Started,
+            },
+            enrolment_key: HOST_KEY.into(),
+        };
+        let late = remote(&mut f.tx, CONTROL, late);
+        assert!(matches!(late, Applied::Rejected(_)), "{late:?}");
     }
 }

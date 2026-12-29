@@ -91,6 +91,8 @@ fn samples() -> Golden {
             Mutation::RemotePlacement {
                 controller,
                 time,
+                // Left out by every command from before hosts delivered secrets.
+                secret_files: matches!(action, RemotePlacement::DeliverSecrets { .. }),
                 action: Box::new(action),
             },
         )
@@ -402,6 +404,10 @@ fn samples() -> Golden {
         remote(RemotePlacement::Move {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
+        }),
+        remote(RemotePlacement::DeliverSecrets {
+            work: remote_work,
+            enrolment_key: "fixture-key".into(),
         }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
@@ -1425,6 +1431,63 @@ fn samples() -> Golden {
         ),
         (
             Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::Calendar,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Port {
+                        port: "http".to_owned(),
+                    },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ShowApp {
+                project,
+                service_id: id,
+                tile: AppTile {
+                    name: name.clone(),
+                    icon: AppIcon::App,
+                    description: "Plan the week".to_owned(),
+                    opens: AppTarget::Address { route_id: id },
+                },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetAppFavourite {
+                project,
+                service_id: id,
+                favourite: true,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReportApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ClearAppReport {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::HideApp {
+                project,
+                service_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
             Mutation::ManagePermanent {
                 object: permanent_object,
                 manager: PermanentManager::Stack { id },
@@ -1525,7 +1588,16 @@ fn samples() -> Golden {
         used_bytes: 1024,
         available_bytes: 3072,
     };
+    let snapshot = volume_snapshot_object(project, id);
+    let snapshot_result = VolumeSnapshotResult {
+        taken_at: 100,
+        stored_bytes: 1024,
+        shares_data: false,
+        paused_milliseconds: Some(40),
+        took_seconds: 2,
+    };
     let dispatch = VolumeDispatch {
+        restore: None,
         operation_id: 1,
         engine_generation: 1,
         engine_consumer: id,
@@ -1644,6 +1716,7 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: volume_spec,
@@ -1659,9 +1732,39 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                snapshot_id: None,
                 object: volume,
                 spec: named_volume_spec.clone(),
                 manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolume {
+                object: volume,
+                spec: named_volume_spec.clone(),
+                manager: PermanentManager::Direct,
+                snapshot_id: Some(id),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolumeSnapshot {
+                object: snapshot,
+                volume_id: id,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteVolumeSnapshot { object: snapshot },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeSnapshot {
+                object: snapshot,
+                report: VolumeSnapshotReport::Created {
+                    result: snapshot_result,
+                },
             },
         ),
         (
@@ -1863,6 +1966,7 @@ fn samples() -> Golden {
             project,
             name: "fixture-secret".into(),
             version,
+            left_on: Vec::new(),
         })),
         Resource::Database(Box::new(Database {
             id,
@@ -1871,7 +1975,23 @@ fn samples() -> Golden {
             spec: database_spec,
             service_id: Some(id),
         })),
+        Resource::VolumeSnapshot(Box::new(VolumeSnapshot {
+            id,
+            project,
+            version,
+            volume: VolumeSnapshotSource {
+                id,
+                name: "fixture-volume".into(),
+            },
+            node_id: id,
+            size_bytes: 4096,
+            state: VolumeSnapshotState::Ready,
+            created_at: 100,
+            result: Some(snapshot_result),
+            failure: None,
+        })),
         Resource::Volume(Box::new(Volume {
+            restored_from: Some(id),
             managed_by: PermanentManager::Stack { id },
             drift: Some(PermanentManager::Direct),
             usage: Some(volume_usage),
@@ -2137,6 +2257,7 @@ fn command_roundtrip() {
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"
+                            | "deliver_secrets"
                     )
                 )
             );

@@ -15,12 +15,15 @@
 //! the canvas drops it when the selection changes.
 
 pub mod model;
+mod secrets;
 mod view;
 mod volumes;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, ServiceResource, VmResource, VolumeResource};
+use canaveral_sdk::types::{
+    RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
+};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
@@ -62,6 +65,8 @@ pub struct ServicePanel {
     /// The volumes of its project, once the service turns out to use one or to
     /// be able to.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// The secrets of its project by name, for whoever may see them.
+    secrets: Entity<Live<Vec<SecretResource>>>,
     /// The virtual machines of its project, once there is a volume that it can
     /// have unless one of them does.
     vms: Option<Entity<Live<Vec<VmResource>>>>,
@@ -77,6 +82,8 @@ pub struct ServicePanel {
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    /// The technical details are open.
+    technical: Entity<bool>,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
     focus: FocusHandle,
@@ -102,17 +109,22 @@ impl ServicePanel {
         let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
         let routes = live::routes(organisation, project, cx);
         let services = live::service_resources(organisation, project, cx);
+        let secrets = live::secrets(organisation, project, cx);
+        let technical = cx.new(|_| false);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
                 cx.observe(&services, |this, _, cx| this.follow(cx)),
+                cx.observe(&secrets, |_, _, cx| cx.notify()),
+                cx.observe(&technical, |_, _, cx| cx.notify()),
             ],
             place,
             service,
             routes,
             services,
             volumes: None,
+            secrets,
             vms: None,
             usage: None,
             used: None,
@@ -120,6 +132,7 @@ impl ServicePanel {
             beside,
             navigate,
             changing: false,
+            technical,
             change_button: None,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],

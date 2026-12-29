@@ -26,6 +26,10 @@ const PORT_CONNECTIONS: usize = 10;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// A simulator can need all of the half minute that a host has for a call.
 const APP_TIMEOUT: Duration = Duration::from_secs(35);
+/// How long to wait before asking again for output of a terminal.
+const OUTPUT_POLL: Duration = Duration::from_millis(100);
+/// How many places `oldest` tries.
+const MAX_SEEKS: usize = 64;
 /// The contract's limit of one part of a file.
 const PART_BYTES: u64 = 32 * 1024;
 /// The contract's limit of a whole file. The target itself says how large its
@@ -758,6 +762,39 @@ impl Target<'_> {
             .await
     }
 
+    /// Output of a terminal from `cursor`, or an empty part when none comes in
+    /// time. When the target no longer has that output, this is the oldest that
+    /// it does have.
+    pub async fn terminal(
+        &self,
+        channel: Uuid,
+        session: u64,
+        cursor: u64,
+        wait: Duration,
+    ) -> Result<Value> {
+        let reading = async {
+            let mut calls = self.calls(channel, None).await?;
+            loop {
+                let read = attach(&mut calls, session, cursor).await;
+                let output = match read {
+                    Err(problem) if problem.code == "cursor_expired" => {
+                        oldest(&mut calls, session, cursor).await?.ok_or(problem)?
+                    }
+                    read => read?,
+                }["output"]
+                    .take();
+                if output["data"] != "" || output["eof"] != false {
+                    return Ok(output);
+                }
+                tokio::time::sleep(OUTPUT_POLL).await;
+            }
+        };
+        let nothing = json!({"offset": cursor, "eof": false, "data": ""});
+        let result = tokio::time::timeout(wait, reading).await;
+        self.evict_if_ended(result.unwrap_or(Ok(nothing)), false)
+            .await
+    }
+
     pub async fn screenshot(&self, channel: Uuid, view: u64) -> Result<Vec<u8>> {
         let result = self.session.capture_display(channel, view).await;
         let result = result.map(|image| image.png).map_err(Problem::from_stream);
@@ -788,6 +825,35 @@ impl Calls {
         let answer = self.connection.call(call).await;
         answer.map_err(|error| Problem::from_error(error, changed))
     }
+}
+
+async fn attach(calls: &mut Calls, session: u64, cursor: u64) -> Result<Value> {
+    let read = json!({"session": session, "cursor": cursor});
+    calls.make("terminal.attach", None, read).await
+}
+
+/// The target tells where its output starts only to a reader who is at a place
+/// that it has. This looks for one after `expired`.
+async fn oldest(calls: &mut Calls, session: u64, expired: u64) -> Result<Option<Value>> {
+    let (mut before, mut step) = (expired, 64 * 1024);
+    for _ in 0..MAX_SEEKS {
+        match attach(calls, session, before.saturating_add(step)).await {
+            Ok(found) => {
+                let earliest = found["earliest"].as_u64();
+                let earliest = earliest.ok_or_else(|| Problem::local("invalid_api_response"))?;
+                // More output can push it out again in the meantime.
+                let first = attach(calls, session, earliest).await;
+                return Ok(Some(first.unwrap_or(found)));
+            }
+            Err(problem) if problem.code == "cursor_expired" => {
+                before = before.saturating_add(step);
+                step = step.saturating_mul(2);
+            }
+            Err(problem) if problem.code == "invalid_request" && step > 1 => step /= 2,
+            Err(problem) => return Err(problem),
+        }
+    }
+    Ok(None)
 }
 
 /// What the target says about a file before it sends it.

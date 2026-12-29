@@ -1981,6 +1981,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::ShowApp { .. }
+        | Mutation::HideApp { .. }
+        | Mutation::SetAppFavourite { .. }
+        | Mutation::ReportApp { .. }
+        | Mutation::ClearAppReport { .. }
         | Mutation::PlaceCanvasBlocks { .. }
         | Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
@@ -1997,6 +2002,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::EditVolume { .. }
         | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
+        | Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }

@@ -95,7 +95,7 @@ fn renewal() -> Value {
 }
 
 /// The production relay gate opts out of durable admission, so a replicated
-/// store under it never drives the ephemeral clock, even as a single voter:
+/// store under it never drives the ephemeral clock:
 /// renew and explain are refused before any work.
 #[tokio::test]
 async fn production_relay_gate_refuses_ephemeral_renew_and_explain() {
@@ -107,18 +107,17 @@ async fn production_relay_gate_refuses_ephemeral_renew_and_explain() {
     fixture.stop().await;
 }
 
-/// A gate with durable admission lets a stable single voter drive the
-/// clock. Once a second voter joins, renew and explain are refused, while a
-/// renewal whose receipt committed before the membership grew still replays
-/// that receipt under its operation ID.
+/// A gate with durable admission lets the leader drive the clock. A second
+/// voter changes nothing for renew and explain, and a renewal whose receipt
+/// committed before it joined still replays under its operation ID.
 #[tokio::test]
-async fn multi_voter_membership_refuses_ephemeral_renew_and_explain_but_replays_receipts() {
+async fn a_second_voter_keeps_ephemeral_renew_and_explain_and_their_receipts() {
     struct DurableGate;
     impl ConsensusGate for DurableGate {}
 
     let fixture = ClockFixture::start(Arc::new(DurableGate)).await;
     assert!(fixture.leader.ephemeral_clock_available().await.unwrap());
-    // The single voter decides the renewal and commits its receipt.
+    // The leader decides the renewal and commits its receipt.
     let renew_op = Uuid::new_v4();
     let decided = fixture
         .server
@@ -195,9 +194,9 @@ async fn multi_voter_membership_refuses_ephemeral_renew_and_explain_but_replays_
         )
         .await
         .unwrap();
-    assert!(!fixture.leader.ephemeral_clock_available().await.unwrap());
+    assert!(fixture.leader.ephemeral_clock_available().await.unwrap());
 
-    // The committed renewal replays its receipt; new work waits.
+    // The committed renewal replays its receipt, and new work is decided.
     let replayed = fixture
         .server
         .send_id(
@@ -211,7 +210,18 @@ async fn multi_voter_membership_refuses_ephemeral_renew_and_explain_but_replays_
         .await;
     assert_eq!(replayed.status, decided.status);
     assert_eq!(replayed.json(), decided.json());
-    fixture.assert_refused().await;
+    for (method, path, body) in [
+        (Method::PUT, &fixture.renew, Some(renewal())),
+        (Method::GET, &fixture.explain, None),
+    ] {
+        let reply = fixture
+            .server
+            .send(method, path, &fixture.operator, body, None)
+            .await;
+        // Neither knows the request, which was never submitted.
+        assert_eq!(reply.status, decided.status);
+        assert_eq!(reply.json()["code"], decided.json()["code"]);
+    }
 
     fixture.stop().await;
     follower.shutdown().await.unwrap();

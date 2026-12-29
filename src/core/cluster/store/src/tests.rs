@@ -4566,6 +4566,69 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     restored.shutdown().await.unwrap();
 }
 
+/// A service that moves off a draining host numbers its copies. Snapshot rows
+/// hand those numbers over as strings.
+#[tokio::test]
+async fn service_moves_survive_snapshot_install() {
+    use canaveral_domain::{
+        persistence::Transaction, Collection, MoveReason, NodeActor, Object, PermanentKind,
+        ProjectScope, ServiceMoves, StandIn, WithdrawnSlot,
+    };
+    let dir = tempdir().unwrap();
+    let source = create(&dir.path().join("store.db")).await;
+    bootstrap(&source).await;
+    let key = RecordKey::ServiceMoves(Object {
+        collection: Collection::Permanent {
+            project: ProjectScope {
+                organisation_id: Uuid::from_u128(10),
+                project_id: Uuid::from_u128(11),
+            },
+            resource_kind: PermanentKind::Service,
+        },
+        id: Uuid::from_u128(12),
+    });
+    let moves = ServiceMoves {
+        standins: [(
+            300,
+            StandIn {
+                home: 0,
+                generation: 1,
+                reason: MoveReason::Drain,
+                retiring: false,
+            },
+        )]
+        .into(),
+        withdrawn: [(
+            0,
+            WithdrawnSlot {
+                node: NodeActor {
+                    node_id: source.marker().node_id,
+                    incarnation: 1,
+                },
+                revision: 1,
+            },
+        )]
+        .into(),
+    };
+    source
+        .database
+        .run({
+            let key = key.clone();
+            move |handle| {
+                let tx = handle
+                    .connection
+                    .unchecked_transaction()
+                    .map_err(database::sql_error)?;
+                Rows::new(&tx, None).put(key, Record::ServiceMoves(moves))?;
+                tx.commit().map_err(database::sql_error)
+            }
+        })
+        .await
+        .unwrap();
+    assert_snapshot_restores(&source, [key]).await;
+    source.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn ingress_records_survive_snapshot_install() {
     let dir = tempdir().unwrap();

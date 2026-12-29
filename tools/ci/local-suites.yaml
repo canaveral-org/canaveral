@@ -73,6 +73,13 @@ core/host-executor-native:
     - run: bash tools/ci/host-executor-fixture.sh
     - run: node tools/ci/check-coverage.mjs --job core/host-executor-native
 
+core/host-executor-vm:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with KVM, QEMU, UEFI firmware, nftables and conntrack.
+  steps:
+    - run: bash tools/ci/host-executor-vm-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/host-executor-vm
+
 core/mesh-control:
   platforms: [ubuntu-24.04, macos-15, windows-2025]
   steps:

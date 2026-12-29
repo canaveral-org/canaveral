@@ -16,6 +16,10 @@ use uuid::Uuid;
 const MAX_FILE_BYTES: u64 = 8 * 1024;
 const MAX_WAIT_MS: u64 = 30_000;
 const MAX_TEXT: u64 = 4096;
+/// The most rows or columns of a terminal.
+const MAX_CELLS: u64 = 1000;
+/// A terminal ends after this long without input and output.
+const TERMINAL_IDLE_MS: u64 = 300_000;
 const MAX_NUMBER: u64 = 9_007_199_254_740_991;
 const POLL: Duration = Duration::from_millis(250);
 /// The longest crash report that is passed on.
@@ -36,6 +40,10 @@ fn string(min: u64, max: u64) -> Value {
 
 fn array(items: Value, limit: u64) -> Value {
     json!({"type":"array","maxItems":limit,"items":items})
+}
+
+fn variables() -> Value {
+    json!({"type":"object","maxProperties":32,"propertyNames":string(1,128),"additionalProperties":string(0,MAX_TEXT)})
 }
 
 /// A path on the computer of the agent.
@@ -102,6 +110,12 @@ fn build_list() -> Vec<Value> {
     let boolean = || json!({"type":"boolean"});
     let generation = || ("generation", integer(1, MAX_NUMBER), true);
     let request_id = || ("requestId", id(), true);
+    let session = || ("session", integer(1, MAX_NUMBER), true);
+    let output_wait = || {
+        let wait = json!({"type":"integer","minimum":100,"maximum":MAX_WAIT_MS,"description":
+            "How long to wait for output. Default: 1000."});
+        ("waitMs", wait, false)
+    };
     let app = || ("app", string(1, 256), true);
     let operation = || ("operationId", id(), true);
     vec![
@@ -328,11 +342,7 @@ fn build_list() -> Vec<Value> {
             &[
                 ("program", string(1, MAX_TEXT), true),
                 ("args", array(string(0, MAX_TEXT), 64), true),
-                (
-                    "env",
-                    json!({"type":"object","maxProperties":32,"propertyNames":string(1,128),"additionalProperties":string(0,MAX_TEXT)}),
-                    true,
-                ),
+                ("env", variables(), true),
                 ("cwd", string(0, MAX_TEXT), true),
                 ("stdin", string(0, MAX_FILE_BYTES.div_ceil(3) * 4), true),
                 ("timeout_ms", integer(1, 300_000), true),
@@ -354,6 +364,57 @@ fn build_list() -> Vec<Value> {
             "commands_cancel",
             "Cancel a target command.",
             &[("command", integer(1, MAX_NUMBER), true)],
+            true,
+        ),
+        target_tool(
+            "terminal_open",
+            "Run a program in a terminal, such as /bin/sh, and return its session and first \
+             output. It ends after five minutes without input and output, or after an hour.",
+            &[
+                ("program", string(1, MAX_TEXT), true),
+                ("args", array(string(0, MAX_TEXT), 64), true),
+                ("env", variables(), true),
+                ("cwd", string(0, MAX_TEXT), true),
+                ("rows", integer(1, MAX_CELLS), true),
+                ("cols", integer(1, MAX_CELLS), true),
+                output_wait(),
+            ],
+            true,
+        ),
+        target_tool(
+            "terminal_read",
+            "Wait for output of a terminal from a byte cursor. Go on at offset plus size. A \
+             higher offset than your cursor means that older output is gone. eof means that \
+             the program ended.",
+            &[
+                session(),
+                ("cursor", integer(0, MAX_NUMBER), true),
+                output_wait(),
+            ],
+            false,
+        ),
+        target_tool(
+            "terminal_write",
+            "Type text into a terminal. Enter is \\r and Ctrl+C is \\u0003. If fewer bytes \
+             are in the answer than in your text, the program is not reading: send the rest \
+             later.",
+            &[session(), ("text", string(1, MAX_TEXT), true)],
+            true,
+        ),
+        target_tool(
+            "terminal_resize",
+            "Change the size of a terminal.",
+            &[
+                session(),
+                ("rows", integer(1, MAX_CELLS), true),
+                ("cols", integer(1, MAX_CELLS), true),
+            ],
+            true,
+        ),
+        target_tool(
+            "terminal_close",
+            "End a terminal and the programs in it.",
+            &[session()],
             true,
         ),
         target_tool(
@@ -882,6 +943,10 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
     if capability == "device" {
         return device(&target, channel, action, mutation, id, args).await;
     }
+    if capability == "terminal" {
+        let wait = Duration::from_millis(wait.unwrap_or(1000));
+        return terminal(&target, channel, action, mutation, id, args, wait).await;
+    }
     let mut data = match name {
         "commands_inspect" => target.inspect(channel, Value::Object(args)).await?,
         "display_screenshot" => return screenshot(&target, channel, mutation.unwrap(), id).await,
@@ -941,6 +1006,60 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
     }
     clean_json(&mut data);
     Ok(tool_success(data, true))
+}
+
+async fn terminal(
+    target: &Target<'_>,
+    channel: Uuid,
+    action: &str,
+    mutation: Option<u64>,
+    id: Option<Uuid>,
+    mut args: Map<String, Value>,
+    wait: Duration,
+) -> ToolValue {
+    let read = async |session: u64, cursor: u64| {
+        let output = target.terminal(channel, session, cursor, wait).await?;
+        byte_range(&output, MAX_FILE_BYTES as usize, true)
+    };
+    let operation = format!("terminal.{action}");
+    let done = match action {
+        "read" => {
+            let number = |key: &str| args[key].as_u64().expect("validated number");
+            read(number("session"), number("cursor")).await?
+        }
+        "open" => {
+            let (rows, cols) = (args.remove("rows"), args.remove("cols"));
+            args.insert("stdin".into(), json!(""));
+            args.insert("timeout_ms".into(), json!(TERMINAL_IDLE_MS));
+            let open = json!({"process": args, "rows": rows, "cols": cols});
+            let mut opened = target
+                .invoke(channel, &operation, mutation, open, id)
+                .await?;
+            let session = opened["session"].as_u64();
+            let session = session.ok_or_else(|| Problem::local("invalid_api_response"))?;
+            // A terminal that nobody reads at first ends after half a minute.
+            match read(session, 0).await {
+                Ok(output) => opened["output"] = output,
+                Err(error) => opened["readError"] = json!(error.code),
+            }
+            opened
+        }
+        "write" => {
+            let text = args.remove("text").expect("validated text");
+            let text = text.as_str().expect("validated text");
+            args.insert("data".into(), json!(STANDARD.encode(text)));
+            // The API takes what a person types only on a stream.
+            target
+                .invoke_slowly(channel, &operation, mutation, args.into(), id)
+                .await?
+        }
+        _ => {
+            target
+                .invoke(channel, &operation, mutation, args.into(), id)
+                .await?
+        }
+    };
+    Ok(tool_success(done, true))
 }
 
 /// A device that lacks a control is no failure of the call, so the answer says what the
@@ -1187,7 +1306,14 @@ fn byte_range(data: &Value, limit: usize, page: bool) -> ToolValue {
     let eof = data["eof"]
         .as_bool()
         .ok_or_else(|| Problem::local("invalid_api_response"))?;
-    let (encoding, content, size) = match std::str::from_utf8(&bytes) {
+    // A page can end inside a character. The next one then starts with it.
+    let whole = match std::str::from_utf8(&bytes) {
+        Err(error) if page && error.error_len().is_none() && error.valid_up_to() > 0 => {
+            &bytes[..error.valid_up_to()]
+        }
+        _ => &bytes[..],
+    };
+    let (encoding, content, size) = match std::str::from_utf8(whole) {
         Ok(text) if !text.contains('\0') => {
             let text = &text[..text.floor_char_boundary(available)];
             ("text", strip_controls(text), text.len())
