@@ -97,6 +97,7 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, String)> {
         DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
         NearlyFull => (4, Tone::Warning, "Nearly full"),
+        NodeFull => (4, Tone::Warning, "Its machine is full"),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The machine refused it"),
         // Who manages it says nothing about how it does.

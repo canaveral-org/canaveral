@@ -100,6 +100,7 @@ coverage:
           - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
           - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
           - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+          - canaveral-bin::cli::volume::tests::a_list_of_volumes_shows_names_use_and_a_full_machine
   - capabilities:
       - feature:openapi-probe
     checks:
@@ -12714,6 +12715,9 @@ coverage:
       - api:restartNodeService
       - api:readNodeLog
       - api:getNodeHardware
+      - api:getNodeNetwork
+      - api:setNodeNetwork
+      - api:keepNodeNetwork
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
@@ -12725,6 +12729,9 @@ coverage:
       - cli:node restart-service
       - cli:node log
       - cli:node hardware
+      - cli:node network
+      - cli:node network-settings
+      - cli:node network-keep
       - cli:node report
       - feature:node-direct-access
     checks:
@@ -12753,6 +12760,9 @@ coverage:
           - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
           - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
           - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
+          - canaverald::node_system::boundary::tests::network_settings_go_to_the_part_that_tries_them
+          - canaverald::node_system::network::tests::network_settings_have_one_form
+          - canaverald::node_system::network::tests::a_newer_machine_can_say_more_about_its_network
           - canaverald::node_system::details::tests::only_one_service_can_be_named
           - canaverald::node_system::look::tests::services_are_read_from_systemctl
           - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
@@ -12774,6 +12784,10 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
           - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
+          - canaveral-bin::cli::cluster::tests::new_network_settings_stay_only_after_an_answer_over_them
+          - canaveral-bin::cli::cluster::tests::network_settings_that_cannot_be_meant_are_not_sent
+          - canaveral-bin::cli::cluster::tests::a_machine_that_moved_is_asked_at_its_new_address
+          - canaveral-bin::cli::cluster::tests::the_way_to_a_new_address_names_the_machine_and_never_its_node
           - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
           - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
           - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing
@@ -13754,6 +13768,22 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - state:VolumeCondition.NodeFull
+      - state:VolumeEvent.NoRoom
+      - feature:volume-waits-for-room
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_says_that_its_node_is_full_until_there_is_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::growth_without_room_does_not_keep_a_service_from_starting
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::disk::tests::a_worker_without_room_says_so_and_keeps_its_work
+          - canaverald::storage_compose::substitution::fake::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::local::a_full_disk_is_said_once_and_the_volume_follows_when_there_is_room
+          - canaverald::storage_compose::substitution::fake::a_volume_that_never_fitted_can_be_deleted
+          - canaverald::storage_compose::substitution::local::a_volume_that_never_fitted_can_be_deleted
+  - capabilities:
       - feature:volume-grow-in-use
     checks:
       - job: core/host-executor-native
@@ -13898,6 +13928,33 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
+  - capabilities:
+      - volume-refusal:NoRoom
+      - feature:volume-space-is-reserved
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_volume_without_room_holds_up_nothing_and_follows_when_there_is_room
+          - canaveral_volume::local::tests::a_volume_that_never_fitted_can_be_deleted
+          - canaveral_volume::local::tests::volumes_leave_a_small_part_of_every_disk_free
+          - canaveral_volume::local::tests::a_provision_that_waited_for_room_survives_a_crash_at_any_step
+          - canaveral_volume::local::tests::an_attachment_takes_the_space_a_volume_still_misses
+          - canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full
+  - capabilities:
+      - feature:volume-usage-and-nearly-full
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::service::enrolled::tests::usage_is_news_only_when_it_tells_people_something
+          - canaverald::storage_host::service::enrolled::tests::a_volume_that_keeps_changing_does_not_hide_the_others
+          - canaverald::storage_host::member::disk::tests::volumes_with_constant_news_never_keep_other_work_waiting
+          - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
   - capabilities:
       - volume-operation:grow_attached
       - feature:local-volume-grow-in-use
@@ -15407,6 +15464,15 @@ coverage:
           - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_check_repeats_and_a_failed_one_does_not_trigger_itself
           - canaverald-bin::node_enrolment::mesh::tests::internet_link_needs_a_worker_that_admits_it
           - canaverald-bin::node_enrolment::mesh::worker::tests::legacy_worker_keeps_forwarding_without_replicated_provenance
+  - capabilities:
+      - feature:host-executor-opens-the-internet-link-only-for-a-service-that-asks
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::only_a_service_with_the_setting_gets_a_way_out
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::a_copy_that_asks_starts_only_beside_an_open_link
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_link_opens_for_the_first_that_asks_and_closes_after_the_last
+          - canaverald-bin::node_enrolment::executor::worker::internet::tests::the_daemon_hears_each_change_until_it_can_read_it
   - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:
