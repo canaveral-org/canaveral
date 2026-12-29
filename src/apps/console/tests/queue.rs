@@ -819,3 +819,7 @@ async fn only_a_simulator_that_runs_has_a_screen(cx: &mut TestAppContext) {
     let (window, _) = on_request(cx, &fixture, LEASED, ended, true).await;
     assert!(!spoken(cx, window).contains(words::SCREEN_INTRO));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "queue/installed.rs"]
+mod installed;

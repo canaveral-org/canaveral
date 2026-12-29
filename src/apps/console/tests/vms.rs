@@ -621,3 +621,7 @@ async fn the_project_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(request(&fixture, "listVms").path.contains(DOCS));
     assert!(spoken(cx, window).contains("Open virtual machine Example Mac"));
 }
+
+#[cfg(feature = "daemon-integration")]
+#[path = "vms/installed.rs"]
+mod installed;

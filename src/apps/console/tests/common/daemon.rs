@@ -42,6 +42,10 @@ impl Drop for Daemon {
 
 impl Daemon {
     pub fn start(work: &Path) -> (Self, SocketAddr) {
+        Self::start_with(work, &[])
+    }
+
+    fn start_with(work: &Path, args: &[&str]) -> (Self, SocketAddr) {
         let binary = PathBuf::from(
             std::env::var_os("CANAVERAL_CONSOLE_TEST_DAEMON")
                 .expect("daemon-integration requires CANAVERAL_CONSOLE_TEST_DAEMON"),
@@ -69,6 +73,7 @@ impl Daemon {
                 "--control=true",
                 "--host=false",
             ])
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -148,4 +153,141 @@ pub async fn create_organisation(operator: &CanaveralClient, owner: Id, name: &s
         .await
         .expect("create the fixture organisation");
     id
+}
+
+/// A signed-in operator and a separate Console session on a private installation.
+pub struct Installation {
+    pub client: CanaveralClient,
+    pub account: Id,
+    pub connection: canaveral_console::api::Connection,
+    runtime: tokio::runtime::Runtime,
+    _daemon: Daemon,
+    _work: tempfile::TempDir,
+}
+
+impl Installation {
+    pub fn new() -> Self {
+        Self::start(&[])
+    }
+
+    pub fn with_enrolment() -> Self {
+        Self::start(&["--enrolment-bind=127.0.0.1:0"])
+    }
+
+    fn start(args: &[&str]) -> Self {
+        use canaveral_console::api::{Connection, Settings};
+        use canaveral_sdk::{stored::SessionStore, ApiOrigin, ClientOptions, Credentials};
+
+        let work = super::private_folder();
+        let (daemon, address) = Daemon::start_with(work.path(), args);
+        let origin = ApiOrigin::new(format!("http://{address}").parse().unwrap()).unwrap();
+        let anonymous =
+            CanaveralClient::new(ClientOptions::new(origin.clone(), Credentials::anonymous()))
+                .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let setup = Secret::new(
+            fs::read_to_string(work.path().join("state/operator-setup.token")).unwrap(),
+        );
+        let (account, token) = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                set_up_account(&anonymous, setup.expose(), "Fixture operator"),
+            )
+            .await
+            .expect("bootstrap the test installation")
+        });
+        let session_file = work.path().join("session.json");
+        SessionStore::new(session_file.clone())
+            .save(&origin, token.expose())
+            .unwrap();
+        let client =
+            anonymous.with_credentials(Credentials::bearer(token.expose().to_owned()).unwrap());
+        let connection = Connection::from_settings(Settings {
+            api: Some(origin.to_string().into()),
+            session_file: Some(session_file),
+            ..Settings::default()
+        });
+        Self {
+            client,
+            account,
+            connection,
+            runtime,
+            _daemon: daemon,
+            _work: work,
+        }
+    }
+
+    pub fn read<T>(&self, call: impl std::future::IntoFuture<Output = T>) -> T {
+        self.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), call.into_future())
+                .await
+                .expect("the fixture SDK call timed out")
+        })
+    }
+
+    pub fn organisation(&self) -> Id {
+        self.read(create_organisation(
+            &self.client,
+            self.account,
+            "Fixture organisation",
+        ))
+    }
+
+    pub fn project(&self, organisation: Id) -> Id {
+        let project = Uuid::new_v4();
+        self.read(self.client.create_project(
+            organisation,
+            project,
+            canaveral_sdk::types::ProjectPut {
+                first_owner_id: Uuid::new_v4(),
+                name: "Fixture project".into(),
+            },
+        ))
+        .expect("create the fixture project");
+        project
+    }
+
+    pub fn service(&self, organisation: Id, project: Id) -> Id {
+        let id = Uuid::new_v4();
+        self.read(self.client.create_service(
+            organisation,
+            project,
+            id,
+            canaveral_sdk::types::ServiceWrite {
+                manager: None,
+                spec: serde_json::from_value(service_spec()).unwrap(),
+            },
+        ))
+        .expect("create the fixture service");
+        id
+    }
+}
+
+/// Advances polling timers without making the daemon wait for a polling interval.
+pub fn next_poll(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().advance_clock(Duration::from_secs(20));
+    super::settle(cx);
+}
+
+pub fn shows(cx: &mut gpui_kit::TestAppContext, window: gpui_kit::AnyWindowHandle, expected: &str) {
+    let tree = super::spoken(cx, window);
+    assert!(tree.contains(expected), "missing {expected:?} in {tree}");
+}
+
+pub fn service_spec() -> Value {
+    serde_json::json!({
+        "name": "fixture-web", "schemaVersion": 1,
+        "workload": { "kind": "service", "config": {
+            "architecture": "aarch64", "replicas": 1,
+            "containers": [{
+                "name": "web", "image": { "id": "00000000-0000-4000-8000-000000000001" },
+                "resources": { "cpuMillicores": 250, "memoryBytes": 268435456, "diskBytes": 0, "gpuMemoryBytes": 0 },
+                "ports": [{ "name": "http", "port": 8080 }],
+                "restartPolicy": "always", "volumes": [], "secrets": []
+            }]
+        }}
+    })
 }
