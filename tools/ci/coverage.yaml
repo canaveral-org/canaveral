@@ -8769,6 +8769,7 @@ coverage:
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
           - start::a_last_project_that_is_gone_is_a_start_at_all_projects
+          - start::a_remembered_project_with_lost_access_starts_at_apps
           - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
           - start::only_the_window_of_the_application_keeps_the_place
@@ -20427,6 +20428,7 @@ coverage:
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
           - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
+          - canaveral_console::canvas::tests::lines_leave_a_side_in_the_order_of_their_destinations
           - canaveral_console::canvas::tests::view::an_unanswered_start_shows_a_disabled_port_with_a_reason
           - canaveral_console::canvas::tests::view::no_line_starts_at_a_block_that_does_not_offer_it
           - canaveral_console::canvas::tests::view::a_line_starts_only_at_a_port_that_its_provider_accepts
@@ -20440,6 +20442,10 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::access_depends_on_this_persons_project_role
+          - canaveral_console::project_canvas::tests::database_lines_follow_the_saved_connection_and_backing_volume
+          - canaveral_console::project_canvas::tests::new_marks_follow_saved_places_only
+          - canaveral_console::project_canvas::tests::managed_blocks_offer_but_refuse_every_change
           - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
@@ -20501,6 +20507,23 @@ coverage:
           - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
+          - project_canvas::an_organisation_owner_without_a_project_role_cannot_open_it
+          - project_canvas::a_failed_role_read_says_access_is_unknown
+          - project_canvas::managed_blocks_leave_changes_off_and_can_be_taken_over
+          - project_canvas::databases::database_blocks_show_only_saved_connections_and_reuse_storage
+          - project_canvas::databases::only_blocks_with_a_project_arrangement_can_be_new
+          - project_canvas::databases::a_failed_database_read_keeps_the_blocks_and_protects_volumes
+          - project_canvas::databases::databases_stay_on_the_canvas_when_the_connection_is_lost
+          - project_canvas::databases::disconnecting_a_database_keeps_its_details_open
+          - project_canvas::returning_to_the_project_keeps_the_selection_while_access_is_checked
+          - project_canvas::app_and_service_changes_wait_for_project_access
+          - service_panel::the_head_keeps_its_buttons_in_place_and_its_words_whole_at_large_text
+          - project_canvas::an_unknown_project_role_closes_the_canvas
+          - project_canvas::returning_to_a_project_keeps_logs_open_without_reading_before_access
+          - project_canvas::an_open_takeover_waits_for_access_and_checks_the_latest_version
+          - project_canvas::an_offline_move_returns_after_opening_another_project
+          - project_canvas::adding::planned_services_return_when_the_admin_role_returns
+          - project_canvas::changing::losing_access_blocks_apply_and_keeps_the_local_draft
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
           - project_canvas::a_selected_volume_says_how_full_it_is_and_grows
@@ -20511,7 +20534,7 @@ coverage:
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
           - project_canvas::a_lost_connection_leaves_everything_where_it_was
           - project_canvas::a_session_that_ends_leaves_nothing_of_the_project
-          - project_canvas::an_admin_who_is_one_no_more_gets_the_list
+          - project_canvas::a_lost_project_role_closes_both_views
           - project_canvas::a_new_admin_gets_the_canvas_when_they_open_the_project_again
           - project_canvas::someone_removed_from_the_project_sees_nothing_of_it
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
@@ -20524,7 +20547,7 @@ coverage:
           - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
           - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
           - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
-          - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::a_moved_secret_saves_its_place
           - project_canvas::secrets::a_new_value_from_a_service_is_known_on_the_canvas_at_once
           - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
@@ -20537,6 +20560,7 @@ coverage:
           - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point
           - canaveral_console::project_canvas::places::tests::whoever_leaves_sends_only_what_is_not_on_its_way
           - canaveral_console::project_canvas::places::tests::a_cluster_that_keeps_no_places_gets_no_save
+          - canaveral_console::project_canvas::places::tests::a_local_move_draft_respects_the_latest_shared_place
           - project_canvas::an_empty_project_says_so
           - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas

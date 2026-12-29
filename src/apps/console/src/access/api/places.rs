@@ -92,6 +92,23 @@ impl Session {
         fs::read_to_string(self.drafts(account, project)?).ok()
     }
 
+    fn moves_file(&self, account: Id, (organisation, project): (Id, Id)) -> Option<PathBuf> {
+        self.in_profile(&format!("console-moves-{account}-{organisation}-{project}"))
+    }
+
+    pub(crate) fn last_moves(&self, account: Id, place: (Id, Id)) -> Option<String> {
+        fs::read_to_string(self.moves_file(account, place)?).ok()
+    }
+
+    pub(crate) fn keep_moves(&self, account: Id, place: (Id, Id), draft: Option<&str>) {
+        if let Some(file) = self.moves_file(account, place) {
+            let _ = match draft {
+                Some(draft) => replace(&file, draft),
+                None => fs::remove_file(file),
+            };
+        }
+    }
+
     /// Keeps the changes that wait on the canvas of this project, if any do.
     pub fn keep_drafts(&self, account: Id, project: Id, drafts: Option<&str>) {
         let Some(file) = self.drafts(account, project) else {

@@ -32,6 +32,31 @@ pub const SERVICE: &str = "Service";
 pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
 pub const SECRET: &str = "Secret";
+pub const DATABASE: &str = "Database";
+pub const DATABASES: &str = "Databases";
+pub const DATABASES_LOADING: &str = "Loading databases…";
+pub const DATABASES_OLD: &str = "Showing the last known databases. Their state may have changed.";
+pub const VOLUME_DATABASE_UNKNOWN: &str = "It’s unknown whether a database uses this volume.";
+pub const DATABASES_UNKNOWN: &str =
+    "The project’s databases are unknown. Try reading them again in Storage.";
+pub const EMPTY_WHILE_READING: &str = "No services yet.";
+pub const DATABASE_UNKNOWN: &str = "Running state unknown";
+pub const DATABASE_DECLARED: &str = "Saved";
+pub const DATABASE_SERVICE_UNKNOWN: &str = "Connected service unknown";
+pub const DATABASE_VOLUME: &str = "Data volume";
+pub const DATA_FOR: &str = "Holds data for";
+pub const DATABASE_DATA: &str = "This volume holds a database’s data. Manage it in Storage.";
+pub const DATABASE_LINE: &str = "Open Storage to change which service the database connects to.";
+pub const OPEN_STORAGE: &str = "Open in Storage";
+pub const NEW_BLOCK: &str = "New";
+pub const NO_PLACE: &str = "No saved place";
+pub const ADMIN_ONLY: &str = "Only project admins can open this project";
+pub const GO_TO_APPS: &str = "Go to my apps";
+pub const ACCESS_LOADING: &str = "Checking project access…";
+pub const ACCESS_UNKNOWN: &str = "Could not check project access";
+pub const ADMIN_NAMES_UNKNOWN: &str = "The project admin names are unknown.";
+pub const TAKE_OVER: &str = "Take over by hand";
+pub const TAKE_OVER_INTRO: &str = "You can make changes here after taking over. The file no longer decides how this works. Whoever keeps the file can apply it again.";
 /// Where an app finds the value of a secret.
 pub const FILE: &str = "An app reads it from";
 /// Said on the block of a service that a member said does not work.
@@ -50,8 +75,6 @@ pub const LINE_OF_SECRET: &str =
 /// Why a secret does not open.
 pub const SECRET_NOT_OPENED: &str =
     "A secret has no screen of its own. What can be done with it is beside the canvas.";
-/// Said after a secret was moved.
-pub const SECRET_NOT_KEPT: &str = "Canaveral does not keep where you put a secret yet, so it goes back beside its service when you leave.";
 /// Why a line stays that leads from a virtual machine to its volume.
 pub const LINE_OF_VM: &str =
     "A virtual machine gets other volumes on its own screen, not on the canvas yet.";
@@ -83,7 +106,7 @@ pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
 
 /// Why a service that `manager` changes stays as it is here, such as "Git".
 pub fn changed_there(manager: &str) -> String {
-    format!("{manager} manages this service, so it is changed there.")
+    format!("{manager} manages this. Make changes there, or take over by hand.")
 }
 
 pub fn too_many_copies(copies: u64) -> String {
@@ -504,6 +527,7 @@ pub fn what(thing: Thing) -> &'static str {
         Thing::Service(_) => SERVICE,
         Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
+        Thing::Database(_) => DATABASE,
         Thing::Secret(_) => SECRET,
     }
 }

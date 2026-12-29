@@ -20,10 +20,10 @@ mod secrets;
 mod view;
 mod volumes;
 
-use std::rc::Rc;
+use std::{collections::BTreeSet, rc::Rc};
 
 use canaveral_sdk::types::{
-    RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
+    Id, RouteResource, SecretResource, ServiceResource, VmResource, VolumeResource,
 };
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
@@ -80,6 +80,9 @@ pub struct ServicePanel {
     measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
+    take_over: Option<Close>,
+    change_unavailable: Option<&'static str>,
+    database_volumes: Option<Option<BTreeSet<Id>>>,
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
@@ -132,6 +135,9 @@ impl ServicePanel {
             used: None,
             measures: false,
             beside,
+            take_over: None,
+            change_unavailable: None,
+            database_volumes: None,
             navigate,
             changing: false,
             logs: None,
@@ -157,6 +163,47 @@ impl ServicePanel {
         if self.logs.take().is_some() {
             cx.notify();
         }
+    }
+
+    pub(crate) fn pause_logs(&self, paused: bool, cx: &mut App) {
+        if let Some((logs, _)) = &self.logs {
+            logs.update(cx, |logs, cx| logs.set_paused(paused, cx));
+        }
+    }
+
+    pub(crate) fn set_change_unavailable(
+        &mut self,
+        why: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.pause_logs(why.is_some(), cx);
+        if self.change_unavailable != why {
+            self.change_unavailable = why;
+            let tile = self.service.read(cx).tile().clone();
+            tile.update(cx, |tile, cx| tile.set_change_unavailable(why, cx));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_database_volumes(
+        &mut self,
+        volumes: Option<BTreeSet<Id>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.database_volumes.as_ref() != Some(&volumes) {
+            self.database_volumes = Some(volumes);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn offer_takeover(&mut self, take_over: Close) {
+        self.take_over = Some(take_over);
+    }
+
+    fn managed_on_canvas(&self, service: &ServiceResource) -> Option<String> {
+        self.beside.as_ref()?;
+        crate::project_canvas::text::manager(&service.managed_by)
+            .map(crate::project_canvas::text::changed_there)
     }
 
     /// Reads what the copies use, and the volumes once the service names one.

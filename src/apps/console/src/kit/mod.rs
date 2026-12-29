@@ -807,6 +807,7 @@ pub fn pressable(
         name: name.into(),
         surface,
         expanded: None,
+        disabled: false,
         focus: None,
         on_point: None,
         chosen: None,
@@ -822,6 +823,7 @@ pub struct Pressable {
     name: SharedString,
     surface: Div,
     expanded: Option<bool>,
+    disabled: bool,
     focus: Option<FocusHandle>,
     on_point: Option<OnPoint>,
     chosen: Option<bool>,
@@ -832,6 +834,12 @@ pub struct Pressable {
 type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 impl Pressable {
+    /// Keeps the button visible while it cannot be pressed.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     /// Hears when the pointer or the keyboard comes to the button or leaves it.
     pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_point = Some(Rc::new(on_point));
@@ -861,7 +869,7 @@ impl RenderOnce for Pressable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let own = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
-        let focus = focus.tab_index(0).tab_stop(true);
+        let focus = focus.tab_index(0).tab_stop(!self.disabled);
         let ring = cx.theme().ring;
         if let Some(on_point) = self.on_point.clone() {
             // The window draws again whenever the focus moves.
@@ -892,11 +900,17 @@ impl RenderOnce for Pressable {
                 })
             })
             .track_focus(&focus)
-            .cursor_pointer()
+            // It keeps the focus when it is switched off in the meantime.
             .focus_visible(move |style| style.border_color(ring))
-            .on_click(self.on_press)
+            .when(!self.disabled, |this| {
+                this.cursor_pointer().on_click(self.on_press)
+            })
+            // A click on what is off leaves the focus where it was.
+            .when(self.disabled, |this| {
+                this.on_any_mouse_down(|_, window, _| window.prevent_default())
+            })
             // A screen scrolls only to the controls that are wrapped in this.
-            .a11y_disabled(false)
+            .a11y_disabled(self.disabled)
     }
 }
 

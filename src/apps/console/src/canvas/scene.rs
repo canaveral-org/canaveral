@@ -12,9 +12,9 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
-    ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, GroupId, Port,
-    RemovalDraftId, RemovalState, Side, Tone, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockRow, BlockState, BlockView,
+    BlockVisual, Canvas, ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint,
+    GroupId, Port, RemovalDraftId, RemovalState, Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -126,6 +126,17 @@ impl Scene {
             .display_connections()
             .filter_map(|line| Some((canvas.connection_ends(line.id)?, line)))
             .collect();
+        let mut peers = HashMap::<_, Vec<_>>::new();
+        for ([start, end], _) in &lines {
+            for (here, there) in [(start, end), (end, start)] {
+                if let Some(position) = canvas.block_position(there.block) {
+                    peers
+                        .entry((here.block, here.port.as_str()))
+                        .or_default()
+                        .push(position);
+                }
+            }
+        }
         let drawn: BTreeSet<_> = lines.iter().map(|(_, line)| line.id).collect();
         let others = canvas.visible_connections().map(|(id, _)| id);
         let others = others.filter(|id| !drawn.contains(id));
@@ -134,7 +145,7 @@ impl Scene {
         for shown in canvas.display_nodes(Zoom::Normal) {
             let node = match shown {
                 DisplayNode::Block { id, view, .. } => {
-                    node(canvas, id, view, before.remove(&id.into()))
+                    node(canvas, id, view, &peers, before.remove(&id.into()))
                 }
                 DisplayNode::Group { id, label } => {
                     // A line that leaves the group ends at its edge.
@@ -307,7 +318,13 @@ pub(super) fn alone(kind: &BlockKind, visual: BlockVisual) -> Node {
     }
 }
 
-fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> Option<Node> {
+fn node(
+    canvas: &Canvas,
+    id: BlockId,
+    view: BlockView,
+    peers: &HashMap<(BlockId, &str), Vec<BlockPosition>>,
+    before: Option<Node>,
+) -> Option<Node> {
     let position = canvas.block_position(id)?;
     // Asked before the ports: a provider that fails here loses them.
     let starting = starting(canvas, &[id]);
@@ -340,7 +357,28 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
         width: WIDTH,
         height: height(&visual),
     };
-    let ports = canvas.ports(id).unwrap_or_default();
+    let mut ports = canvas.ports(id).unwrap_or_default().to_vec();
+    for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+        let mut connected = ports
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(index, port)| {
+                let peers = peers.get(&(id, port.name)).filter(|_| port.side == side)?;
+                let along = |at: &BlockPosition| match side {
+                    Side::Left | Side::Right => at.y,
+                    Side::Top | Side::Bottom => at.x,
+                };
+                let middle = peers.iter().map(along).sum::<f32>() / peers.len() as f32;
+                Some((index, port, middle))
+            })
+            .collect::<Vec<_>>();
+        let places: Vec<_> = connected.iter().map(|(index, _, _)| *index).collect();
+        connected.sort_by(|(_, _, a), (_, _, b)| a.total_cmp(b));
+        for (index, (_, port, _)) in places.into_iter().zip(connected) {
+            ports[index] = port;
+        }
+    }
     let texts = before
         .filter(|before| before.visual == visual && before.overview == overview)
         .map_or_else(OnceCell::new, |before| before.texts);
