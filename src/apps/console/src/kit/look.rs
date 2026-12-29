@@ -78,6 +78,8 @@ pub enum Symbol {
     Invitation,
     /// The text that a resource is written in.
     Json,
+    /// A password or a key.
+    Secret,
     Kind(Kind),
 }
 
@@ -97,6 +99,7 @@ impl Symbol {
             Symbol::Key => IconName::KeyRound,
             Symbol::Invitation => IconName::Mail,
             Symbol::Json => IconName::Braces,
+            Symbol::Secret => IconName::KeyRound,
             Symbol::Kind(Kind::Service) => IconName::Box,
             Symbol::Kind(Kind::Volume) => IconName::HardDrive,
             Symbol::Kind(Kind::Vm) => IconName::Monitor,
@@ -213,9 +216,9 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Storage};
+        use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Secret, Storage};
         let others = [
-            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json,
+            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json, Secret,
         ];
         for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
