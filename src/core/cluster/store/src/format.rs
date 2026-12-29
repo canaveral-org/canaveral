@@ -1,7 +1,12 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 76 gates priority levels. An earlier reader would refuse a waiting
+//! Schema 77 gates priority levels. An earlier reader would refuse a waiting
 //! environment that names a level, and would admit another one first.
+//!
+//! Schema 76 gates the delivery of secrets to the containers that name them.
+//! An earlier reader knows neither the command nor the record of which machine
+//! received which revision, and places such a service on a host that cannot
+//! deliver them.
 //!
 //! Schema 75 gates the apps a project shows to its members.
 //!
@@ -67,17 +72,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 76;
+pub(crate) const SCHEMA_VERSION: u32 = 77;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP64";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP65";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/52";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/53";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/52-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/53-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_priority_levels {
-    pub(crate) const SCHEMA_VERSION: u32 = 75;
+    pub(crate) const SCHEMA_VERSION: u32 = 76;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP64";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/52";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/52-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_secret_files {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP63";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/51";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/51-vm-dispatch";

@@ -345,6 +345,7 @@ fn find_room(
             None,
             clock,
             Gate::Committed,
+            true,
         )?
         else {
             continue;

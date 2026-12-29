@@ -6450,6 +6450,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             generation: 1,
                             images: None,
                         }),
+                        secret_files: true,
                     },
                     None,
                     time(),

@@ -260,6 +260,10 @@ pub enum Mutation {
         controller: NodeActor,
         time: crate::PlacementTime,
         action: Box<crate::RemotePlacement>,
+        /// Control places a service that names a secret only on a host that
+        /// delivers it. A command from before hosts did leaves this out.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        secret_files: bool,
     },
     /// Create or replace the tile of a service on the members' dashboard.
     ShowApp {
